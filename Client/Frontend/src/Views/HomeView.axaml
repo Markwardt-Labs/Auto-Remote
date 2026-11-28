@@ -1075,15 +1075,7 @@
           <TextBlock DockPanel.Dock="Top" Text="Send Options" Classes="serif" FontSize="16" Margin="0,0,0,4" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Spacing="8" Margin="0,0,14,0">
-            <Border Name="SendOptionsSubmission" Background="{DynamicResource Background}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="8,6">
-              <StackPanel Spacing="4">
-                <TextBlock Name="SubmissionTitle" Text="{Binding SubmissionTitle}" FontWeight="SemiBold" />
-                <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasSubmissionText}">
-                  <TextBlock Name="SubmissionText" Text="{Binding SubmissionText}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
-                </ScrollViewer>
-                <TextBlock Name="SubmissionFiles" Text="{Binding SubmissionFiles}" IsVisible="{Binding HasSubmissionFiles}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
-              </StackPanel>
-            </Border>
+            <TextBlock Name="SubmissionTitle" Text="{Binding SubmissionTitle}" FontWeight="SemiBold" />
             <StackPanel Spacing="8">
               <TextBlock Text="When" Classes="muted" Margin="0,6,0,0" />
               <WrapPanel>

@@ -56,12 +56,12 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task ItOpensOnSendingNowToThisChatKeepingTheChangesAndShowsWhatItSubmits()
+    public async Task ItOpensOnSendingNowToThisChatKeepingTheChangesAndNamesWhatItSubmits()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" do it ");
 
         Assert.Equal((true, true, true, true, "Send"), (options.IsOpen, options.IsNow, options.IsThisChat, options.KeepsChanges, options.ConfirmText));
-        Assert.Equal(("Custom", "do it"), (options.SubmissionTitle, options.SubmissionText));
+        Assert.Equal("Custom", options.SubmissionTitle);
         Assert.Equal((true, false, false, false), (options.ShowCommitChoice, options.ShowLoop, options.IsNewSession, options.HasUnavailableNote));
 
         Confirm(options);
@@ -232,7 +232,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WithAttachedFilesOnlyThisChatNowOrNextIsOfferedAndTheFilesAreShown()
+    public async Task WithAttachedFilesOnlyThisChatNowOrNextIsOffered()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("go");
 
@@ -241,7 +241,7 @@ public sealed class SendOptionsViewModelTests
         options.IsNewSession = true;
 
         Assert.Equal((false, false, true, true), (options.CanRepeat, options.CanChooseNewSession, options.IsNow, options.IsThisChat));
-        Assert.Equal(("Attached: a.txt", "Attached files can only be sent to this chat, now or next."), (options.SubmissionFiles, options.UnavailableNote));
+        Assert.Equal("Attached files can only be sent to this chat, now or next.", options.UnavailableNote);
         options.IsNext = true;
         Assert.True(options.ConfirmCommand.CanExecute(null));
     }
@@ -383,7 +383,7 @@ public sealed class SendOptionsViewModelTests
         }
 
         await Open();
-        Assert.Equal((true, true, name, prompt), (options.IsOpen, options.IsNow, options.SubmissionTitle, options.SubmissionText));
+        Assert.Equal((true, true, name), (options.IsOpen, options.IsNow, options.SubmissionTitle));
         Confirm(options);
         await Open();
         options.CommitsAfter = true;

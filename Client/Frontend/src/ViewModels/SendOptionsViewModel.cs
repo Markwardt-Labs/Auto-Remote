@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Send Options panel of a workspace: what is submitted (what is in the message box, or the review or expand prompt, as the button it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
+/// The Send Options panel of a workspace: what kind of thing is submitted (what is in the message box, or the review or expand prompt, as the button it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
 /// </summary>
 internal sealed class SendOptionsViewModel : ViewModelBase
 {
@@ -34,7 +34,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         chat.QueueCommand.CanExecuteChanged += (_, _) => ConfirmCommand.Refresh();
         chat.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(ChatViewModel.Input) or nameof(ChatViewModel.HasContent) or nameof(ChatViewModel.HasAttachments) or nameof(ChatViewModel.BlockReason) or nameof(ChatViewModel.IsAiWorking) or nameof(ChatViewModel.IsAutoCommitOn) or nameof(ChatViewModel.IsCommitting))
+            if (args.PropertyName is nameof(ChatViewModel.HasContent) or nameof(ChatViewModel.HasAttachments) or nameof(ChatViewModel.BlockReason) or nameof(ChatViewModel.IsAiWorking) or nameof(ChatViewModel.IsAutoCommitOn) or nameof(ChatViewModel.IsCommitting))
             {
                 RaiseModes();
             }
@@ -130,26 +130,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// Gets what kind of thing is submitted, which cannot be changed: it follows from the button the panel is opened from.
     /// </summary>
     public string SubmissionTitle => submission.ToString();
-
-    /// <summary>
-    /// Gets what is submitted: what is typed, or the review or expand prompt once it is read.
-    /// </summary>
-    public string SubmissionText => submission == SubmissionKind.Custom ? chat.Input.Trim() : prompt;
-
-    /// <summary>
-    /// Gets a value indicating whether what is submitted has text.
-    /// </summary>
-    public bool HasSubmissionText => SubmissionText.Length > 0;
-
-    /// <summary>
-    /// Gets the files that are submitted along, or an empty text without any.
-    /// </summary>
-    public string SubmissionFiles => submission == SubmissionKind.Custom && chat.HasAttachments ? $"Attached: {string.Join(", ", chat.Attachments.Select(attachment => attachment.Name))}" : string.Empty;
-
-    /// <summary>
-    /// Gets a value indicating whether files are submitted along.
-    /// </summary>
-    public bool HasSubmissionFiles => SubmissionFiles.Length > 0;
 
     /// <summary>
     /// Gets or sets a value indicating whether the work is given to the AI at once. Setting it to <see langword="false" /> changes nothing: another choice is made by setting that one.
@@ -449,6 +429,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool CanSendNow => chat.BlockReason is null;
 
+    // The text that is submitted: what is typed, or the review or expand prompt once it is read.
+    private string SubmittedText => submission == SubmissionKind.Custom ? chat.Input.Trim() : prompt;
+
     // Attached files can only go to this chat, now or next.
     private bool HasFiles => submission == SubmissionKind.Custom && chat.HasAttachments;
 
@@ -614,7 +597,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         foreach (string property in (string[])
         [
-            nameof(SubmissionTitle), nameof(SubmissionText), nameof(HasSubmissionText), nameof(SubmissionFiles), nameof(HasSubmissionFiles),
+            nameof(SubmissionTitle),
             nameof(IsNow), nameof(IsNext), nameof(IsRepeat), nameof(CanChooseNow), nameof(CanRepeat), nameof(IsThisChat), nameof(IsNewSession), nameof(CanChooseThisChat), nameof(CanChooseNewSession),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop),
             nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText)
@@ -686,7 +669,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
         try
         {
-            settings = Loop.Build(DateTimeOffset.Now, SubmissionText);
+            settings = Loop.Build(DateTimeOffset.Now, SubmittedText);
         }
         catch (InvalidOperationException exception)
         {
@@ -711,7 +694,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         string given = name.Trim();
         bool fromBox = submission == SubmissionKind.Custom;
         string typed = chat.Input;
-        string task = SubmissionText;
+        string task = SubmittedText;
 
         if (given.Length == 0)
         {

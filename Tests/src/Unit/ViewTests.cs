@@ -1901,13 +1901,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
             RightClick(window, screen.Named<TouchButton>("ReviewButton"));
             screen.Settle();
             SendOptionsViewModel panel = model.Active!.SendOptions;
-            bool opened = panel.IsOpen && panel.IsNow && screen.Named<TextBlock>("SubmissionTitle").Text == "Review" && screen.Named<TextBlock>("SubmissionText").Text == "review it";
+            bool opened = panel.IsOpen && panel.IsNow && screen.Named<TextBlock>("SubmissionTitle").Text == "Review" && !PanelShows(screen, "review it");
             panel.IsRepeat = true;
             screen.Settle();
             Grid shown = screen.Named<Grid>("SendOptionsPanel");
             bool Shown<T>() where T : Avalonia.Visual => shown.GetVisualDescendants().OfType<T>().Any(item => item.IsEffectivelyVisible);
             int conditions = panel.Loop.Conditions.Count;
-            // What is submitted is shown and cannot be changed: nothing offers another prompt or a box to write one.
+            // What is submitted cannot be changed: nothing offers another prompt or a box to write one.
             bool fixedPrompt = !shown.GetVisualDescendants().OfType<RadioButton>().Any(radio => radio.IsEffectivelyVisible && radio.Content is "Review" or "Expand" or "Custom") && !shown.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.AcceptsReturn);
             panel.Loop.SelectedCondition = panel.Loop.Conditions.Single(choice => choice.Condition == LoopCondition.UntilTime);
             screen.Settle();
@@ -1953,7 +1953,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         WorkspaceInfo workspace = Repository();
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review it", GlobalExpandPrompt = "expand it" });
 
-        (bool open, bool now, string shownKind, string shownText, string input) = await fixture.Run(() =>
+        (bool open, bool now, string shownKind, bool ready, bool showsContent, string input) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, 390, ClientLayout.Tabs);
             screen.Model.Active!.Chat.Input = typed;
@@ -1975,12 +1975,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 RightClick(screen.Window, button);
             }
 
-            Wait(() => panel.HasSubmissionText, 10000);
+            // A prompt of the workspace is read before it can be submitted.
+            Wait(() => panel.ConfirmCommand.CanExecute(null), 10000);
             screen.Settle();
-            return (panel.IsOpen, panel.IsNow, screen.Named<TextBlock>("SubmissionTitle").Text!, screen.Named<TextBlock>("SubmissionText").Text!, screen.Model.Active.Chat.Input);
+            return (panel.IsOpen, panel.IsNow, screen.Named<TextBlock>("SubmissionTitle").Text!, panel.ConfirmCommand.CanExecute(null), PanelShows(screen, submitted), screen.Model.Active.Chat.Input);
         });
 
-        Assert.Equal((true, true, kind, submitted, typed), (open, now, shownKind, shownText, input));
+        Assert.Equal((true, true, kind, true, false, typed), (open, now, shownKind, ready, showsContent, input));
         connection.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -2366,6 +2367,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.False(captured);
         Assert.Equal(clicks ? 1 : 0, clicked);
     }
+
+    // Whether a text is written anywhere on the Send Options panel.
+    private static bool PanelShows(Screen screen, string text) => screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<Control>().Any(item => item.IsEffectivelyVisible && (item is TextBlock block && block.Text?.Contains(text, StringComparison.Ordinal) == true || item is TextBox box && box.Text?.Contains(text, StringComparison.Ordinal) == true));
 
     private static Avalonia.Input.Pointer Finger() => new(Avalonia.Input.Pointer.GetNextFreeId(), Avalonia.Input.PointerType.Touch, true);
 
