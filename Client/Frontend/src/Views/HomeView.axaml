@@ -1301,15 +1301,16 @@
           <Grid Name="DrawerLists" Grid.Row="2" RowDefinitions="Auto,*">
           <!-- What runs stays at the top, however far the list below is scrolled; with many it scrolls on its own. -->
           <DockPanel Name="RunningSection" Grid.Row="0" IsVisible="{Binding HasRunning}">
-            <TextBlock DockPanel.Dock="Top" Text="Running" Classes="muted" FontSize="12" FontWeight="SemiBold" Margin="12,0,0,4" />
+            <TextBlock Name="RunningTitle" DockPanel.Dock="Top" Text="{Binding RunningTitle}" Classes="muted" FontSize="12" FontWeight="SemiBold" Margin="12,0,0,4" />
             <Border DockPanel.Dock="Bottom" Height="1" Background="{DynamicResource Border}" Margin="0,8" />
             <ScrollViewer Name="RunningScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <ItemsControl Name="RunningList" ItemsSource="{Binding Running}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate>
-                    <local:TouchButton Classes="runningRow" Classes.focused="{Binding IsFocused}" Command="{Binding $parent[local:HomeView].DataContext.ShowRunningCommand}" CommandParameter="{Binding}">
+                    <local:TouchButton Classes="runningRow" Classes.focused="{Binding IsFocused}" Classes.finished="{Binding IsFinished}" Command="{Binding $parent[local:HomeView].DataContext.ShowRunningCommand}" CommandParameter="{Binding}">
                       <StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Path Name="FinishedMark" Classes="lineIcon" Data="{StaticResource FinishedIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsFinished}" />
                           <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                           <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
                         </StackPanel>

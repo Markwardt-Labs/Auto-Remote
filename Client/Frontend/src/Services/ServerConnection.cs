@@ -785,6 +785,13 @@ internal interface IServerConnection : IAsyncDisposable
     Task GitFetch(Guid id, CancellationToken cancellation);
 
     /// <summary>
+    /// Tells the server that a workspace is on screen here, so that no client shows it as finished any longer.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    Task MarkOpened(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Fetches and pulls the checked out branch of a workspace.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1491,6 +1498,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task GitFetch(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.GitFetch, WorkspaceId = id }, cancellation);
+
+    /// <inheritdoc />
+    public async Task MarkOpened(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.MarkOpened, WorkspaceId = id }, cancellation);
 
     /// <inheritdoc />
     public async Task GitSync(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.GitSync, WorkspaceId = id }, cancellation);

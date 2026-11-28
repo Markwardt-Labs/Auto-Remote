@@ -40,11 +40,14 @@ public class ClientApp : Avalonia.Application
             model.PropertyChanged += (_, args) => changed |= left is not null && args.PropertyName == nameof(MainViewModel.Current);
             lifetime.Deactivated += (_, _) =>
             {
+                model.IsInFront = false;
                 left = DateTime.UtcNow;
                 changed = false;
             };
             lifetime.Activated += (_, _) =>
             {
+                model.IsInFront = true;
+
                 if (left is { } at && DateTime.UtcNow - at > awayLimit)
                 {
                     _ = model.Resume();

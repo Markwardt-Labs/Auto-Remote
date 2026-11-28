@@ -62,6 +62,8 @@ public sealed class RequestHandlerTests
 
     private readonly Mock<IAgendaService> agenda = new();
 
+    private readonly Mock<IFinishedWork> finishedWork = new();
+
     private readonly object owner = new();
 
     private readonly RequestHandler handler;
@@ -82,7 +84,8 @@ public sealed class RequestHandlerTests
         workspaces.Setup(x => x.Sides(It.IsAny<Guid?>())).Returns([]);
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
         versioning.Setup(x => x.Perform(It.IsAny<WorkspaceInfo>(), It.IsAny<bool>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>())).Returns((WorkspaceInfo _, bool _, Func<CancellationToken, Task> action, CancellationToken cancellation, bool _) => action(cancellation));
-        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, swarm.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object);
+        finishedWork.Setup(x => x.List()).Returns([]);
+        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, swarm.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object);
     }
 
     [Fact]
@@ -1223,6 +1226,31 @@ public sealed class RequestHandlerTests
         Assert.Equal("There is nothing to save.", (await handler.Handle(new RemoteRequest { Id = 4, Command = RemoteCommand.SaveInput, WorkspaceId = workspace.Id }, owner, CancellationToken.None)).Error);
         Assert.NotNull((await handler.Handle(new RemoteRequest { Id = 5, Command = RemoteCommand.TakeSavedInput, WorkspaceId = workspace.Id }, owner, CancellationToken.None)).Error);
         Assert.NotNull((await handler.Handle(new RemoteRequest { Id = 6, Command = RemoteCommand.GetSavedInputs }, owner, CancellationToken.None)).Error);
+    }
+
+    [Fact]
+    public async Task Handle_ListWorkspaces_NamesTheWorkspacesThatFinishedAndAreStillThere()
+    {
+        FinishedWorkspace done = new() { WorkspaceId = workspace.Id, At = DateTimeOffset.UnixEpoch };
+        finishedWork.Setup(x => x.List()).Returns([new FinishedWorkspace { WorkspaceId = Guid.NewGuid(), At = DateTimeOffset.UtcNow }, done]);
+        workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.ListWorkspaces }, owner, CancellationToken.None);
+
+        Assert.Equal([done], response.Catalog!.Finished);
+    }
+
+    [Fact]
+    public async Task Handle_MarkOpened_TellsWhatKeepsTheFinishedWorkspaces()
+    {
+        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
+
+        RemoteResponse opened = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.MarkOpened, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        RemoteResponse unsaid = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.MarkOpened }, owner, CancellationToken.None);
+
+        Assert.Null(opened.Error);
+        Assert.NotNull(unsaid.Error);
+        finishedWork.Verify(x => x.Opened(workspace.Id), Times.Once);
     }
 
     [Fact]

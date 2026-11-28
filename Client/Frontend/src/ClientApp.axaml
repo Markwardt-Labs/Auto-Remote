@@ -368,6 +368,13 @@
     <Style Selector="Button.runningRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource AccentHover}" />
     </Style>
+    <!-- One that finished and has not been opened stays, in green with a check mark. -->
+    <Style Selector="Button.runningRow.finished /template/ ContentPresenter#PART_ContentPresenter, Button.runningRow.finished:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Finished}" />
+    </Style>
+    <Style Selector="Button.runningRow.finished:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource FinishedHover}" />
+    </Style>
     <Style Selector="Button.runningRow.focused /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="BoxShadow" Value="inset 4 0 0 0 White" />
     </Style>
@@ -488,6 +495,8 @@
       <SolidColorBrush x:Key="AccentHover" Color="#1F8AD2" />
       <SolidColorBrush x:Key="Working" Color="#007ACC" />
       <SolidColorBrush x:Key="OnWorking" Color="White" />
+      <SolidColorBrush x:Key="Finished" Color="#2E7D32" />
+      <SolidColorBrush x:Key="FinishedHover" Color="#388E3C" />
       <SolidColorBrush x:Key="Danger" Color="#C74E39" />
       <SolidColorBrush x:Key="Warning" Color="#D7A52B" />
       <SolidColorBrush x:Key="PaceVeryLow" Color="#6FBF73" />
@@ -521,6 +530,7 @@
       <Geometry x:Key="AutoScrollIconGeometry">M2,1 L7,6 L12,1 M2,6 L7,11 L12,6 M2,14 L12,14</Geometry>
       <Geometry x:Key="WrapIconGeometry">M1,3 L13,3 M1,7 L10,7 A2,2 0 0,1 10,11 L6,11 M8,9 L6,11 L8,13 M1,11 L3,11</Geometry>
       <Geometry x:Key="BellIconGeometry">M3,11 C4.3,9.8 4,8 4,6.5 C4,4.4 5.3,3 7,3 C8.7,3 10,4.4 10,6.5 C10,8 9.7,9.8 11,11 Z M7,3 L7,1.5 M5.8,12.8 L8.2,12.8</Geometry>
+      <Geometry x:Key="FinishedIconGeometry">M1.5,6.5 L4.5,9.5 L10.5,2.5</Geometry>
       <Geometry x:Key="LoopIconGeometry">M11.5,5 A4.5,4.5 0 0 0 3.5,4 M3.5,1.3 L3.5,4.2 L6.4,4.2 M2.5,9 A4.5,4.5 0 0 0 10.5,10 M10.5,12.7 L10.5,9.8 L7.6,9.8</Geometry>
       <Geometry x:Key="LoopCancelIconGeometry">M11.5,5 A4.5,4.5 0 0 0 3.5,4 M3.5,1.3 L3.5,4.2 L6.4,4.2 M2.5,9 A4.5,4.5 0 0 0 10.5,10 M10.5,12.7 L10.5,9.8 L7.6,9.8 M1.5,12.5 L12.5,1.5</Geometry>
       <Geometry x:Key="ReviewIconGeometry">M6,1.5 A4.5,4.5 0 1 1 6,10.5 A4.5,4.5 0 1 1 6,1.5 Z M9.3,9.3 L12.5,12.5 M4,6 L5.4,7.4 L8,4.6</Geometry>

@@ -20,6 +20,8 @@
   --accent-hover: #1F8AD2;
   --working: #007ACC;
   --on-working: #FFFFFF;
+  --finished: #2E7D32;
+  --finished-hover: #388E3C;
   --danger: #C74E39;
   --warning: #D7A52B;
   --scrim: #00000099;
@@ -452,6 +454,12 @@ details.section > .stack { padding: 4px 0 12px; }
 .drawer .row.working:hover { background: var(--accent-hover); }
 .drawer .row.working .name small, .drawer .row.working .name .ws-loop, .drawer .row.working button { color: var(--on-working); }
 .drawer .row.working.on { box-shadow: inset 4px 0 0 var(--on-working); }
+/* One that finished and has not been opened stays at the top, in green with a check mark. */
+.drawer .row.finished { background: var(--finished); color: var(--on-working); }
+.drawer .row.finished:hover { background: var(--finished-hover); }
+.drawer .row.finished .name small, .drawer .row.finished .name .ws-loop { color: var(--on-working); }
+.drawer .row.finished.on { box-shadow: inset 4px 0 0 var(--on-working); }
+.drawer .row .name .ws-done { display: inline-flex; vertical-align: middle; margin-right: 6px; }
 .drawer .row.group .name { font-weight: 600; }
 .drawer .row button { padding: 4px 8px; }
 .res-row { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; min-width: 0; }
@@ -1829,6 +1837,8 @@ class Connection {
   gitMerge(workspaceId, name, base, text) { return this.request("GitMerge", { workspaceId, name, base, text: text ?? undefined }); }
   gitFetch(workspaceId) { return this.request("GitFetch", { workspaceId }); }
   gitSync(workspaceId) { return this.request("GitSync", { workspaceId }); }
+  // The workspace is on screen here, so no client shows it as finished any longer.
+  markOpened(workspaceId) { return this.request("MarkOpened", { workspaceId }); }
   createSideSession(workspaceId, name, start, text, bringIn) { return this.request("CreateSideSession", { workspaceId, name, start, text: text || undefined, bringIn }).then(r => r.workspace); }
   renameSideSession(workspaceId, name) { return this.request("RenameSideSession", { workspaceId, name }); }
   deleteSideSession(workspaceId) { return this.request("DeleteSideSession", { workspaceId }); }
@@ -1974,6 +1984,7 @@ const icons = {
   loopcancel: ["M11.5,5 A4.5,4.5 0 0 0 3.5,4 M3.5,1.3 L3.5,4.2 L6.4,4.2 M2.5,9 A4.5,4.5 0 0 0 10.5,10 M10.5,12.7 L10.5,9.8 L7.6,9.8 M1.5,12.5 L12.5,1.5", "1 1 12 12", 14],
   pause: ["M4.5,2 L4.5,12 M9.5,2 L9.5,12", "1 1 12 12", 14],
   resume: ["M3.5,1.5 L11.5,7 L3.5,12.5 Z", "1.5 1 12 12", 14],
+  finished: ["M1.5,6.5 L4.5,9.5 L10.5,2.5", "1 1.5 10 9", 12],
   review: ["M6,1.5 A4.5,4.5 0 1 1 6,10.5 A4.5,4.5 0 1 1 6,1.5 Z M9.3,9.3 L12.5,12.5 M4,6 L5.4,7.4 L8,4.6", "1 1 12 12", 14],
   expand: ["M8.5,1.5 L12.5,1.5 L12.5,5.5 M12.5,1.5 L7.8,6.2 M5.5,12.5 L1.5,12.5 L1.5,8.5 M1.5,12.5 L6.2,7.8", "1 1 12 12", 14],
   autoCommit: ["M1,10 L4,10 M10,10 L13,10 M10,10 A3,3 0 1 1 4,10 A3,3 0 1 1 10,10 Z M4.5,3 L6.5,5 L10,1", "0 0 14 14", 14],
@@ -6999,6 +7010,11 @@ class Home {
     this.dialogError = new ErrorLine();
     this.busy = new Set();
     this.busyHeard = new Map();
+    // The workspaces that finished and that no client has had on screen since, with when each did.
+    this.finished = new Map();
+    this.finishedHeard = new Map();
+    // The list is being set up again, with the drawer closed for a moment although the user never saw behind it.
+    this.arranging = false;
     this.looping = new Set();
     this.queued = new Set();
     this.delegations = new Map();
@@ -7040,6 +7056,11 @@ class Home {
           this.buildEntries();
           this.renderDrawer();
         }
+      } else if (event.kind === "FinishedChanged") {
+        this.finishedHeard.set(event.workspaceId, event.time ?? null);
+        this.finish(event.workspaceId, event.time);
+        this.renderDrawer();
+        this.lookAtFocused();
       } else if (event.kind === "LoopChanged") {
         const had = this.looping.has(event.workspaceId);
 
@@ -7097,7 +7118,8 @@ class Home {
     this.filterInput = h("input", { type: "text", placeholder: "Filter workspaces", oninput: () => { this.filter = this.filterInput.value; this.buildEntries(); this.renderDrawer(); } });
     this.drawerList = h("div", { class: "list" });
     this.runningList = h("div", { class: "running-list" });
-    this.runningSection = h("div", { class: "running", hidden: true }, h("div", { class: "running-title muted" }, "Running"), this.runningList);
+    this.runningTitle = h("div", { class: "running-title muted" }, "Running");
+    this.runningSection = h("div", { class: "running", hidden: true }, this.runningTitle, this.runningList);
     this.drawer = h("div", { class: "drawer", hidden: true },
       h("div", { class: "drawer-head" }, h("h2", { class: "serif" }, "Workspaces"), h("button", { class: "flat gear", title: "AI environment settings", onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
       this.filterInput,
@@ -7611,6 +7633,7 @@ class Home {
     }
     this.groups = catalog.groups;
     this.setBusy(catalog.busy);
+    this.setFinished(catalog.finished);
     this.looping = new Set(catalog.looping ?? []);
     this.queued = new Set(catalog.queued ?? []);
     this.setDelegations(catalog.delegations);
@@ -7649,6 +7672,8 @@ class Home {
     this.followTasks();
     this.buildEntries();
     this.renderDrawer();
+    // The list may say that the workspace on screen finished, as after a connection that was lost.
+    this.lookAtFocused();
 
     if (!before) {
       return;
@@ -7698,6 +7723,7 @@ class Home {
     this.drawer.hidden = !open;
     this.scrim.hidden = !open;
     this.resources.sync();
+    this.lookAtFocused();
   }
 
   showResources() {
@@ -7877,7 +7903,39 @@ class Home {
   // States change often, so one heard while the list was on its way may be newer than what the list says.
   listWorkspaces() {
     this.busyHeard.clear();
+    this.finishedHeard.clear();
     return this.connection.listWorkspaces();
+  }
+
+  finish(id, at) {
+    if (at) {
+      this.finished.set(id, at);
+    } else {
+      this.finished.delete(id);
+    }
+  }
+
+  setFinished(finished) {
+    this.finished = new Map((finished ?? []).map(entry => [entry.workspaceId, entry.at]));
+
+    for (const [id, at] of this.finishedHeard) {
+      this.finish(id, at);
+    }
+  }
+
+  // A finished workspace stops showing as finished, in every client, once one has it on screen with nothing in front of it.
+  lookAtFocused() {
+    const shown = this.selected?.id;
+
+    if (this.arranging || this.drawerOpen || !shown || !this.finished.has(shown) || this.app.home !== this || this.app.screen !== null || this.app.root.firstChild !== this.element || !this.app.isInFront()) {
+      return;
+    }
+
+    this.finished.delete(shown);
+    this.finishedHeard.set(shown, null);
+    this.renderDrawer();
+    // What the server was not told it still says is finished, which the next read of the list brings back to be told again.
+    this.connection.markOpened(shown).catch(() => {});
   }
 
   markBusy(id, working) {
@@ -7907,6 +7965,7 @@ class Home {
     this.sideSessions = (result.value.sessions ?? []).filter(session => session.side);
     this.groups = result.value.groups;
     this.setBusy(result.value.busy);
+    this.setFinished(result.value.finished);
     this.looping = new Set(result.value.looping ?? []);
     this.queued = new Set(result.value.queued ?? []);
     this.setDelegations(result.value.delegations);
@@ -7961,8 +8020,16 @@ class Home {
 
   async reload() {
     const open = this.drawerOpen;
-    await this.start(this.selected?.id ?? null);
-    this.setDrawer(open || this.selected === null);
+    this.arranging = true;
+
+    try {
+      await this.start(this.selected?.id ?? null);
+      this.setDrawer(open || this.selected === null);
+    } finally {
+      this.arranging = false;
+    }
+
+    this.lookAtFocused();
   }
 
   select(workspace) {
@@ -8052,24 +8119,31 @@ class Home {
     return [...workspaces].sort((left, right) => this.anySession(right.id, this.busy) - this.anySession(left.id, this.busy) || this.anySession(right.id, this.looping) - this.anySession(left.id, this.looping) || (Date.parse(right.lastUpdated) || 0) - (Date.parse(left.lastUpdated) || 0) || folderName(left.folder).localeCompare(folderName(right.folder), undefined, { sensitivity: "base" }));
   }
 
-  // The running section has every working workspace, wherever in the tree it is, also in a group that is closed. The tree keeps its rows of them too.
+  // The section above the tree has every working workspace, wherever in the tree it is, also in a group that is closed, and after them those that finished. The tree keeps its rows of them too.
   runningWorkspaces() {
     return this.ordered(this.workspaces.filter(item => this.anySession(item.id, this.busy) && (!this.filtering || this.matchesWorkspace(item) || this.inMatchingGroup(item.groupId))));
   }
 
-  workspaceRow(workspace, style, ...actions) {
+  // Those that finished and have not been opened, the one that finished last first.
+  finishedWorkspaces() {
+    return this.workspaces.filter(item => this.finished.has(item.id) && !this.anySession(item.id, this.busy) && (!this.filtering || this.matchesWorkspace(item) || this.inMatchingGroup(item.groupId))).sort((left, right) => Date.parse(this.finished.get(right.id)) - Date.parse(this.finished.get(left.id)));
+  }
+
+  workspaceRow(workspace, style, done, ...actions) {
     const delegatedBy = this.delegations.get(workspace.id)?.from;
-    const detail = [this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
+    const detail = [done ? "Finished" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
     const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
-    return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
-      h("div", { class: "name" }, folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
+    return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : done ? " finished" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
+      h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
       ...actions);
   }
 
   renderRunning() {
     const running = this.runningWorkspaces();
-    this.runningSection.hidden = running.length === 0;
-    this.runningList.replaceChildren(...running.map(workspace => this.workspaceRow(workspace)));
+    const done = this.finishedWorkspaces();
+    this.runningSection.hidden = running.length === 0 && done.length === 0;
+    this.runningTitle.textContent = done.length === 0 ? "Running" : running.length === 0 ? "Finished" : "Running and Finished";
+    this.runningList.replaceChildren(...running.map(workspace => this.workspaceRow(workspace)), ...done.map(workspace => this.workspaceRow(workspace, undefined, true)));
   }
 
   addEntries(parent, depth, showAll) {
@@ -8127,7 +8201,7 @@ class Home {
       }
 
       const workspace = entry.workspace;
-      return this.workspaceRow(workspace, indent, h("button", { class: "flat", title: "Move to a group", onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
+      return this.workspaceRow(workspace, indent, false, h("button", { class: "flat", title: "Move to a group", onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
     }));
   }
 
@@ -9956,6 +10030,11 @@ class App {
     this.swarm = null;
     this.screen = null;
     let hiddenAt = 0;
+
+    for (const [target, name] of [[window, "focus"], [window, "blur"], [document, "visibilitychange"]]) {
+      target.addEventListener(name, () => this.home?.lookAtFocused());
+    }
+
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         hiddenAt = Date.now();
@@ -9973,6 +10052,12 @@ class App {
     this.root.replaceChildren(element);
     previous?.resources?.sync();
     this.home?.resources.sync();
+    this.home?.lookAtFocused();
+  }
+
+  // Whether this page is what the user looks at.
+  isInFront() {
+    return document.visibilityState === "visible" && document.hasFocus();
   }
 
   saved() {

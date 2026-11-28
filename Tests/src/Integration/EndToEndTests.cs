@@ -78,7 +78,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, hub, Mock.Of<ILog>(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), () => followUps, journal);
         followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, new AutomationStore(Mock.Of<ILog>()), new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen);
         AgendaService agenda = new(workspaces, followUps, savedInputs, loops, queue, guard, activity, hub, id => integrations.Pending(id), TimeSpan.FromMilliseconds(50));
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda);
+        FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, hub, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork);
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, hub, Mock.Of<ILog>());
         TaskCompletionSource<int> listening = new();
@@ -183,8 +184,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         }
     }
 
-    // The activity and the agenda follow the work, so they may be told after it.
-    private RemoteEvent Latest(List<RemoteEvent> events) => events.Last(item => item.Kind is not (RemoteEventKind.ActivityChanged or RemoteEventKind.AgendaChanged));
+    // The activity, the agenda and what finished follow the work, so they may be told after it.
+    private RemoteEvent Latest(List<RemoteEvent> events) => events.Last(item => item.Kind is not (RemoteEventKind.ActivityChanged or RemoteEventKind.AgendaChanged or RemoteEventKind.FinishedChanged));
 
     private async Task<List<RemoteEvent>> Received(Func<List<RemoteEvent>, bool> done)
     {
@@ -1210,6 +1211,27 @@ public sealed class EndToEndTests : IAsyncLifetime
         ChatHistory history = await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None);
         Assert.Equal(["hello", "reply to hello", "again", "reply to again"], history.Messages.Select(message => message.Text));
         Assert.False(history.Working);
+    }
+
+    [Fact]
+    public async Task WorkThatIsOverCountsAsFinishedForEveryClientUntilOneOpensTheWorkspace()
+    {
+        FolderListing folder = await connection.CreateFolder(temp.Path, "done", CancellationToken.None);
+        WorkspaceInfo workspace = await connection.CreateWorkspace(folder.Path, null, null, null, CancellationToken.None);
+
+        await connection.Prompt(workspace.Id, "gate finishing", CancellationToken.None);
+        Assert.Empty((await connection.ListWorkspaces(CancellationToken.None)).Finished);
+        Gate("gate finishing").Release();
+        List<RemoteEvent> events = await Received(items => items.Any(item => item.Kind == RemoteEventKind.FinishedChanged && item.Time is not null));
+
+        Assert.Equal(workspace.Id, events.Single(item => item.Kind == RemoteEventKind.FinishedChanged).WorkspaceId);
+        FinishedWorkspace done = Assert.Single((await connection.ListWorkspaces(CancellationToken.None)).Finished);
+        Assert.Equal((workspace.Id, events.Single(item => item.Kind == RemoteEventKind.FinishedChanged).Time), (done.WorkspaceId, (DateTimeOffset?)done.At));
+
+        await connection.MarkOpened(workspace.Id, CancellationToken.None);
+
+        await Received(items => items.Any(item => item.Kind == RemoteEventKind.FinishedChanged && item.Time is null));
+        Assert.Empty((await connection.ListWorkspaces(CancellationToken.None)).Finished);
     }
 
     [Fact]

@@ -190,6 +190,7 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `ResumeAutomation` | `workspaceId` | none | Lets a stopped chat go on: queued inputs, the loop, work to try again and bring-ins. Changes nothing when it was not stopped. |
 | `SetBringInCommit` | `workspaceId` (the chat brought into), `inputId`, `enabled` | none | Whether the changes are committed after the bring-in that `inputId` names (an agenda item of kind `BringIn`). |
 | `GetAgenda` | `workspaceId` | `agenda` | What the chat is going to run by itself and why it waits. |
+| `MarkOpened` | `workspaceId` (a workspace or a side session of it) | none | A client has the workspace on screen, so it no longer counts as finished for any client. Does nothing for one that is not among `finished`; one whose work is not over yet still counts as finished once it is. |
 | `GetActivity` | `workspaceId`, optional `before`, optional `limit` | `activity` | A page of the chat's activity, newest first, at most 100 entries (30 when `limit` is omitted). `before` is the `older` cursor of the page before. |
 | `SetAutoCommit` | `workspaceId`, `enabled` | none | Turns the commit of the work under way on or off, loop runs included; every client gets `AutoCommitChanged`. Turning it on is refused unless the AI works, its work is paused at the usage limit or waits for the local AI, or work waits to be tried again; once the commit is under way, turning it off is refused (turning it on changes nothing), since only stopping the workspace ends it. |
 | `SaveInput` | `workspaceId`, `text` | `savedInputs` | Saves the text exactly as it is as the newest saved input and answers the list; beyond 200 entries the oldest saved ones are dropped, never a queued one or the one just saved. Refused for an empty text or one longer than 100000 characters. Every client gets a `SavedInputsChanged` event. |
@@ -298,6 +299,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `looping` | array of GUID | The workspaces a loop of the AI runs in right now; `LoopChanged` events keep it current. |
 | `queued` | array of GUID | The workspaces with work waiting for the local AI; `QueueChanged` events keep it current. |
 | `delegations` | array of delegation | The workspaces that run a task another server delegated: `workspaceId`, `from` (the sender's name) and `title`. |
+| `finished` | array of finished workspace | The workspaces whose AI finished working and that no client has opened since (`MarkOpened`), the one that finished last first: `workspaceId` (never a side session, whose work counts for its workspace) and `at` (ISO 8601 UTC). `FinishedChanged` events keep it current. |
 
 **group** (also the items of `catalog.groups`)
 
@@ -716,7 +718,7 @@ The server pushes events to every authenticated connection, as responses with `i
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `kind` | string | `MessageAdded`, `WorkingChanged`, `FilesChanged`, `GitChanged`, `Failed`, `ScriptChanged`, `ScriptOutput`, `ScriptRemoved`, `StateChanged`, `WorkspacesChanged`, `LoopChanged`, `SavedInputsChanged`, `ErrorsChanged`, `ShowWorkChanged`, `LimitPauseChanged`, `MessageDelta`, `QueueChanged`, `SwarmChanged`, `SwarmTaskChanged`, `AutoCommitChanged`, `AgendaChanged` or `ActivityChanged`. |
+| `kind` | string | `MessageAdded`, `WorkingChanged`, `FilesChanged`, `GitChanged`, `Failed`, `ScriptChanged`, `ScriptOutput`, `ScriptRemoved`, `StateChanged`, `WorkspacesChanged`, `LoopChanged`, `SavedInputsChanged`, `ErrorsChanged`, `ShowWorkChanged`, `LimitPauseChanged`, `MessageDelta`, `QueueChanged`, `SwarmChanged`, `SwarmTaskChanged`, `AutoCommitChanged`, `AgendaChanged`, `ActivityChanged` or `FinishedChanged`. |
 | `workspaceId` | GUID | The workspace concerned; the empty GUID for `WorkspacesChanged`, which is about all of them, and for `SwarmChanged` and `SwarmTaskChanged`. |
 | `message` | message | `MessageAdded`: the message, from the user or the AI. |
 | `working` | bool | `WorkingChanged`: whether the AI is working now. |
@@ -737,11 +739,13 @@ The server pushes events to every authenticated connection, as responses with `i
 | `isNotice` | bool, optional | `Failed`: `true` when what went wrong is beside the work of the workspace, which goes on: an integration that could not start, or files of a removed side session left on disk. A loop does not end for it. |
 | `queue` | queued work, optional | `QueueChanged`: what of the workspace waits now, omitted once nothing does; sent for every waiting workspace whenever the queue changes, since positions move. |
 | `taskId` | GUID | `SwarmTaskChanged`: the delegated task whose state or conversation changed. |
-| `time` | string (ISO 8601) | `Failed`: when the failure happened, taken by the server so every client shows the same time (the error history records the same one). A client shows the failure as the error line of the chat with this time and clears it when a user `MessageAdded` of the workspace arrives, whichever client sent that input. |
+| `time` | string (ISO 8601) | `Failed`: when the failure happened, taken by the server so every client shows the same time (the error history records the same one). A client shows the failure as the error line of the chat with this time and clears it when a user `MessageAdded` of the workspace arrives, whichever client sent that input. `FinishedChanged`: when the workspace finished, omitted once it no longer counts as finished. |
 
 `ScriptChanged` is pushed when a run starts and each time its state changes, a task and each of its scripts separately; `ScriptOutput` carries what a running script wrote, batched about every 100 milliseconds, in order with the state events; `ScriptRemoved` says a run was forgotten or replaced by a new run of the same file. A client reads `GetScripts` after subscribing and applies the events it received meanwhile.
 
 `WorkspacesChanged` says the workspaces or groups changed on the server (one was created, deleted, renamed, moved, reordered or configured, by any client); it carries no details, so a client lists the workspaces again with `ListWorkspaces`, which it also does after reconnecting. A new AI session being attached to a workspace is not announced. The client keeps what it has open: the focused workspace stays open untouched unless it was deleted (the view clears and the drawer opens) or its folder or AI settings changed (it is reopened). A side session on screen that is removed or starts to be integrated gives way to its main session.
+
+`FinishedChanged` says a workspace (`workspaceId`, never a side session) came to count as finished, or no longer does because a client opened it or its AI took up work again. A workspace finishes once its AI worked in any of its sessions and every one of them is `Ready`, none is paused at the usage limit, and none has anything pending in its agenda or, unless stopped, a running loop. Git work alone does not count, since clients start some of it by themselves.
 
 `SwarmChanged` says the swarm's settings, paired servers or tasks changed, and `SwarmTaskChanged` that one task did; both have the empty workspace GUID and carry no details, so a client that shows them reads them again.
 

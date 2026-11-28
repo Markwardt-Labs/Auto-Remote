@@ -101,7 +101,7 @@ public sealed record RemoteEvent
     public bool? IsNotice { get; init; }
 
     /// <summary>
-    /// Gets when the event happened, for <see cref="RemoteEventKind.Failed" />, so that every client shows the same time for the failure.
+    /// Gets when the event happened, for <see cref="RemoteEventKind.Failed" />, so that every client shows the same time for the failure, and for <see cref="RemoteEventKind.FinishedChanged" /> when the workspace finished.
     /// </summary>
     public DateTimeOffset? Time { get; init; }
 
@@ -230,5 +230,10 @@ public enum RemoteEventKind
     /// <summary>
     /// An entry of the activity of a workspace is new or changed, <see cref="RemoteEvent.ActivityEntry" />.
     /// </summary>
-    ActivityChanged
+    ActivityChanged,
+
+    /// <summary>
+    /// A workspace, <see cref="RemoteEvent.WorkspaceId" />, started or stopped counting as finished and not yet opened: it does since <see cref="RemoteEvent.Time" />, or no longer when that is <see langword="null" />.
+    /// </summary>
+    FinishedChanged
 }

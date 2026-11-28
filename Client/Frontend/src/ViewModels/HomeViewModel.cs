@@ -177,6 +177,18 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private readonly Dictionary<Guid, bool> busyHeard = [];
 
+    // The workspaces that finished and that no client has had on screen since, with when each did.
+    private readonly Dictionary<Guid, DateTimeOffset> finished = [];
+
+    private readonly Dictionary<Guid, DateTimeOffset?> finishedHeard = [];
+
+    private bool isOnScreen = true;
+
+    private bool isInFront = true;
+
+    // The list is being set up again, with the drawer closed for a moment although the user never saw behind it.
+    private bool arranging;
+
     private readonly HashSet<Guid> looping = [];
 
     private readonly HashSet<Guid> waiting = [];
@@ -264,7 +276,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public ObservableCollection<DrawerEntry> Entries { get; } = [];
 
     /// <summary>
-    /// Gets the rows of the running section above the tree: every working workspace, wherever in the tree it is, also in a group that is closed, in the order the tree has them among their own: those a loop runs in first, and among each the one whose AI session was loaded last first. The tree keeps its rows of them too. The filter narrows it like the tree.
+    /// Gets the rows of the section above the tree: first every working workspace, wherever in the tree it is, also in a group that is closed, in the order the tree has them among their own: those a loop runs in first, and among each the one whose AI session was loaded last first. Then every one that finished and that no client has had on screen since, the one that finished last first. The tree keeps its rows of them too. The filter narrows the section like the tree.
     /// </summary>
     public ObservableCollection<DrawerEntry> Running { get; } = [];
 
@@ -272,6 +284,37 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether the running section shows, which it does while it has rows.
     /// </summary>
     public bool HasRunning => Running.Count > 0;
+
+    /// <summary>
+    /// Gets what the section above the tree is called, which says what it holds.
+    /// </summary>
+    public string RunningTitle => !Running.Any(entry => entry.IsFinished) ? "Running" : Running.All(entry => entry.IsFinished) ? "Finished" : "Running and Finished";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this is the screen that shows, rather than one that covers it.
+    /// </summary>
+    public bool IsOnScreen
+    {
+        get => isOnScreen;
+        set
+        {
+            isOnScreen = value;
+            LookAtFocused();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the app is the one the user looks at: its window is the active one, or on a phone it is in front.
+    /// </summary>
+    public bool IsInFront
+    {
+        get => isInFront;
+        set
+        {
+            isInFront = value;
+            LookAtFocused();
+        }
+    }
 
     /// <summary>
     /// Gets or sets the text the drawer is filtered by: only workspaces whose name or folder contains it show, with the groups that hold them or whose name contains it (everything in such a group shows). Groups are all open while it is set.
@@ -398,6 +441,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             }
 
             BuildRunning();
+            LookAtFocused();
             SyncSelectedEntry();
             BeginRenameCommand.Refresh();
             MoveWorkspaceToFolderCommand.Refresh();
@@ -526,6 +570,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             if (Set(ref isDrawerOpen, value))
             {
                 Resources.IsListed = value;
+                LookAtFocused();
             }
         }
     }
@@ -1145,6 +1190,13 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 BuildEntries();
             }
         }
+        else if (remoteEvent.Kind == RemoteEventKind.FinishedChanged)
+        {
+            finishedHeard[remoteEvent.WorkspaceId] = remoteEvent.Time;
+            Finish(remoteEvent.WorkspaceId, remoteEvent.Time);
+            BuildRunning();
+            LookAtFocused();
+        }
         else if (remoteEvent.Kind == RemoteEventKind.LoopChanged && (remoteEvent.Loop is not null ? looping.Add(remoteEvent.WorkspaceId) : looping.Remove(remoteEvent.WorkspaceId)))
         {
             BuildEntries();
@@ -1318,6 +1370,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         BuildEntries();
+        // The list may say that the workspace on screen finished, as after a connection that was lost.
+        LookAtFocused();
 
         if (before is null)
         {
@@ -1392,6 +1446,18 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             _ = working ? busy.Add(id) : busy.Remove(id);
         }
 
+        finished.Clear();
+
+        foreach (FinishedWorkspace done in catalog.Finished)
+        {
+            finished[done.WorkspaceId] = done.At;
+        }
+
+        foreach ((Guid id, DateTimeOffset? at) in finishedHeard)
+        {
+            Finish(id, at);
+        }
+
         looping.Clear();
         looping.UnionWith(catalog.Looping);
         waiting.Clear();
@@ -1418,6 +1484,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     private Task<WorkspaceCatalog> List()
     {
         busyHeard.Clear();
+        finishedHeard.Clear();
         return connection.ListWorkspaces(CancellationToken.None);
     }
 
@@ -1761,7 +1828,10 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     // Only the rows that changed are replaced, so one that is being pressed stays while others come and go below it.
     private void BuildRunning()
     {
-        List<DrawerEntry> wanted = [.. Ordered(workspaces.Where(workspace => AnySession(workspace.Id, busy) && (!IsFiltering || Matches(workspace) || IsInMatchingGroup(workspace.GroupId)))).Select(workspace => WorkspaceRow(workspace, 0) with { IsFocused = workspace.Id == selected?.Id })];
+        List<WorkspaceInfo> listed = [.. workspaces.Where(workspace => !IsFiltering || Matches(workspace) || IsInMatchingGroup(workspace.GroupId))];
+        IEnumerable<DrawerEntry> working = Ordered(listed.Where(workspace => AnySession(workspace.Id, busy))).Select(workspace => WorkspaceRow(workspace, 0));
+        IEnumerable<DrawerEntry> done = listed.Where(workspace => !AnySession(workspace.Id, busy) && finished.ContainsKey(workspace.Id)).OrderByDescending(workspace => finished[workspace.Id]).Select(workspace => WorkspaceRow(workspace, 0) with { IsFinished = true });
+        List<DrawerEntry> wanted = [.. working.Concat(done).Select(entry => entry with { IsFocused = entry.Workspace!.Id == selected?.Id })];
 
         while (Running.Count > wanted.Count)
         {
@@ -1781,6 +1851,44 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         Raise(nameof(HasRunning));
+        Raise(nameof(RunningTitle));
+    }
+
+    private void Finish(Guid id, DateTimeOffset? at)
+    {
+        if (at is { } when)
+        {
+            finished[id] = when;
+        }
+        else
+        {
+            finished.Remove(id);
+        }
+    }
+
+    // A finished workspace stops showing as finished, in every client, once one has it on screen with nothing in front of it.
+    private void LookAtFocused()
+    {
+        if (arranging || !isOnScreen || !isInFront || isDrawerOpen || selected is not { } shown || !finished.Remove(shown.Id))
+        {
+            return;
+        }
+
+        finishedHeard[shown.Id] = null;
+        BuildRunning();
+        _ = MarkOpened(shown.Id);
+    }
+
+    private async Task MarkOpened(Guid id)
+    {
+        try
+        {
+            await connection.MarkOpened(id, CancellationToken.None);
+        }
+        // What the server was not told it still says is finished, which the next read of the list brings back to be told again.
+        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
+        {
+        }
     }
 
     private Task ShowRunning(DrawerEntry? entry)
@@ -1887,8 +1995,19 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     private async Task Reload()
     {
         bool open = isDrawerOpen;
-        await Start(selected?.Id);
-        IsDrawerOpen = open || selected is null;
+        arranging = true;
+
+        try
+        {
+            await Start(selected?.Id);
+            IsDrawerOpen = open || selected is null;
+        }
+        finally
+        {
+            arranging = false;
+        }
+
+        LookAtFocused();
     }
 
     private async Task Rename()

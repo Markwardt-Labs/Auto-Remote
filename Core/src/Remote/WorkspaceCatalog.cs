@@ -36,6 +36,11 @@ public sealed record WorkspaceCatalog
     public IReadOnlyList<Guid> Queued { get; init; } = [];
 
     /// <summary>
+    /// Gets the workspaces whose AI finished working and that no client has had on screen since, the one that finished last first; later changes arrive as <see cref="RemoteEventKind.FinishedChanged" /> events.
+    /// </summary>
+    public IReadOnlyList<FinishedWorkspace> Finished { get; init; } = [];
+
+    /// <summary>
     /// Gets the workspaces that run a task another server delegated.
     /// </summary>
     public IReadOnlyList<WorkspaceDelegation> Delegations { get; init; } = [];

@@ -3267,6 +3267,47 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
+    public async Task Drawer_ShowsAFinishedWorkspaceInTheTopSectionInGreenWithACheckMarkUntilItIsOpened(int width)
+    {
+        WorkspaceInfo working = new() { Id = Guid.NewGuid(), Folder = "/work/still-working" };
+        WorkspaceInfo done = new() { Id = Guid.NewGuid(), Folder = "/work/a-finished-workspace-with-a-rather-long-name" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [working, done], Busy = [working.Id], Finished = [new FinishedWorkspace { WorkspaceId = done.Id, At = DateTimeOffset.UtcNow }] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+
+        (string title, string[] rows, string[] problems, string after) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            screen.Settle();
+            DockPanel section = screen.Named<DockPanel>("RunningSection");
+            TouchButton[] Rows() => [.. screen.Named<ItemsControl>("RunningList").GetVisualDescendants().OfType<TouchButton>()];
+            string Fill(TouchButton button) => (button.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter").Background as Avalonia.Media.ISolidColorBrush)?.Color.ToString() ?? "none";
+            string[] rows = [.. Rows().Select(row => $"{Fill(row)}|{row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(mark => mark.Name == "FinishedMark" && mark.IsEffectivelyVisible)}|{row.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text?.StartsWith("Finished - ", StringComparison.Ordinal) == true)}")];
+            string title = screen.Named<TextBlock>("RunningTitle").Text!;
+            string[] problems = screen.Misplaced(section);
+
+            TouchButton finished = Rows()[1];
+            Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(finished, new Avalonia.Point(40, finished.Bounds.Height / 2), screen.Window)!.Value;
+            screen.Window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+            screen.Window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+            screen.Settle();
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            return (title, rows, problems, $"{Rows().Length}|{screen.Named<TextBlock>("RunningTitle").Text}|{screen.Model.Selected?.Id == done.Id}");
+        });
+
+        Assert.Equal("Running and Finished", title);
+        Assert.Equal(["#ff007acc|False|False", "#ff2e7d32|True|True"], rows);
+        Assert.Empty(problems);
+        Assert.Equal("1|Running|True", after);
+        connection.Verify(x => x.MarkOpened(done.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
     public async Task Drawer_ShowsAFewRunningWorkspacesWhole(int width)
     {
         WorkspaceInfo[] working = [new() { Id = Guid.NewGuid(), Folder = "/work/one" }, new() { Id = Guid.NewGuid(), Folder = "/work/two" }];

@@ -47,6 +47,31 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
+    public async Task TheMainScreenIsToldWhetherItShowsAndWhetherTheAppIsInFront()
+    {
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
+        // As when the app is started and left before it is connected.
+        model.IsInFront = false;
+        await model.Start();
+        HomeViewModel home = Assert.IsType<HomeViewModel>(model.Current);
+        Assert.Equal((true, false), (home.IsOnScreen, home.IsInFront));
+
+        model.IsInFront = true;
+        Assert.True(home.IsInFront);
+
+        home.EnvironmentCommand.Execute(null);
+        EnvironmentViewModel environment = Assert.IsType<EnvironmentViewModel>(model.Current);
+        Assert.False(home.IsOnScreen);
+
+        environment.CloseCommand.Execute(null);
+        await WaitFor(() => model.Current == home);
+
+        Assert.True(home.IsOnScreen);
+    }
+
+    [Fact]
     public async Task OnlyTheScreenThatShowsReadsTheResourcesOfTheServer()
     {
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);

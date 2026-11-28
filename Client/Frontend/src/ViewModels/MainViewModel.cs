@@ -41,6 +41,21 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
 
     private object? current;
 
+    private bool isInFront = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the app is the one the user looks at: its window is the active one, or on a phone it is in front.
+    /// </summary>
+    public bool IsInFront
+    {
+        get => isInFront;
+        set
+        {
+            isInFront = value;
+            home?.IsInFront = value;
+        }
+    }
+
     /// <summary>
     /// Gets the view model of the screen showing now.
     /// </summary>
@@ -371,6 +386,7 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
 
         HomeViewModel opening = new(opened, layout, drafts, chime, null, notifier, keeper, recorder, newWindow, updating, preferences);
         home = opening;
+        opening.IsInFront = isInFront;
         opening.ChangeServerRequested += () => _ = ChangeServer();
         opening.NewWorkspaceRequested += async () =>
         {
@@ -493,6 +509,11 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
     {
         ResourcesViewModel? resources = screen switch { HomeViewModel shown => shown.Resources, EnvironmentViewModel environment => environment.Resources, _ => null };
         resources?.IsOnScreen = isOnScreen;
+
+        if (screen is HomeViewModel covered)
+        {
+            covered.IsOnScreen = isOnScreen;
+        }
     }
 
     private async Task Close()

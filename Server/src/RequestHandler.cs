@@ -30,7 +30,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -80,6 +80,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         // Only now, so a request to integrate that was restored with the queue is taken out before it can be sent.
         queue.Resume();
         agenda.Open(cancellation);
+        // Once the restored work is known, so nothing that is about to go on is taken for over.
+        await finishedWork.Open(config.DataFolder, cancellation);
         resources.Open(cancellation);
     }
 
@@ -289,6 +291,10 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.GetActivity:
                 await workspaces.Get(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, Activity = await journal.Read(RequireWorkspace(request), request.Before, request.Limit, cancellation) };
+            case RemoteCommand.MarkOpened:
+                await workspaces.Get(RequireWorkspace(request), cancellation);
+                finishedWork.Opened(RequireWorkspace(request));
+                return new RemoteResponse { Id = 0 };
             case RemoteCommand.GetAgenda:
                 await workspaces.Get(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, Agenda = await agenda.Get(RequireWorkspace(request), cancellation) };
@@ -783,7 +789,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     {
         WorkspaceCatalog catalog = await workspaces.List(cancellation);
         List<WorkspaceInfo> all = [.. catalog.Workspaces, .. catalog.Sessions];
-        return catalog with { Looping = [.. all.Where(workspace => loops.Get(workspace.Id) is not null).Select(workspace => workspace.Id)], Busy = [.. all.Where(workspace => activity.Get(workspace.Id) != WorkspaceState.Ready).Select(workspace => workspace.Id)], Queued = queue.Waiting, Delegations = swarm.Delegations };
+        IReadOnlyList<FinishedWorkspace> done = [.. finishedWork.List().Where(entry => catalog.Workspaces.Any(workspace => workspace.Id == entry.WorkspaceId))];
+        return catalog with { Finished = done, Looping = [.. all.Where(workspace => loops.Get(workspace.Id) is not null).Select(workspace => workspace.Id)], Busy = [.. all.Where(workspace => activity.Get(workspace.Id) != WorkspaceState.Ready).Select(workspace => workspace.Id)], Queued = queue.Waiting, Delegations = swarm.Delegations };
     }
 
     private Guid RequireWorkspace(RemoteRequest request) => request.WorkspaceId ?? throw new RequestException("The request needs a workspace.");

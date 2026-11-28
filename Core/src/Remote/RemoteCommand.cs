@@ -539,5 +539,10 @@ public enum RemoteCommand
     /// <summary>
     /// Reads what is up next in <see cref="RemoteRequest.WorkspaceId" />; answered in <see cref="RemoteResponse.Agenda" />.
     /// </summary>
-    GetAgenda
+    GetAgenda,
+
+    /// <summary>
+    /// Takes note that the client has <see cref="RemoteRequest.WorkspaceId" /> on screen, so a finished one no longer shows as finished in any client.
+    /// </summary>
+    MarkOpened
 }

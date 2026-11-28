@@ -46,6 +46,11 @@ internal sealed record DrawerEntry
     public bool IsWorking { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether this row of the running section is a workspace that finished and that no client has had on screen since.
+    /// </summary>
+    public bool IsFinished { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether a loop of the AI runs in the workspace, which shows a loop icon next to its name.
     /// </summary>
     public bool IsLooping { get; init; }
@@ -81,9 +86,9 @@ internal sealed record DrawerEntry
     public string Text => Group is { } group ? $"{(IsCollapsed ? "▸" : "▾")} {group.Name}" : DelegatedTask is { } task ? $"\u21B3 {task.Title}" : Workspace?.Name ?? string.Empty;
 
     /// <summary>
-    /// Gets the secondary line of a row: for a workspace its folder on the server, after notes that its work waits for the local AI or that another server delegated it, and for a delegated task where it stands.
+    /// Gets the secondary line of a row: for a workspace its folder on the server, after notes that it finished, that its work waits for the local AI or that another server delegated it, and for a delegated task where it stands.
     /// </summary>
-    public string Detail => DelegatedTask is { } task ? new SwarmTaskViewModel(task).Detail : Workspace is null ? string.Empty : string.Join(" - ", new[] { IsQueued ? "Waiting for Local AI" : null, DelegatedBy is { } from ? $"Delegated by {from}" : null, Workspace.Folder }.Where(part => part is not null));
+    public string Detail => DelegatedTask is { } task ? new SwarmTaskViewModel(task).Detail : Workspace is null ? string.Empty : string.Join(" - ", new[] { IsFinished ? "Finished" : null, IsQueued ? "Waiting for Local AI" : null, DelegatedBy is { } from ? $"Delegated by {from}" : null, Workspace.Folder }.Where(part => part is not null));
 
     /// <summary>
     /// Gets the row's left margin.

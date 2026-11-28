@@ -145,6 +145,140 @@ public sealed class HomeViewModelTests
         Assert.Equal((second.Id, false), (model.Selected!.Id, model.IsDrawerOpen));
     }
 
+    private void Finished(WorkspaceInfo workspace, DateTimeOffset? at) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.FinishedChanged, WorkspaceId = workspace.Id, Time = at });
+
+    private FinishedWorkspace Done(WorkspaceInfo workspace, int minutesAgo) => new() { WorkspaceId = workspace.Id, At = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo) };
+
+    private string[] TopRows() => [.. model.Running.Select(entry => $"{entry.Workspace!.Name}{(entry.IsFinished ? " done" : entry.IsWorking ? " working" : string.Empty)}{(entry.IsFocused ? "!" : string.Empty)}")];
+
+    private void Opened(Guid id, int times) => connection.Verify(x => x.MarkOpened(id, It.IsAny<CancellationToken>()), Times.Exactly(times));
+
+    [Fact]
+    public async Task Finished_StayInTheSectionAfterTheRunningOnesTheLatestFirstUntilTheyWorkAgain()
+    {
+        WorkspaceInfo third = new() { Id = Guid.NewGuid(), Folder = "/work/c" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second, third) with { Busy = [third.Id], Finished = [Done(second, 1), Done(first, 5)] });
+
+        await model.Start(focusFirst: false);
+
+        Assert.Equal(["c working", "b done", "a done"], TopRows());
+        Assert.Equal(("Running and Finished", true), (model.RunningTitle, model.HasRunning));
+        Assert.StartsWith("Finished - ", model.Running[1].Detail);
+        Assert.All(model.Running.Skip(1), entry => Assert.False(entry.IsWorking));
+        // The tree shows them as any workspace that does not work.
+        Assert.All(model.Entries, entry => Assert.False(entry.IsFinished));
+
+        State(third, WorkspaceState.Ready);
+        Assert.Equal(("Finished", 2), (model.RunningTitle, model.Running.Count));
+
+        Finished(third, DateTimeOffset.UtcNow);
+        Assert.Equal(["c done", "b done", "a done"], TopRows());
+
+        State(first, WorkspaceState.Working);
+        Assert.Equal(["a working", "c done", "b done"], TopRows());
+        Finished(first, null);
+        State(first, WorkspaceState.Ready);
+        Assert.Equal(["c done", "b done"], TopRows());
+
+        Finished(third, null);
+        Finished(second, null);
+        Assert.Equal((false, "Running"), (model.HasRunning, model.RunningTitle));
+        Opened(second.Id, 0);
+    }
+
+    [Fact]
+    public async Task Finished_AreMarkedAsOpenedOnceTheirWorkspaceIsFocused()
+    {
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Finished = [Done(first, 1), Done(second, 2)] });
+        await model.Start(focusFirst: false);
+        Opened(first.Id, 0);
+
+        model.ShowRunningCommand.Execute(model.Running[0]);
+
+        Opened(first.Id, 1);
+        Assert.Equal(["b done"], TopRows());
+
+        model.IsDrawerOpen = true;
+        model.SelectedEntry = model.Entries.Single(entry => entry.Workspace!.Id == second.Id);
+
+        Opened(second.Id, 1);
+        Assert.Empty(model.Running);
+    }
+
+    [Theory]
+    [InlineData("on screen", false)]
+    [InlineData("drawer open", true)]
+    [InlineData("covered", true)]
+    [InlineData("in the background", true)]
+    public async Task Finished_TheFocusedWorkspaceCountsAsOpenedOnlyWhileItIsToBeSeen(string how, bool stays)
+    {
+        await model.Start(first.Id);
+        model.IsDrawerOpen = how == "drawer open";
+        model.IsOnScreen = how != "covered";
+        model.IsInFront = how != "in the background";
+
+        Finished(first, DateTimeOffset.UtcNow);
+
+        Assert.Equal(stays ? ["a done!"] : [], TopRows());
+        Opened(first.Id, stays ? 0 : 1);
+
+        model.IsDrawerOpen = false;
+        model.IsOnScreen = true;
+        model.IsInFront = true;
+
+        Assert.Empty(model.Running);
+        Opened(first.Id, 1);
+    }
+
+    [Fact]
+    public async Task Finished_ReadingTheListAgainWithTheDrawerOpenDoesNotCountAsOpeningTheFocusedWorkspace()
+    {
+        await model.Start(first.Id);
+        model.IsDrawerOpen = true;
+        Finished(first, DateTimeOffset.UtcNow);
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Finished = [Done(first, 1)] });
+        connection.Setup(x => x.ShiftGroup(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
+        // Moving a group reads the list again, which closes the drawer for a moment behind the scenes.
+        model.ShiftGroupUpCommand.Execute(new WorkspaceGroup { Id = Guid.NewGuid(), Name = "G" });
+        await Task.Delay(50);
+
+        Assert.Equal((true, first.Id), (model.IsDrawerOpen, model.Selected!.Id));
+        Assert.Equal(["a done!"], TopRows());
+        Opened(first.Id, 0);
+    }
+
+    [Fact]
+    public async Task Finished_ThatTheServerCouldNotBeToldOfIsToldAgainOnceTheListSaysSoAgain()
+    {
+        connection.Setup(x => x.MarkOpened(first.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Finished = [Done(first, 1)] });
+        await model.Start(first.Id);
+        Assert.Empty(model.Running);
+        Opened(first.Id, 1);
+
+        connection.Raise(x => x.Reconnected += null);
+        await Task.Delay(50);
+
+        Assert.Empty(model.Running);
+        Opened(first.Id, 2);
+    }
+
+    [Fact]
+    public async Task Finished_WhatIsHeardWhileTheListIsOnItsWayIsNewerThanTheList()
+    {
+        TaskCompletionSource<WorkspaceCatalog> slow = new();
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).Returns(slow.Task);
+        Task starting = model.Start(focusFirst: false);
+
+        Finished(first, null);
+        Finished(second, DateTimeOffset.UtcNow);
+        slow.SetResult(Catalog([], first, second) with { Finished = [Done(first, 1)] });
+        await starting;
+
+        Assert.Equal(["b done"], TopRows());
+    }
+
     [Fact]
     public async Task WorkingWorkspaces_SayWhatTheyTakeWhileTheListShowsWithoutReplacingTheirRows()
     {
