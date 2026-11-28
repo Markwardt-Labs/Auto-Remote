@@ -439,6 +439,12 @@ details.section > .stack { padding: 4px 0 12px; }
 .drawer-head .gear { width: 48px; font-size: 20px; padding: 8px 0; display: flex; align-items: center; justify-content: center; }
 .drawer input[type=text] { margin-bottom: 8px; flex: none; }
 .drawer .list { margin-bottom: 8px; overscroll-behavior: contain; }
+.drawer-lists { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* What runs stays at the top, however far the list below is scrolled; with many it scrolls on its own. */
+.drawer .running { flex: none; max-height: 50%; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); margin-bottom: 8px; padding-bottom: 8px; }
+.drawer .running[hidden] { display: none; }
+.drawer .running-title { flex: none; font-size: 12px; font-weight: 600; margin: 0 0 4px 12px; }
+.drawer .running-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .drawer .row { padding: 10px 8px 10px 14px; }
 .drawer .row .name .ws-loop { display: inline-flex; vertical-align: middle; margin-left: 6px; color: var(--muted); }
 .drawer .row .name small { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
@@ -7090,10 +7096,12 @@ class Home {
     this.filter = "";
     this.filterInput = h("input", { type: "text", placeholder: "Filter workspaces", oninput: () => { this.filter = this.filterInput.value; this.buildEntries(); this.renderDrawer(); } });
     this.drawerList = h("div", { class: "list" });
+    this.runningList = h("div", { class: "running-list" });
+    this.runningSection = h("div", { class: "running", hidden: true }, h("div", { class: "running-title muted" }, "Running"), this.runningList);
     this.drawer = h("div", { class: "drawer", hidden: true },
       h("div", { class: "drawer-head" }, h("h2", { class: "serif" }, "Workspaces"), h("button", { class: "flat gear", title: "AI environment settings", onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
       this.filterInput,
-      this.drawerList,
+      h("div", { class: "drawer-lists" }, this.runningSection, this.drawerList),
       h("div", { class: "actions" },
         h("button", { class: "block", onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
         h("button", { class: "block", onclick: () => this.app.showCloneWorkspace(this.connection, this) }, "Clone Workspace"),
@@ -7693,7 +7701,7 @@ class Home {
   }
 
   showResources() {
-    for (const line of this.drawerList.querySelectorAll("[data-resources]")) {
+    for (const line of this.drawer.querySelectorAll("[data-resources]")) {
       const id = line.getAttribute("data-resources");
       line.textContent = this.resources.brief(id, this.anySession(id, this.busy));
       line.hidden = line.textContent === "";
@@ -8034,6 +8042,36 @@ class Home {
       || this.children(id).some(child => this.holdsBusy(child.id));
   }
 
+  // A group whose name matches shows with everything in it, however deep.
+  inMatchingGroup(id) {
+    const group = this.groups.find(item => item.id === id);
+    return !!group && (this.matchesText(group.name) || this.inMatchingGroup(group.parentId));
+  }
+
+  ordered(workspaces) {
+    return [...workspaces].sort((left, right) => this.anySession(right.id, this.busy) - this.anySession(left.id, this.busy) || this.anySession(right.id, this.looping) - this.anySession(left.id, this.looping) || (Date.parse(right.lastUpdated) || 0) - (Date.parse(left.lastUpdated) || 0) || folderName(left.folder).localeCompare(folderName(right.folder), undefined, { sensitivity: "base" }));
+  }
+
+  // The running section has every working workspace, wherever in the tree it is, also in a group that is closed. The tree keeps its rows of them too.
+  runningWorkspaces() {
+    return this.ordered(this.workspaces.filter(item => this.anySession(item.id, this.busy) && (!this.filtering || this.matchesWorkspace(item) || this.inMatchingGroup(item.groupId))));
+  }
+
+  workspaceRow(workspace, style, ...actions) {
+    const delegatedBy = this.delegations.get(workspace.id)?.from;
+    const detail = [this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
+    const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
+    return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
+      h("div", { class: "name" }, folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
+      ...actions);
+  }
+
+  renderRunning() {
+    const running = this.runningWorkspaces();
+    this.runningSection.hidden = running.length === 0;
+    this.runningList.replaceChildren(...running.map(workspace => this.workspaceRow(workspace)));
+  }
+
   addEntries(parent, depth, showAll) {
     for (const group of this.children(parent)) {
       const shown = !this.filtering || showAll || this.matchesText(group.name);
@@ -8050,7 +8088,7 @@ class Home {
       }
     }
 
-    for (const workspace of this.workspaces.filter(item => this.parentOf(item.groupId) === parent && (!this.filtering || showAll || this.matchesWorkspace(item))).sort((left, right) => this.anySession(right.id, this.busy) - this.anySession(left.id, this.busy) || this.anySession(right.id, this.looping) - this.anySession(left.id, this.looping) || (Date.parse(right.lastUpdated) || 0) - (Date.parse(left.lastUpdated) || 0) || folderName(left.folder).localeCompare(folderName(right.folder), undefined, { sensitivity: "base" }))) {
+    for (const workspace of this.ordered(this.workspaces.filter(item => this.parentOf(item.groupId) === parent && (!this.filtering || showAll || this.matchesWorkspace(item))))) {
       this.entries.push({ workspace, depth });
 
       for (const task of this.swarmTasks.filter(item => this.mainOf(item.workspaceId) === workspace.id && (activeTaskStates.includes(item.state) || item.state === "Lost")).sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))) {
@@ -8061,6 +8099,7 @@ class Home {
 
   renderDrawer() {
     this.renderSessions();
+    this.renderRunning();
 
     if (this.filtering && this.entries.length === 0) {
       this.drawerList.replaceChildren(h("div", { class: "muted", style: "padding:8px" }, "No workspaces match."));
@@ -8088,12 +8127,7 @@ class Home {
       }
 
       const workspace = entry.workspace;
-      const delegatedBy = this.delegations.get(workspace.id)?.from;
-      const detail = [this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
-      const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
-      return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style: indent, onclick: () => this.select(workspace) },
-        h("div", { class: "name" }, folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
-        h("button", { class: "flat", title: "Move to a group", onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
+      return this.workspaceRow(workspace, indent, h("button", { class: "flat", title: "Move to a group", onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
     }));
   }
 

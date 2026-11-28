@@ -1298,7 +1298,31 @@
             <local:TouchButton Grid.Column="1" Content="&#x2699;&#xFE0E;" Classes="flat" FontSize="20" ToolTip.Tip="AI environment settings" Command="{Binding EnvironmentCommand}" VerticalAlignment="Center" />
           </Grid>
           <TextBox Grid.Row="1" Text="{Binding Filter}" PlaceholderText="Filter workspaces" Margin="0,0,0,8" />
-          <ListBox Name="DrawerList" AutoScrollToSelectedItem="False" Grid.Row="2" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" Background="Transparent">
+          <Grid Name="DrawerLists" Grid.Row="2" RowDefinitions="Auto,*">
+          <!-- What runs stays at the top, however far the list below is scrolled; with many it scrolls on its own. -->
+          <DockPanel Name="RunningSection" Grid.Row="0" IsVisible="{Binding HasRunning}">
+            <TextBlock DockPanel.Dock="Top" Text="Running" Classes="muted" FontSize="12" FontWeight="SemiBold" Margin="12,0,0,4" />
+            <Border DockPanel.Dock="Bottom" Height="1" Background="{DynamicResource Border}" Margin="0,8" />
+            <ScrollViewer Name="RunningScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl Name="RunningList" ItemsSource="{Binding Running}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <local:TouchButton Classes="runningRow" Classes.focused="{Binding IsFocused}" Command="{Binding $parent[local:HomeView].DataContext.ShowRunningCommand}" CommandParameter="{Binding}">
+                      <StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                          <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Name="RunningResources" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </local:TouchButton>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </DockPanel>
+          <ListBox Name="DrawerList" AutoScrollToSelectedItem="False" Grid.Row="1" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" Background="Transparent">
             <ListBox.ItemTemplate>
               <DataTemplate>
                 <Panel>
@@ -1329,7 +1353,8 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <TextBlock Grid.Row="2" Text="No workspaces match." IsVisible="{Binding HasNoMatches}" Classes="muted" Margin="8,4" VerticalAlignment="Top" />
+          <TextBlock Grid.Row="1" Text="No workspaces match." IsVisible="{Binding HasNoMatches}" Classes="muted" Margin="8,4" VerticalAlignment="Top" />
+          </Grid>
           <StackPanel Grid.Row="3" Spacing="8" Margin="0,8,0,0">
             <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
             <local:TouchButton Content="Clone Workspace" Command="{Binding CloneWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />

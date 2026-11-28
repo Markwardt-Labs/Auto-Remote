@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// One row of the workspace drawer: either a group header or a workspace, indented by how deep in the group tree it sits.
+/// One row of the workspace drawer: either a group header or a workspace, indented by how deep in the group tree it sits, or a workspace of the running section above the tree.
 /// </summary>
 internal sealed record DrawerEntry
 {
@@ -59,6 +59,11 @@ internal sealed record DrawerEntry
     /// Gets the line that says what a working workspace takes, the same one for as long as the list shows the workspace.
     /// </summary>
     public ResourceBadge? Resources { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether this row of the running section is the one of the focused workspace. The rows of the tree are marked by the list's selection instead.
+    /// </summary>
+    public bool IsFocused { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether this row is a group header.

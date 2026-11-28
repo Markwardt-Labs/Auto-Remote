@@ -353,6 +353,26 @@
     <Style Selector="Button.icon.recording /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
     </Style>
+    <!-- A row of the running section looks like the working row of the same workspace in the list below. -->
+    <Style Selector="Button.runningRow">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="Margin" Value="0,1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.runningRow /template/ ContentPresenter#PART_ContentPresenter, Button.runningRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Working}" />
+    </Style>
+    <Style Selector="Button.runningRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+    </Style>
+    <Style Selector="Button.runningRow.focused /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BoxShadow" Value="inset 4 0 0 0 White" />
+    </Style>
+    <Style Selector="Button.runningRow TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
+    <Style Selector="Button.runningRow Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working Button"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>

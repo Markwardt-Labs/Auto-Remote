@@ -56,6 +56,95 @@ public sealed class HomeViewModelTests
         Assert.Equal(["G", ">grouped", ">busy", "looping", "recent", "old"], Rows());
     }
 
+    private string[] RunningRows() => [.. model.Running.Select(entry => $"{entry.Workspace!.Name}{(entry.IsFocused ? "!" : string.Empty)}")];
+
+    [Fact]
+    public async Task Running_HasEveryWorkingWorkspaceWhereverItIsWhileTheTreeKeepsItsRows()
+    {
+        WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "G" };
+        WorkspaceGroup inner = new() { Id = Guid.NewGuid(), Name = "Inner", ParentId = group.Id };
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        WorkspaceInfo loose = new() { Id = Guid.NewGuid(), Folder = "/work/loose", LastUpdated = now };
+        WorkspaceInfo deep = new() { Id = Guid.NewGuid(), Folder = "/work/deep", LastUpdated = now.AddHours(-1), GroupId = inner.Id };
+        WorkspaceInfo looping = new() { Id = Guid.NewGuid(), Folder = "/work/looping", LastUpdated = now.AddHours(-2) };
+        WorkspaceInfo resting = new() { Id = Guid.NewGuid(), Folder = "/work/resting", LastUpdated = now };
+        WorkspaceInfo parent = new() { Id = Guid.NewGuid(), Folder = "/work/parent", LastUpdated = now.AddHours(-3) };
+        WorkspaceInfo side = new() { Id = Guid.NewGuid(), Folder = "/sessions/side", Side = new SideSession { ParentId = parent.Id, Name = "side", State = SideSessionState.Ready, StartedFrom = SideSessionStart.Files } };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([group, inner], loose, deep, looping, resting, parent) with { Sessions = [side], Busy = [deep.Id, loose.Id, side.Id], Looping = [looping.Id] });
+        List<string?> raised = [];
+        model.PropertyChanged += (_, args) => raised.Add(args.PropertyName);
+
+        await model.Start(focusFirst: false);
+
+        // Its group is closed, its side session works for a workspace, and a loop between its runs does not count.
+        Assert.Equal(["loose", "deep", "parent"], RunningRows());
+        Assert.True(model.HasRunning);
+        Assert.Contains(nameof(HomeViewModel.HasRunning), raised);
+        Assert.All(model.Running, entry => Assert.Equal((true, 0), (entry.IsWorking, entry.Depth)));
+        Assert.Equal(["G*", "looping", "loose*", "parent*", "resting"], Rows().OrderBy(row => row, StringComparer.Ordinal));
+
+        // The one a loop runs in comes first while it works.
+        State(looping, WorkspaceState.Working);
+        Assert.Equal(["looping", "loose", "deep", "parent"], RunningRows());
+        Assert.True(model.Running[0].IsLooping);
+
+        DrawerEntry kept = model.Running[0];
+        State(resting, WorkspaceState.Managing);
+        Assert.Equal(["looping", "loose", "resting", "deep", "parent"], RunningRows());
+        Assert.Same(kept, model.Running[0]);
+
+        foreach (WorkspaceInfo workspace in new[] { looping, resting, loose, deep, side })
+        {
+            State(workspace, WorkspaceState.Ready);
+        }
+
+        Assert.Empty(model.Running);
+        Assert.False(model.HasRunning);
+    }
+
+    [Theory]
+    [InlineData("", new[] { "alpha", "beta", "gamma" })]
+    [InlineData("ALPH", new[] { "alpha" })]
+    [InlineData("/elsewhere/", new[] { "gamma" })]
+    [InlineData("team", new[] { "beta" })]
+    [InlineData("nothing", new string[0])]
+    public async Task Running_IsNarrowedByTheFilterAsTheTreeIs(string filter, string[] shown)
+    {
+        WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "Team" };
+        WorkspaceGroup inner = new() { Id = Guid.NewGuid(), Name = "Inner", ParentId = group.Id };
+        WorkspaceInfo alpha = new() { Id = Guid.NewGuid(), Folder = "/work/alpha" };
+        WorkspaceInfo beta = new() { Id = Guid.NewGuid(), Folder = "/work/beta", GroupId = inner.Id };
+        WorkspaceInfo gamma = new() { Id = Guid.NewGuid(), Folder = "/elsewhere/gamma" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([group, inner], alpha, beta, gamma) with { Busy = [alpha.Id, beta.Id, gamma.Id] });
+        await model.Start(focusFirst: false);
+
+        model.Filter = filter;
+
+        Assert.Equal(shown, RunningRows().Order(StringComparer.Ordinal));
+        Assert.Equal(shown.Length > 0, model.HasRunning);
+    }
+
+    [Fact]
+    public async Task Running_MarksTheFocusedWorkspaceAndTappingARowFocusesItAndClosesTheDrawer()
+    {
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Busy = [first.Id, second.Id] });
+        await model.Start(first.Id);
+        Assert.Equal(["a!", "b"], RunningRows());
+        model.IsDrawerOpen = true;
+
+        model.ShowRunningCommand.Execute(model.Running[1]);
+
+        Assert.Equal((second.Id, false), (model.Selected!.Id, model.IsDrawerOpen));
+        Assert.Equal(["a", "b!"], RunningRows());
+        // The list below keeps its own row of the focused workspace selected.
+        Assert.Same(model.Entries.Single(entry => entry.Workspace!.Id == second.Id), model.SelectedEntry);
+
+        model.IsDrawerOpen = true;
+        model.ShowRunningCommand.Execute(model.Running[1]);
+
+        Assert.Equal((second.Id, false), (model.Selected!.Id, model.IsDrawerOpen));
+    }
+
     [Fact]
     public async Task WorkingWorkspaces_SayWhatTheyTakeWhileTheListShowsWithoutReplacingTheirRows()
     {

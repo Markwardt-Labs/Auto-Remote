@@ -3264,6 +3264,101 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.All(seen, snapshot => Assert.Equal(focused ? "delta" : null, snapshot.Selected));
     }
 
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task Drawer_ShowsAFewRunningWorkspacesWhole(int width)
+    {
+        WorkspaceInfo[] working = [new() { Id = Guid.NewGuid(), Folder = "/work/one" }, new() { Id = Guid.NewGuid(), Folder = "/work/two" }];
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = working, Busy = [.. working.Select(workspace => workspace.Id)] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        connection.Setup(x => x.GetResources(It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceReport { Supported = true, Workspaces = [.. working.Select(workspace => new WorkspaceResources { Id = workspace.Id, Name = workspace.Name, IsWorking = true, Total = new ResourceUsage { Memory = 1024 * 1024, Cpu = 1, Processes = 1 } })] });
+
+        (double extent, double viewport, int lines) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Window.Height = 760;
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            // Each row then has its third line, which says what its work takes.
+            Wait(() => screen.Window.GetVisualDescendants().OfType<TextBlock>().Count(block => block.Name == "RunningResources" && block.IsEffectivelyVisible) == 2, 10000);
+            screen.Settle();
+            ScrollViewer scroller = screen.Named<ScrollViewer>("RunningScroller");
+            return (scroller.Extent.Height, scroller.Viewport.Height, screen.Window.GetVisualDescendants().OfType<TextBlock>().Count(block => block.Name == "RunningResources" && block.IsEffectivelyVisible));
+        });
+
+        Assert.Equal(2, lines);
+        Assert.True(extent <= viewport + 0.5, $"The two rows need {extent} and have {viewport}.");
+    }
+
+    [Theory]
+    [InlineData(360, 800)]
+    [InlineData(1280, 800)]
+    [InlineData(1280, 560)]
+    public async Task Drawer_KeepsTheRunningWorkspacesAboveTheListInASectionThatScrollsOnItsOwnWhenThereAreMany(int width, int height)
+    {
+        WorkspaceInfo[] working = [.. Enumerable.Range(1, 9).Select(number => new WorkspaceInfo { Id = Guid.NewGuid(), Folder = $"/work/a-workspace-with-a-rather-long-name-{number}", LastUpdated = DateTimeOffset.UtcNow.AddMinutes(-number) })];
+        WorkspaceInfo resting = new() { Id = Guid.NewGuid(), Folder = "/work/resting" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [.. working, resting], Busy = [.. working.Select(workspace => workspace.Id)] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+
+        (bool above, double share, bool scrolls, double listRoom, string looks, string[] problems, Guid? focused, bool closed, bool bar, bool gone) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Window.Height = height;
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            screen.Settle();
+            Grid lists = screen.Named<Grid>("DrawerLists");
+            DockPanel section = screen.Named<DockPanel>("RunningSection");
+            ScrollViewer scroller = screen.Named<ScrollViewer>("RunningScroller");
+            ListBox list = screen.Named<ListBox>("DrawerList");
+            double Top(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), screen.Window)!.Value.Y;
+            bool above = section.IsEffectivelyVisible && Top(section) + section.Bounds.Height <= Top(list) + 0.5;
+            // The margins of the line under it count to the section.
+            double share = section.Bounds.Height / lists.Bounds.Height;
+            bool scrolls = scroller.Extent.Height > scroller.Viewport.Height + 1;
+            double listRoom = list.Bounds.Height;
+            TouchButton[] Rows() => [.. screen.Named<ItemsControl>("RunningList").GetVisualDescendants().OfType<TouchButton>()];
+            Avalonia.Media.Color? Fill(TouchButton button) => (button.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter").Background as Avalonia.Media.ISolidColorBrush)?.Color;
+            ListBoxItem busyRow = list.GetVisualDescendants().OfType<ListBoxItem>().First(item => item.Classes.Contains("working"));
+            Avalonia.Media.Color? listFill = (busyRow.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter").Background as Avalonia.Media.ISolidColorBrush)?.Color;
+            // The rows look like the working rows of the list, across the whole section.
+            string looks = $"{Rows().Length}|{Fill(Rows()[1]) == listFill && listFill is not null}|{Math.Abs(Rows()[1].Bounds.Width - scroller.Viewport.Width) < 1}";
+            string[] problems = screen.Misplaced(section);
+
+            TouchButton second = Rows()[1];
+            Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(second, new Avalonia.Point(40, second.Bounds.Height / 2), screen.Window)!.Value;
+            screen.Window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+            screen.Window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+            screen.Settle();
+            Guid? focused = screen.Model.Selected?.Id;
+            bool closed = !screen.Model.IsDrawerOpen;
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            bool bar = Rows().Select(row => row.Classes.Contains("focused")).SequenceEqual(Enumerable.Range(0, 9).Select(number => number == 1));
+
+            foreach (WorkspaceInfo workspace in working)
+            {
+                connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = workspace.Id, State = WorkspaceState.Ready });
+            }
+
+            screen.Settle();
+            bool gone = !section.IsEffectivelyVisible && Math.Abs(list.Bounds.Height - lists.Bounds.Height) < 1;
+            return (above, share, scrolls, listRoom, looks, problems, focused, closed, bar, gone);
+        });
+
+        Assert.True(above);
+        Assert.InRange(share, 0.3, 0.51);
+        Assert.True(scrolls);
+        Assert.True(listRoom > 60, $"The list below has only {listRoom}.");
+        Assert.Equal("9|True|True", looks);
+        Assert.Empty(problems);
+        Assert.Equal((working[1].Id, true, true, true), (focused, closed, bar, gone));
+    }
+
     [Fact]
     public async Task HomeView_TopRightIconButtonsAndTheWindowControlsAreTheSameSizeAndEvenlySpaced()
     {

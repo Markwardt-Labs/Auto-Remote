@@ -127,6 +127,12 @@ public sealed partial class HomeView : UserControl
             drawer.ContainerPrepared += (_, args) => args.Container.Classes.Set("working", drawer.Items[args.Index] is DrawerEntry { IsWorking: true });
         }
 
+        if (this.FindControl<Grid>("DrawerLists") is { } lists && this.FindControl<DockPanel>("RunningSection") is { } running)
+        {
+            // The running section takes what it needs of the room for the lists, up to half of it, which leaves the rest to the tree.
+            lists.SizeChanged += (_, args) => running.MaxHeight = args.NewSize.Height * 0.5;
+        }
+
         if (this.FindControl<TextBox>("ChatInput") is { } input)
         {
             input.TextChanged += (_, _) => OnChatTextChanged();

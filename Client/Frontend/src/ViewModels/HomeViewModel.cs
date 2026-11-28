@@ -118,6 +118,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         ConfirmRenameGroupCommand = new AsyncCommand(_ => RenameGroup());
         BeginDeleteGroupCommand = new AsyncCommand(group => Begin(EditMode.DeleteGroup, string.Empty, group as WorkspaceGroup));
         ConfirmDeleteGroupCommand = new AsyncCommand(_ => DeleteGroup());
+        ShowRunningCommand = new AsyncCommand(entry => ShowRunning(entry as DrawerEntry), null, false);
         BeginMoveWorkspaceCommand = new AsyncCommand(workspace => BeginMove(EditMode.MoveWorkspace, workspace as WorkspaceInfo, null));
         BeginMoveGroupCommand = new AsyncCommand(group => BeginMove(EditMode.MoveGroup, null, group as WorkspaceGroup));
         ConfirmMoveCommand = new AsyncCommand(_ => Move());
@@ -263,6 +264,16 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public ObservableCollection<DrawerEntry> Entries { get; } = [];
 
     /// <summary>
+    /// Gets the rows of the running section above the tree: every working workspace, wherever in the tree it is, also in a group that is closed, in the order the tree has them among their own: those a loop runs in first, and among each the one whose AI session was loaded last first. The tree keeps its rows of them too. The filter narrows it like the tree.
+    /// </summary>
+    public ObservableCollection<DrawerEntry> Running { get; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether the running section shows, which it does while it has rows.
+    /// </summary>
+    public bool HasRunning => Running.Count > 0;
+
+    /// <summary>
     /// Gets or sets the text the drawer is filtered by: only workspaces whose name or folder contains it show, with the groups that hold them or whose name contains it (everything in such a group shows). Groups are all open while it is set.
     /// </summary>
     public string Filter
@@ -386,6 +397,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 BuildEntries();
             }
 
+            BuildRunning();
             SyncSelectedEntry();
             BeginRenameCommand.Refresh();
             MoveWorkspaceToFolderCommand.Refresh();
@@ -768,6 +780,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets the command that deletes the group.
     /// </summary>
     public AsyncCommand ConfirmDeleteGroupCommand { get; }
+
+    /// <summary>
+    /// Gets the command that focuses the workspace of the row of the running section passed as its parameter and closes the drawer, also when it is the focused one.
+    /// </summary>
+    public AsyncCommand ShowRunningCommand { get; }
 
     /// <summary>
     /// Gets the command that opens the move dialog for the workspace passed as its parameter.
@@ -1722,6 +1739,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             }
         }
 
+        BuildRunning();
         building = false;
         RefreshBadges();
         Raise(nameof(HasNoMatches));
@@ -1732,6 +1750,49 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     private bool Matches(WorkspaceInfo workspace) => workspace.Name.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase) || workspace.Folder.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private bool Matches(WorkspaceGroup group) => group.Name.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    // A group whose name matches shows with everything in it, however deep.
+    private bool IsInMatchingGroup(Guid? parent) => groups.FirstOrDefault(group => group.Id == parent) is { } found && (Matches(found) || IsInMatchingGroup(found.ParentId));
+
+    private IEnumerable<WorkspaceInfo> Ordered(IEnumerable<WorkspaceInfo> listed) => listed.OrderByDescending(workspace => AnySession(workspace.Id, busy)).ThenByDescending(workspace => AnySession(workspace.Id, looping)).ThenByDescending(workspace => workspace.LastUpdated ?? DateTimeOffset.MinValue).ThenBy(workspace => workspace.Name, StringComparer.OrdinalIgnoreCase);
+
+    private DrawerEntry WorkspaceRow(WorkspaceInfo workspace, int depth) => new() { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), Resources = Badge(workspace.Id), DelegatedBy = delegations.GetValueOrDefault(workspace.Id)?.From };
+
+    // Only the rows that changed are replaced, so one that is being pressed stays while others come and go below it.
+    private void BuildRunning()
+    {
+        List<DrawerEntry> wanted = [.. Ordered(workspaces.Where(workspace => AnySession(workspace.Id, busy) && (!IsFiltering || Matches(workspace) || IsInMatchingGroup(workspace.GroupId)))).Select(workspace => WorkspaceRow(workspace, 0) with { IsFocused = workspace.Id == selected?.Id })];
+
+        while (Running.Count > wanted.Count)
+        {
+            Running.RemoveAt(Running.Count - 1);
+        }
+
+        for (int index = 0; index < wanted.Count; index++)
+        {
+            if (index == Running.Count)
+            {
+                Running.Add(wanted[index]);
+            }
+            else if (Running[index] != wanted[index])
+            {
+                Running[index] = wanted[index];
+            }
+        }
+
+        Raise(nameof(HasRunning));
+    }
+
+    private Task ShowRunning(DrawerEntry? entry)
+    {
+        if (entry?.Workspace is { } workspace)
+        {
+            Selected = workspace;
+            IsDrawerOpen = false;
+        }
+
+        return Task.CompletedTask;
+    }
 
     private bool HoldsMatch(Guid group) => workspaces.Any(workspace => Parent(workspace.GroupId) == group && Matches(workspace)) || Children(group).Any(child => Matches(child) || HoldsMatch(child.Id));
 
@@ -1757,9 +1818,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             }
         }
 
-        foreach (WorkspaceInfo workspace in workspaces.Where(workspace => Parent(workspace.GroupId) == parent && (!IsFiltering || showAll || Matches(workspace))).OrderByDescending(workspace => AnySession(workspace.Id, busy)).ThenByDescending(workspace => AnySession(workspace.Id, looping)).ThenByDescending(workspace => workspace.LastUpdated ?? DateTimeOffset.MinValue).ThenBy(workspace => workspace.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (WorkspaceInfo workspace in Ordered(workspaces.Where(workspace => Parent(workspace.GroupId) == parent && (!IsFiltering || showAll || Matches(workspace)))))
         {
-            into.Add(new DrawerEntry { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), Resources = Badge(workspace.Id), DelegatedBy = delegations.GetValueOrDefault(workspace.Id)?.From });
+            into.Add(WorkspaceRow(workspace, depth));
 
             foreach (SwarmTaskInfo task in swarmTasks.Where(task => task.WorkspaceId is { } owner && MainOf(owner) == workspace.Id && (task.IsActive || task.State == SwarmTaskState.Lost)).OrderBy(task => task.CreatedAt))
             {
