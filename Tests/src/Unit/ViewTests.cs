@@ -1942,6 +1942,41 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TextBox_AsksThePhonesKeyboardForANewLineKeyOnlyWhenItTakesSeveralLines(bool lines)
+    {
+        (bool multiline, Avalonia.Input.TextInput.TextInputReturnKeyType key) = await fixture.Run(() =>
+        {
+            TextBox box = new() { AcceptsReturn = lines };
+            Window window = new() { Content = box };
+            window.Show();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            // What the platform is told once the box takes the keyboard.
+            Avalonia.Input.TextInput.TextInputOptions options = Avalonia.Input.TextInput.TextInputOptions.FromStyledElement(box);
+            window.Close();
+            return (options.Multiline, options.ReturnKeyType);
+        });
+
+        // Left at its default, the Android keyboard gets a new line key for several lines and Done, which closes it, for one.
+        Assert.Equal((lines, Avalonia.Input.TextInput.TextInputReturnKeyType.Default), (multiline, key));
+    }
+
+    [Fact]
+    public async Task HomeView_TheMessageBoxAsksThePhonesKeyboardForANewLineKey()
+    {
+        Repository();
+
+        bool multiline = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 390, ClientLayout.Tabs);
+            return Avalonia.Input.TextInput.TextInputOptions.FromStyledElement(screen.Named<TextBox>("ChatInput")).Multiline;
+        });
+
+        Assert.True(multiline);
+    }
+
+    [Theory]
     [InlineData("SendButton", "do it", false, "Custom", "do it")]
     [InlineData("SendButton", "do it", true, "Custom", "do it")]
     [InlineData("ReviewButton", "", false, "Review", "review it")]

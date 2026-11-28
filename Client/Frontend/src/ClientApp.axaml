@@ -80,6 +80,10 @@
       <Setter Property="Padding" Value="12,10" />
       <Setter Property="MinHeight" Value="40" />
     </Style>
+    <!-- A box that takes several lines does not say so to a phone's keyboard by itself, which then has Done in place of a new line key and closes on it. -->
+    <Style Selector="TextBox[AcceptsReturn=True]">
+      <Setter Property="TextInputOptions.Multiline" Value="True" />
+    </Style>
 
     <Style Selector="Button">
       <Setter Property="CornerRadius" Value="4" />
