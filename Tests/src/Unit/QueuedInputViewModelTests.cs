@@ -76,20 +76,6 @@ public sealed class QueuedInputViewModelTests
         Assert.True(view.ShowAutoCommitButton);
     }
 
-    [Fact]
-    public async Task JoinNote_ShowsOnlyWhileTheAiWorksAndSomethingIsTyped()
-    {
-        WorkspaceViewModel view = await Started();
-        Chat.Input = "typed";
-        Assert.False(view.ShowJoinNote);
-
-        Working(true);
-        Assert.True(view.ShowJoinNote);
-
-        Chat.Input = string.Empty;
-        Assert.False(view.ShowJoinNote);
-    }
-
     private async Task Load(SavedInput saved)
     {
         connection.Setup(x => x.TakeSavedInput(workspace.Id, saved.Id, It.IsAny<CancellationToken>())).ReturnsAsync(saved with { IsQueued = false });

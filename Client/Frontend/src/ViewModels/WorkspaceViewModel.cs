@@ -45,7 +45,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 Raise(nameof(ShowExpandButton));
                 Raise(nameof(ShowPauseButton));
                 Raise(nameof(ShowResumeButton));
-                Raise(nameof(ShowJoinNote));
                 Raise(nameof(ShowUpNextButton));
             }
 
@@ -357,11 +356,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether the button that turns committing the current work on and off shows: the workspace is a git repository, and the AI works, runs of a loop included, or auto commit is still on while the work goes on by other means, such as waiting to be resumed.
     /// </summary>
     public bool ShowAutoCommitButton => delegation is null && Git.IsRepo && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
-
-    /// <summary>
-    /// Gets a value indicating whether the message box says that sending joins the running work: the AI works and something is typed or attached.
-    /// </summary>
-    public bool ShowJoinNote => delegation is null && State == WorkspaceState.Working && Chat.HasContent;
 
     /// <summary>
     /// Gets a value indicating whether the button of what is up next shows beside the one of the drafts: inputs are queued and nothing is typed.
@@ -796,7 +790,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(ShowExpandButton));
         Raise(nameof(ShowPauseButton));
         Raise(nameof(ShowResumeButton));
-        Raise(nameof(ShowJoinNote));
         Raise(nameof(ShowUpNextButton));
         RaiseFollowUps();
         Raise(nameof(LoopNext));

@@ -331,16 +331,13 @@
                     IsVisible="{Binding $parent[local:HomeView].DataContext.IsDesktop, FallbackValue=False}" />
             <Grid Grid.Row="2" Margin="20,4,12,12" RowDefinitions="Auto,Auto,*">
             <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,6">
-              <WrapPanel>
-                <local:TouchButton Name="AutoCommitButton" Classes="action" Classes.toggled="{Binding IsAutoCommitOn}" Command="{Binding ToggleAutoCommitCommand}" ToolTip.Tip="{Binding AutoCommitTip}" ToolTip.Placement="Top" Padding="8,4" Margin="0,0,10,0"
-                        IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowAutoCommitButton, FallbackValue=False}">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Path Classes="lineIcon" Data="{StaticResource AutoCommitIconGeometry}" MaxWidth="12" MaxHeight="12" />
-                    <TextBlock Name="AutoCommitLabel" Text="{Binding AutoCommitText}" FontSize="12" VerticalAlignment="Center" />
-                  </StackPanel>
-                </local:TouchButton>
-                <TextBlock Name="JoinNote" Text="Send joins the running work." IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowJoinNote, FallbackValue=False}" Classes="muted" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
-              </WrapPanel>
+              <local:TouchButton Name="AutoCommitButton" Classes="action" Classes.toggled="{Binding IsAutoCommitOn}" Command="{Binding ToggleAutoCommitCommand}" ToolTip.Tip="{Binding AutoCommitTip}" ToolTip.Placement="Top" Padding="8,4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowAutoCommitButton, FallbackValue=False}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Path Classes="lineIcon" Data="{StaticResource AutoCommitIconGeometry}" MaxWidth="12" MaxHeight="12" />
+                  <TextBlock Name="AutoCommitLabel" Text="{Binding AutoCommitText}" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+              </local:TouchButton>
               <TextBlock Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
               <Border Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0"
                     IsVisible="{Binding $parent[local:HomeView].DataContext.Active.Git.IsWorking, FallbackValue=False}">

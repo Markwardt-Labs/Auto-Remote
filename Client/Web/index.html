@@ -191,8 +191,8 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .composer .box button { align-self: center; user-select: none; -webkit-touch-callout: none; }
 .composer .box button.act.saved { border-color: var(--accent); }
 .composer .box button.act.toggled { background: var(--selection); border: 2px solid var(--accent); }
-.composer .work-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 6px 8px; font-size: 12px; }
-.composer .work-row button.when-done { width: auto; height: auto; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
+.composer .work-row { display: flex; margin: 0 0 6px 8px; }
+.composer .work-row button.when-done { flex: 1; width: auto; height: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
 .composer .work-row button.when-done.toggled { background: var(--selection); border: 2px solid var(--accent); padding: 3px 7px; }
 .composer .box button.act { flex: none; width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .composer .box button.act.load-saved, .composer .box button.act.up-next { position: relative; }
@@ -2427,8 +2427,7 @@ class WorkspaceView {
     this.autoCommitState = "Off";
     this.autoCommitText = h("span", {});
     this.autoCommitButton = h("button", { class: "when-done", hidden: true, onclick: () => this.toggleAutoCommit() }, icon("autoCommit"), this.autoCommitText);
-    this.joinNote = h("span", { class: "muted join-note", hidden: true }, "Send joins the running work.");
-    this.workRow = h("div", { class: "work-row", hidden: true }, this.autoCommitButton, this.joinNote);
+    this.workRow = h("div", { class: "work-row", hidden: true }, this.autoCommitButton);
     for (const [button, kind] of [[this.sendButton, "Custom"], [this.reviewButton, "Review"], [this.expandButton, "Expand"]]) {
       offerOnHold(button, () => this.openSendOptions({ kind }));
     }
@@ -4981,8 +4980,7 @@ class WorkspaceView {
     this.autoCommitButton.classList.toggle("toggled", committing);
     this.autoCommitText.textContent = committing ? "When Done: Commit" : "When Done: Keep Changes";
     this.autoCommitButton.title = committing ? "The changes are committed when the current work is done. Press to keep them uncommitted." : "The changes are left uncommitted when the current work is done. Press to commit them.";
-    this.joinNote.hidden = !(state === "Working" && !empty && !this.delegation());
-    this.workRow.hidden = this.autoCommitButton.hidden && this.joinNote.hidden;
+    this.workRow.hidden = this.autoCommitButton.hidden;
     this.stopButton.hidden = !halt;
     this.stopButton.disabled = state === "Canceling";
     this.voiceButton.disabled = this.transcribing || (!this.voice && !this.takesAiInput());

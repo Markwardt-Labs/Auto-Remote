@@ -3661,7 +3661,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [], Working = working, AutoCommit = working ? AutoCommitState.On : AutoCommitState.Off });
         connection.Setup(x => x.GetLoop(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new LoopInfo { Settings = new LoopSettings { Prompt = "x" }, StartedAt = DateTimeOffset.UnixEpoch });
 
-        (string[] shown, string[] problems, double box, string above) = await fixture.Run(() =>
+        (string[] shown, string[] problems, double box, string above, bool across) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels, Mock.Of<IVoiceRecorder>());
             screen.Model.Active!.Chat.Input = typed;
@@ -3671,17 +3671,21 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] problems = screen.Misplaced(row);
             double box = screen.Named<TextBox>("ChatInput").Bounds.Width;
             TouchButton commit = screen.Named<TouchButton>("AutoCommitButton");
-            TextBlock note = screen.Named<TextBlock>("JoinNote");
-            string above = $"{(commit.IsEffectivelyVisible ? screen.Named<TextBlock>("AutoCommitLabel").Text : "no commit button")}|{(note.IsEffectivelyVisible ? note.Text : "no note")}";
+            bool note = screen.Window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text?.Contains("joins the running work", StringComparison.Ordinal) == true);
+            string above = $"{(commit.IsEffectivelyVisible ? screen.Named<TextBlock>("AutoCommitLabel").Text : "no commit button")}|{(note ? "a note" : "no note")}";
             problems = [.. problems, .. screen.Misplaced((Control)commit.Parent!)];
-            return (shown, problems, box, above);
+            // The button is a bar from one side of the message box and its buttons to the other.
+            double Left(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), screen.Window)!.Value.X;
+            bool across = !commit.IsEffectivelyVisible || Math.Abs(Left(commit) - Left(row)) < 1 && Math.Abs(commit.Bounds.Width - row.Bounds.Width) < 1;
+            return (shown, problems, box, above, across);
         });
 
         string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["DraftsButton", "UpNextButton", "CancelLoopButton", "ReviewButton", "ExpandButton", "Pause", "Stop"] : ["DraftsButton", "UpNextButton", "CancelLoopButton", "ReviewButton", "ExpandButton", "Resume"];
         Assert.Equal(expected, shown);
         Assert.Empty(problems);
         Assert.True(box >= 70, $"The message box is {box} wide.");
-        Assert.Equal(!working ? "no commit button|no note" : typed.Length > 0 ? "When Done: Commit|Send joins the running work." : "When Done: Commit|no note", above);
+        Assert.Equal(!working ? "no commit button|no note" : "When Done: Commit|no note", above);
+        Assert.True(across, "The When Done button does not reach across the message box.");
     }
 
     [Theory]
