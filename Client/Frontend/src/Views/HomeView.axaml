@@ -4,6 +4,22 @@
              xmlns:core="clr-namespace:Markwardt.AutoRemote;assembly=Markwardt.AutoRemote"
              x:Class="Markwardt.AutoRemote.Client.HomeView"
              x:CompileBindings="False">
+  <UserControl.Resources>
+    <!-- A row of the sections above the workspace list. -->
+    <DataTemplate x:Key="TopRow">
+      <local:TouchButton Classes="topRow" Classes.focused="{Binding IsFocused}" Classes.finished="{Binding IsFinished}" Command="{Binding $parent[local:HomeView].DataContext.ShowTopRowCommand}" CommandParameter="{Binding}">
+        <StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Name="FinishedMark" Classes="lineIcon" Data="{StaticResource FinishedIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsFinished}" />
+            <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
+          </StackPanel>
+          <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+          <TextBlock Name="RunningResources" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </local:TouchButton>
+    </DataTemplate>
+  </UserControl.Resources>
   <Grid>
     <Grid RowDefinitions="Auto,*,Auto">
       <Border Grid.Row="0" Classes="topbar" Classes.working="{Binding IsWorking}" Padding="8" PointerPressed="OnTopBarPointerPressed">
@@ -1299,29 +1315,23 @@
           </Grid>
           <TextBox Grid.Row="1" Text="{Binding Filter}" PlaceholderText="Filter workspaces" Margin="0,0,0,8" />
           <Grid Name="DrawerLists" Grid.Row="2" RowDefinitions="Auto,*">
-          <!-- What runs stays at the top, however far the list below is scrolled; with many it scrolls on its own. -->
-          <DockPanel Name="RunningSection" Grid.Row="0" IsVisible="{Binding HasRunning}">
-            <TextBlock Name="RunningTitle" DockPanel.Dock="Top" Text="{Binding RunningTitle}" Classes="muted" FontSize="12" FontWeight="SemiBold" Margin="12,0,0,4" />
+          <!-- What completed and what runs stay at the top, however far the list below is scrolled; with many rows each section scrolls on its own. -->
+          <DockPanel Name="TopSections" Grid.Row="0" IsVisible="{Binding HasTopSections}">
             <Border DockPanel.Dock="Bottom" Height="1" Background="{DynamicResource Border}" Margin="0,8" />
-            <ScrollViewer Name="RunningScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <ItemsControl Name="RunningList" ItemsSource="{Binding Running}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <local:TouchButton Classes="runningRow" Classes.focused="{Binding IsFocused}" Classes.finished="{Binding IsFinished}" Command="{Binding $parent[local:HomeView].DataContext.ShowRunningCommand}" CommandParameter="{Binding}">
-                      <StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                          <Path Name="FinishedMark" Classes="lineIcon" Data="{StaticResource FinishedIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsFinished}" />
-                          <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                          <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
-                        </StackPanel>
-                        <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Name="RunningResources" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
-                      </StackPanel>
-                    </local:TouchButton>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
+            <local:SharedHeightPanel Spacing="8">
+              <DockPanel Name="CompletedSection" IsVisible="{Binding HasCompleted}">
+                <TextBlock Name="CompletedTitle" DockPanel.Dock="Top" Text="Completed" Classes="muted" FontSize="12" FontWeight="SemiBold" Margin="12,0,0,4" />
+                <ScrollViewer Name="CompletedScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl Name="CompletedList" ItemsSource="{Binding Completed}" ItemTemplate="{StaticResource TopRow}" />
+                </ScrollViewer>
+              </DockPanel>
+              <DockPanel Name="RunningSection" IsVisible="{Binding HasRunning}">
+                <TextBlock Name="RunningTitle" DockPanel.Dock="Top" Text="Running" Classes="muted" FontSize="12" FontWeight="SemiBold" Margin="12,0,0,4" />
+                <ScrollViewer Name="RunningScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsControl Name="RunningList" ItemsSource="{Binding Running}" ItemTemplate="{StaticResource TopRow}" />
+                </ScrollViewer>
+              </DockPanel>
+            </local:SharedHeightPanel>
           </DockPanel>
           <ListBox Name="DrawerList" AutoScrollToSelectedItem="False" Grid.Row="1" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" Background="Transparent">
             <ListBox.ItemTemplate>

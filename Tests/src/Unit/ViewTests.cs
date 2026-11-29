@@ -3267,7 +3267,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
-    public async Task Drawer_ShowsAFinishedWorkspaceInTheTopSectionInGreenWithACheckMarkUntilItIsOpened(int width)
+    public async Task Drawer_ShowsCompletedAndRunningWorkspacesInSectionsOfTheirOwnEachOnlyWhileItHasOne(int width)
     {
         WorkspaceInfo working = new() { Id = Guid.NewGuid(), Folder = "/work/still-working" };
         WorkspaceInfo done = new() { Id = Guid.NewGuid(), Folder = "/work/a-finished-workspace-with-a-rather-long-name" };
@@ -3275,33 +3275,53 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
 
-        (string title, string[] rows, string[] problems, string after) = await fixture.Run(() =>
+        (string[] both, string[] rows, string[] problems, bool above, string opened, string stopped, string none) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             screen.Model.IsDrawerOpen = true;
             screen.Settle();
             screen.Settle();
-            DockPanel section = screen.Named<DockPanel>("RunningSection");
-            TouchButton[] Rows() => [.. screen.Named<ItemsControl>("RunningList").GetVisualDescendants().OfType<TouchButton>()];
+            DockPanel top = screen.Named<DockPanel>("TopSections");
+            DockPanel completedSection = screen.Named<DockPanel>("CompletedSection");
+            DockPanel runningSection = screen.Named<DockPanel>("RunningSection");
+            TouchButton[] Rows(string list) => [.. screen.Named<ItemsControl>(list).GetVisualDescendants().OfType<TouchButton>().Where(row => row.IsEffectivelyVisible)];
             string Fill(TouchButton button) => (button.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter").Background as Avalonia.Media.ISolidColorBrush)?.Color.ToString() ?? "none";
-            string[] rows = [.. Rows().Select(row => $"{Fill(row)}|{row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(mark => mark.Name == "FinishedMark" && mark.IsEffectivelyVisible)}|{row.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text?.StartsWith("Finished - ", StringComparison.Ordinal) == true)}")];
-            string title = screen.Named<TextBlock>("RunningTitle").Text!;
-            string[] problems = screen.Misplaced(section);
+            string Looks(TouchButton row) => $"{Fill(row)}|{row.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(mark => mark.Name == "FinishedMark" && mark.IsEffectivelyVisible)}|{row.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text?.StartsWith("Completed - ", StringComparison.Ordinal) == true)}";
+            string Shown() => $"{(completedSection.IsEffectivelyVisible ? $"Completed {Rows("CompletedList").Length}" : "-")}|{(runningSection.IsEffectivelyVisible ? $"Running {Rows("RunningList").Length}" : "-")}|{top.IsEffectivelyVisible}";
+            double Top(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), screen.Window)!.Value.Y;
 
-            TouchButton finished = Rows()[1];
+            string[] both = [screen.Named<TextBlock>("CompletedTitle").Text!, screen.Named<TextBlock>("RunningTitle").Text!, Shown()];
+            string[] rows = [.. Rows("CompletedList").Concat(Rows("RunningList")).Select(Looks)];
+            string[] problems = screen.Misplaced(top);
+            bool above = Top(completedSection) + completedSection.Bounds.Height <= Top(runningSection) + 0.5;
+
+            TouchButton finished = Rows("CompletedList")[0];
             Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(finished, new Avalonia.Point(40, finished.Bounds.Height / 2), screen.Window)!.Value;
             screen.Window.MouseDown(at, Avalonia.Input.MouseButton.Left);
             screen.Window.MouseUp(at, Avalonia.Input.MouseButton.Left);
             screen.Settle();
+            bool focused = screen.Model.Selected?.Id == done.Id;
             screen.Model.IsDrawerOpen = true;
             screen.Settle();
-            return (title, rows, problems, $"{Rows().Length}|{screen.Named<TextBlock>("RunningTitle").Text}|{screen.Model.Selected?.Id == done.Id}");
+            string opened = $"{Shown()}|{focused}";
+
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = working.Id, State = WorkspaceState.Ready });
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.FinishedChanged, WorkspaceId = working.Id, Time = DateTimeOffset.UtcNow });
+            screen.Settle();
+            string stopped = Shown();
+
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.FinishedChanged, WorkspaceId = working.Id });
+            screen.Settle();
+            return (both, rows, problems, above, opened, stopped, Shown());
         });
 
-        Assert.Equal("Running and Finished", title);
-        Assert.Equal(["#ff007acc|False|False", "#ff2e7d32|True|True"], rows);
+        Assert.Equal(["Completed", "Running", "Completed 1|Running 1|True"], both);
+        Assert.Equal(["#ff2e7d32|True|True", "#ff007acc|False|False"], rows);
         Assert.Empty(problems);
-        Assert.Equal("1|Running|True", after);
+        Assert.True(above);
+        Assert.Equal("-|Running 1|True|True", opened);
+        Assert.Equal("Completed 1|-|True", stopped);
+        Assert.Equal("-|-|False", none);
         connection.Verify(x => x.MarkOpened(done.Id, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -3353,7 +3373,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Settle();
             screen.Settle();
             Grid lists = screen.Named<Grid>("DrawerLists");
-            DockPanel section = screen.Named<DockPanel>("RunningSection");
+            DockPanel section = screen.Named<DockPanel>("TopSections");
             ScrollViewer scroller = screen.Named<ScrollViewer>("RunningScroller");
             ListBox list = screen.Named<ListBox>("DrawerList");
             double Top(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), screen.Window)!.Value.Y;
@@ -3392,7 +3412,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.True(above);
-        Assert.InRange(share, 0.3, 0.51);
+        Assert.InRange(share, 0.4, 0.61);
         Assert.True(scrolls);
         Assert.True(listRoom > 60, $"The list below has only {listRoom}.");
         Assert.Equal("9|True|True", looks);
@@ -3559,6 +3579,48 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.Equal(["busy", "quiet"], names);
         Assert.Equal(1, icons);
+    }
+
+    [Theory]
+    [InlineData(360, 760, 9, 9)]
+    [InlineData(1280, 760, 9, 1)]
+    [InlineData(1280, 760, 1, 9)]
+    [InlineData(1280, 560, 9, 9)]
+    [InlineData(1280, 760, 2, 1)]
+    public async Task Drawer_NeitherOfTheCompletedAndRunningSectionsPushesTheOtherOutOfSight(int width, int height, int completed, int running)
+    {
+        WorkspaceInfo[] done = [.. Enumerable.Range(1, completed).Select(number => new WorkspaceInfo { Id = Guid.NewGuid(), Folder = $"/work/done-{number}" })];
+        WorkspaceInfo[] working = [.. Enumerable.Range(1, running).Select(number => new WorkspaceInfo { Id = Guid.NewGuid(), Folder = $"/work/working-{number}" })];
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [.. done, .. working], Busy = [.. working.Select(workspace => workspace.Id)], Finished = [.. done.Select(workspace => new FinishedWorkspace { WorkspaceId = workspace.Id, At = DateTimeOffset.UtcNow })] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+
+        ((double Shown, double Needed, double Row, bool Inside)[] sections, double share, double listRoom, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Window.Height = height;
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            screen.Settle();
+            DockPanel top = screen.Named<DockPanel>("TopSections");
+            double Bottom(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(0, control.Bounds.Height), screen.Window)!.Value.Y;
+            (double, double, double, bool)[] sections = [.. new[] { "Completed", "Running" }.Select(name =>
+            {
+                ScrollViewer scroller = screen.Named<ScrollViewer>($"{name}Scroller");
+                double row = screen.Named<ItemsControl>($"{name}List").GetVisualDescendants().OfType<TouchButton>().First().Bounds.Height;
+                return (scroller.Viewport.Height, scroller.Extent.Height, row, Bottom(scroller) <= Bottom(top) + 0.5);
+            })];
+            return (sections, top.Bounds.Height / screen.Named<Grid>("DrawerLists").Bounds.Height, screen.Named<ListBox>("DrawerList").Bounds.Height, screen.Misplaced(top));
+        });
+
+        Assert.All(sections, section => Assert.True(section.Inside, "A section reaches past the room of the two."));
+        // Each shows at least most of a row, or all it has.
+        Assert.All(sections, section => Assert.True(section.Shown >= Math.Min(section.Needed, section.Row * 0.7) - 0.5, $"A section shows {section.Shown} of {section.Needed} with rows of {section.Row}."));
+        // One that is cut gets no less than the other, and one that is whole leaves what it does not need.
+        Assert.All(new[] { (sections[0], sections[1]), (sections[1], sections[0]) }.Where(pair => pair.Item1.Shown < pair.Item1.Needed - 1), pair => Assert.True(pair.Item1.Shown >= pair.Item2.Shown - 1, $"The cut section shows {pair.Item1.Shown} and the other {pair.Item2.Shown}."));
+        Assert.InRange(share, 0, 0.61);
+        Assert.True(listRoom > 40, $"The list below has only {listRoom}.");
+        Assert.Empty(problems);
     }
 
     [Theory]

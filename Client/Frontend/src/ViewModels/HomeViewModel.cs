@@ -118,7 +118,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         ConfirmRenameGroupCommand = new AsyncCommand(_ => RenameGroup());
         BeginDeleteGroupCommand = new AsyncCommand(group => Begin(EditMode.DeleteGroup, string.Empty, group as WorkspaceGroup));
         ConfirmDeleteGroupCommand = new AsyncCommand(_ => DeleteGroup());
-        ShowRunningCommand = new AsyncCommand(entry => ShowRunning(entry as DrawerEntry), null, false);
+        ShowTopRowCommand = new AsyncCommand(entry => ShowTopRow(entry as DrawerEntry), null, false);
         BeginMoveWorkspaceCommand = new AsyncCommand(workspace => BeginMove(EditMode.MoveWorkspace, workspace as WorkspaceInfo, null));
         BeginMoveGroupCommand = new AsyncCommand(group => BeginMove(EditMode.MoveGroup, null, group as WorkspaceGroup));
         ConfirmMoveCommand = new AsyncCommand(_ => Move());
@@ -276,9 +276,19 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public ObservableCollection<DrawerEntry> Entries { get; } = [];
 
     /// <summary>
-    /// Gets the rows of the section above the tree: first every working workspace, wherever in the tree it is, also in a group that is closed, in the order the tree has them among their own: those a loop runs in first, and among each the one whose AI session was loaded last first. Then every one that finished and that no client has had on screen since, the one that finished last first. The tree keeps its rows of them too. The filter narrows the section like the tree.
+    /// Gets the rows of the completed section, the first above the tree: every workspace that finished and that no client has had on screen since, wherever in the tree it is, the one that finished last first. The tree keeps its rows of them too. The filter narrows the section like the tree.
+    /// </summary>
+    public ObservableCollection<DrawerEntry> Completed { get; } = [];
+
+    /// <summary>
+    /// Gets the rows of the running section, between the completed one and the tree: every working workspace, wherever in the tree it is, also in a group that is closed, in the order the tree has them among their own: those a loop runs in first, and among each the one whose AI session was loaded last first. The tree keeps its rows of them too. The filter narrows the section like the tree.
     /// </summary>
     public ObservableCollection<DrawerEntry> Running { get; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether the completed section shows, which it does while it has rows.
+    /// </summary>
+    public bool HasCompleted => Completed.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether the running section shows, which it does while it has rows.
@@ -286,9 +296,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool HasRunning => Running.Count > 0;
 
     /// <summary>
-    /// Gets what the section above the tree is called, which says what it holds.
+    /// Gets a value indicating whether either section above the tree shows.
     /// </summary>
-    public string RunningTitle => !Running.Any(entry => entry.IsFinished) ? "Running" : Running.All(entry => entry.IsFinished) ? "Finished" : "Running and Finished";
+    public bool HasTopSections => HasCompleted || HasRunning;
 
     /// <summary>
     /// Gets or sets a value indicating whether this is the screen that shows, rather than one that covers it.
@@ -440,7 +450,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 BuildEntries();
             }
 
-            BuildRunning();
+            BuildTopSections();
             LookAtFocused();
             SyncSelectedEntry();
             BeginRenameCommand.Refresh();
@@ -829,7 +839,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets the command that focuses the workspace of the row of the running section passed as its parameter and closes the drawer, also when it is the focused one.
     /// </summary>
-    public AsyncCommand ShowRunningCommand { get; }
+    public AsyncCommand ShowTopRowCommand { get; }
 
     /// <summary>
     /// Gets the command that opens the move dialog for the workspace passed as its parameter.
@@ -1194,7 +1204,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         {
             finishedHeard[remoteEvent.WorkspaceId] = remoteEvent.Time;
             Finish(remoteEvent.WorkspaceId, remoteEvent.Time);
-            BuildRunning();
+            BuildTopSections();
             LookAtFocused();
         }
         else if (remoteEvent.Kind == RemoteEventKind.LoopChanged && (remoteEvent.Loop is not null ? looping.Add(remoteEvent.WorkspaceId) : looping.Remove(remoteEvent.WorkspaceId)))
@@ -1806,7 +1816,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             }
         }
 
-        BuildRunning();
+        BuildTopSections();
         building = false;
         RefreshBadges();
         Raise(nameof(HasNoMatches));
@@ -1825,33 +1835,38 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private DrawerEntry WorkspaceRow(WorkspaceInfo workspace, int depth) => new() { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), Resources = Badge(workspace.Id), DelegatedBy = delegations.GetValueOrDefault(workspace.Id)?.From };
 
-    // Only the rows that changed are replaced, so one that is being pressed stays while others come and go below it.
-    private void BuildRunning()
+    private void BuildTopSections()
     {
         List<WorkspaceInfo> listed = [.. workspaces.Where(workspace => !IsFiltering || Matches(workspace) || IsInMatchingGroup(workspace.GroupId))];
-        IEnumerable<DrawerEntry> working = Ordered(listed.Where(workspace => AnySession(workspace.Id, busy))).Select(workspace => WorkspaceRow(workspace, 0));
-        IEnumerable<DrawerEntry> done = listed.Where(workspace => !AnySession(workspace.Id, busy) && finished.ContainsKey(workspace.Id)).OrderByDescending(workspace => finished[workspace.Id]).Select(workspace => WorkspaceRow(workspace, 0) with { IsFinished = true });
-        List<DrawerEntry> wanted = [.. working.Concat(done).Select(entry => entry with { IsFocused = entry.Workspace!.Id == selected?.Id })];
+        ShowTopRows(Completed, listed.Where(workspace => !AnySession(workspace.Id, busy) && finished.ContainsKey(workspace.Id)).OrderByDescending(workspace => finished[workspace.Id]).Select(workspace => WorkspaceRow(workspace, 0) with { IsFinished = true }));
+        ShowTopRows(Running, Ordered(listed.Where(workspace => AnySession(workspace.Id, busy))).Select(workspace => WorkspaceRow(workspace, 0)));
 
-        while (Running.Count > wanted.Count)
+        Raise(nameof(HasCompleted));
+        Raise(nameof(HasRunning));
+        Raise(nameof(HasTopSections));
+    }
+
+    // Only the rows that changed are replaced, so one that is being pressed stays while others come and go below it.
+    private void ShowTopRows(ObservableCollection<DrawerEntry> rows, IEnumerable<DrawerEntry> entries)
+    {
+        List<DrawerEntry> wanted = [.. entries.Select(entry => entry with { IsFocused = entry.Workspace!.Id == selected?.Id })];
+
+        while (rows.Count > wanted.Count)
         {
-            Running.RemoveAt(Running.Count - 1);
+            rows.RemoveAt(rows.Count - 1);
         }
 
         for (int index = 0; index < wanted.Count; index++)
         {
-            if (index == Running.Count)
+            if (index == rows.Count)
             {
-                Running.Add(wanted[index]);
+                rows.Add(wanted[index]);
             }
-            else if (Running[index] != wanted[index])
+            else if (rows[index] != wanted[index])
             {
-                Running[index] = wanted[index];
+                rows[index] = wanted[index];
             }
         }
-
-        Raise(nameof(HasRunning));
-        Raise(nameof(RunningTitle));
     }
 
     private void Finish(Guid id, DateTimeOffset? at)
@@ -1875,7 +1890,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         finishedHeard[shown.Id] = null;
-        BuildRunning();
+        BuildTopSections();
         _ = MarkOpened(shown.Id);
     }
 
@@ -1891,7 +1906,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private Task ShowRunning(DrawerEntry? entry)
+    private Task ShowTopRow(DrawerEntry? entry)
     {
         if (entry?.Workspace is { } workspace)
         {

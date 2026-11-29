@@ -132,7 +132,7 @@ public sealed class HomeViewModelTests
         Assert.Equal(["a!", "b"], RunningRows());
         model.IsDrawerOpen = true;
 
-        model.ShowRunningCommand.Execute(model.Running[1]);
+        model.ShowTopRowCommand.Execute(model.Running[1]);
 
         Assert.Equal((second.Id, false), (model.Selected!.Id, model.IsDrawerOpen));
         Assert.Equal(["a", "b!"], RunningRows());
@@ -140,7 +140,7 @@ public sealed class HomeViewModelTests
         Assert.Same(model.Entries.Single(entry => entry.Workspace!.Id == second.Id), model.SelectedEntry);
 
         model.IsDrawerOpen = true;
-        model.ShowRunningCommand.Execute(model.Running[1]);
+        model.ShowTopRowCommand.Execute(model.Running[1]);
 
         Assert.Equal((second.Id, false), (model.Selected!.Id, model.IsDrawerOpen));
     }
@@ -149,40 +149,51 @@ public sealed class HomeViewModelTests
 
     private FinishedWorkspace Done(WorkspaceInfo workspace, int minutesAgo) => new() { WorkspaceId = workspace.Id, At = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo) };
 
-    private string[] TopRows() => [.. model.Running.Select(entry => $"{entry.Workspace!.Name}{(entry.IsFinished ? " done" : entry.IsWorking ? " working" : string.Empty)}{(entry.IsFocused ? "!" : string.Empty)}")];
+    private string[] TopRows() => [.. model.Completed.Concat(model.Running).Select(entry => $"{entry.Workspace!.Name}{(entry.IsFinished ? " done" : entry.IsWorking ? " working" : string.Empty)}{(entry.IsFocused ? "!" : string.Empty)}")];
 
     private void Opened(Guid id, int times) => connection.Verify(x => x.MarkOpened(id, It.IsAny<CancellationToken>()), Times.Exactly(times));
 
     [Fact]
-    public async Task Finished_StayInTheSectionAfterTheRunningOnesTheLatestFirstUntilTheyWorkAgain()
+    public async Task Finished_StayInTheCompletedSectionTheLatestFirstUntilTheyWorkAgain()
     {
         WorkspaceInfo third = new() { Id = Guid.NewGuid(), Folder = "/work/c" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second, third) with { Busy = [third.Id], Finished = [Done(second, 1), Done(first, 5)] });
 
+        List<string?> raised = [];
+        model.PropertyChanged += (_, args) => raised.Add(args.PropertyName);
+
         await model.Start(focusFirst: false);
 
-        Assert.Equal(["c working", "b done", "a done"], TopRows());
-        Assert.Equal(("Running and Finished", true), (model.RunningTitle, model.HasRunning));
-        Assert.StartsWith("Finished - ", model.Running[1].Detail);
-        Assert.All(model.Running.Skip(1), entry => Assert.False(entry.IsWorking));
+        // The completed section comes first, so its rows lead here.
+        Assert.Equal(["b done", "a done", "c working"], TopRows());
+        Assert.Equal((2, 1), (model.Completed.Count, model.Running.Count));
+        Assert.Equal((true, true, true), (model.HasCompleted, model.HasRunning, model.HasTopSections));
+        Assert.Contains(nameof(HomeViewModel.HasCompleted), raised);
+        Assert.Contains(nameof(HomeViewModel.HasTopSections), raised);
+        Assert.StartsWith("Completed - ", model.Completed[0].Detail);
+        Assert.All(model.Completed, entry => Assert.False(entry.IsWorking));
         // The tree shows them as any workspace that does not work.
         Assert.All(model.Entries, entry => Assert.False(entry.IsFinished));
 
         State(third, WorkspaceState.Ready);
-        Assert.Equal(("Finished", 2), (model.RunningTitle, model.Running.Count));
+        Assert.Equal((true, false, true), (model.HasCompleted, model.HasRunning, model.HasTopSections));
 
         Finished(third, DateTimeOffset.UtcNow);
         Assert.Equal(["c done", "b done", "a done"], TopRows());
 
         State(first, WorkspaceState.Working);
-        Assert.Equal(["a working", "c done", "b done"], TopRows());
+        Assert.Equal(["c done", "b done", "a working"], TopRows());
         Finished(first, null);
         State(first, WorkspaceState.Ready);
         Assert.Equal(["c done", "b done"], TopRows());
 
+        State(first, WorkspaceState.Working);
         Finished(third, null);
         Finished(second, null);
-        Assert.Equal((false, "Running"), (model.HasRunning, model.RunningTitle));
+        Assert.Equal((false, true, true), (model.HasCompleted, model.HasRunning, model.HasTopSections));
+
+        State(first, WorkspaceState.Ready);
+        Assert.Equal((false, false, false), (model.HasCompleted, model.HasRunning, model.HasTopSections));
         Opened(second.Id, 0);
     }
 
@@ -193,7 +204,7 @@ public sealed class HomeViewModelTests
         await model.Start(focusFirst: false);
         Opened(first.Id, 0);
 
-        model.ShowRunningCommand.Execute(model.Running[0]);
+        model.ShowTopRowCommand.Execute(model.Completed[0]);
 
         Opened(first.Id, 1);
         Assert.Equal(["b done"], TopRows());
@@ -202,7 +213,7 @@ public sealed class HomeViewModelTests
         model.SelectedEntry = model.Entries.Single(entry => entry.Workspace!.Id == second.Id);
 
         Opened(second.Id, 1);
-        Assert.Empty(model.Running);
+        Assert.Empty(TopRows());
     }
 
     [Theory]
@@ -226,7 +237,7 @@ public sealed class HomeViewModelTests
         model.IsOnScreen = true;
         model.IsInFront = true;
 
-        Assert.Empty(model.Running);
+        Assert.Empty(TopRows());
         Opened(first.Id, 1);
     }
 
@@ -254,13 +265,13 @@ public sealed class HomeViewModelTests
         connection.Setup(x => x.MarkOpened(first.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Finished = [Done(first, 1)] });
         await model.Start(first.Id);
-        Assert.Empty(model.Running);
+        Assert.Empty(TopRows());
         Opened(first.Id, 1);
 
         connection.Raise(x => x.Reconnected += null);
         await Task.Delay(50);
 
-        Assert.Empty(model.Running);
+        Assert.Empty(TopRows());
         Opened(first.Id, 2);
     }
 

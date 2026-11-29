@@ -46,7 +46,7 @@ internal sealed record DrawerEntry
     public bool IsWorking { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether this row of the running section is a workspace that finished and that no client has had on screen since.
+    /// Gets a value indicating whether this is a row of the completed section: a workspace that finished and that no client has had on screen since.
     /// </summary>
     public bool IsFinished { get; init; }
 
@@ -66,7 +66,7 @@ internal sealed record DrawerEntry
     public ResourceBadge? Resources { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether this row of the running section is the one of the focused workspace. The rows of the tree are marked by the list's selection instead.
+    /// Gets a value indicating whether this row of a section above the tree is the one of the focused workspace. The rows of the tree are marked by the list's selection instead.
     /// </summary>
     public bool IsFocused { get; init; }
 
@@ -86,9 +86,9 @@ internal sealed record DrawerEntry
     public string Text => Group is { } group ? $"{(IsCollapsed ? "▸" : "▾")} {group.Name}" : DelegatedTask is { } task ? $"\u21B3 {task.Title}" : Workspace?.Name ?? string.Empty;
 
     /// <summary>
-    /// Gets the secondary line of a row: for a workspace its folder on the server, after notes that it finished, that its work waits for the local AI or that another server delegated it, and for a delegated task where it stands.
+    /// Gets the secondary line of a row: for a workspace its folder on the server, after notes that it completed, that its work waits for the local AI or that another server delegated it, and for a delegated task where it stands.
     /// </summary>
-    public string Detail => DelegatedTask is { } task ? new SwarmTaskViewModel(task).Detail : Workspace is null ? string.Empty : string.Join(" - ", new[] { IsFinished ? "Finished" : null, IsQueued ? "Waiting for Local AI" : null, DelegatedBy is { } from ? $"Delegated by {from}" : null, Workspace.Folder }.Where(part => part is not null));
+    public string Detail => DelegatedTask is { } task ? new SwarmTaskViewModel(task).Detail : Workspace is null ? string.Empty : string.Join(" - ", new[] { IsFinished ? "Completed" : null, IsQueued ? "Waiting for Local AI" : null, DelegatedBy is { } from ? $"Delegated by {from}" : null, Workspace.Folder }.Where(part => part is not null));
 
     /// <summary>
     /// Gets the row's left margin.

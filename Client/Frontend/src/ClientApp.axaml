@@ -353,8 +353,8 @@
     <Style Selector="Button.icon.recording /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
     </Style>
-    <!-- A row of the running section looks like the working row of the same workspace in the list below. -->
-    <Style Selector="Button.runningRow">
+    <!-- A row of a section above the workspace list looks like the working row of the same workspace in the list. -->
+    <Style Selector="Button.topRow">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Padding" Value="12,8" />
@@ -362,24 +362,24 @@
       <Setter Property="CornerRadius" Value="4" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
-    <Style Selector="Button.runningRow /template/ ContentPresenter#PART_ContentPresenter, Button.runningRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.topRow /template/ ContentPresenter#PART_ContentPresenter, Button.topRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Working}" />
     </Style>
-    <Style Selector="Button.runningRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.topRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource AccentHover}" />
     </Style>
-    <!-- One that finished and has not been opened stays, in green with a check mark. -->
-    <Style Selector="Button.runningRow.finished /template/ ContentPresenter#PART_ContentPresenter, Button.runningRow.finished:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <!-- A row of the completed section is green with a check mark. -->
+    <Style Selector="Button.topRow.finished /template/ ContentPresenter#PART_ContentPresenter, Button.topRow.finished:pressed /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Finished}" />
     </Style>
-    <Style Selector="Button.runningRow.finished:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.topRow.finished:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource FinishedHover}" />
     </Style>
-    <Style Selector="Button.runningRow.focused /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.topRow.focused /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="BoxShadow" Value="inset 4 0 0 0 White" />
     </Style>
-    <Style Selector="Button.runningRow TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
-    <Style Selector="Button.runningRow Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>
+    <Style Selector="Button.topRow TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
+    <Style Selector="Button.topRow Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working Button"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>

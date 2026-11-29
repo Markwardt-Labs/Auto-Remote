@@ -442,11 +442,12 @@ details.section > .stack { padding: 4px 0 12px; }
 .drawer input[type=text] { margin-bottom: 8px; flex: none; }
 .drawer .list { margin-bottom: 8px; overscroll-behavior: contain; }
 .drawer-lists { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* What runs stays at the top, however far the list below is scrolled; with many it scrolls on its own. */
-.drawer .running { flex: none; max-height: 50%; display: flex; flex-direction: column; border-bottom: 1px solid var(--border); margin-bottom: 8px; padding-bottom: 8px; }
-.drawer .running[hidden] { display: none; }
-.drawer .running-title { flex: none; font-size: 12px; font-weight: 600; margin: 0 0 4px 12px; }
-.drawer .running-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* What completed and what runs stay at the top, however far the list below is scrolled; with many rows each section scrolls on its own. */
+/* Grid rows of this kind are as high as their content and, when that does not fit, share the height equally, one that needs less leaving the rest to the other. */
+.drawer .top-sections { flex: none; max-height: 60%; display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, auto); row-gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 8px; padding-bottom: 8px; }
+.drawer .top-section { min-height: 0; display: flex; flex-direction: column; }
+.drawer .top-title { flex: none; font-size: 12px; font-weight: 600; margin: 0 0 4px 12px; }
+.drawer .top-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .drawer .row { padding: 10px 8px 10px 14px; }
 .drawer .row .name .ws-loop { display: inline-flex; vertical-align: middle; margin-left: 6px; color: var(--muted); }
 .drawer .row .name small { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
@@ -454,7 +455,7 @@ details.section > .stack { padding: 4px 0 12px; }
 .drawer .row.working:hover { background: var(--accent-hover); }
 .drawer .row.working .name small, .drawer .row.working .name .ws-loop, .drawer .row.working button { color: var(--on-working); }
 .drawer .row.working.on { box-shadow: inset 4px 0 0 var(--on-working); }
-/* One that finished and has not been opened stays at the top, in green with a check mark. */
+/* A row of the completed section is green with a check mark. */
 .drawer .row.finished { background: var(--finished); color: var(--on-working); }
 .drawer .row.finished:hover { background: var(--finished-hover); }
 .drawer .row.finished .name small, .drawer .row.finished .name .ws-loop { color: var(--on-working); }
@@ -7117,13 +7118,16 @@ class Home {
     this.filter = "";
     this.filterInput = h("input", { type: "text", placeholder: "Filter workspaces", oninput: () => { this.filter = this.filterInput.value; this.buildEntries(); this.renderDrawer(); } });
     this.drawerList = h("div", { class: "list" });
-    this.runningList = h("div", { class: "running-list" });
-    this.runningTitle = h("div", { class: "running-title muted" }, "Running");
-    this.runningSection = h("div", { class: "running", hidden: true }, this.runningTitle, this.runningList);
+    const topSection = (title, list) => h("div", { class: "top-section", hidden: true }, h("div", { class: "top-title muted" }, title), list);
+    this.completedList = h("div", { class: "top-list" });
+    this.completedSection = topSection("Completed", this.completedList);
+    this.runningList = h("div", { class: "top-list" });
+    this.runningSection = topSection("Running", this.runningList);
+    this.topSections = h("div", { class: "top-sections", hidden: true }, this.completedSection, this.runningSection);
     this.drawer = h("div", { class: "drawer", hidden: true },
       h("div", { class: "drawer-head" }, h("h2", { class: "serif" }, "Workspaces"), h("button", { class: "flat gear", title: "AI environment settings", onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
       this.filterInput,
-      h("div", { class: "drawer-lists" }, this.runningSection, this.drawerList),
+      h("div", { class: "drawer-lists" }, this.topSections, this.drawerList),
       h("div", { class: "actions" },
         h("button", { class: "block", onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
         h("button", { class: "block", onclick: () => this.app.showCloneWorkspace(this.connection, this) }, "Clone Workspace"),
@@ -8119,31 +8123,33 @@ class Home {
     return [...workspaces].sort((left, right) => this.anySession(right.id, this.busy) - this.anySession(left.id, this.busy) || this.anySession(right.id, this.looping) - this.anySession(left.id, this.looping) || (Date.parse(right.lastUpdated) || 0) - (Date.parse(left.lastUpdated) || 0) || folderName(left.folder).localeCompare(folderName(right.folder), undefined, { sensitivity: "base" }));
   }
 
-  // The section above the tree has every working workspace, wherever in the tree it is, also in a group that is closed, and after them those that finished. The tree keeps its rows of them too.
+  // The running section above the tree has every working workspace, wherever in the tree it is, also in a group that is closed. The tree keeps its rows of them too.
   runningWorkspaces() {
     return this.ordered(this.workspaces.filter(item => this.anySession(item.id, this.busy) && (!this.filtering || this.matchesWorkspace(item) || this.inMatchingGroup(item.groupId))));
   }
 
-  // Those that finished and have not been opened, the one that finished last first.
+  // The completed section, above the running one, has those that finished and have not been opened, the one that finished last first.
   finishedWorkspaces() {
     return this.workspaces.filter(item => this.finished.has(item.id) && !this.anySession(item.id, this.busy) && (!this.filtering || this.matchesWorkspace(item) || this.inMatchingGroup(item.groupId))).sort((left, right) => Date.parse(this.finished.get(right.id)) - Date.parse(this.finished.get(left.id)));
   }
 
   workspaceRow(workspace, style, done, ...actions) {
     const delegatedBy = this.delegations.get(workspace.id)?.from;
-    const detail = [done ? "Finished" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
+    const detail = [done ? "Completed" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
     const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
     return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : done ? " finished" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
       h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
       ...actions);
   }
 
-  renderRunning() {
-    const running = this.runningWorkspaces();
+  renderTopSections() {
     const done = this.finishedWorkspaces();
-    this.runningSection.hidden = running.length === 0 && done.length === 0;
-    this.runningTitle.textContent = done.length === 0 ? "Running" : running.length === 0 ? "Finished" : "Running and Finished";
-    this.runningList.replaceChildren(...running.map(workspace => this.workspaceRow(workspace)), ...done.map(workspace => this.workspaceRow(workspace, undefined, true)));
+    const running = this.runningWorkspaces();
+    this.completedList.replaceChildren(...done.map(workspace => this.workspaceRow(workspace, undefined, true)));
+    this.runningList.replaceChildren(...running.map(workspace => this.workspaceRow(workspace)));
+    this.completedSection.hidden = done.length === 0;
+    this.runningSection.hidden = running.length === 0;
+    this.topSections.hidden = done.length === 0 && running.length === 0;
   }
 
   addEntries(parent, depth, showAll) {
@@ -8173,7 +8179,7 @@ class Home {
 
   renderDrawer() {
     this.renderSessions();
-    this.renderRunning();
+    this.renderTopSections();
 
     if (this.filtering && this.entries.length === 0) {
       this.drawerList.replaceChildren(h("div", { class: "muted", style: "padding:8px" }, "No workspaces match."));
