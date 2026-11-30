@@ -3904,6 +3904,11 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Settle();
             Assert.False(Named<Border>("SideMarker").IsEffectivelyVisible);
             Assert.False(Named<TextBlock>("SessionContextLabel").IsEffectivelyVisible);
+            // The title is the button itself, with nothing beside its words to say that it opens something.
+            Assert.Equal(["application"], Named<Button>("SessionsButton").GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text));
+            // As much room is left of the words as right of them, so pointing at them shows a button around them.
+            double before = Avalonia.VisualExtensions.TranslatePoint(Named<TextBlock>("TitleText"), new Avalonia.Point(), Named<Button>("SessionsButton"))!.Value.X;
+            Assert.Equal(before, Named<Button>("SessionsButton").Bounds.Width - before - Named<TextBlock>("TitleText").Bounds.Width, 1.0);
             Named<Button>("SessionsButton").Command!.Execute(null);
             Settle();
             Grid list = Named<Grid>("SessionList");
@@ -3911,6 +3916,21 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Assert.True(Shows("Main"));
             Assert.True(Shows("fix-login"));
             Assert.True(Shows("Bringing In"));
+            // In each entry the name and the status start at the same place: at the entry's edge for main, and past the icon for a side session.
+            double Left(Avalonia.Visual item) => Math.Round(Avalonia.VisualExtensions.TranslatePoint(item, new Avalonia.Point(), list)!.Value.X);
+            T[] Parts<T>(string name) where T : Control => [.. list.GetVisualDescendants().OfType<T>().Where(item => item.Name == name)];
+            TextBlock[] names = Parts<TextBlock>("SessionEntryName");
+            TextBlock[] statuses = Parts<TextBlock>("SessionEntryStatus");
+            Assert.Equal(model.Sessions.Entries.Count, names.Length);
+            Assert.True(names.Length >= 3);
+            Assert.Equal(names.Select(Left), statuses.Select(Left));
+            double edge = Left(names[0].GetVisualAncestors().OfType<Button>().First()) + 8;
+            Assert.Equal(edge, Left(names[0]));
+            Assert.Equal([false, .. Enumerable.Repeat(true, names.Length - 1)], Parts<Avalonia.Controls.Shapes.Path>("SessionEntryIcon").Select(icon => icon.IsEffectivelyVisible));
+            Assert.All(Parts<Avalonia.Controls.Shapes.Path>("SessionEntryIcon").Skip(1), icon => Assert.Equal(edge, Left(icon), 1.0));
+            Assert.All(names.Skip(1), found => Assert.InRange(Left(found) - edge, 10, 24));
+            // The heading of the list starts where its entries do.
+            Assert.Equal(edge, Left(list.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Text == "Sessions")), 1.0);
             Assert.Single(Buttons(list), button => Equals(button.Content, "Cancel Bring In"));
             Button dots = Assert.Single(Buttons(list), button => Equals(button.Content, "⋯"));
             Assert.DoesNotContain(Buttons(list), button => Equals(button.Content, "Rename"));

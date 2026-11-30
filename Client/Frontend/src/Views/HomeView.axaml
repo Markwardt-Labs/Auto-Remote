@@ -40,15 +40,15 @@
           </StackPanel>
           <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="4" VerticalAlignment="Center" HorizontalAlignment="Center">
             <local:TouchButton Name="SessionsButton" Classes="flat sessions" VerticalAlignment="Center" ToolTip.Tip="Sessions of this workspace" Command="{Binding Sessions.ToggleCommand}" IsVisible="{Binding HasSelection}">
-              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+              <!-- The room beside the marker is its own margin, so the words stand in the middle of the button where there is none. -->
+              <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Name="TitleText" Text="{Binding Title}" Classes="serif" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <Border Grid.Column="1" Name="SideMarker" Classes="sideMarker" IsVisible="{Binding IsSideSession}" VerticalAlignment="Center" ToolTip.Tip="A side session">
+                <Border Grid.Column="1" Name="SideMarker" Classes="sideMarker" Margin="6,0,0,0" IsVisible="{Binding IsSideSession}" VerticalAlignment="Center" ToolTip.Tip="A side session">
                   <StackPanel Orientation="Horizontal" Spacing="4">
                     <Path Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="10" MaxHeight="10" />
                     <TextBlock Text="Side" FontSize="10.5" VerticalAlignment="Center" />
                   </StackPanel>
                 </Border>
-                <TextBlock Grid.Column="2" Text="▾" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
               </Grid>
             </local:TouchButton>
             <TextBlock Text="{Binding Title}" Classes="serif" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsVisible="{Binding !HasSelection}" />
@@ -1159,8 +1159,8 @@
       <Border Background="Transparent" PointerPressed="CloseSessions" />
       <Border Name="SessionCard" Focusable="True" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="10" MaxWidth="380" MaxHeight="560" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="8,56,8,8">
         <DockPanel DataContext="{Binding Sessions}">
-          <TextBlock DockPanel.Dock="Top" Text="Sessions" Classes="serif" FontSize="16" Margin="6,2,6,8" />
-          <TextBlock DockPanel.Dock="Bottom" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" Margin="6,6,6,0" />
+          <TextBlock DockPanel.Dock="Top" Text="Sessions" Classes="serif" FontSize="16" Margin="8,2,8,8" />
+          <TextBlock DockPanel.Dock="Bottom" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" Margin="8,6,8,0" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
            <StackPanel>
             <ItemsControl ItemsSource="{Binding Entries}">
@@ -1169,14 +1169,15 @@
                   <StackPanel Margin="0,0,0,2">
                     <Grid ColumnDefinitions="*,Auto,Auto">
                       <local:TouchButton Grid.Column="0" Classes="flat session" Classes.on="{Binding IsShown}" IsEnabled="{Binding CanOpen}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,5" Command="{Binding $parent[ItemsControl].DataContext.ChooseCommand}" CommandParameter="{Binding}">
-                        <StackPanel>
-                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                            <Path Grid.Column="0" Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="11" MaxHeight="11" IsVisible="{Binding IsSide}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Grid.Column="2" Text="●" FontSize="8" Foreground="{DynamicResource Accent}" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
+                        <!-- The icon has a column of its own, so a name and its status start at the same place. The room beside it is its own margin, which goes with it where there is none. -->
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+                          <Path Name="SessionEntryIcon" Grid.Column="0" Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="11" MaxHeight="11" Margin="0,0,6,0" IsVisible="{Binding IsSide}" VerticalAlignment="Center" />
+                          <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBlock Name="SessionEntryName" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="●" FontSize="8" Foreground="{DynamicResource Accent}" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
                           </Grid>
-                          <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" />
-                        </StackPanel>
+                          <TextBlock Name="SessionEntryStatus" Grid.Row="1" Grid.Column="1" Text="{Binding Detail}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                        </Grid>
                       </local:TouchButton>
                       <local:TouchButton Grid.Column="1" Content="Cancel Bring In" FontSize="12" Padding="8,4" VerticalAlignment="Center" IsVisible="{Binding IsIntegrating}" Command="{Binding $parent[ItemsControl].DataContext.CancelIntegrationCommand}" CommandParameter="{Binding}" />
                       <local:TouchButton Grid.Column="2" Content="⋯" Classes="flat" Padding="10,4" VerticalAlignment="Center" ToolTip.Tip="Session actions" IsVisible="{Binding HasActions}" Command="{Binding $parent[ItemsControl].DataContext.ExpandCommand}" CommandParameter="{Binding}" />

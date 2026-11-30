@@ -387,18 +387,21 @@ button.icon.recording { color: var(--danger); }
 .topbar .title button.sessions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; padding: 2px 8px; background: transparent; border: 0; font: inherit; }
 .topbar .title button.sessions:disabled { opacity: 1; cursor: default; background: transparent; }
 .topbar .title button.sessions .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar .title button.sessions .chevron { flex: none; font-size: 12px; opacity: .7; }
 .side-marker { flex: none; display: inline-flex; align-items: center; gap: 4px; font: 10.5px system-ui, sans-serif; border: 1px solid var(--accent); border-radius: 3px; padding: 1px 5px; }
 .side-marker[hidden] { display: none; }
 .sessions-wrap { position: absolute; inset: 0; z-index: 12; }
 .sessions-wrap[hidden] { display: none; }
 .sessions-card { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); width: min(380px, calc(100% - 16px)); max-height: calc(100% - 72px); display: flex; flex-direction: column; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
-.sessions-card h3 { font-size: 16px; margin: 2px 6px; }
+.sessions-card h3 { font-size: 16px; margin: 2px 8px; }
 .sessions-card .rows { overflow-y: auto; min-height: 0; }
 .session-row { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
 .session-row button.pick { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 5px 8px; }
 .session-row button.pick:hover:not(:disabled) { background: var(--hover); }
 .session-row button.pick.on { background: var(--selection); }
+/* The icon has a column of its own, so a name and its status start at the same place. */
+.session-row button.pick .entry { display: flex; align-items: flex-start; gap: 6px; }
+.session-row button.pick .entry > svg { flex: none; margin-top: 3px; }
+.session-row button.pick .lines { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .session-row button.pick .name { display: flex; align-items: center; gap: 6px; }
 .session-row button.pick .name span:not(.dot) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row .dot { color: var(--accent); font-size: 8px; }
@@ -7794,8 +7797,7 @@ class Home {
     this.menuButton = h("button", { class: "flat menu", title: "Workspaces", onclick: () => this.setDrawer(!this.drawerOpen) }, "☰");
     this.titleText = h("span", { class: "name" }, "Auto Remote");
     this.sideMarker = h("span", { class: "side-marker", hidden: true, title: "A side session" }, icon("session"), "Side");
-    this.chevron = h("span", { class: "chevron", hidden: true }, "▾");
-    this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker, this.chevron);
+    this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker);
     this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => this.showLoopEditor() }, icon("loop"));
     this.limitIndicator = h("button", { class: "flat icon loop-indicator limit-indicator", hidden: true, onclick: () => this.showLimitPause() }, icon("pause"));
     this.notifyButton = h("button", { class: "flat icon loop-indicator notify", hidden: true, onclick: () => this.toggleNotify() }, icon("bell"));
@@ -8007,7 +8009,6 @@ class Home {
     this.titleText.textContent = info ? workspaceName(info) : "Auto Remote";
     this.sessionsButton.disabled = !info;
     this.sideMarker.hidden = !info?.side;
-    this.chevron.hidden = !info;
   }
 
   toggleSessions(open = this.sessionsWrap.hidden) {
@@ -8046,8 +8047,11 @@ class Home {
       const status = this.sessionStatus(session);
       const detail = side?.integrateWhenFinished && ready ? `${status} - When Done: Bring Into Main` : status;
       const pick = h("button", { class: `pick${(this.activeId ?? main?.id) === session.id ? " on" : ""}`, disabled: !!side && !ready, onclick: () => { this.toggleSessions(false); this.showSession(session.id); } },
-        h("div", { class: "name" }, ...(side ? [icon("session")] : []), h("span", {}, side ? side.name : "Main"), ...(this.busy.has(session.id) ? [h("span", { class: "dot" }, "●")] : [])),
-        h("div", { class: "muted small" }, detail));
+        h("div", { class: "entry" },
+          ...(side ? [icon("session")] : []),
+          h("div", { class: "lines" },
+            h("div", { class: "name" }, h("span", {}, side ? side.name : "Main"), ...(this.busy.has(session.id) ? [h("span", { class: "dot" }, "●")] : [])),
+            h("div", { class: "muted small" }, detail))));
       const row = h("div", { class: "session-row" },
         pick,
         ...(side?.state === "Integrating" ? [h("button", { class: "small", onclick: () => this.beginCancelIntegration(session) }, "Cancel Bring In")] : []),
