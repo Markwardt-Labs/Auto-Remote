@@ -52,6 +52,8 @@ internal interface IDiagramSource
 /// <inheritdoc />
 internal sealed class DiagramSource(IServerConnection connection) : IDiagramSource
 {
+    private readonly ISvgReader svgs = new SvgReader();
+
     private readonly ConcurrentDictionary<string, DiagramPicture> drawn = new();
 
     private readonly ConcurrentDictionary<string, Task<DiagramPicture>> drawing = new();
@@ -110,19 +112,10 @@ internal sealed class DiagramSource(IServerConnection connection) : IDiagramSour
     {
         try
         {
-            using Svg.Skia.SKSvg document = new();
-
-            if (document.FromSvg(svg) is null || document.Picture is not { } drawing)
-            {
-                throw new InvalidDataException("The server sent a diagram that is not an SVG.");
-            }
-
+            using MemoryStream text = new(Encoding.UTF8.GetBytes(svg));
+            using Svg.Skia.SKSvg document = svgs.Read(text);
+            SkiaSharp.SKPicture drawing = document.Picture!;
             SkiaSharp.SKRect bounds = drawing.CullRect;
-
-            if (bounds.Width < 1 || bounds.Height < 1)
-            {
-                throw new InvalidDataException("The diagram is empty.");
-            }
 
             float scale = (float)Math.Min(sharpness, largestSide / Math.Max(bounds.Width, bounds.Height));
             using MemoryStream stream = new();
@@ -130,7 +123,7 @@ internal sealed class DiagramSource(IServerConnection connection) : IDiagramSour
             stream.Position = 0;
             return new DiagramPicture { Image = new Avalonia.Media.Imaging.Bitmap(stream), Width = bounds.Width, Height = bounds.Height, Scale = scale };
         }
-        catch (Exception exception) when (exception is not InvalidDataException and (ArgumentException or InvalidOperationException or NullReferenceException or FormatException or System.Xml.XmlException))
+        catch (Exception exception) when (exception is InvalidDataException or ArgumentException or InvalidOperationException or NullReferenceException or FormatException)
         {
             throw new InvalidDataException($"The diagram cannot be drawn: {exception.Message}", exception);
         }

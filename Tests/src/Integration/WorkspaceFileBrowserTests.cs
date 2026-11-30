@@ -62,7 +62,7 @@ public sealed class WorkspaceFileBrowserTests
         using TempFolder temp = new();
         File.WriteAllText(temp.Combine("a.txt"), "héllo");
 
-        FileContent content = await browser.Read(Workspace(temp), "a.txt", CancellationToken.None);
+        FileContent content = await browser.Read(Workspace(temp), "a.txt", null, CancellationToken.None);
 
         Assert.Equal("héllo", content.Text);
         Assert.False(content.Truncated);
@@ -74,7 +74,7 @@ public sealed class WorkspaceFileBrowserTests
         using TempFolder temp = new();
         File.WriteAllText(temp.Combine("big.txt"), new string('a', 300 * 1024));
 
-        FileContent content = await browser.Read(Workspace(temp), "big.txt", CancellationToken.None);
+        FileContent content = await browser.Read(Workspace(temp), "big.txt", null, CancellationToken.None);
 
         Assert.True(content.Truncated);
         Assert.Equal(256 * 1024, content.Text.Length);
@@ -86,9 +86,89 @@ public sealed class WorkspaceFileBrowserTests
         using TempFolder temp = new();
         File.WriteAllBytes(temp.Combine("b.bin"), [1, 0, 2]);
 
-        await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "b.bin", CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "../etc/passwd", CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "missing.txt", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "b.bin", null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "../etc/passwd", null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "missing.txt", null, CancellationToken.None));
+    }
+
+    public static TheoryData<string, byte[], string> Images => new()
+    {
+        { "picture.png", TestImages.Png(3, 2), "image/png" },
+        { "photo.jpg", TestImages.Photo(1), "image/jpeg" },
+        { "move.gif", TestImages.AnimatedGif(), "image/gif" },
+        { "old.gif", [.. "GIF87a"u8, 1, 0, 1, 0, 0, 0, 0, 0x3B], "image/gif" },
+        { "modern.webp", [.. "RIFF"u8, 20, 0, 0, 0, .. "WEBPVP8 "u8, 0, 0, 0, 0], "image/webp" },
+        { "flat.bmp", [.. "BM"u8, 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0], "image/bmp" },
+        { "app.ico", [0, 0, 1, 0, 1, 0, 16, 16], "image/x-icon" },
+        { "Drawing.SVG", TestImages.Svg(10), "image/svg+xml" },
+        { "no-extension", TestImages.Png(1, 1), "image/png" },
+        { "wrongly-named.txt", TestImages.AnimatedGif(), "image/gif" }
+    };
+
+    [Theory]
+    [MemberData(nameof(Images))]
+    public async Task Read_ReturnsTheWholeOfAnImageToldByItsContent(string name, byte[] data, string type)
+    {
+        using TempFolder temp = new();
+        File.WriteAllBytes(temp.Combine(name), data);
+
+        FileContent content = await browser.Read(Workspace(temp), name, null, CancellationToken.None);
+
+        Assert.Equal((name, string.Empty, false), (content.Path, content.Text, content.Truncated));
+        Assert.Equal((type, (long)data.Length), (content.Image!.MediaType, content.Image.Size));
+        Assert.Equal(data, content.Image.Data!.Value.ToArray());
+    }
+
+    [Theory]
+    [InlineData("cars.txt", "BMW and other cars")]
+    [InlineData("notes.txt", "RIFF is a container format")]
+    [InlineData("code.cs", "<svg> is drawn here")]
+    [InlineData("empty.svg", "")]
+    public async Task Read_LeavesTextThatOnlyLooksALittleLikeAnImageAsText(string name, string text)
+    {
+        using TempFolder temp = new();
+        File.WriteAllText(temp.Combine(name), text);
+
+        FileContent content = await browser.Read(Workspace(temp), name, null, CancellationToken.None);
+
+        Assert.Equal((text, (FileImage?)null), (content.Text, content.Image));
+    }
+
+    [Fact]
+    public async Task Read_LeavesOutTheBytesOfAnImageThatTheClientAlreadyHas()
+    {
+        using TempFolder temp = new();
+        File.WriteAllBytes(temp.Combine("a.png"), TestImages.Png(4, 4));
+        FileContent first = await browser.Read(Workspace(temp), "a.png", null, CancellationToken.None);
+
+        FileContent same = await browser.Read(Workspace(temp), "a.png", first.Image!.Version, CancellationToken.None);
+        File.WriteAllBytes(temp.Combine("a.png"), TestImages.Png(4, 4, SkiaSharp.SKColors.Blue));
+        FileContent changed = await browser.Read(Workspace(temp), "a.png", first.Image.Version, CancellationToken.None);
+
+        Assert.Null(same.Image!.Data);
+        Assert.Equal((first.Image.Version, first.Image.Size), (same.Image.Version, same.Image.Size));
+        Assert.NotEqual(first.Image.Version, changed.Image!.Version);
+        Assert.NotNull(changed.Image.Data);
+    }
+
+    [Fact]
+    public async Task Read_RefusesAnImageTooLargeToShowButReadsALargeSvgAsText()
+    {
+        using TempFolder temp = new();
+        byte[] large = new byte[20 * 1024 * 1024 + 1];
+        TestImages.Png(1, 1).CopyTo(large, 0);
+        File.WriteAllBytes(temp.Combine("large.png"), large);
+        File.WriteAllBytes(temp.Combine("limit.png"), large[..^1]);
+        File.WriteAllText(temp.Combine("large.svg"), "<svg>" + new string(' ', 20 * 1024 * 1024) + "</svg>");
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => browser.Read(Workspace(temp), "large.png", null, CancellationToken.None));
+        FileContent atLimit = await browser.Read(Workspace(temp), "limit.png", null, CancellationToken.None);
+        FileContent svg = await browser.Read(Workspace(temp), "large.svg", null, CancellationToken.None);
+
+        Assert.Equal("This image is larger than 20 MB, which is too large to show.", refused.Message);
+        Assert.Equal(20 * 1024 * 1024, atLimit.Image!.Data!.Value.Length);
+        Assert.Null(svg.Image);
+        Assert.Equal((true, 256 * 1024), (svg.Truncated, svg.Text.Length));
     }
 
     private static async Task Until(Func<bool> condition, object gate)

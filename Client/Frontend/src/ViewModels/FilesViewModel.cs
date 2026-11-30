@@ -85,6 +85,12 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
 
     private FileContent? preview;
 
+    private FileContent? sourceFile;
+
+    private bool showImageSource;
+
+    private readonly int maxSourceBytes = 256 * 1024;
+
     private GitDiff? diff;
 
     private string diffTitle = string.Empty;
@@ -188,7 +194,16 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
                     Diff = null;
                 }
 
-                if (value is null)
+                // A file that is opened shows its picture, and keeps showing its source while it is read again.
+                if (before != value?.Path)
+                {
+                    showImageSource = false;
+                    Raise(nameof(ShowImageSource));
+                }
+
+                sourceFile = Source(value);
+
+                if (sourceFile is null)
                 {
                     Find.IsOpen = false;
                 }
@@ -199,20 +214,67 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
                 }
                 else
                 {
-                    Find.Show(value?.Text ?? string.Empty, before != value?.Path);
+                    Find.Show(sourceFile?.Text ?? string.Empty, before != value?.Path);
                 }
 
-                Raise(nameof(IsFindable));
                 Raise(nameof(IsPreviewing));
                 Raise(nameof(IsMarkdownPreview));
                 Raise(nameof(MarkdownSource));
                 ApplyNumbered();
-                Raise(nameof(IsTextPreview));
-                Raise(nameof(PreviewTitle));
+                Raise(nameof(IsSvgPreview));
+                RaiseShownAs();
                 _ = Reveal(OpenPath != opened);
             }
         }
     }
+
+    /// <summary>
+    /// Gets the previewed file's text as it is shown: of a text file the file itself, of an SVG whose source is asked for its text, and <see langword="null" /> while a picture shows.
+    /// </summary>
+    public FileContent? SourceFile => sourceFile;
+
+    /// <summary>
+    /// Gets the previewed image file while its picture is what shows, and <see langword="null" /> otherwise.
+    /// </summary>
+    public FileContent? ImageFile => IsImagePreview ? preview : null;
+
+    /// <summary>
+    /// Gets a value indicating whether the previewed file is shown as a picture.
+    /// </summary>
+    public bool IsImagePreview => preview?.Image is not null && !(IsSvgPreview && showImageSource);
+
+    /// <summary>
+    /// Gets a value indicating whether the previewed file is an SVG, which is both a picture and a text.
+    /// </summary>
+    public bool IsSvgPreview => preview?.Image?.MediaType == "image/svg+xml";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the previewed SVG shows its source instead of its picture; every file starts with its picture.
+    /// </summary>
+    public bool ShowImageSource
+    {
+        get => showImageSource;
+        set
+        {
+            if (Set(ref showImageSource, value))
+            {
+                sourceFile = Source(preview);
+
+                if (sourceFile is null)
+                {
+                    Find.IsOpen = false;
+                }
+
+                Find.Show(sourceFile?.Text ?? string.Empty, true);
+                RaiseShownAs();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether what is previewed has lines that can wrap: a diff, or text that is not rendered markdown.
+    /// </summary>
+    public bool CanWrap => !IsMarkdownPreview && !IsImagePreview;
 
     /// <summary>
     /// Gets or sets a value indicating whether long lines of the previewed text wrap instead of scrolling sideways.
@@ -262,6 +324,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
             {
                 Raise(nameof(IsDiffPreview));
                 Raise(nameof(IsPreviewing));
+                Raise(nameof(CanWrap));
                 Raise(nameof(PreviewKind));
                 Raise(nameof(PreviewTitle));
                 _ = Reveal(OpenPath != opened);
@@ -282,7 +345,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the previewed file is markdown and is shown rendered.
     /// </summary>
-    public bool IsMarkdownPreview => preview is not null && (preview.Path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || preview.Path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase));
+    public bool IsMarkdownPreview => preview is { Image: null } && (preview.Path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || preview.Path.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Gets the text the markdown view renders: the previewed file when it is markdown, and nothing otherwise, so a code file is never parsed as markdown behind the scenes.
@@ -358,7 +421,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the previewed file can be searched with the find bar.
     /// </summary>
-    public bool IsFindable => preview is not null;
+    public bool IsFindable => sourceFile is not null;
 
     /// <summary>
     /// Gets or sets the text of the rendered markdown preview as the view lays it out, which the find bar searches.
@@ -381,12 +444,12 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the previewed file is shown as plain text.
     /// </summary>
-    public bool IsTextPreview => preview is not null && !IsMarkdownPreview;
+    public bool IsTextPreview => sourceFile is not null && !IsMarkdownPreview;
 
     /// <summary>
     /// Gets the previewed file's path, with a note when it was cut short.
     /// </summary>
-    public string PreviewTitle => diff is not null ? diffTitle : preview is null ? string.Empty : preview.Truncated ? $"{preview.Path} (first part only)" : preview.Path;
+    public string PreviewTitle => diff is not null ? diffTitle : preview is null ? string.Empty : (sourceFile ?? preview).Truncated ? $"{preview.Path} (first part only)" : preview.Path;
 
     /// <summary>
     /// Gets a value indicating whether the tree has controls to move its root, which only the layout that is not desktop needs since the desktop tree always starts at the workspace folder.
@@ -538,6 +601,33 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
 
         Preview = content;
         return true;
+    }
+
+    private FileContent? Source(FileContent? content)
+    {
+        if (content?.Image is not { } image)
+        {
+            return content;
+        }
+
+        if (!showImageSource || image.MediaType != "image/svg+xml" || image.Data is not { } data)
+        {
+            return null;
+        }
+
+        using StreamReader reader = new(new MemoryStream(data.Span[..Math.Min(data.Length, maxSourceBytes)].ToArray()), Encoding.UTF8);
+        return new FileContent { Path = content.Path, Text = reader.ReadToEnd(), Truncated = data.Length > maxSourceBytes };
+    }
+
+    private void RaiseShownAs()
+    {
+        Raise(nameof(SourceFile));
+        Raise(nameof(ImageFile));
+        Raise(nameof(IsImagePreview));
+        Raise(nameof(CanWrap));
+        Raise(nameof(IsFindable));
+        Raise(nameof(IsTextPreview));
+        Raise(nameof(PreviewTitle));
     }
 
     private void Remember(Target target)
@@ -717,6 +807,12 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
 
             if (result.Line > 0)
             {
+                // A line that was found is in the source.
+                if (IsSvgPreview)
+                {
+                    ShowImageSource = true;
+                }
+
                 Find.Query = text;
                 Find.IsOpen = true;
 
@@ -891,7 +987,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
 
             FileContent? content = null;
             int request = previewRequest;
-            bool read = await Attempt(async () => content = await connection.ReadFile(workspaceId, open.Path, CancellationToken.None));
+            bool read = await Attempt(async () => content = open.Image is { } shown ? await connection.ReadFileAgain(workspaceId, open.Path, shown.Version, CancellationToken.None) : await connection.ReadFile(workspaceId, open.Path, CancellationToken.None));
             previewRead = DateTimeOffset.UtcNow;
 
             if (request != previewRequest || !ReferenceEquals(preview, open))
@@ -903,7 +999,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
             {
                 Preview = null;
             }
-            else if (content is not null && (content.Text != open.Text || content.Truncated != open.Truncated || content.Path != open.Path))
+            else if (content is not null && (content.Text != open.Text || content.Truncated != open.Truncated || content.Path != open.Path || content.Image?.Version != open.Image?.Version))
             {
                 Preview = content;
             }

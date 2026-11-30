@@ -322,7 +322,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.SearchFiles:
                 return new RemoteResponse { Id = 0, SearchResults = await files.Search(await workspaces.Get(RequireWorkspace(request), cancellation), Require(request.Text, "text"), request.SearchContent == true, request.ShowHidden == true, cancellation) };
             case RemoteCommand.ReadFile:
-                return new RemoteResponse { Id = 0, Content = await files.Read(await workspaces.Get(RequireWorkspace(request), cancellation), Require(request.Path, "path"), cancellation) };
+                return new RemoteResponse { Id = 0, Content = await files.Read(await workspaces.Get(RequireWorkspace(request), cancellation), Require(request.Path, "path"), request.KnownVersion, cancellation) };
             case RemoteCommand.WatchWorkspace:
                 Watch(owner, await workspaces.Get(RequireWorkspace(request), cancellation));
                 return new RemoteResponse { Id = 0 };

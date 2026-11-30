@@ -519,14 +519,25 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<FileSearchResult>> SearchFiles(Guid id, string text, bool content, bool showHidden, CancellationToken cancellation);
 
     /// <summary>
-    /// Reads a text file inside a workspace's folder.
+    /// Reads a text or image file inside a workspace's folder.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="path">The file relative to the workspace folder.</param>
     /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>The file text.</returns>
+    /// <returns>The file text or picture.</returns>
     /// <exception cref="RemoteException">The server refused.</exception>
     Task<FileContent> ReadFile(Guid id, string path, CancellationToken cancellation);
+
+    /// <summary>
+    /// Reads a file again that is shown as an image, without having its bytes sent again while they are the same.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="path">The file relative to the workspace folder.</param>
+    /// <param name="knownVersion">The <see cref="FileImage.Version" /> of what is shown.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The file as it is now; the picture of one that has not changed comes without its <see cref="FileImage.Data" />.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<FileContent> ReadFileAgain(Guid id, string path, string knownVersion, CancellationToken cancellation);
 
     /// <summary>
     /// Asks the server to clone a repository into a new folder and create a workspace in it.
@@ -1420,6 +1431,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<FileContent> ReadFile(Guid id, string path, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ReadFile, WorkspaceId = id, Path = path }, cancellation)).Content ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<FileContent> ReadFileAgain(Guid id, string path, string knownVersion, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ReadFile, WorkspaceId = id, Path = path, KnownVersion = knownVersion }, cancellation)).Content ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<WorkspaceInfo> CloneWorkspace(string url, string parent, string? name, AiService? service, string? apiKey, Guid? groupId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.CloneWorkspace, Url = url, Path = parent, Name = name, Service = service, ApiKey = apiKey, GroupId = groupId }, cancellation)).Workspace ?? throw Malformed();

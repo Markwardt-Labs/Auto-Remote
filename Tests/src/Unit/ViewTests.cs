@@ -4368,6 +4368,349 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.True(opens);
     }
 
+    // Shows a workspace whose files are these images, and opens one of them.
+    private async Task<T> InAnImage<T>(int width, string name, Func<byte[]> data, Func<Screen, FilesViewModel, Func<string, Task>, Func<Func<bool>, bool>, T> actions)
+    {
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new GitStatus { IsRepo = false });
+        connection.Setup(x => x.ListFiles(workspace.Id, string.Empty, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceFiles { Path = string.Empty, Entries = [new FileEntry { Name = name, Path = name, IsFolder = false }] });
+        string type = Path.GetExtension(name) switch { ".svg" => "image/svg+xml", ".gif" => "image/gif", _ => "image/png" };
+        connection.Setup(x => x.ReadFile(workspace.Id, name, It.IsAny<CancellationToken>())).ReturnsAsync(() => new FileContent { Path = name, Text = string.Empty, Image = new FileImage { MediaType = type, Version = "1", Size = data().Length, Data = data() } });
+
+        return await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            FilesViewModel files = screen.Model.Active!.Files;
+
+            // Waits for what happens away from the screen's thread, such as decoding.
+            bool Until(Func<bool> done)
+            {
+                for (int attempt = 0; attempt < 300 && !done(); attempt++)
+                {
+                    screen.Settle();
+                    Thread.Sleep(10);
+                }
+
+                screen.Settle();
+                return done();
+            }
+
+            Task Open(string path)
+            {
+                Until(() => files.Nodes.Any(node => node.Path == path));
+
+                if (width < 600)
+                {
+                    screen.Model.Active!.ShowFilesCommand.Execute(null);
+                }
+
+                return files.Choose(files.Nodes.Single(node => node.Path == path));
+            }
+
+            return actions(screen, files, Open, Until);
+        });
+    }
+
+    private void Click(Window window, Control control)
+    {
+        Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+        window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+    }
+
+    private bool Shows(Screen screen, string name) => screen.Window.GetVisualDescendants().OfType<Control>().Any(control => control.Name == name && control.IsEffectivelyVisible);
+
+    private bool ImageIsShown(Screen screen) => Shows(screen, "ImagePreview") && screen.Window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Name == "ImageInfo" && block.Text is { Length: > 0 });
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task HomeView_ShowsAnImageFittedWithItsSizeAndZoomsAndMovesIt(int width)
+    {
+        byte[] data = TestImages.Png(2000, 1000);
+
+        await InAnImage(width, "wide.png", () => data, (screen, files, open, until) =>
+        {
+            _ = open("wide.png");
+            Assert.True(until(() => ImageIsShown(screen)), "The picture never showed.");
+            ImageView view = screen.Named<ImageView>("ImagePreview");
+            ScrollViewer scroller = screen.Named<ScrollViewer>("ImageScroller");
+            Border surface = screen.Named<Border>("ImageSurface");
+            TextBlock info = screen.Named<TextBlock>("ImageInfo");
+            double fit = scroller.Bounds.Width / 2000;
+
+            // Fitted, with nothing to scroll, and in the middle.
+            Assert.True(view.IsFitted);
+            Assert.Equal(fit, view.Zoom, 3);
+            Assert.InRange(surface.Bounds.Width, scroller.Bounds.Width - 1, scroller.Bounds.Width);
+            Assert.InRange(surface.Bounds.Height, surface.Bounds.Width / 2 - 1, surface.Bounds.Width / 2 + 1);
+            Avalonia.Point corner = Avalonia.VisualExtensions.TranslatePoint(surface, default, scroller)!.Value;
+            Assert.InRange(corner.Y - (scroller.Bounds.Height - surface.Bounds.Height) / 2, -1, 1);
+            Assert.Equal($"2000 × 1000 · {data.Length / 1024.0:0} KB · {Math.Round(fit * 100)}%", info.Text);
+            Assert.False(Shows(screen, "ImageSourceToggle"));
+            Assert.DoesNotContain(screen.Window.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>(), toggle => toggle.IsEffectivelyVisible && $"{ToolTip.GetTip(toggle)}" is "Word wrap" or "Find (Ctrl+F)");
+            TouchButton[] tools = [screen.Named<TouchButton>("ImageZoomOutButton"), screen.Named<TouchButton>("ImageZoomInButton"), screen.Named<TouchButton>("ImageActualSizeButton")];
+            Assert.All(tools, tool => Assert.InRange(Avalonia.VisualExtensions.TranslatePoint(tool, new Avalonia.Point(tool.Bounds.Width, 0), screen.Window)!.Value.X, 1, width));
+
+            Click(screen.Window, tools[1]);
+            screen.Settle();
+            Assert.False(view.IsFitted);
+            Assert.Equal(fit * 1.25, view.Zoom, 3);
+            Click(screen.Window, tools[0]);
+            screen.Settle();
+            Assert.Equal(fit, view.Zoom, 3);
+
+            Click(screen.Window, tools[2]);
+            screen.Settle();
+            Assert.Equal((1, 2000.0), (view.Zoom, surface.Bounds.Width));
+            Assert.EndsWith("· 100%", info.Text);
+            Assert.True(scroller.Extent.Width >= 2000);
+            // What was in the middle stays there.
+            Assert.InRange(scroller.Offset.X - (2000 - scroller.Bounds.Width) / 2, -3, 3);
+
+            // A mouse drags the picture along.
+            Avalonia.Point middle = Avalonia.VisualExtensions.TranslatePoint(scroller, new Avalonia.Point(scroller.Bounds.Width / 2, scroller.Bounds.Height / 2), screen.Window)!.Value;
+            Avalonia.Vector from = scroller.Offset;
+            screen.Window.MouseDown(middle, Avalonia.Input.MouseButton.Left);
+            screen.Window.MouseMove(middle + new Avalonia.Point(60, 40));
+            screen.Window.MouseUp(middle + new Avalonia.Point(60, 40), Avalonia.Input.MouseButton.Left);
+            screen.Settle();
+            Assert.InRange(scroller.Offset.X - (from.X - 60), -1, 1);
+            Avalonia.Vector dropped = scroller.Offset;
+            screen.Window.MouseMove(middle);
+            screen.Settle();
+            Assert.Equal(dropped, scroller.Offset);
+
+            Click(screen.Window, tools[2]);
+            screen.Settle();
+            Assert.True(view.IsFitted);
+            Assert.Equal(default, scroller.Offset);
+
+            // Ctrl with the wheel zooms around the pointer; the wheel alone does not zoom.
+            Avalonia.Point pointer = middle + new Avalonia.Point(scroller.Bounds.Width / 4, 0);
+            Avalonia.Point InPicture()
+            {
+                Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(screen.Window, pointer, surface)!.Value;
+                return new Avalonia.Point(at.X / view.Zoom, at.Y / view.Zoom);
+            }
+
+            screen.Window.MouseWheel(pointer, new Avalonia.Vector(0, 1));
+            screen.Settle();
+            Assert.True(view.IsFitted);
+
+            for (int notch = 0; notch < 12; notch++)
+            {
+                screen.Window.MouseWheel(pointer, new Avalonia.Vector(0, 1), Avalonia.Input.RawInputModifiers.Control);
+                screen.Settle();
+            }
+
+            Assert.Equal(Math.Min(16, fit * Math.Pow(1.25, 12)), view.Zoom, 3);
+            Avalonia.Point under = InPicture();
+            screen.Window.MouseWheel(pointer, new Avalonia.Vector(0, 1), Avalonia.Input.RawInputModifiers.Control);
+            screen.Settle();
+            Assert.InRange(InPicture().X - under.X, -3, 3);
+
+            // No further than 16 times, and no smaller than a tenth or the fit.
+            for (int notch = 0; notch < 60; notch++)
+            {
+                view.ZoomIn();
+            }
+
+            Assert.Equal(16, view.Zoom);
+
+            for (int notch = 0; notch < 60; notch++)
+            {
+                view.ZoomOut();
+            }
+
+            Assert.Equal(Math.Min(fit, 0.1), view.Zoom, 3);
+
+            // Two clicks in a row switch between the fit and the picture's own size.
+            view.ToggleActualSize();
+            view.ToggleActualSize();
+            screen.Settle();
+            Assert.True(view.IsFitted);
+            Click(screen.Window, screen.Named<Panel>("ImageStage"));
+            Click(screen.Window, screen.Named<Panel>("ImageStage"));
+            screen.Settle();
+            Assert.Equal(1, view.Zoom);
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task HomeView_FollowsAPinchOnAnImageFromWhereTheFingersStarted()
+    {
+        byte[] data = TestImages.Png(400, 300);
+
+        await InAnImage(360, "pinched.png", () => data, (screen, files, open, until) =>
+        {
+            _ = open("pinched.png");
+            Assert.True(until(() => ImageIsShown(screen)));
+            ImageView view = screen.Named<ImageView>("ImagePreview");
+            Panel room = screen.Named<Panel>("ImageRoom");
+            double fit = view.Zoom;
+            Border surface = screen.Named<Border>("ImageSurface");
+            Avalonia.Point fingers = new(room.Bounds.Width * 0.6, room.Bounds.Height * 0.55);
+            void Pinch(double scale) => room.RaiseEvent(new Avalonia.Input.PinchEventArgs(scale, fingers) { RoutedEvent = Avalonia.Input.InputElement.PinchEvent });
+            Avalonia.Point Under()
+            {
+                Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(room, fingers, surface)!.Value;
+                return new Avalonia.Point(at.X / view.Zoom, at.Y / view.Zoom);
+            }
+            Pinch(1.5);
+            screen.Settle();
+            Avalonia.Point held = Under();
+
+            // A phone tells of each finger in turn, with nothing laid out in between.
+            foreach (double scale in new[] { 2, 2.5, 3, 3.5, 4 })
+            {
+                Pinch(scale);
+            }
+
+            screen.Settle();
+            Assert.Equal(fit * 4, view.Zoom, 3);
+            Assert.InRange(Under().X - held.X, -2, 2);
+            Pinch(2);
+            screen.Settle();
+            Assert.Equal(fit * 2, view.Zoom, 3);
+
+            room.RaiseEvent(new Avalonia.Input.PinchEndedEventArgs { RoutedEvent = Avalonia.Input.InputElement.PinchEndedEvent });
+            Pinch(2);
+            screen.Settle();
+            Assert.Equal(fit * 4, view.Zoom, 3);
+            // The pinch is measured against what does not move as the picture zooms.
+            Assert.Contains(room.GestureRecognizers, recognizer => recognizer is Avalonia.Input.PinchGestureRecognizer);
+            Assert.DoesNotContain(room.GetVisualAncestors().OfType<ScrollViewer>(), ancestor => ancestor.Name == "ImageScroller");
+            return true;
+        });
+    }
+
+    [Fact]
+    public async Task HomeView_NeverEnlargesASmallImageToFitItAndKeepsItsZoomWhenItChanges()
+    {
+        byte[] data = TestImages.Png(24, 24);
+        string version = "1";
+
+        await InAnImage(1280, "icon.png", () => data, (screen, files, open, until) =>
+        {
+            _ = open("icon.png");
+            Assert.True(until(() => ImageIsShown(screen)));
+            ImageView view = screen.Named<ImageView>("ImagePreview");
+            Border surface = screen.Named<Border>("ImageSurface");
+            Image picture = (Image)surface.Child!;
+            Assert.Equal((1, 24.0, true), (view.Zoom, surface.Bounds.Width, view.IsFitted));
+            Assert.Equal(Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality, Avalonia.Media.RenderOptions.GetBitmapInterpolationMode(picture));
+
+            for (int press = 0; press < 5; press++)
+            {
+                view.ZoomIn();
+            }
+
+            double zoom = view.Zoom;
+            // Enlarged pixels stay sharp.
+            Assert.Equal(Avalonia.Media.Imaging.BitmapInterpolationMode.None, Avalonia.Media.RenderOptions.GetBitmapInterpolationMode(picture));
+
+            // The same file with new content keeps how it is shown.
+            view.File = new FileContent { Path = "icon.png", Text = string.Empty, Image = new FileImage { MediaType = "image/png", Version = version, Size = 5, Data = TestImages.Png(30, 24) } };
+            Assert.True(until(() => screen.Named<TextBlock>("ImageInfo").Text!.StartsWith("30 × 24", StringComparison.Ordinal)));
+            Assert.Equal(zoom, view.Zoom);
+
+            // Another file starts fitted.
+            view.File = new FileContent { Path = "other.png", Text = string.Empty, Image = new FileImage { MediaType = "image/png", Version = "1", Size = 5, Data = TestImages.Png(40, 24) } };
+            Assert.True(until(() => screen.Named<TextBlock>("ImageInfo").Text!.StartsWith("40 × 24", StringComparison.Ordinal)));
+            Assert.True(view.IsFitted);
+            return true;
+        });
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ImageView_PlaysAnAnimationAsOftenAsItAsksToUntilItShowsNothing(byte repeats)
+    {
+        byte[] data = TestImages.AnimatedGif(repeats);
+
+        // The dispatcher runs between the waits, which the timer of the animation needs.
+        (string frames, int after, string? info) = await fixture.Dispatch(async () =>
+        {
+            ImageView view = new() { File = new FileContent { Path = "move.gif", Text = string.Empty, Image = new FileImage { MediaType = "image/gif", Version = "1", Size = data.Length, Data = data } } };
+            Window window = new() { Width = 300, Height = 200, Content = view };
+            window.Show();
+            List<int> seen = [0];
+
+            for (int attempt = 0; attempt < 150 && seen.Count < 6; attempt++)
+            {
+                await Task.Delay(10);
+
+                if (view.ShownFrame != seen[^1])
+                {
+                    seen.Add(view.ShownFrame);
+                }
+            }
+
+            int last = view.ShownFrame;
+            view.File = null;
+            await Task.Delay(150);
+            string? text = view.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Name == "ImageInfo").Text;
+            window.Close();
+            return (string.Join(",", seen), last, text);
+        });
+
+        // One that plays twice stays on its last frame; one that never ends goes on.
+        Assert.Equal(repeats == 0 ? "0,1,0,1,0,1" : "0,1,0,1", frames);
+        Assert.Equal(1, after);
+        Assert.Equal(string.Empty, info);
+    }
+
+    [Fact]
+    public async Task HomeView_SaysWhyAnImageCannotBeShown()
+    {
+        byte[] data = [.. "GIF89a"u8, 1, 2, 3];
+
+        await InAnImage(1280, "broken.gif", () => data, (screen, files, open, until) =>
+        {
+            _ = open("broken.gif");
+            Assert.True(until(() => Shows(screen, "ImageProblem")));
+
+            Assert.Equal("The image cannot be shown. The file is damaged or incomplete.", screen.Named<TextBlock>("ImageProblem").Text);
+            Assert.Equal("9 B", screen.Named<TextBlock>("ImageInfo").Text);
+            Assert.False(screen.Named<Border>("ImageSurface").IsEffectivelyVisible);
+            return true;
+        });
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task HomeView_SwitchesAnSvgBetweenItsPictureAndItsSource(int width)
+    {
+        byte[] data = TestImages.Svg(64);
+
+        await InAnImage(width, "a-drawing-with-a-rather-long-file-name.svg", () => data, (screen, files, open, until) =>
+        {
+            _ = open("a-drawing-with-a-rather-long-file-name.svg");
+            Assert.True(until(() => ImageIsShown(screen)));
+            Assert.Equal($"64 × 64 · {data.Length} B · 100%", screen.Named<TextBlock>("ImageInfo").Text);
+            Avalonia.Controls.Primitives.ToggleButton toggle = screen.Named<Avalonia.Controls.Primitives.ToggleButton>("ImageSourceToggle");
+            Assert.InRange(Avalonia.VisualExtensions.TranslatePoint(toggle, new Avalonia.Point(toggle.Bounds.Width, 0), screen.Window)!.Value.X, 1, width);
+
+            Click(screen.Window, toggle);
+            screen.Settle();
+
+            Assert.False(Shows(screen, "ImagePreview"));
+            Assert.False(Shows(screen, "ImageZoomInButton"));
+            Assert.Contains(screen.Window.GetVisualDescendants().OfType<ScrollSafeTextBlock>(), block => block.IsEffectivelyVisible && (block.Text ?? string.Concat(block.Inlines!.OfType<Run>().Select(run => run.Text))).Contains("<rect", StringComparison.Ordinal));
+
+            Click(screen.Window, toggle);
+            Assert.True(until(() => ImageIsShown(screen)));
+            return true;
+        });
+    }
+
     private sealed class Screen : IDisposable
     {
         public Screen(IServerConnection connection, int width, ClientLayout layout = ClientLayout.Panels, IVoiceRecorder? recorder = null)

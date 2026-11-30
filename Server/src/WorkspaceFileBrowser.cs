@@ -28,14 +28,15 @@ internal interface IWorkspaceFileBrowser
     Task<IReadOnlyList<FileSearchResult>> Search(WorkspaceInfo workspace, string query, bool content, bool showHidden, CancellationToken cancellation);
 
     /// <summary>
-    /// Reads a text file inside the workspace folder.
+    /// Reads a text or image file inside the workspace folder. Images are told by how their content starts, except SVG, which is text and goes by its name.
     /// </summary>
     /// <param name="workspace">The workspace.</param>
     /// <param name="path">The file, relative to the workspace folder.</param>
+    /// <param name="knownVersion">The <see cref="FileImage.Version" /> of the image the client has of this file, whose bytes are then left out when they are still the same.</param>
     /// <param name="cancellation">Cancels the read.</param>
-    /// <returns>The file text, truncated when large.</returns>
-    /// <exception cref="RequestException">The path leaves the workspace folder, is missing, or is not a text file.</exception>
-    Task<FileContent> Read(WorkspaceInfo workspace, string path, CancellationToken cancellation);
+    /// <returns>The file text, truncated when large, or the whole of an image. An SVG too large to be shown as an image is read as text.</returns>
+    /// <exception cref="RequestException">The path leaves the workspace folder, is missing, is neither a text nor an image file, or is an image too large to be shown.</exception>
+    Task<FileContent> Read(WorkspaceInfo workspace, string path, string? knownVersion, CancellationToken cancellation);
 }
 
 /// <inheritdoc />
@@ -46,6 +47,10 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
     private readonly int maxBytes = 256 * 1024;
 
     private readonly int maxSearchBytes = 1024 * 1024;
+
+    private readonly int maxImageBytes = 20 * 1024 * 1024;
+
+    private readonly string svgType = "image/svg+xml";
 
     private readonly int maxNameResults = 50;
 
@@ -149,7 +154,7 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
         cancellation);
 
     /// <inheritdoc />
-    public async Task<FileContent> Read(WorkspaceInfo workspace, string path, CancellationToken cancellation)
+    public async Task<FileContent> Read(WorkspaceInfo workspace, string path, string? knownVersion, CancellationToken cancellation)
     {
         string root = Path.TrimEndingDirectorySeparator(workspace.Folder);
         string full = Resolve(root, path);
@@ -170,9 +175,22 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
                 read += count;
             }
 
-            if (buffer.AsSpan(0, Math.Min(read, 8192)).Contains((byte)0))
+            if (ImageType(buffer.AsSpan(0, read), full) is { } type)
             {
-                throw new RequestException("This file is not a text file.");
+                if (stream.Length <= maxImageBytes)
+                {
+                    return new FileContent { Path = Relative(root, full), Text = string.Empty, Image = await ReadImage(stream, buffer.AsMemory(0, read), type, knownVersion, cancellation) };
+                }
+
+                if (type != svgType)
+                {
+                    throw TooLarge();
+                }
+            }
+
+            if (HoldsZero(buffer.AsSpan(0, read)))
+            {
+                throw new RequestException("This file is not a text or image file.");
             }
 
             bool truncated = read > maxBytes;
@@ -182,6 +200,69 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
         {
             throw new RequestException($"Access to '{path}' is denied.");
         }
+    }
+
+    private bool HoldsZero(ReadOnlySpan<byte> start) => start[..Math.Min(start.Length, 8192)].Contains((byte)0);
+
+    private RequestException TooLarge() => new($"This image is larger than {maxImageBytes / (1024 * 1024)} MB, which is too large to show.");
+
+    private string? ImageType(ReadOnlySpan<byte> start, string path)
+    {
+        if (start.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+        {
+            return "image/png";
+        }
+
+        if (start.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]))
+        {
+            return "image/jpeg";
+        }
+
+        if (start.StartsWith("GIF87a"u8) || start.StartsWith("GIF89a"u8))
+        {
+            return "image/gif";
+        }
+
+        if (start.Length >= 12 && start.StartsWith("RIFF"u8) && start[8..12].SequenceEqual("WEBP"u8))
+        {
+            return "image/webp";
+        }
+
+        // Two letters alone could start a text, which does not have the four zero bytes a bitmap keeps free.
+        if (start.Length >= 10 && start.StartsWith("BM"u8) && start[6..10].SequenceEqual((ReadOnlySpan<byte>)[0, 0, 0, 0]))
+        {
+            return "image/bmp";
+        }
+
+        if (start.Length >= 6 && start.StartsWith((ReadOnlySpan<byte>)[0, 0, 1, 0]) && start[4] > 0 && start[5] == 0)
+        {
+            return "image/x-icon";
+        }
+
+        return start.Length > 0 && path.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) && !HoldsZero(start) ? svgType : null;
+    }
+
+    private async Task<FileImage> ReadImage(Stream stream, ReadOnlyMemory<byte> start, string type, string? knownVersion, CancellationToken cancellation)
+    {
+        using MemoryStream whole = new();
+        whole.Write(start.Span);
+        byte[] chunk = new byte[81920];
+
+        // The file may grow while it is read.
+        while (await stream.ReadAsync(chunk, cancellation) is > 0 and int count)
+        {
+            whole.Write(chunk, 0, count);
+
+            if (whole.Length > maxImageBytes)
+            {
+                throw TooLarge();
+            }
+        }
+
+        ReadOnlyMemory<byte> data = whole.GetBuffer().AsMemory(0, (int)whole.Length);
+        string version = Convert.ToHexString(SHA256.HashData(data.Span));
+        // A plain null here would become empty bytes rather than none.
+        return new FileImage { MediaType = type, Version = version, Size = data.Length, Data = version == knownVersion ? default(ReadOnlyMemory<byte>?) : data };
     }
 
     private void Walk(string root, string folder, bool showHidden, List<string> files, CancellationToken cancellation)

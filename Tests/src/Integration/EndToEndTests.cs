@@ -1019,6 +1019,16 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         Assert.Equal("copy", cloned.Name);
         Assert.Equal("hello", (await connection.ReadFile(cloned.Id, "a.txt", CancellationToken.None)).Text);
+
+        // An image crosses the connection whole, as large as it may be, and only again once it changes.
+        byte[] picture = new byte[20 * 1024 * 1024];
+        TestImages.Png(5, 5).CopyTo(picture, 0);
+        Random.Shared.NextBytes(picture.AsSpan(1024));
+        File.WriteAllBytes(Path.Combine(cloned.Folder, "large.png"), picture);
+        FileContent read = await connection.ReadFile(cloned.Id, "large.png", CancellationToken.None);
+        Assert.Equal(picture, read.Image!.Data!.Value.ToArray());
+        FileContent again = await connection.ReadFileAgain(cloned.Id, "large.png", read.Image.Version, CancellationToken.None);
+        Assert.Equal((read.Image.Version, false), (again.Image!.Version, again.Image.Data.HasValue));
         Assert.Equal("first", (await connection.GetGitStatus(cloned.Id, CancellationToken.None)).Message);
         await Assert.ThrowsAsync<RemoteException>(() => connection.CloneWorkspace(source.Path, parent.Path, "copy", null, null, null, CancellationToken.None));
     }

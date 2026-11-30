@@ -156,6 +156,11 @@ public sealed record RemoteRequest
     public string? Url { get; init; }
 
     /// <summary>
+    /// Gets the <see cref="FileImage.Version" /> of the image the client has of the file <see cref="RemoteCommand.ReadFile" /> reads, so that its bytes are not sent again while they are the same.
+    /// </summary>
+    public string? KnownVersion { get; init; }
+
+    /// <summary>
     /// Gets the branch the command compares with, merges into or rebases onto.
     /// </summary>
     public string? Base { get; init; }

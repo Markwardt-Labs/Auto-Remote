@@ -730,6 +730,12 @@ public sealed partial class HomeView : UserControl
         }
     }
 
+    private void OnImageZoomOut(object? sender, Avalonia.Interactivity.RoutedEventArgs args) => this.FindControl<ImageView>("ImagePreview")?.ZoomOut();
+
+    private void OnImageZoomIn(object? sender, Avalonia.Interactivity.RoutedEventArgs args) => this.FindControl<ImageView>("ImagePreview")?.ZoomIn();
+
+    private void OnImageActualSize(object? sender, Avalonia.Interactivity.RoutedEventArgs args) => this.FindControl<ImageView>("ImagePreview")?.ToggleActualSize();
+
     private void OnChatAutoScrollToggled(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
         if (sender is Avalonia.Controls.Primitives.ToggleButton { IsChecked: true } && this.FindControl<ScrollViewer>("MessageScroller") is { } scroller)

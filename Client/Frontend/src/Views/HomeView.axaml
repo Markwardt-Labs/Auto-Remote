@@ -837,6 +837,18 @@
                     <TextBlock Text="Read-only, viewing a diff" FontSize="11" FontStyle="Italic" Classes="muted" IsVisible="{Binding IsDiffPreview}" VerticalAlignment="Center" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                    <local:TouchButton Name="ImageZoomOutButton" Classes="icon" ToolTip.Tip="Zoom out" IsVisible="{Binding IsImagePreview}" Click="OnImageZoomOut" MinWidth="24">
+                      <TextBlock Text="&#x2212;" FontSize="13" />
+                    </local:TouchButton>
+                    <local:TouchButton Name="ImageZoomInButton" Classes="icon" ToolTip.Tip="Zoom in" IsVisible="{Binding IsImagePreview}" Click="OnImageZoomIn" MinWidth="24">
+                      <TextBlock Text="+" FontSize="13" />
+                    </local:TouchButton>
+                    <local:TouchButton Name="ImageActualSizeButton" Classes="icon" ToolTip.Tip="Actual size or fit" IsVisible="{Binding IsImagePreview}" Click="OnImageActualSize" MinWidth="24">
+                      <TextBlock Text="1:1" FontSize="11" FontWeight="SemiBold" />
+                    </local:TouchButton>
+                    <ToggleButton Name="ImageSourceToggle" Classes="icon" ToolTip.Tip="Show the source" IsChecked="{Binding ShowImageSource, Mode=TwoWay}" IsVisible="{Binding IsSvgPreview}" MinWidth="24">
+                      <TextBlock Text="&lt;/&gt;" FontSize="11" FontWeight="SemiBold" />
+                    </ToggleButton>
                     <ToggleButton Classes="icon" ToolTip.Tip="Find (Ctrl+F)" IsChecked="{Binding Find.IsOpen, Mode=TwoWay}" IsVisible="{Binding IsFindable}" Click="OnFindToggled">
                       <Path Classes="lineIcon" Data="{StaticResource FindIconGeometry}" MaxWidth="12" MaxHeight="12" />
                     </ToggleButton>
@@ -890,7 +902,7 @@
                         </Flyout>
                       </Button.Flyout>
                     </local:TouchButton>
-                    <ToggleButton Classes="icon" ToolTip.Tip="Word wrap" IsChecked="{Binding WrapLines, Mode=TwoWay}" IsVisible="{Binding !IsMarkdownPreview}">
+                    <ToggleButton Classes="icon" ToolTip.Tip="Word wrap" IsChecked="{Binding WrapLines, Mode=TwoWay}" IsVisible="{Binding CanWrap}">
                       <Path Classes="lineIcon" Data="{StaticResource WrapIconGeometry}" MaxWidth="12" MaxHeight="12" />
                     </ToggleButton>
                     <local:TouchButton Classes="icon" ToolTip.Tip="Close" Command="{Binding ClosePreviewCommand}">
@@ -920,7 +932,8 @@
               </Border>
               <Border Grid.Row="2" Background="Transparent" Padding="14,8">
                 <Panel>
-                  <local:SyntaxView IsVisible="{Binding IsTextPreview}" File="{Binding Preview}" Matches="{Binding Find.Matches}" Wrap="{Binding WrapLines}" />
+                  <local:ImageView Name="ImagePreview" IsVisible="{Binding IsImagePreview}" File="{Binding ImageFile}" />
+                  <local:SyntaxView IsVisible="{Binding IsTextPreview}" File="{Binding SourceFile}" Matches="{Binding Find.Matches}" Wrap="{Binding WrapLines}" />
                   <ScrollViewer Name="MarkdownScroller" IsVisible="{Binding IsMarkdownPreview}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" ScrollChanged="OnMarkdownScrolled">
                     <local:MarkdownView Name="MarkdownPreview" Collapsible="True" Diagrams="{Binding Diagrams}" AllCollapsed="{Binding MarkdownCollapsed, Mode=TwoWay}" Numbered="{Binding MarkdownNumbered}" Source="{Binding MarkdownSource}" Matches="{Binding Find.Matches}"
                                         PlainText="{Binding MarkdownText, Mode=OneWayToSource}" Outline="{Binding MarkdownOutline, Mode=OneWayToSource}" Trail="{Binding MarkdownTrail, Mode=OneWayToSource}" />

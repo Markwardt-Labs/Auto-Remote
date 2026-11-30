@@ -255,6 +255,16 @@ button.icon.recording { color: var(--danger); }
 .syn-keyword { color: var(--syn-keyword); } .syn-string { color: var(--syn-string); } .syn-comment { color: var(--syn-comment); } .syn-number { color: var(--syn-number); }
 .syn-function { color: var(--syn-function); } .syn-type { color: var(--syn-type); } .syn-property { color: var(--syn-property); } .syn-tag { color: var(--syn-tag); } .syn-variable { color: var(--syn-variable); }
 .preview .md { flex: 1; overflow: auto; background: transparent; padding: 8px 14px; margin: 0; font-size: 14px; user-select: text; overflow-wrap: anywhere; }
+/* An image file: fitted until it is zoomed, with a checkerboard where it is transparent. */
+.imageview { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 14px; }
+.image-room { flex: 1; min-height: 0; position: relative; }
+.image-scroller { position: absolute; inset: 0; display: flex; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.image-surface { flex: none; margin: auto; background: repeating-conic-gradient(#6E6E6E 0 25%, #848484 0 50%) 8px 0 / 16px 16px; }
+.image-surface img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.image-surface.pixelated img { image-rendering: pixelated; }
+.image-problem { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; }
+.image-info { flex: none; margin-top: 6px; font-size: 11px; text-align: center; }
+.pbar button.zoom { min-width: 24px; }
 .md :is(p, h1, h2, h3, h4, h5, h6, ul, ol, pre, blockquote, .mdtable, hr) { margin: 0 0 10px; }
 .md > :last-child, .md li > :last-child, .md blockquote > :last-child { margin-bottom: 0; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-weight: 600; line-height: 1.3; }
@@ -1807,7 +1817,7 @@ class Connection {
   uploadAttachment(workspaceId, name, data) { return this.request("UploadAttachment", { workspaceId, name, data }).then(r => r.attachmentPath); }
   listFiles(workspaceId, path, showHidden) { return this.request("ListFiles", { workspaceId, path, showHidden }).then(r => r.files); }
   searchFiles(workspaceId, text, content, showHidden) { return this.request("SearchFiles", { workspaceId, text, searchContent: content, showHidden }).then(r => r.searchResults); }
-  readFile(workspaceId, path) { return this.request("ReadFile", { workspaceId, path }).then(r => r.content); }
+  readFile(workspaceId, path, knownVersion) { return this.request("ReadFile", { workspaceId, path, knownVersion }).then(r => r.content); }
   watchWorkspace(workspaceId) { return this.request("WatchWorkspace", { workspaceId }); }
   cloneWorkspace(url, path, name, service, apiKey, groupId) { return this.request("CloneWorkspace", { url, path, name: name || undefined, service, apiKey: apiKey || undefined, groupId }).then(r => r.workspace); }
   getGitStatus(workspaceId) { return this.request("GetGitStatus", { workspaceId }).then(r => r.git); }
@@ -2357,6 +2367,265 @@ function codeNodes(text, tokens, starts, length, current, lines = false) {
   return nodes;
 }
 
+function bytesOf(base64) {
+  const text = atob(base64);
+  const bytes = new Uint8Array(text.length);
+
+  for (let i = 0; i < text.length; i++) {
+    bytes[i] = text.charCodeAt(i);
+  }
+
+  return bytes;
+}
+
+const imageStep = 1.25;
+const smallestImageZoom = 0.1;
+const largestImageZoom = 16;
+const maxImagePixels = 64000000;
+
+// The picture of an image file, fitted to the room it has until it is zoomed: the wheel with Ctrl, two fingers, a double click or tap and the buttons change the size, and an enlarged picture is moved by dragging. The browser plays animations.
+class ImageViewer {
+  constructor() {
+    this.path = null;
+    this.size = null;
+    this.url = null;
+    this.vector = false;
+    this.weightText = "";
+    // Null while the picture is fitted.
+    this.chosen = null;
+    this.request = 0;
+    this.drag = null;
+    this.pinch = null;
+    this.surface = h("div", { class: "image-surface", hidden: true });
+    this.scroller = h("div", { class: "image-scroller" }, this.surface);
+    this.problem = h("div", { class: "image-problem error", hidden: true });
+    this.info = h("div", { class: "image-info muted" });
+    this.element = h("div", { class: "imageview", hidden: true }, h("div", { class: "image-room" }, this.scroller, this.problem), this.info);
+    new ResizeObserver(() => this.resize()).observe(this.scroller);
+    this.scroller.addEventListener("wheel", event => this.wheeled(event), { passive: false });
+    this.scroller.addEventListener("dblclick", event => this.toggleActualSize(this.pointOf(event)));
+    this.scroller.addEventListener("pointerdown", event => this.pressed(event));
+    this.scroller.addEventListener("pointermove", event => this.dragged(event));
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(name => this.scroller.addEventListener(name, () => { this.drag = null; }));
+    this.scroller.addEventListener("touchstart", event => this.touched(event), { passive: true });
+    this.scroller.addEventListener("touchmove", event => this.pinched(event), { passive: false });
+    ["touchend", "touchcancel"].forEach(name => this.scroller.addEventListener(name, () => { this.pinch = null; }));
+  }
+
+  // Another version of the same file keeps the size and place it is shown at.
+  show(content) {
+    this.element.hidden = false;
+
+    if (!content.image?.data || content === this.content) {
+      return;
+    }
+
+    if (content.path !== this.path) {
+      this.clear();
+      this.element.hidden = false;
+      this.path = content.path;
+      this.chosen = null;
+    }
+
+    this.content = content;
+    const request = ++this.request;
+    const bytes = bytesOf(content.image.data);
+    const vector = content.image.mediaType === "image/svg+xml";
+    const url = URL.createObjectURL(new Blob([bytes], { type: content.image.mediaType }));
+    const picture = new Image();
+    const fail = reason => {
+      URL.revokeObjectURL(url);
+      this.release();
+      this.problem.textContent = `The image cannot be shown. ${reason}`;
+      this.problem.hidden = false;
+      this.info.textContent = this.weight(content.image.size);
+    };
+    picture.alt = content.path;
+    picture.draggable = false;
+    picture.onerror = () => request === this.request ? fail("The file is damaged or incomplete.") : URL.revokeObjectURL(url);
+    picture.onload = () => {
+      if (request !== this.request) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      const size = (vector ? this.viewBoxOf(bytes) : null) ?? { width: picture.naturalWidth || 300, height: picture.naturalHeight || 150 };
+
+      if (!vector && size.width * size.height > maxImagePixels) {
+        fail(`It has ${size.width} × ${size.height} pixels, which is too many to show.`);
+        return;
+      }
+
+      const isNew = this.size === null;
+      this.release();
+      this.url = url;
+      this.vector = vector;
+      this.size = size;
+      this.weightText = this.weight(content.image.size);
+      this.surface.replaceChildren(picture);
+      this.surface.hidden = false;
+      this.problem.hidden = true;
+      this.resize();
+
+      if (isNew) {
+        this.scroller.scrollTo(0, 0);
+      }
+    };
+    picture.src = url;
+  }
+
+  // An SVG that states no size of its own is as large as the box it is drawn in.
+  viewBoxOf(bytes) {
+    const root = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml").documentElement;
+    const stated = name => root.hasAttribute(name) && !root.getAttribute(name).includes("%");
+    const box = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
+    return !(stated("width") && stated("height")) && box.length === 4 && box[2] >= 1 && box[3] >= 1 ? { width: Math.round(box[2]), height: Math.round(box[3]) } : null;
+  }
+
+  weight(bytes) {
+    return bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  release() {
+    if (this.url) {
+      URL.revokeObjectURL(this.url);
+    }
+
+    this.url = null;
+    this.size = null;
+    this.surface.replaceChildren();
+    this.surface.hidden = true;
+  }
+
+  clear() {
+    this.request++;
+    this.release();
+    this.path = null;
+    this.content = null;
+    this.drag = null;
+    this.pinch = null;
+    this.problem.hidden = true;
+    this.info.textContent = "";
+    this.element.hidden = true;
+  }
+
+  fitZoom() {
+    const width = this.scroller.offsetWidth;
+    const height = this.scroller.offsetHeight;
+    return !this.size || width < 1 || height < 1 ? 1 : Math.min(1, width / this.size.width, height / this.size.height);
+  }
+
+  zoom() {
+    return this.chosen ?? this.fitZoom();
+  }
+
+  resize() {
+    if (!this.size) {
+      return;
+    }
+
+    const zoom = this.zoom();
+    this.surface.style.width = `${Math.max(1, Math.floor(this.size.width * zoom))}px`;
+    this.surface.style.height = `${Math.max(1, Math.floor(this.size.height * zoom))}px`;
+    // Enlarged pixels stay sharp squares, as small icons and pixel art want.
+    this.surface.classList.toggle("pixelated", !this.vector && zoom >= 2);
+    this.info.textContent = `${this.size.width} × ${this.size.height} · ${this.weightText} · ${Math.round(zoom * 100)}%`;
+  }
+
+  middle() {
+    return { x: this.scroller.offsetWidth / 2, y: this.scroller.offsetHeight / 2 };
+  }
+
+  pointOf(event) {
+    const area = this.scroller.getBoundingClientRect();
+    return { x: event.clientX - area.left, y: event.clientY - area.top };
+  }
+
+  zoomIn() {
+    this.zoomTo(this.zoom() * imageStep, this.middle());
+  }
+
+  zoomOut() {
+    this.zoomTo(this.zoom() / imageStep, this.middle());
+  }
+
+  toggleActualSize(at = this.middle()) {
+    if (this.chosen === 1) {
+      this.chosen = null;
+      this.resize();
+      this.scroller.scrollTo(0, 0);
+    } else {
+      this.zoomTo(1, at);
+    }
+  }
+
+  // The point of the picture under the given point of the view stays there, as far as the picture can be scrolled.
+  zoomTo(wanted, at) {
+    if (!this.size) {
+      return;
+    }
+
+    const before = this.zoom();
+    const fit = this.fitZoom();
+    const place = () => {
+      const area = this.scroller.getBoundingClientRect();
+      const surface = this.surface.getBoundingClientRect();
+      return { x: surface.left - area.left, y: surface.top - area.top };
+    };
+    const was = place();
+    this.chosen = Math.min(Math.max(wanted, Math.min(fit, smallestImageZoom)), Math.max(fit, largestImageZoom));
+    this.resize();
+    const now = place();
+    this.scroller.scrollLeft += now.x + (at.x - was.x) / before * this.zoom() - at.x;
+    this.scroller.scrollTop += now.y + (at.y - was.y) / before * this.zoom() - at.y;
+  }
+
+  wheeled(event) {
+    if (event.ctrlKey && event.deltaY !== 0) {
+      event.preventDefault();
+      // A notch of a wheel is a whole step; a touchpad sends many small ones.
+      this.zoomTo(this.zoom() * Math.pow(imageStep, Math.min(Math.max(-event.deltaY / 100, -1), 1)), this.pointOf(event));
+    }
+  }
+
+  // A finger scrolls by itself; a mouse moves the picture by dragging it.
+  pressed(event) {
+    const scroller = this.scroller;
+
+    if (event.pointerType === "mouse" && event.button === 0 && (scroller.scrollWidth > scroller.clientWidth || scroller.scrollHeight > scroller.clientHeight)) {
+      event.preventDefault();
+      this.drag = { x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop };
+      scroller.setPointerCapture(event.pointerId);
+    }
+  }
+
+  dragged(event) {
+    if (this.drag) {
+      this.scroller.scrollLeft = this.drag.left - (event.clientX - this.drag.x);
+      this.scroller.scrollTop = this.drag.top - (event.clientY - this.drag.y);
+    }
+  }
+
+  spread(touches) {
+    return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+  }
+
+  touched(event) {
+    if (event.touches.length === 2) {
+      this.pinch = { spread: this.spread(event.touches), zoom: this.zoom() };
+    }
+  }
+
+  // The scale of a pinch counts from where the two fingers started.
+  pinched(event) {
+    if (this.pinch && event.touches.length === 2) {
+      event.preventDefault();
+      const middle = { clientX: (event.touches[0].clientX + event.touches[1].clientX) / 2, clientY: (event.touches[0].clientY + event.touches[1].clientY) / 2 };
+      this.zoomTo(this.pinch.zoom * this.spread(event.touches) / this.pinch.spread, this.pointOf(middle));
+    }
+  }
+}
+
 class WorkspaceView {
   constructor(connection, info, home) {
     this.connection = connection;
@@ -2579,6 +2848,13 @@ class WorkspaceView {
     this.previewCode = h("div", { class: "code" }, this.gutter, this.source);
     this.previewMarkdown = h("div", { class: "md", hidden: true, onscroll: () => this.updateCrumbs() });
     this.previewDiff = h("div", { class: "diff", hidden: true });
+    this.imageViewer = new ImageViewer();
+    this.imageSource = false;
+    this.zoomButtons = [
+      h("button", { class: "flat icon zoom", hidden: true, title: "Zoom out", onclick: () => this.imageViewer.zoomOut() }, "\u2212"),
+      h("button", { class: "flat icon zoom", hidden: true, title: "Zoom in", onclick: () => this.imageViewer.zoomIn() }, "+"),
+      h("button", { class: "flat icon zoom", hidden: true, title: "Actual size or fit", onclick: () => this.imageViewer.toggleActualSize() }, "1:1")];
+    this.sourceToggle = h("button", { class: "flat icon zoom", hidden: true, title: "Show the source", onclick: () => this.toggleImageSource() }, "</>");
     this.findToggle = h("button", { class: "flat icon", title: "Find (Ctrl+F)", onclick: () => this.setFind(!this.find.open) }, icon("find"));
     this.findInput = h("input", { type: "text", placeholder: "Find", oninput: () => { this.find.query = this.findInput.value; this.search(true, true); }, onkeydown: event => this.findKeyed(event) });
     this.findCount = h("div", { class: "count muted small" });
@@ -2594,8 +2870,9 @@ class WorkspaceView {
     this.backButton = h("button", { class: "flat icon", title: "Back", disabled: true, onclick: () => this.navigate(-1) }, icon("back"));
     this.forwardButton = h("button", { class: "flat icon", title: "Forward", disabled: true, onclick: () => this.navigate(1) }, icon("forward"));
     this.previewPane = h("div", { class: "preview", hidden: true },
-      h("div", { class: "pbar" }, this.backButton, this.forwardButton, this.previewKind, this.previewTitle, this.previewNote, this.findToggle, this.foldButton, this.numberButton, this.levelWrap, this.outlineWrap, this.wrapButton, h("button", { class: "flat icon", title: "Close", onclick: () => this.closePreview(true) }, icon("close"))),
+      h("div", { class: "pbar" }, this.backButton, this.forwardButton, this.previewKind, this.previewTitle, this.previewNote, ...this.zoomButtons, this.sourceToggle, this.findToggle, this.foldButton, this.numberButton, this.levelWrap, this.outlineWrap, this.wrapButton, h("button", { class: "flat icon", title: "Close", onclick: () => this.closePreview(true) }, icon("close"))),
       this.findBar,
+      this.imageViewer.element,
       this.previewCode,
       this.crumbBox,
       this.previewMarkdown,
@@ -2734,7 +3011,7 @@ class WorkspaceView {
 
     this.element = h("div", { class: "workspace" }, this.panels, this.settingsPane);
     this.keyListener = event => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && this.element.offsetParent !== null && this.preview) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && this.element.offsetParent !== null && this.preview && !this.showsPicture()) {
         event.preventDefault();
         this.setFind(true);
       }
@@ -5732,11 +6009,33 @@ class WorkspaceView {
   }
 
   isMarkdown() {
-    return /\.(md|markdown)$/i.test(this.preview?.path ?? "");
+    return !this.preview?.image && /\.(md|markdown)$/i.test(this.preview?.path ?? "");
   }
 
-  showPreview(content) {
-    const other = this.preview?.path !== content.path;
+  showsPicture() {
+    return !!this.preview?.image && !(this.preview.image.mediaType === "image/svg+xml" && this.imageSource);
+  }
+
+  toggleImageSource() {
+    if (this.preview?.image) {
+      this.showPreview({ path: this.preview.path, text: "", truncated: false, image: this.preview.image }, !this.imageSource);
+    }
+  }
+
+  // The text of an SVG as it is shown, cut short as that of any large file.
+  sourceOf(content) {
+    const limit = 256 * 1024;
+    const bytes = bytesOf(content.image.data);
+    return { path: content.path, text: new TextDecoder().decode(bytes.subarray(0, limit)), truncated: bytes.length > limit, image: content.image };
+  }
+
+  // A file that is opened shows its picture, and keeps showing its source while it is read again.
+  showPreview(read, asSource = null) {
+    const other = this.preview?.path !== read.path;
+    this.imageSource = asSource ?? (other ? false : this.imageSource);
+    const vector = read.image?.mediaType === "image/svg+xml";
+    const picture = !!read.image && !(vector && this.imageSource);
+    const content = read.image && !picture ? this.sourceOf(read) : read;
 
     if (this.preview?.text !== content.text) {
       this.folds.collapsed.clear();
@@ -5750,17 +6049,31 @@ class WorkspaceView {
     this.previewKind.hidden = true;
     this.previewNote.hidden = true;
     this.previewDiff.hidden = true;
-    this.previewCode.hidden = markdown;
+    this.previewCode.hidden = markdown || picture;
     this.previewMarkdown.hidden = !markdown;
-    this.findToggle.hidden = false;
-    this.wrapButton.hidden = markdown;
+    this.findToggle.hidden = picture;
+    this.wrapButton.hidden = markdown || picture;
+    this.zoomButtons.forEach(button => { button.hidden = !picture; });
+    this.sourceToggle.hidden = !vector;
+    this.sourceToggle.classList.toggle("on", vector && this.imageSource);
     this.foldButton.hidden = !markdown;
     this.setMarkdownTools(markdown);
     this.setNumbered(markdown && this.numberedFiles.has(content.path));
-    this.tokens = markdown ? [] : highlightSyntax(content.path, content.text);
-    this.gutter.textContent = markdown ? "" : Array.from({ length: content.text.split("\n").length }, (_, i) => i + 1).join("\n");
+    this.tokens = markdown || picture ? [] : highlightSyntax(content.path, content.text);
+    this.gutter.textContent = markdown || picture ? "" : Array.from({ length: content.text.split("\n").length }, (_, i) => i + 1).join("\n");
     this.previewPane.hidden = false;
     this.placeholder.hidden = true;
+
+    if (picture) {
+      this.imageViewer.show(content);
+
+      if (this.find.open) {
+        this.setFind(false);
+      }
+    } else {
+      this.imageViewer.clear();
+    }
+
     this.reveal(other);
 
     this.search(other, other);
@@ -5769,6 +6082,7 @@ class WorkspaceView {
   closePreview(forget = false) {
     this.preview = null;
     this.diffState = null;
+    this.imageViewer.clear();
 
     if (forget) {
       this.previewRequest++;
@@ -6128,7 +6442,7 @@ class WorkspaceView {
       // A background read does not count as a request of its own, so it never supersedes what the user is opening.
       const request = this.previewRequest;
       const errors = new ErrorLine();
-      const result = await attempt(() => this.connection.readFile(this.info.id, open.path), errors);
+      const result = await attempt(() => this.connection.readFile(this.info.id, open.path, open.image?.version), errors);
       this.previewRead = Date.now();
 
       if (request !== this.previewRequest || this.preview?.path !== open.path) {
@@ -6139,7 +6453,7 @@ class WorkspaceView {
 
       if (!result.ok) {
         this.closePreview();
-      } else if (result.value.text !== open.text || result.value.truncated !== open.truncated || result.value.path !== open.path) {
+      } else if (open.image || result.value.image ? result.value.image?.version !== open.image?.version || result.value.path !== open.path : result.value.text !== open.text || result.value.truncated !== open.truncated || result.value.path !== open.path) {
         this.showPreview(result.value);
       }
     } finally {
@@ -6332,14 +6646,15 @@ class WorkspaceView {
       return;
     }
 
-    this.showPreview(result.value);
+    // A line that was found in an SVG is in its source.
+    this.showPreview(result.value, hit.line && result.value.image ? true : null);
     this.remember({ path: hit.path, commit: null, diff: false });
 
     if (hit.line) {
       this.find.query = text;
       this.findInput.value = text;
       this.setFind(true);
-      const index = this.isMarkdown() ? -1 : this.find.starts.findIndex(start => result.value.text.slice(0, start).split("\n").length === hit.line);
+      const index = this.isMarkdown() ? -1 : this.find.starts.findIndex(start => this.preview.text.slice(0, start).split("\n").length === hit.line);
 
       if (index >= 0) {
         this.find.current = index;
@@ -6476,6 +6791,9 @@ class WorkspaceView {
     this.previewCode.hidden = true;
     this.previewMarkdown.hidden = true;
     this.findToggle.hidden = true;
+    this.imageViewer.clear();
+    this.zoomButtons.forEach(button => { button.hidden = true; });
+    this.sourceToggle.hidden = true;
     this.foldButton.hidden = true;
     this.setMarkdownTools(false);
     this.setNumbered(false);
