@@ -691,7 +691,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Messages = [new ChatMessage { Role = MessageRole.User, Text = "list files" }, new ChatMessage { Role = MessageRole.Assistant, Text = "shell: ls -la", IsWork = true, Time = DateTimeOffset.UtcNow }, new ChatMessage { Role = MessageRole.Assistant, Text = "Found three files.", Time = DateTimeOffset.UtcNow }]
         });
 
-        (bool toggled, bool leftOfAutoScroll, string[] dimmed, string[] normal, bool turnedOff) = await fixture.Run(() =>
+        (bool toggled, bool leftOfAutoScroll, bool jumpLeftOfBoth, string[] dimmed, string[] normal, bool turnedOff) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object, ClientLayout.Panels);
             model.Start().GetAwaiter().GetResult();
@@ -714,15 +714,18 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] dim = [.. texts.Where(block => block.Foreground is Avalonia.Media.ISolidColorBrush { Color.R: 0x96 }).Select(block => block.Text ?? string.Empty)];
             string[] other = [.. texts.Where(block => block.Foreground is not Avalonia.Media.ISolidColorBrush { Color.R: 0x96 } && !string.IsNullOrEmpty(block.Text)).Select(block => block.Text!)];
             bool left = ReferenceEquals(work.Parent, auto.Parent) && work.Bounds.X < auto.Bounds.X;
+            TouchButton jump = window.GetVisualDescendants().OfType<TouchButton>().Single(button => button.Name == "PreviousInputButton" && button.IsEffectivelyVisible);
+            bool jumpLeft = ReferenceEquals(jump.Parent, work.Parent) && jump.Bounds.Right <= work.Bounds.X && Math.Abs(jump.Bounds.Y - work.Bounds.Y) < 0.5 && Math.Abs(jump.Bounds.Width - work.Bounds.Width) < 0.5 && Math.Abs(jump.Bounds.Height - work.Bounds.Height) < 0.5;
             model.Active!.Chat.ShowWork = false;
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             bool off = work.IsChecked != true;
             window.Close();
-            return (checkedNow, left, dim, other, off);
+            return (checkedNow, left, jumpLeft, dim, other, off);
         });
 
         Assert.True(toggled);
         Assert.True(leftOfAutoScroll);
+        Assert.True(jumpLeftOfBoth);
         Assert.Equal(["shell: ls -la"], dimmed);
         Assert.Equal(["list files"], normal);
         Assert.True(turnedOff);
@@ -1536,26 +1539,135 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.All(moves, move => Assert.InRange(move, -1.5, 1.5));
     }
 
-    private List<ChatMessage> Numbered(int begin, int end)
+    // How many paragraphs the long messages of a long chat have.
+    private int paragraphs = 5;
+
+    private List<ChatMessage> Numbered(int begin, int end, params int[] inputs)
     {
-        string tall = string.Join("\n\n", Enumerable.Range(0, 5).Select(line => $"Paragraph {line} of a long answer that wraps over a few lines when the chat is narrow enough."));
+        string tall = string.Join("\n\n", Enumerable.Range(0, paragraphs).Select(line => $"Paragraph {line} of a long answer that wraps over a few lines when the chat is narrow enough."));
         string rich = "## Heading\n\n- one item\n- another item\n\n```csharp\nint x = 1;\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n> a quote";
-        return [.. Enumerable.Range(begin, end - begin).Select(number => new ChatMessage { Role = MessageRole.Assistant, Text = $"a{number}\n\n{(number % 3 == 0 ? rich : number % 3 == 1 ? tall : "short")}", Time = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(number) })];
+        // The headless stand-in for text never finishes wrapping a blank line in the single block of text an input is, so inputs have none.
+        string Body(int number) => inputs.Contains(number) ? "an input\nover two lines" : $"\n{(number % 3 == 0 ? rich : number % 3 == 1 ? tall : "short")}";
+        return [.. Enumerable.Range(begin, end - begin).Select(number => new ChatMessage { Role = inputs.Contains(number) ? MessageRole.User : MessageRole.Assistant, Text = $"a{number}\n{Body(number)}", Time = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(number) })];
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HomeView_JumpsBackThroughTheInputsWithEachAtTheTopOfTheChatReadingOlderMessagesAsNeeded(bool autoScroll)
+    {
+        // The messages from a40 to a79 hold no input, so getting past them takes more than one read.
+        (string[] visited, string stayed, string[] fromBetween, bool released, double moved, bool loaded) = await InALongChat((chat, scroller, window, workspace, pump) =>
+        {
+            chat.AutoScroll = autoScroll;
+            ItemsControl list = window.GetVisualDescendants().OfType<ItemsControl>().Single(item => item.Name == "MessageList");
+            TouchButton button = window.GetVisualDescendants().OfType<TouchButton>().Single(item => item.Name == "PreviousInputButton");
+
+            Border Entry(string start) => list.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "UserEntry" && border.DataContext is ChatMessage message && message.Text.StartsWith($"{start}\n", StringComparison.Ordinal));
+            double Y(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(0, 0), scroller)!.Value.Y;
+            string AtTop() => string.Join(",", list.GetVisualDescendants().OfType<Border>().Where(border => border.Name == "UserEntry" && Math.Abs(Y(border)) <= 1.5).Select(border => ((ChatMessage)border.DataContext!).Text.Split('\n')[0]));
+
+            string Press()
+            {
+                Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(button, new Avalonia.Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+                window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+                pump(40);
+                return AtTop();
+            }
+
+            string[] visited = [.. Enumerable.Range(0, 5).Select(_ => Press())];
+            bool released = !chat.AutoScroll;
+            bool loaded = !chat.HasMore;
+            // There is none before the first.
+            string stayed = Press();
+
+            // From between two inputs it goes to the one above, and from inside one to its own top.
+            scroller.Offset = new Avalonia.Vector(0, scroller.Offset.Y + Y(Entry("a29")) - 60);
+            pump(10);
+            string between = Press();
+            scroller.Offset = new Avalonia.Vector(0, scroller.Offset.Y + Y(Entry("a29")) + 40);
+            pump(10);
+            string inside = Press();
+
+            double before = Y(Entry("a29"));
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = workspace.Id, Message = new ChatMessage { Role = MessageRole.Assistant, Text = "new output" } });
+            pump(20);
+
+            return (visited, stayed, new[] { between, inside }, released, Y(Entry("a29")) - before, loaded);
+        }, 3, 27, 29, 83, 90);
+
+        Assert.Equal(["a90", "a83", "a29", "a27", "a3"], visited);
+        Assert.Equal("a3", stayed);
+        Assert.Equal(["a27", "a29"], fromBetween);
+        Assert.True(released);
+        Assert.True(loaded);
+        Assert.InRange(moved, -1.5, 1.5);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task HomeView_JumpsFromTheEndToAnInputThatIsManyReadsAwayAlsoWhileOutputArrives(bool autoScroll, bool outputArrives, bool hasInput)
+    {
+        // Reading back to a3 holds far more text than the window of the newest messages keeps, which is what gets trimmed at the end and as output arrives.
+        paragraphs = 25;
+        (bool atTop, bool auto, bool atEnd, int reads) = await InALongChat((chat, scroller, window, workspace, pump) =>
+        {
+            chat.AutoScroll = autoScroll;
+            pump(10);
+            TouchButton button = window.GetVisualDescendants().OfType<TouchButton>().Single(item => item.Name == "PreviousInputButton");
+            Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(button, new Avalonia.Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+            connection.Invocations.Clear();
+            window.MouseDown(at, Avalonia.Input.MouseButton.Left);
+            window.MouseUp(at, Avalonia.Input.MouseButton.Left);
+
+            for (int round = 0; round < 30; round++)
+            {
+                if (outputArrives)
+                {
+                    connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = workspace.Id, Message = new ChatMessage { Role = MessageRole.Assistant, Text = $"new output {round}" } });
+                }
+
+                pump(2);
+            }
+
+            pump(60);
+            bool atTop = window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "UserEntry" && Math.Abs(Avalonia.VisualExtensions.TranslatePoint(border, new Avalonia.Point(0, 0), scroller)!.Value.Y) <= 1.5);
+            return (atTop, chat.AutoScroll, IsAtEnd(scroller), connection.Invocations.Count(call => call.Method.Name == nameof(IServerConnection.GetHistory)));
+        }, hasInput ? [3] : []);
+
+        Assert.Equal(hasInput, atTop);
+        // Every older message is read once.
+        Assert.Equal(4, reads);
+
+        if (hasInput)
+        {
+            Assert.False(auto);
+        }
+        else
+        {
+            // With nowhere to go, the chat is left as it was.
+            Assert.Equal((autoScroll, true), (auto, atEnd || outputArrives && !autoScroll));
+        }
     }
 
     // Shows a chat of the messages a80 to a99, with older ones to load twenty at a time after a delay as a server takes, and hands the view to the actions of a test.
-    private async Task<T> InALongChat<T>(Func<ChatViewModel, ScrollViewer, Window, WorkspaceInfo, Action<int>, T> actions)
+    private async Task<T> InALongChat<T>(Func<ChatViewModel, ScrollViewer, Window, WorkspaceInfo, Action<int>, T> actions, params int[] inputs)
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), null, It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => new ChatHistory { Messages = Numbered(80, 100), Older = "80" });
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), null, It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => new ChatHistory { Messages = Numbered(80, 100, inputs), Older = "80" });
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.Is<string?>(cursor => cursor != null), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).Returns(async (Guid _, string? cursor, int? _, int? _, CancellationToken _) =>
         {
             await Task.Delay(30);
             int end = int.Parse(cursor!, CultureInfo.InvariantCulture);
             int begin = Math.Max(0, end - 20);
-            return new ChatHistory { Messages = Numbered(begin, end), Older = begin > 0 ? begin.ToString(CultureInfo.InvariantCulture) : null };
+            return new ChatHistory { Messages = Numbered(begin, end, inputs), Older = begin > 0 ? begin.ToString(CultureInfo.InvariantCulture) : null };
         });
 
         return await fixture.Run(() =>

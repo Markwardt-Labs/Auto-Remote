@@ -528,6 +528,7 @@
       <Geometry x:Key="CopyIconGeometry">M5,1 L12,1 L12,10 L9,10 M2,4 L9,4 L9,13 L2,13 Z</Geometry>
       <Geometry x:Key="WorkIconGeometry">M1.5,3 L6.5,7 L1.5,11 M8,12 L13,12</Geometry>
       <Geometry x:Key="AutoScrollIconGeometry">M2,1 L7,6 L12,1 M2,6 L7,11 L12,6 M2,14 L12,14</Geometry>
+      <Geometry x:Key="PreviousInputIconGeometry">M2,1.5 L12,1.5 M7,13 L7,5 M3,9 L7,5 L11,9</Geometry>
       <Geometry x:Key="WrapIconGeometry">M1,3 L13,3 M1,7 L10,7 A2,2 0 0,1 10,11 L6,11 M8,9 L6,11 L8,13 M1,11 L3,11</Geometry>
       <Geometry x:Key="BellIconGeometry">M3,11 C4.3,9.8 4,8 4,6.5 C4,4.4 5.3,3 7,3 C8.7,3 10,4.4 10,6.5 C10,8 9.7,9.8 11,11 Z M7,3 L7,1.5 M5.8,12.8 L8.2,12.8</Geometry>
       <Geometry x:Key="FinishedIconGeometry">M1.5,6.5 L4.5,9.5 L10.5,2.5</Geometry>

@@ -159,7 +159,9 @@ public sealed partial class HomeView : UserControl
     private bool held;
 
 
-    private bool loadingOlder;
+    private Task<bool>? olderRead;
+
+    private bool jumping;
 
     private Control? anchor;
 
@@ -849,7 +851,12 @@ public sealed partial class HomeView : UserControl
 
         if (scrollable && scroller.Offset.Y + scroller.Viewport.Height >= scroller.Extent.Height - 1)
         {
-            chat.TrimToNewest();
+            // A jump back that is reading older messages is not done with them yet, though the end is still on screen.
+            if (!jumping)
+            {
+                chat.TrimToNewest();
+            }
+
             return;
         }
 
@@ -867,23 +874,82 @@ public sealed partial class HomeView : UserControl
         }
     }
 
-    private async Task LoadOlderMessages(ChatViewModel chat)
+    // One read at a time, which whoever asks while it is under way waits for too.
+    private Task<bool> LoadOlderMessages(ChatViewModel chat) => olderRead is { IsCompleted: false } ? olderRead : olderRead = chat.LoadOlder();
+
+    private async void OnPreviousInputClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (!chat.HasMore || loadingOlder)
+        if (jumping || this.FindControl<ScrollViewer>("MessageScroller") is not { DataContext: ChatViewModel chat } scroller)
         {
             return;
         }
 
-        loadingOlder = true;
+        jumping = true;
 
         try
         {
-            await chat.LoadOlder();
+            await JumpToPreviousInput(scroller, chat);
         }
         finally
         {
-            loadingOlder = false;
+            jumping = false;
         }
+    }
+
+    // When no input that is loaded starts above what is on screen, older messages are read until one does.
+    private async Task JumpToPreviousInput(ScrollViewer scroller, ChatViewModel chat)
+    {
+        bool autoScroll = chat.AutoScroll;
+        bool atEnd = chat.IsAtEnd;
+
+        do
+        {
+            // What was added a moment ago has no place of its own yet, and what was read in front moves the rest down.
+            UpdateLayout();
+            Compensate(scroller);
+
+            if (PreviousInputTop(scroller, chat) is { } top)
+            {
+                // Auto scroll would take the chat back to its end with the next output.
+                chat.AutoScroll = false;
+                chat.IsAtEnd = false;
+                returning = null;
+                scroller.Offset = new Vector(scroller.Offset.X, Math.Max(0, top));
+                return;
+            }
+
+            // Also while reading: output that arrives meanwhile would take the chat to its end and drop what was read.
+            chat.AutoScroll = false;
+        }
+        while (await LoadOlderMessages(chat) && followed == chat);
+
+        // There is nowhere to go, so the chat is left as it was.
+        chat.AutoScroll = autoScroll;
+
+        if (autoScroll && atEnd && followed == chat)
+        {
+            ScrollMessagesToEnd();
+        }
+    }
+
+    private double? PreviousInputTop(ScrollViewer scroller, ChatViewModel chat)
+    {
+        if (this.FindControl<ItemsControl>("MessageList") is not { } list)
+        {
+            return null;
+        }
+
+        for (int index = chat.Messages.Count - 1; index >= 0; index--)
+        {
+            if (chat.Messages[index].Role == MessageRole.User
+                && list.ContainerFromIndex(index)?.GetVisualDescendants().OfType<Border>().FirstOrDefault(border => border.Name == "UserEntry") is { } entry
+                && ContentTop(entry, list) is { } top && top < scroller.Offset.Y - 1)
+            {
+                return top;
+            }
+        }
+
+        return null;
     }
 
     private void CaptureAnchor(ScrollViewer scroller)
@@ -1036,7 +1102,7 @@ public sealed partial class HomeView : UserControl
 
     private void OnMessagesChanged(object? sender, EventArgs args)
     {
-        loadingOlder = false;
+        olderRead = null;
         anchor = null;
 
         if (sender is not ScrollViewer scroller)

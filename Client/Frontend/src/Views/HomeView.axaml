@@ -276,7 +276,7 @@
                     <local:ChatMessageTemplate.User>
                       <DataTemplate>
                         <Panel Margin="0,8">
-                          <Border Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12,8">
+                          <Border Name="UserEntry" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12,8">
                             <StackPanel Spacing="8">
                               <local:ScrollSafeTextBlock Text="{Binding Text, Converter={x:Static local:MessageConverters.Body}}" TextWrapping="Wrap" Foreground="{DynamicResource Text}"
                                                    IsVisible="{Binding Text, Converter={x:Static local:MessageConverters.HasBody}}" />
@@ -331,6 +331,10 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </ScrollViewer>
+            <local:TouchButton Name="PreviousInputButton" Classes="icon" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,104,8" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                          ToolTip.Tip="Jump to the previous input" Click="OnPreviousInputClick">
+              <Path Classes="lineIcon" Data="{StaticResource PreviousInputIconGeometry}" MaxWidth="12" MaxHeight="12" />
+            </local:TouchButton>
             <ToggleButton Classes="icon" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,64,8" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
                           ToolTip.Tip="Show the work of the AI (tool calls and results, dimmed) and stream its answer as it is written" IsChecked="{Binding ShowWork, Mode=TwoWay}">
               <Path Classes="lineIcon" Data="{StaticResource WorkIconGeometry}" MaxWidth="12" MaxHeight="12" />
