@@ -46,6 +46,9 @@ public sealed class QueuedInputViewModelTests
 
     private Agenda Pending(params AgendaItem[] items) => new() { Items = items };
 
+    // What the queued part of the list shows, in order: the text of each queued input, and the title of anything else.
+    private string[] Queue() => [.. Chat.QueueRows.Select(row => row is StoredInputRowViewModel stored ? stored.Input.Text : ((AgendaRowViewModel)row).Title)];
+
     [Fact]
     public async Task CommitButton_ShowsWhileTheAiWorksLoopRunsIncludedAndTogglesOnTheServer()
     {
@@ -191,50 +194,129 @@ public sealed class QueuedInputViewModelTests
     }
 
     [Fact]
-    public async Task Drafts_AreTheInputsThatAreNotQueuedAndTheQueuedOnesAreCountedBesideThem()
+    public async Task StoredInputs_AreQueuedOrDraftsAndTheirButtonSaysOnlyHowManyAreQueued()
     {
-        WorkspaceViewModel view = await Started();
-        Assert.False(view.ShowUpNextButton);
+        await Started();
+        Assert.Equal(("Stored Inputs", false, true, true), (Chat.StoredInputsTip, Chat.HasQueuedInputs, Chat.HasNoQueueRows, Chat.HasNoDrafts));
+        List<string> raised = [];
+        Chat.PropertyChanged += (_, args) => raised.Add(args.PropertyName!);
 
         Saved(Input("a", true), Input("b", true), Input("c"));
 
-        Assert.Equal(["c"], Chat.Drafts.Select(draft => draft.Text));
-        Assert.Equal((2, true, true, false), (Chat.QueuedCount, view.ShowUpNextButton, Chat.HasDrafts, Chat.HasNoDrafts));
+        Assert.Equal(["a", "b"], Queue());
+        Assert.Equal(["c"], Chat.Drafts.Select(draft => draft.Input.Text));
+        Assert.Equal((2, true, "Stored Inputs: 2 queued", false, false, 1), (Chat.QueuedCount, Chat.HasQueuedInputs, Chat.StoredInputsTip, Chat.HasNoQueueRows, Chat.HasNoDrafts, Chat.DraftCount));
+        Assert.Contains(nameof(ChatViewModel.StoredInputsTip), raised);
 
-        Chat.Input = "typed";
-        Assert.False(view.ShowUpNextButton);
-        Chat.Input = string.Empty;
+        Saved(Input("c"), Input("d"));
 
-        Saved(Input("a", true));
-
-        Assert.Equal((false, true), (Chat.HasDrafts, Chat.HasNoDrafts));
+        Assert.Equal(("Stored Inputs", false, true, 2), (Chat.StoredInputsTip, Chat.HasQueuedInputs, Chat.HasNoQueueRows, Chat.DraftCount));
     }
 
     [Fact]
-    public async Task UpNextAndDrafts_ShowOneAtATime()
+    public async Task StoredInputRows_StayAsTheyAreWhileOthersChangeSoTheirButtonsAreNotMadeAnew()
     {
         await Started();
+        SavedInput first = Input("first", true);
+        SavedInput second = Input("second", true);
+        SavedInput draft = Input("draft");
+        Saved(first, second, draft);
+        object kept = Chat.QueueRows[1];
+        StoredInputRowViewModel keptDraft = Chat.Drafts[0];
 
-        Chat.ToggleSavedInputsCommand.Execute(null);
-        Chat.ToggleUpNextCommand.Execute(null);
-        Assert.Equal((false, true), (Chat.IsSavedInputsOpen, Chat.IsUpNextOpen));
+        Saved(second, Input("newer"), draft);
 
-        Chat.ToggleSavedInputsCommand.Execute(null);
-        Assert.Equal((true, false), (Chat.IsSavedInputsOpen, Chat.IsUpNextOpen));
+        Assert.Same(kept, Assert.Single(Chat.QueueRows));
+        Assert.Same(keptDraft, Chat.Drafts[1]);
+
+        // A change of the order moves rows, and one that changed is made anew.
+        Saved(Input("third", true), second, draft with { AutoCommit = false });
+
+        Assert.Equal(["third", "second"], Queue());
+        Assert.Same(kept, Chat.QueueRows[1]);
+        Assert.False(Assert.Single(Chat.Drafts).Input.AutoCommit);
+    }
+
+    [Fact]
+    public async Task QueueRows_ThatAreAlikeEachShow()
+    {
+        await Started();
+        AgendaItem again = Item(AgendaKind.Retry, "again");
+
+        Told(Pending(again, again, Item(AgendaKind.Loop, "Loop: x")));
+        Assert.Equal(["again", "again", "Loop: x"], Queue());
+
+        Told(Pending(Item(AgendaKind.Commit, "Commit the changes"), again, again, again));
+        Assert.Equal(["Commit the changes", "again", "again", "again"], Queue());
+
+        Told(Pending(again));
+        Assert.Equal(["again"], Queue());
+    }
+
+    [Theory]
+    [InlineData("do it\nAttached file: /data/0123abcd-a.txt\nAttached file: C:\\data\\b.png", "do it", "a.txt, b.png")]
+    [InlineData("Attached file: /data/a.txt", "", "a.txt")]
+    [InlineData("plain words", "plain words", "")]
+    public void StoredInputRow_NamesItsAttachedFilesApartFromItsText(string stored, string text, string files)
+    {
+        StoredInputRowViewModel row = new(Input(stored));
+
+        Assert.Equal((text, text.Length > 0, files, files.Length > 0, false), (row.Text, row.HasText, row.Attachments, row.HasAttachments, row.HasDetail));
+    }
+
+    [Fact]
+    public async Task ListOfStoredInputs_ClosesWithItsQuestionAndTheStatusLineOnlyOpensIt()
+    {
+        await Started();
+        SavedInput draft = Input("draft");
+        Saved(draft);
+
+        Chat.OpenStoredInputsCommand.Execute(null);
+        Chat.OpenStoredInputsCommand.Execute(null);
+        Assert.True(Chat.IsStoredInputsOpen);
+        Chat.AskDeleteSavedInputCommand.Execute(draft);
+
+        Chat.CloseStoredInputsCommand.Execute(null);
+
+        Assert.Equal((false, false), (Chat.IsStoredInputsOpen, Chat.IsAskingDelete));
+
+        Chat.ToggleStoredInputsCommand.Execute(null);
+        Assert.True(Chat.IsStoredInputsOpen);
+        Chat.ToggleStoredInputsCommand.Execute(null);
+        Assert.False(Chat.IsStoredInputsOpen);
+    }
+
+    [Fact]
+    public async Task DelegatedWorkspace_ListsItsStoredInputsWithNothingToDoWithThem()
+    {
+        await Started();
+        SavedInput draft = Input("draft");
+        Saved(draft);
+        Chat.OpenStoredInputsCommand.Execute(null);
+
+        Chat.IsDelegated = true;
+
+        Assert.False(Chat.IsStoredInputsOpen);
+        Assert.Equal((false, false, false, false), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.LoadSavedInputCommand.CanExecute(draft), Chat.ToggleSavedInputAutoCommitCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
+        Assert.Equal((true, true), (Chat.OpenStoredInputsCommand.CanExecute(null), Chat.CloseStoredInputsCommand.CanExecute(null)));
+
+        Chat.IsDelegated = false;
+
+        Assert.Equal((true, true, true, true), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.LoadSavedInputCommand.CanExecute(draft), Chat.ToggleSavedInputAutoCommitCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
     }
 
     [Fact]
     public async Task Agenda_IsReadOnOpeningAndFollowedAsItChanges()
     {
-        connection.Setup(x => x.GetAgenda(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Pending(Item(AgendaKind.Queued, "first", Guid.NewGuid(), true)) with { Status = "1 up next" });
+        connection.Setup(x => x.GetAgenda(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Pending(Item(AgendaKind.BringIn, "Bring in fix")) with { Status = "1 up next" });
         await Started();
 
         Assert.Equal(("1 up next", true, false), (Chat.StatusText, Chat.HasStatusLine, Chat.HasStatusButtons));
-        Assert.Equal(["first"], Chat.UpNext.Select(row => row.Title));
+        Assert.Equal(["Bring in fix"], Queue());
 
         Told(new Agenda());
 
-        Assert.Equal((false, true), (Chat.HasStatusLine, Chat.HasNoUpNext));
+        Assert.Equal((false, true), (Chat.HasStatusLine, Chat.HasNoQueueRows));
     }
 
     [Fact]
@@ -291,56 +373,82 @@ public sealed class QueuedInputViewModelTests
     }
 
     [Fact]
-    public async Task UpNextRows_SayWhyAndWhenTheyWaitAndOfferWhatTheirKindAllows()
+    public async Task Queue_HoldsTheQueuedInputsBetweenWhatTheWorkspaceDoesByItselfBeforeAndAfterThemWithWhyAndWhenEachWaits()
     {
         await Started();
         DateTimeOffset now = DateTimeOffset.UtcNow;
+        SavedInput next = Input("next", true);
+        SavedInput later = Input("later", true);
+        Saved(next, later, Input("draft"));
 
+        // The agenda lists the queued inputs by their titles, and may not know of the last one yet.
         Told(Pending(
             Item(AgendaKind.Retry, "again") with { Waiting = "usage limit reached", At = now },
             Item(AgendaKind.BringIn, "Bring in fix", Guid.NewGuid(), true),
-            Item(AgendaKind.Queued, "next", Guid.NewGuid(), false),
+            Item(AgendaKind.Queued, "a title", next.Id, false) with { Waiting = "it could not be sent" },
+            Item(AgendaKind.Queued, "gone", Guid.NewGuid(), false),
             Item(AgendaKind.Loop, "Loop: check")));
 
-        Assert.Equal($"usage limit reached - at {now.ToStamp(now)}", Chat.UpNext[0].Describe(now));
-        Assert.Equal([(false, false, false), (false, true, true), (true, true, false), (false, false, false)], Chat.UpNext.Select(row => (row.IsQueued, row.HasCommitChoice, row.IsCommitOn)));
+        Assert.Equal(["again", "Bring in fix", "next", "later", "Loop: check"], Queue());
+        AgendaRowViewModel retry = Assert.IsType<AgendaRowViewModel>(Chat.QueueRows[0]);
+        Assert.Equal($"usage limit reached - at {now.ToStamp(now)}", retry.Describe(now));
+        Assert.Equal([(false, false), (true, true), (false, false)], Chat.QueueRows.OfType<AgendaRowViewModel>().Select(row => (row.HasCommitChoice, row.IsCommitOn)));
+        Assert.Equal([("it could not be sent", true), (string.Empty, false)], Chat.QueueRows.OfType<StoredInputRowViewModel>().Select(row => (row.Detail, row.HasDetail)));
+
+        // What was just taken or deleted goes at once, though the agenda says so a moment later.
+        Saved(later);
+
+        Assert.Equal(["again", "Bring in fix", "later", "Loop: check"], Queue());
     }
 
     [Fact]
-    public async Task UpNextCommitToggle_TellsTheQueuedInputOrTheBringIn()
+    public async Task Queue_SaysItIsHeldWhileTheWorkIsStoppedAndSomethingIsInIt()
+    {
+        await Started();
+
+        Told(new Agenda { IsStopped = true });
+        Assert.False(Chat.IsQueueStopped);
+
+        Saved(Input("next", true));
+        Assert.True(Chat.IsQueueStopped);
+
+        Told(new Agenda());
+        Assert.False(Chat.IsQueueStopped);
+    }
+
+    [Fact]
+    public async Task BringInCommitToggle_TellsTheServer()
     {
         await Started();
         Guid bringIn = Guid.NewGuid();
-        Guid queued = Guid.NewGuid();
-        Told(Pending(Item(AgendaKind.BringIn, "Bring in fix", bringIn, true), Item(AgendaKind.Queued, "next", queued, false)));
+        Told(Pending(Item(AgendaKind.BringIn, "Bring in fix", bringIn, true), Item(AgendaKind.Retry, "again")));
 
-        Chat.ToggleAgendaCommitCommand.Execute(Chat.UpNext[0]);
-        Chat.ToggleAgendaCommitCommand.Execute(Chat.UpNext[1]);
+        Chat.ToggleAgendaCommitCommand.Execute(Chat.QueueRows[0]);
+        Chat.ToggleAgendaCommitCommand.Execute(Chat.QueueRows[1]);
 
         connection.Verify(x => x.SetBringInCommit(workspace.Id, bringIn, false, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.SetSavedInputAutoCommit(workspace.Id, queued, true, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.SetBringInCommit(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task UpNext_EditTakesTheQueuedInputIntoTheMessageBoxAndDeleteAsksFirst()
+    public async Task QueuedInput_IsTakenIntoTheMessageBoxLikeADraftAndDeletingItAsksFirst()
     {
         await Started();
         SavedInput edited = Input("edit me", true) with { AutoCommit = false };
         SavedInput deleted = Input("delete me", true);
         Saved(edited, deleted);
-        Told(Pending(Item(AgendaKind.Queued, "edit me", edited.Id, false), Item(AgendaKind.Queued, "delete me", deleted.Id, true)));
         connection.Setup(x => x.TakeSavedInput(workspace.Id, edited.Id, It.IsAny<CancellationToken>())).ReturnsAsync(edited with { IsQueued = false });
-        Chat.ToggleUpNextCommand.Execute(null);
+        Chat.ToggleStoredInputsCommand.Execute(null);
 
-        Chat.AskDeleteQueuedCommand.Execute(Chat.UpNext[1]);
+        Chat.AskDeleteSavedInputCommand.Execute(((StoredInputRowViewModel)Chat.QueueRows[1]).Input);
 
         Assert.Equal(("Delete this queued input? It will not be sent.", "delete me"), (Chat.DeleteQuestion, Chat.DeletePreview));
         connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
 
-        Chat.EditQueuedCommand.Execute(Chat.UpNext[0]);
+        Chat.LoadSavedInputCommand.Execute(((StoredInputRowViewModel)Chat.QueueRows[0]).Input);
         await Task.Delay(50);
 
-        Assert.Equal(("edit me", (bool?)false, false), (Chat.Input, Chat.LoadedAutoCommit, Chat.IsUpNextOpen));
+        Assert.Equal(("edit me", (bool?)false, false, false), (Chat.Input, Chat.LoadedAutoCommit, Chat.IsStoredInputsOpen, Chat.IsAskingDelete));
     }
 
     private WorkspaceInfo Made() => new() { Id = Guid.NewGuid(), Folder = "/data/sessions/new", Side = new SideSession { ParentId = workspace.Id, ParentName = "app", Name = "new", State = SideSessionState.Creating } };
@@ -356,9 +464,12 @@ public sealed class QueuedInputViewModelTests
         WorkspaceInfo? made = null;
         view.SessionMade += session => made = session;
 
+        view.Chat.OpenStoredInputsCommand.Execute(null);
+
         view.RunInNewSessionCommand.Execute(draft);
         await Task.Delay(50);
 
+        Assert.False(view.Chat.IsStoredInputsOpen);
         Assert.NotNull(made);
         connection.Verify(x => x.SaveInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -372,11 +483,10 @@ public sealed class QueuedInputViewModelTests
         WorkspaceViewModel view = await Started();
         SavedInput input = Input("do it", queued) with { AutoCommit = false };
         Saved(input);
-        Told(queued ? Pending(Item(AgendaKind.Queued, "do it", input.Id, false)) : new Agenda());
         connection.Setup(x => x.TakeSavedInput(workspace.Id, input.Id, It.IsAny<CancellationToken>())).ReturnsAsync(input with { IsQueued = false });
         connection.Setup(x => x.CreateSideSession(workspace.Id, It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("not a repository"));
 
-        view.RunInNewSessionCommand.Execute(queued ? Chat.UpNext[0] : input);
+        view.RunInNewSessionCommand.Execute(input);
         await Task.Delay(50);
 
         connection.Verify(x => x.QueueInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>()), queued ? Times.Once() : Times.Never());

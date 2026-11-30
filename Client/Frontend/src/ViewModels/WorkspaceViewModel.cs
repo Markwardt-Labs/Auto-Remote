@@ -45,12 +45,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 Raise(nameof(ShowPromptsButton));
                 Raise(nameof(ShowPauseButton));
                 Raise(nameof(ShowResumeButton));
-                Raise(nameof(ShowUpNextButton));
-            }
-
-            if (args.PropertyName == nameof(ChatViewModel.HasQueuedInputs))
-            {
-                Raise(nameof(ShowUpNextButton));
             }
 
             if (args.PropertyName == nameof(ChatViewModel.Agenda))
@@ -356,11 +350,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether the button that turns committing the current work on and off shows: the workspace is a git repository, and the AI works, runs of a loop included, or auto commit is still on while the work goes on by other means, such as waiting to be resumed.
     /// </summary>
     public bool ShowAutoCommitButton => delegation is null && Git.IsRepo && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
-
-    /// <summary>
-    /// Gets a value indicating whether the button of what is up next shows beside the one of the drafts: inputs are queued and nothing is typed.
-    /// </summary>
-    public bool ShowUpNextButton => delegation is null && Chat.HasQueuedInputs && !Chat.HasText;
 
     /// <summary>
     /// Gets a value indicating whether more work is to come by itself: the agenda holds work that is not stopped, or a loop runs that is not.
@@ -789,7 +778,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(ShowPromptsButton));
         Raise(nameof(ShowPauseButton));
         Raise(nameof(ShowResumeButton));
-        Raise(nameof(ShowUpNextButton));
         RaiseFollowUps();
         Raise(nameof(LoopNext));
         Raise(nameof(IsWorking));
@@ -804,9 +792,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     // The input leaves its list before the session is made, so nothing else sends it meanwhile; one that no session could be made for goes back where it was.
     private async Task RunInNewSession(object? parameter)
     {
-        SavedInput? chosen = parameter as SavedInput ?? (parameter is AgendaRowViewModel { IsQueued: true } row ? Chat.SavedInputs.FirstOrDefault(saved => saved.Id == row.Item.Id) : null);
-
-        if (chosen is not { IsReady: true } || delegation is not null || runningInNewSession)
+        if (parameter is not SavedInput { IsReady: true } chosen || delegation is not null || runningInNewSession)
         {
             return;
         }
@@ -824,12 +810,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            Chat.IsUpNextOpen = false;
-
-            if (Chat.IsSavedInputsOpen)
-            {
-                Chat.ToggleSavedInputsCommand.Execute(null);
-            }
+            Chat.IsStoredInputsOpen = false;
 
             WorkspaceInfo? made = null;
 

@@ -294,7 +294,7 @@ public sealed class ChatViewModelTests
 
         Assert.Equal([entry], chat.SavedInputs);
         Assert.False(chat.HasNoDrafts);
-        Assert.True(chat.HasDrafts);
+        Assert.Equal(entry, Assert.Single(chat.Drafts).Input);
     }
 
     [Fact]
@@ -315,13 +315,13 @@ public sealed class ChatViewModelTests
     {
         SavedInput entry = Saved("later");
         connection.Setup(x => x.TakeSavedInput(workspaceId, entry.Id, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
-        chat.ToggleSavedInputsCommand.Execute(null);
-        Assert.True(chat.IsSavedInputsOpen);
+        chat.ToggleStoredInputsCommand.Execute(null);
+        Assert.True(chat.IsStoredInputsOpen);
 
         chat.LoadSavedInputCommand.Execute(entry);
         await Until(() => chat.Input == "later");
 
-        Assert.False(chat.IsSavedInputsOpen);
+        Assert.False(chat.IsStoredInputsOpen);
     }
 
     [Fact]
@@ -365,22 +365,22 @@ public sealed class ChatViewModelTests
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = Guid.NewGuid(), SavedInputs = [] });
 
         Assert.Equal([second, first], chat.SavedInputs);
-        Assert.True(chat.HasDrafts);
+        Assert.Equal([second, first], chat.Drafts.Select(row => row.Input));
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspaceId, SavedInputs = [] });
 
         Assert.True(chat.HasNoDrafts);
-        Assert.False(chat.HasDrafts);
+        Assert.Empty(chat.Drafts);
     }
 
     [Fact]
-    public void Typing_ClosesTheListOfDrafts()
+    public void Typing_ClosesTheListOfStoredInputs()
     {
-        chat.ToggleSavedInputsCommand.Execute(null);
+        chat.ToggleStoredInputsCommand.Execute(null);
 
         chat.Input = "typing";
 
-        Assert.False(chat.IsSavedInputsOpen);
+        Assert.False(chat.IsStoredInputsOpen);
     }
 
     private static ChatMessage Thought(string text) => new() { Role = MessageRole.Assistant, Text = text, IsWork = true, IsThought = true, Time = DateTimeOffset.UtcNow };

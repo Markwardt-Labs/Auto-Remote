@@ -31,35 +31,34 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         CancelQueuedCommand = new AsyncCommand(_ => CancelQueued());
         RemoveAttachmentCommand = new AsyncCommand(parameter => Remove(parameter), null);
         SaveInputCommand = new AsyncCommand(_ => SaveInput(), () => HasText);
-        ToggleSavedInputsCommand = new AsyncCommand(_ =>
+        ToggleStoredInputsCommand = new AsyncCommand(_ =>
         {
-            IsSavedInputsOpen = !IsSavedInputsOpen;
+            IsStoredInputsOpen = !IsStoredInputsOpen;
             return Task.CompletedTask;
         }, () => !isDelegated);
-        ToggleUpNextCommand = new AsyncCommand(_ =>
+        OpenStoredInputsCommand = new AsyncCommand(_ =>
         {
-            IsUpNextOpen = !IsUpNextOpen;
+            IsStoredInputsOpen = true;
             return Task.CompletedTask;
         });
-        EditQueuedCommand = new AsyncCommand(parameter => LoadSavedInput(QueuedInputOf(parameter)), () => !isDelegated, false);
-        ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, () => !isDelegated, false);
-        AskDeleteQueuedCommand = new AsyncCommand(parameter =>
+        CloseStoredInputsCommand = new AsyncCommand(_ =>
         {
-            DeletingInput = QueuedInputOf(parameter);
+            IsStoredInputsOpen = false;
             return Task.CompletedTask;
-        }, () => !isDelegated, false);
-        LoadSavedInputCommand = new AsyncCommand(parameter => LoadSavedInput(parameter), null, false);
+        });
+        ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, () => !isDelegated, false);
+        LoadSavedInputCommand = new AsyncCommand(parameter => LoadSavedInput(parameter), () => !isDelegated, false);
         // What is typed can be queued whatever the workspace is doing, a commit included.
         QueueCommand = new AsyncCommand(_ => QueueTyped(loadedAutoCommit ?? true), () => !isDelegated && HasContent);
         ToggleAutoCommitCommand = new AsyncCommand(_ => ToggleAutoCommit());
         ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation(), () => !isDelegated);
         StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)), () => !isDelegated);
-        ToggleSavedInputAutoCommitCommand = new AsyncCommand(parameter => ToggleSavedInputAutoCommit(parameter), null, false);
+        ToggleSavedInputAutoCommitCommand = new AsyncCommand(parameter => ToggleSavedInputAutoCommit(parameter), () => !isDelegated, false);
         AskDeleteSavedInputCommand = new AsyncCommand(parameter =>
         {
             DeletingInput = parameter as SavedInput;
             return Task.CompletedTask;
-        });
+        }, () => !isDelegated);
         ConfirmDeleteSavedInputCommand = new AsyncCommand(_ =>
         {
             SavedInput? deleted = deletingInput;
@@ -152,9 +151,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private ChatMessage? streaming;
 
-    private bool isSavedInputsOpen;
-
-    private bool isUpNextOpen;
+    private bool isStoredInputsOpen;
 
     private Agenda agenda = new();
 
@@ -188,6 +185,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Raised when new output was added at the end of the conversation: a message or a piece of one as it is written, also what turned out to be new when the conversation was read again. Older messages loaded in front are not output.
     /// </summary>
     public event Action? OutputArrived;
+
+    /// <summary>
+    /// Raised when a recording was added to the drafts and the list of stored inputs opened for it, so the view can show the drafts, which what is queued may push out of sight.
+    /// </summary>
+    public event Action? DictationStored;
 
     /// <summary>
     /// Gets the most messages a chunk of the conversation holds, which is both what a read asks the server for and what the window of the newest messages keeps.
@@ -232,17 +234,18 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             {
                 if (value)
                 {
-                    IsSavedInputsOpen = false;
+                    IsStoredInputsOpen = false;
                 }
 
                 Raise(nameof(TakesTyping));
-                ToggleSavedInputsCommand.Refresh();
+                ToggleStoredInputsCommand.Refresh();
+                LoadSavedInputCommand.Refresh();
+                ToggleSavedInputAutoCommitCommand.Refresh();
+                AskDeleteSavedInputCommand.Refresh();
                 QueueCommand.Refresh();
                 ResumeAutomationCommand.Refresh();
                 StopRetryingCommand.Refresh();
-                EditQueuedCommand.Refresh();
                 ToggleAgendaCommitCommand.Refresh();
-                AskDeleteQueuedCommand.Refresh();
             }
         }
     }
@@ -337,7 +340,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
                 if (HasText)
                 {
-                    IsSavedInputsOpen = false;
+                    IsStoredInputsOpen = false;
                 }
 
                 SendCommand.Refresh();
@@ -349,7 +352,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets a value indicating whether anything but white space is typed in the message box, which offers saving it as a draft; without text the message box offers loading a draft instead.
+    /// Gets a value indicating whether anything but white space is typed in the message box, which offers saving it as a draft; without text the message box offers the stored inputs instead.
     /// </summary>
     public bool HasText => !string.IsNullOrWhiteSpace(input);
 
@@ -359,50 +362,26 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public ObservableCollection<SavedInput> SavedInputs { get; } = [];
 
     /// <summary>
-    /// Gets the saved inputs that are not queued, which the list of drafts shows.
+    /// Gets what the queued part of the list of stored inputs shows, in the order it runs: a <see cref="StoredInputRowViewModel" /> for each queued input, and an <see cref="AgendaRowViewModel" /> for anything else the workspace is going to do by itself.
     /// </summary>
-    public ObservableCollection<SavedInput> Drafts { get; } = [];
+    public ObservableCollection<object> QueueRows { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether the list of drafts is shown.
+    /// Gets the saved inputs that are not queued, as the list of stored inputs shows them below what is queued.
     /// </summary>
-    public bool IsSavedInputsOpen
-    {
-        get => isSavedInputsOpen;
-        private set
-        {
-            if (Set(ref isSavedInputsOpen, value))
-            {
-                if (value)
-                {
-                    IsUpNextOpen = false;
-                }
-                else
-                {
-                    DeletingInput = null;
-                }
-            }
-        }
-    }
+    public ObservableCollection<StoredInputRowViewModel> Drafts { get; } = [];
 
     /// <summary>
-    /// Gets or sets a value indicating whether the list of what is up next is shown.
+    /// Gets or sets a value indicating whether the list of stored inputs is shown.
     /// </summary>
-    public bool IsUpNextOpen
+    public bool IsStoredInputsOpen
     {
-        get => isUpNextOpen;
+        get => isStoredInputsOpen;
         set
         {
-            if (Set(ref isUpNextOpen, value))
+            if (Set(ref isStoredInputsOpen, value) && !value)
             {
-                if (value)
-                {
-                    IsSavedInputsOpen = false;
-                }
-                else
-                {
-                    DeletingInput = null;
-                }
+                DeletingInput = null;
             }
         }
     }
@@ -413,14 +392,14 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public Agenda Agenda => agenda;
 
     /// <summary>
-    /// Gets the items of the agenda as the Up Next list shows them, in the order they run.
+    /// Gets a value indicating whether nothing is queued and the workspace is going to do nothing else by itself.
     /// </summary>
-    public ObservableCollection<AgendaRowViewModel> UpNext { get; } = [];
+    public bool HasNoQueueRows => QueueRows.Count == 0;
 
     /// <summary>
-    /// Gets a value indicating whether nothing is up next.
+    /// Gets a value indicating whether anything in the queued part of the list is held since the work was stopped, which the list says and offers to resume.
     /// </summary>
-    public bool HasNoUpNext => UpNext.Count == 0;
+    public bool IsQueueStopped => IsStopped && !HasNoQueueRows;
 
     /// <summary>
     /// Gets a value indicating whether the user stopped the work that runs by itself, which the status line offers to resume.
@@ -549,7 +528,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public bool IsLoadedAutoCommitOn => loadedAutoCommit == true;
 
     /// <summary>
-    /// Gets how many queued inputs there are, which the Up Next button shows.
+    /// Gets how many queued inputs there are, which the button of the stored inputs shows.
     /// </summary>
     public int QueuedCount => SavedInputs.Count(saved => saved.IsQueued);
 
@@ -557,6 +536,16 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether there is any queued input.
     /// </summary>
     public bool HasQueuedInputs => QueuedCount > 0;
+
+    /// <summary>
+    /// Gets what the button of the stored inputs says it opens. It says nothing about drafts.
+    /// </summary>
+    public string StoredInputsTip => HasQueuedInputs ? $"Stored Inputs: {QueuedCount} queued" : "Stored Inputs";
+
+    /// <summary>
+    /// Gets how many drafts there are, which the heading of the drafts shows.
+    /// </summary>
+    public int DraftCount => Drafts.Count;
 
     /// <summary>
     /// Gets the command that lets the work that runs by itself go on after it was stopped.
@@ -569,24 +558,19 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public AsyncCommand StopRetryingCommand { get; }
 
     /// <summary>
-    /// Gets the command that shows or hides the list of what is up next.
+    /// Gets the command that shows the list of stored inputs, which the status line does also where the button of the list cannot be used.
     /// </summary>
-    public AsyncCommand ToggleUpNextCommand { get; }
+    public AsyncCommand OpenStoredInputsCommand { get; }
 
     /// <summary>
-    /// Gets the command that takes the queued input of the <see cref="AgendaRowViewModel" /> given as its parameter into the message box.
+    /// Gets the command that closes the list of stored inputs.
     /// </summary>
-    public AsyncCommand EditQueuedCommand { get; }
+    public AsyncCommand CloseStoredInputsCommand { get; }
 
     /// <summary>
-    /// Gets the command that turns committing after the <see cref="AgendaRowViewModel" /> given as its parameter on or off.
+    /// Gets the command that turns committing after the bring-in of the <see cref="AgendaRowViewModel" /> given as its parameter on or off.
     /// </summary>
     public AsyncCommand ToggleAgendaCommitCommand { get; }
-
-    /// <summary>
-    /// Gets the command that asks whether to delete the queued input of the <see cref="AgendaRowViewModel" /> given as its parameter.
-    /// </summary>
-    public AsyncCommand AskDeleteQueuedCommand { get; }
 
     /// <summary>
     /// Gets the command that turns auto commit of the <see cref="SavedInput" /> given as its parameter on or off.
@@ -718,19 +702,14 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public string LimitPauseText => limitPause is { } pause ? $"Paused automatically: the {pause.Window} usage window is at {pause.PercentUsed:0.#}%, at or past the maximum of {pause.MaxPercent:0.#}%. The AI resumes once it is below the maximum; the server checks again at {pause.NextCheckAt.ToLocalTime():t}." : string.Empty;
 
     /// <summary>
-    /// Gets a value indicating whether the workspace has at least one draft, which the button of the drafts shows with a blue border.
-    /// </summary>
-    public bool HasDrafts => Drafts.Count > 0;
-
-    /// <summary>
     /// Gets the command that saves <see cref="Input" /> as a draft on the server and clears it; it is available while text is typed.
     /// </summary>
     public AsyncCommand SaveInputCommand { get; }
 
     /// <summary>
-    /// Gets the command that shows or hides the list of drafts.
+    /// Gets the command that shows or hides the list of stored inputs.
     /// </summary>
-    public AsyncCommand ToggleSavedInputsCommand { get; }
+    public AsyncCommand ToggleStoredInputsCommand { get; }
 
     /// <summary>
     /// Gets the command that takes the <see cref="SavedInput" /> given as its parameter off the server's list and puts its text into <see cref="Input" />.
@@ -1397,63 +1376,88 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         Raise(nameof(IsRetrying));
     }
 
-    // Rows that stay as they are keep their buttons, which would otherwise be made again with every change of another.
     private void ShowAgenda(Agenda next)
     {
         agenda = next;
-        List<AgendaRowViewModel> rows = [.. next.Items.Select(item => new AgendaRowViewModel(item))];
-
-        while (UpNext.Count > rows.Count)
-        {
-            UpNext.RemoveAt(UpNext.Count - 1);
-        }
-
-        for (int index = 0; index < rows.Count; index++)
-        {
-            if (index == UpNext.Count)
-            {
-                UpNext.Add(rows[index]);
-            }
-            else if (UpNext[index] != rows[index])
-            {
-                UpNext[index] = rows[index];
-            }
-        }
-
-        Raise(nameof(HasNoUpNext));
+        ArrangeRows();
         Raise(nameof(IsStopped));
         RaiseStatus();
         Raise(nameof(Agenda));
     }
 
-    private SavedInput? QueuedInputOf(object? parameter) => parameter is AgendaRowViewModel { IsQueued: true } row ? SavedInputs.FirstOrDefault(saved => saved.Id == row.Item.Id) : null;
+    // The queued inputs come from their own list, which is the first to know of a change, and the agenda says why they wait. What else the workspace does by itself stands before or after them, as the kinds are ordered.
+    private void ArrangeRows()
+    {
+        Dictionary<Guid, string> waits = agenda.Items.Where(item => item is { Kind: AgendaKind.Queued, Id: not null }).DistinctBy(item => item.Id).ToDictionary(item => item.Id!.Value, item => new AgendaRowViewModel(item).Detail);
+
+        Arrange(QueueRows, [
+            .. agenda.Items.Where(item => item.Kind < AgendaKind.Queued).Select(item => new AgendaRowViewModel(item)),
+            .. SavedInputs.Where(entry => entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry, waits.GetValueOrDefault(entry.Id, string.Empty))),
+            .. agenda.Items.Where(item => item.Kind > AgendaKind.Queued).Select(item => new AgendaRowViewModel(item))]);
+        Arrange(Drafts, [.. SavedInputs.Where(entry => !entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry))]);
+        Raise(nameof(HasNoQueueRows));
+        Raise(nameof(IsQueueStopped));
+        Raise(nameof(HasNoDrafts));
+        Raise(nameof(DraftCount));
+    }
+
+    // Rows that stay as they are keep their buttons, which would otherwise be made again with every change of another.
+    private void Arrange<T>(ObservableCollection<T> shown, IReadOnlyList<T> rows)
+        where T : notnull
+    {
+        for (int index = shown.Count - 1; index >= 0; index--)
+        {
+            if (!rows.Contains(shown[index]))
+            {
+                shown.RemoveAt(index);
+            }
+        }
+
+        for (int index = 0; index < rows.Count; index++)
+        {
+            // Only what is not placed yet is looked through, so rows that are alike each keep one of their own.
+            int found = index;
+
+            while (found < shown.Count && !shown[found].Equals(rows[index]))
+            {
+                found++;
+            }
+
+            if (found == shown.Count)
+            {
+                shown.Insert(index, rows[index]);
+            }
+            else if (found != index)
+            {
+                shown.Move(found, index);
+            }
+        }
+
+        while (shown.Count > rows.Count)
+        {
+            shown.RemoveAt(shown.Count - 1);
+        }
+    }
 
     private async Task ToggleAgendaCommit(object? parameter)
     {
         // The list is left to what the server tells, since it may run the item meanwhile.
         if (parameter is AgendaRowViewModel { HasCommitChoice: true } row)
         {
-            Guid id = row.Item.Id!.Value;
-            await Attempt(() => row.IsQueued
-                ? connection.SetSavedInputAutoCommit(workspaceId, id, !row.IsCommitOn, CancellationToken.None)
-                : connection.SetBringInCommit(workspaceId, id, !row.IsCommitOn, CancellationToken.None));
+            await Attempt(() => connection.SetBringInCommit(workspaceId, row.Item.Id!.Value, !row.IsCommitOn, CancellationToken.None));
         }
     }
 
     private void ShowSavedInputs(IReadOnlyList<SavedInput> saved)
     {
         SavedInputs.Clear();
-        Drafts.Clear();
 
         foreach (SavedInput entry in saved)
         {
             SavedInputs.Add(entry);
-
-            if (!entry.IsQueued)
-            {
-                Drafts.Add(entry);
-            }
         }
+
+        ArrangeRows();
 
         // The question is dropped with what it asks about, which another client or the queue may have taken.
         if (deletingInput is { } asked && saved.All(entry => entry.Id != asked.Id))
@@ -1461,10 +1465,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             DeletingInput = null;
         }
 
-        Raise(nameof(HasNoDrafts));
-        Raise(nameof(HasDrafts));
         Raise(nameof(QueuedCount));
         Raise(nameof(HasQueuedInputs));
+        Raise(nameof(StoredInputsTip));
     }
 
     private async Task SaveInput()
@@ -1506,8 +1509,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             takingSavedInput = false;
         }
 
-        IsSavedInputsOpen = false;
-        IsUpNextOpen = false;
+        IsStoredInputsOpen = false;
 
         if (worked)
         {
@@ -1699,7 +1701,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             if (await Attempt(async () => saved = await connection.TranscribeSavedInput(workspaceId, Wav(pcm, recorder.SampleRate), CancellationToken.None)))
             {
                 ShowSavedInputs(saved!);
-                IsSavedInputsOpen = true;
+                IsStoredInputsOpen = true;
+                DictationStored?.Invoke();
             }
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)

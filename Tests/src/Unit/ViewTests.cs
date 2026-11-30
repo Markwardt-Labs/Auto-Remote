@@ -1192,7 +1192,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_DraftsIsTheFirstButtonBesideTheMessageBoxAndHasABlueBorderOnlyWhileThereAreDrafts()
+    public async Task HomeView_StoredInputsIsTheFirstButtonBesideTheMessageBoxAndShowsHowManyAreQueuedAndNothingOfDrafts()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         SavedInput saved = new() { Id = Guid.NewGuid(), Text = "later", Time = DateTimeOffset.UtcNow };
@@ -1200,7 +1200,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
 
-        (bool first, bool without, bool with, bool again) = await fixture.Run(() =>
+        SavedInput queued = saved with { Id = Guid.NewGuid(), IsQueued = true };
+
+        (bool first, string[] looks) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object, ClientLayout.Panels);
             model.Start().GetAwaiter().GetResult();
@@ -1215,23 +1217,43 @@ public sealed class ViewTests(HeadlessFixture fixture)
             }
 
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            TouchButton load = window.GetVisualDescendants().OfType<TouchButton>().Single(button => button.Name == "DraftsButton" && $"{ToolTip.GetTip(button)}" == "Drafts");
-            bool first = ((WrapPanel)load.Parent!).Children[0] == load;
-            bool without = load.Classes.Contains("saved");
-            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspace.Id, SavedInputs = [saved] });
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool with = load.Classes.Contains("saved");
-            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspace.Id, SavedInputs = [] });
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool again = load.Classes.Contains("saved");
+            TouchButton stored = window.GetVisualDescendants().OfType<TouchButton>().Single(button => button.Name == "StoredInputsButton");
+            bool first = ((WrapPanel)stored.Parent!).Children[0] == stored;
+            // Everything of the button that could tell one state from another.
+            string Look()
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Avalonia.Controls.Presenters.ContentPresenter frame = stored.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
+                Border badge = stored.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "QueuedBadge");
+                Avalonia.Controls.Shapes.Path glyph = stored.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single();
+                string count = badge.IsEffectivelyVisible ? badge.GetVisualDescendants().OfType<TextBlock>().Single().Text! : "no badge";
+                return $"{ToolTip.GetTip(stored)}|{string.Join(' ', stored.Classes.Where(name => !name.StartsWith(':')).Order())}|{frame.Background}|{frame.BorderBrush}|{frame.BorderThickness}|{glyph.Stroke}|{count}";
+            }
+
+            void Tell(params SavedInput[] inputs) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspace.Id, SavedInputs = inputs });
+            List<string> looks = [Look()];
+            Tell(saved);
+            looks.Add(Look());
+            Tell(queued, saved);
+            looks.Add(Look());
+            Tell(queued);
+            looks.Add(Look());
+            Tell();
+            looks.Add(Look());
             window.Close();
-            return (first, without, with, again);
+            return (first, looks.ToArray());
         });
 
         Assert.True(first);
-        Assert.False(without);
-        Assert.True(with);
-        Assert.False(again);
+        // Drafts change nothing of it, and only what is queued shows, as its number.
+        Assert.StartsWith("Stored Inputs|action|", looks[0]);
+        Assert.EndsWith("|no badge", looks[0]);
+        Assert.Equal(looks[0], looks[1]);
+        Assert.StartsWith("Stored Inputs: 1 queued|action|", looks[2]);
+        Assert.EndsWith("|1", looks[2]);
+        Assert.Equal(looks[2], looks[3]);
+        Assert.Equal(looks[0], looks[4]);
     }
 
     [Fact]
@@ -3678,7 +3700,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_OffersDraftsWhileTheMessageBoxIsEmptyAndSaveDraftOnceSomethingIsTypedAndListsThemNewestFirst()
+    public async Task HomeView_OffersStoredInputsWhileTheMessageBoxIsEmptyAndSaveDraftOnceSomethingIsTypedAndListsDraftsNewestFirst()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         SavedInput older = new() { Id = Guid.NewGuid(), Text = "older text", Time = DateTimeOffset.UtcNow.AddHours(-2) };
@@ -3697,20 +3719,21 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Window window = new() { Width = 900, Height = 900, Content = view };
             window.Show();
             TouchButton? Find(string tip) => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && ToolTip.GetTip(button)?.ToString()?.StartsWith(tip, StringComparison.Ordinal) == true);
-            bool Panel() => window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "Drafts");
-            bool[] empty = [Find("Drafts") is not null, Find("Save Draft") is null, Panel()];
+            bool Panel() => window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "Stored Inputs");
+            bool[] empty = [Find("Stored Inputs") is not null, Find("Save Draft") is null, Panel()];
 
-            model.Active!.Chat.ToggleSavedInputsCommand.Execute(null);
+            model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
             bool listed = Panel();
             string[] order = [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Text is "newer text" or "older text").Select(block => block.Text!)];
 
             model.Active.Chat.Input = "something";
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool[] typed = [Find("Drafts") is null, Find("Save Draft") is not null, Find("Saved Prompts") is null, Panel()];
+            bool[] typed = [Find("Stored Inputs") is null, Find("Save Draft") is not null, Find("Saved Prompts") is null, Panel()];
             model.Active.Chat.Input = string.Empty;
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool[] closed = [Find("Drafts") is not null, Panel()];
+            bool[] closed = [Find("Stored Inputs") is not null, Panel()];
             window.Close();
             return (empty, typed, listed, order, closed);
         });
@@ -4098,7 +4121,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (shown, problems, box, above, across);
         });
 
-        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["DraftsButton", "UpNextButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["DraftsButton", "UpNextButton", "CancelLoopButton", "SavedPromptsButton", "Resume"];
+        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Resume"];
         Assert.Equal(expected, shown);
         Assert.Empty(problems);
         Assert.True(box >= 70, $"The message box is {box} wide.");
@@ -4109,7 +4132,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
-    public async Task StatusLine_ShowsTheStatusAndEveryButtonThatAppliesWithoutClippingAndOpensUpNext(int width)
+    public async Task StatusLine_ShowsTheStatusAndEveryButtonThatAppliesWithoutClippingAndOpensTheStoredInputs(int width)
     {
         WorkspaceInfo workspace = Repository();
         SavedInput queued = Queued("a rather long queued input that says in many words what the AI is to do after the work it does now");
@@ -4140,17 +4163,17 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Button status = screen.Named<Button>("StatusButton");
             status.Command!.Execute(null);
             screen.Settle();
-            Border panel = screen.Named<Border>("UpNextPanel");
+            StoredInputsView panel = screen.Named<StoredInputsView>("StoredInputsPanel");
             bool opened = panel.IsEffectivelyVisible;
             string[] rows = [.. panel.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible && button.Content is string).Select(button => (string)button.Content!)];
             int toggles = panel.GetVisualDescendants().OfType<Button>().Count(button => button.IsEffectivelyVisible && button.Classes.Contains("agendaCommit"));
             string[] panelProblems = screen.Misplaced(panel);
-            Button delete = panel.GetVisualDescendants().OfType<Button>().Single(button => button.IsEffectivelyVisible && Equals(button.Content, "Delete"));
+            Button delete = panel.GetVisualDescendants().OfType<Button>().Single(button => button.IsEffectivelyVisible && button.Classes.Contains("deleteSaved"));
             delete.Command!.Execute(delete.CommandParameter);
             screen.Settle();
             bool asked = screen.Named<Border>("DeleteSavedInputDialog").IsEffectivelyVisible;
             screen.Model.Active.Chat.CancelDeleteSavedInputCommand.Execute(null);
-            screen.Model.Active.Chat.IsUpNextOpen = false;
+            screen.Model.Active.Chat.IsStoredInputsOpen = false;
             Tell(workspace.Id, new Agenda());
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspace.Id });
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspace.Id });
@@ -4163,8 +4186,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Empty(problems);
         Assert.StartsWith("Stopped · 3 up next", text);
         Assert.True(opened);
-        Assert.Equal(["Close", "Edit", "Run in New Session", "Delete"], rows);
-        Assert.Equal(2, commitToggles);
+        // Work that is stopped says so in the list too, with the way to resume it.
+        Assert.Equal(["Close", "Resume"], rows);
+        // The bring-in has one, and the queued input has the one every stored input has.
+        Assert.Equal(1, commitToggles);
         Assert.Empty(panelProblems);
         Assert.True(asked);
         Assert.True(hidden);
@@ -4213,28 +4238,128 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
-    public async Task Drafts_OfferLoadingCommittingRunningInANewSessionAndDeletingForEachDraftOnly(int width)
+    public async Task StoredInputs_ListWhatIsQueuedAboveTheDraftsWithEveryInputInACardOfTheSameForm(int width)
     {
-        Repository();
-        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([Queued("queued one"), Kept("kept"), new SavedInput { Id = Guid.NewGuid(), Text = "also kept", Time = DateTimeOffset.UtcNow }]);
+        WorkspaceInfo workspace = Repository();
+        SavedInput queued = Queued("queued one that goes on for long enough to need a second line also on the widest of the screens it is tried on, and a third on a phone");
+        SavedInput attached = Queued("look at this\nAttached file: /data/0123abcd-a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt");
+        SavedInput kept = Kept("kept");
+        SavedInput also = new() { Id = Guid.NewGuid(), Text = "also kept", Time = DateTimeOffset.UtcNow };
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([queued, attached, kept, also]);
 
-        (string[] rows, bool[] commits, int runs, string[] problems) = await fixture.Run(() =>
+        (string[] headings, string[] queue, string[] drafts, string[] actions, bool[] commits, double[] sizes, string[] texts, bool below, string[] problems, string taken) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
-            screen.Model.Active!.Chat.ToggleSavedInputsCommand.Execute(null);
+            Tell(workspace.Id, new Agenda
+            {
+                Items =
+                [
+                    new AgendaItem { Kind = AgendaKind.Queued, Id = queued.Id, Title = "queued one", Waiting = "it could not be sent" },
+                    new AgendaItem { Kind = AgendaKind.Loop, Title = "Loop: check the work" }
+                ]
+            });
+            screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
             screen.Settle();
-            ItemsControl list = screen.Named<ItemsControl>("SavedInputList");
-            string[] rows = [.. list.GetVisualDescendants().OfType<Border>().Where(border => border.Classes.Contains("savedRow")).Select(border => $"{string.Join('/', border.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Text is "queued one" or "kept" or "also kept").Select(block => block.Text))} {border.GetVisualDescendants().OfType<TouchButton>().Count(button => button.Classes.Contains("deleteSaved"))}")];
-            // Each entry says for itself whether it is committed after.
-            bool[] commits = [.. list.GetVisualDescendants().OfType<TouchButton>().Where(button => button.Classes.Contains("savedCommit") && button.IsEffectivelyVisible).Select(button => button.Classes.Contains("toggled"))];
-            int runs = list.GetVisualDescendants().OfType<TouchButton>().Count(button => button.Classes.Contains("runSaved") && button.IsEffectivelyVisible && Equals(ToolTip.GetTip(button), "Run in New Session"));
-            return (rows, commits, runs, screen.Misplaced(screen.Named<Border>("DraftsPanel")));
+            StoredInputsView panel = screen.Named<StoredInputsView>("StoredInputsPanel");
+            Control queuedList = screen.Named<ItemsControl>("QueuedList");
+            Control draftList = screen.Named<ItemsControl>("DraftList");
+            Border[] Cards(Control list) => [.. list.GetVisualDescendants().OfType<Border>().Where(border => border.Classes.Contains("storedCard"))];
+            string[] Texts(Control root) => [.. root.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+            string Kind(Border card) => $"{card.Name} {Texts(card)[0].Split(' ')[0]}";
+            double Top(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), panel)!.Value.Y;
+            string[] headings = [.. new[] { "QueuedHeading", "DraftsHeading" }.Select(name => string.Join(' ', Texts(screen.Named<StackPanel>(name))))];
+            string[] queue = [.. Cards(queuedList).Select(Kind)];
+            string[] drafts = [.. Cards(draftList).Select(Kind)];
+            Border[] inputs = [.. Cards(queuedList).Concat(Cards(draftList)).Where(card => card.Name == "StoredInput")];
+            // The buttons of an input are the same wherever it is listed.
+            string[] actions = [.. inputs.Select(card => string.Join(',', card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction")).Select(button => button.Classes.Last(name => name.EndsWith("Saved", StringComparison.Ordinal) || name.StartsWith("saved", StringComparison.Ordinal)))))];
+            bool[] commits = [.. inputs.Select(card => card.GetVisualDescendants().OfType<TouchButton>().Single(button => button.Classes.Contains("savedCommit")).Classes.Contains("toggled"))];
+            double[] sizes = [.. inputs.SelectMany(card => card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction"))).SelectMany(button => new[] { button.Bounds.Width, button.Bounds.Height }).Distinct()];
+            string[] texts = Texts(panel);
+            bool below = Top(queuedList) < Top(screen.Named<StackPanel>("DraftsHeading")) && Top(screen.Named<StackPanel>("DraftsHeading")) < Top(draftList);
+            string[] problems = screen.Misplaced(panel);
+            TouchButton load = Cards(draftList)[0].GetVisualDescendants().OfType<TouchButton>().Single(button => button.Name == "LoadStoredInputButton");
+            // The whole width of a card takes the input, not the words alone.
+            string taken = $"{load.Command == screen.Model.Active.Chat.LoadSavedInputCommand} {((SavedInput)load.CommandParameter!).Text} {load.Bounds.Width >= Cards(draftList)[0].Bounds.Width - 3}";
+            return (headings, queue, drafts, actions, commits, sizes, texts, below, problems, taken);
         });
 
-        Assert.Equal(["kept 1", "also kept 1"], rows);
-        Assert.Equal([false, true], commits);
-        Assert.Equal(2, runs);
+        Assert.Equal(["Queued 2", "Drafts 2"], headings);
+        Assert.Equal(["StoredInput queued", "StoredInput look", "AutomaticItem Loop:"], queue);
+        Assert.Equal(["StoredInput kept", "StoredInput also"], drafts);
+        Assert.All(actions, found => Assert.Equal("savedCommit,runSaved,deleteSaved", found));
+        Assert.Equal(4, actions.Length);
+        Assert.Equal([true, true, false, true], commits);
+        Assert.Equal([32], sizes);
+        Assert.Contains("it could not be sent", texts);
+        Assert.Contains("a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt", texts);
+        Assert.DoesNotContain(texts, text => text.Contains("Attached file:", StringComparison.Ordinal));
+        Assert.True(below);
         Assert.Empty(problems);
+        Assert.Equal("True kept True", taken);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task StoredInputs_SayWhenASectionIsEmpty(int width)
+    {
+        Repository();
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        (string[] texts, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
+            screen.Settle();
+            StoredInputsView panel = screen.Named<StoredInputsView>("StoredInputsPanel");
+            string[] texts = [.. panel.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+            return (texts, screen.Misplaced(panel));
+        });
+
+        Assert.Equal(["Stored Inputs", "Close", "Select an input to put it in the message box.", "Queued", "Nothing is queued.", "Drafts", "No drafts."], texts);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task StoredInputs_OpenAtTheirTopAndAtTheDraftsForANewRecording(int width)
+    {
+        Repository();
+        SavedInput[] queued = [.. Enumerable.Range(1, 14).Select(number => Queued($"queued {number}"))];
+        SavedInput converting = new() { Id = Guid.NewGuid(), Text = string.Empty, Time = DateTimeOffset.UtcNow, IsConverting = true };
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(queued);
+        connection.Setup(x => x.TranscribeSavedInput(It.IsAny<Guid>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync([.. queued, converting, .. Enumerable.Range(1, 8).Select(number => Kept($"kept {number}"))]);
+        Mock<IVoiceRecorder> recorder = new();
+        recorder.SetupGet(x => x.SampleRate).Returns(16000);
+        recorder.Setup(x => x.Start(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        recorder.Setup(x => x.Stop()).ReturnsAsync(new byte[16000 * 2]);
+
+        (double heading, bool seen, double reopened) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels, recorder.Object);
+            ChatViewModel chat = screen.Model.Active!.Chat;
+            chat.DictateCommand.Execute(null);
+            screen.Settle();
+            chat.CompleteDictationCommand.Execute(null);
+            screen.Settle();
+            ScrollViewer scroller = screen.Named<ScrollViewer>("StoredInputsScroller");
+            double Place(Control control) => Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), scroller)!.Value.Y;
+            double heading = Place(screen.Named<StackPanel>("DraftsHeading"));
+            TextBlock pending = scroller.GetVisualDescendants().OfType<TextBlock>().Single(block => block.IsEffectivelyVisible && block.Text == "Turning speech into text...");
+            bool seen = Place(pending) > 0 && Place(pending) < scroller.Bounds.Height;
+            chat.CloseStoredInputsCommand.Execute(null);
+            screen.Settle();
+            chat.ToggleStoredInputsCommand.Execute(null);
+            screen.Settle();
+            return (heading, seen, scroller.Offset.Y);
+        });
+
+        // The drafts come to the top, with the room above their heading.
+        Assert.InRange(heading, 15, 17);
+        Assert.True(seen);
+        Assert.Equal(0, reopened);
     }
 
     [Theory]

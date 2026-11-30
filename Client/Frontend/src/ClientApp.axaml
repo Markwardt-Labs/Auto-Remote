@@ -257,15 +257,6 @@
     <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
     </Style>
-    <Style Selector="Button.saved /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-    </Style>
-    <Style Selector="Button.saved:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-    </Style>
-    <Style Selector="Button.saved:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-    </Style>
     <!-- A button that stays on, as the auto commit button does. -->
     <Style Selector="Button.action.toggled /template/ ContentPresenter#PART_ContentPresenter, Button.icon.toggled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
@@ -298,9 +289,29 @@
     <Style Selector="Border.badge.paused TextBlock">
       <Setter Property="Foreground" Value="#1E1E1E" />
     </Style>
-    <Style Selector="Border.savedRow">
+    <!-- A stored input, or something else that is queued, in the list of stored inputs. -->
+    <Style Selector="Border.storedCard">
+      <Setter Property="Background" Value="{DynamicResource Surface}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
-      <Setter Property="BorderThickness" Value="0,0,0,1" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <Style Selector="Border.storedCard:pointerover">
+      <Setter Property="BorderBrush" Value="#5A5A5A" />
+    </Style>
+    <!-- What the workspace does by itself is not an input that can be taken, and does not look like one. -->
+    <Style Selector="Border.storedCard.automatic">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.storedCard.automatic:pointerover">
+      <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+    </Style>
+    <Style Selector="Button.cardAction">
+      <Setter Property="Width" Value="32" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
     </Style>
     <Style Selector="WrapPanel.messageButtons > :is(Button)">
       <Setter Property="Margin" Value="2,1" />
@@ -544,7 +555,7 @@
       <Geometry x:Key="AutoCommitIconGeometry">M1,10 L4,10 M10,10 L13,10 M10,10 A3,3 0 1 1 4,10 A3,3 0 1 1 10,10 Z M4.5,3 L6.5,5 L10,1</Geometry>
       <Geometry x:Key="DeleteIconGeometry">M1.5,3.5 L12.5,3.5 M5,3.5 L5,1.5 L9,1.5 L9,3.5 M3.5,3.5 L4,12.5 L10,12.5 L10.5,3.5 M5.8,6 L5.8,10 M8.2,6 L8.2,10</Geometry>
       <Geometry x:Key="SaveInputIconGeometry">M2,2 L10,2 L12,4 L12,12 L2,12 Z M4.5,2 L4.5,5.5 L9,5.5 L9,2 M4.5,12 L4.5,8 L9.5,8 L9.5,12</Geometry>
-      <Geometry x:Key="LoadInputIconGeometry">M1.5,8 L1.5,12.5 L12.5,12.5 L12.5,8 M1.5,8 L4.5,8 L5.5,10 L8.5,10 L9.5,8 L12.5,8 M7,1.5 L7,7 M4.5,4.5 L7,7 L9.5,4.5</Geometry>
+      <Geometry x:Key="StoredInputsIconGeometry">M1.5,8 L1.5,12.5 L12.5,12.5 L12.5,8 M1.5,8 L4.5,8 L5.5,10 L8.5,10 L9.5,8 L12.5,8 M7,1.5 L7,7 M4.5,4.5 L7,7 L9.5,4.5</Geometry>
       <Geometry x:Key="MicIconGeometry">M7,1 A2.5,2.5 0 0 1 9.5,3.5 L9.5,7 A2.5,2.5 0 0 1 4.5,7 L4.5,3.5 A2.5,2.5 0 0 1 7,1 Z M2.5,6.5 A4.5,4.5 0 0 0 11.5,6.5 M7,11 L7,13.5 M4.5,13.5 L9.5,13.5</Geometry>
       <Geometry x:Key="FoldAllIconGeometry">M1,7 L13,7 M4,2 L7,5 L10,2 M4,12 L7,9 L10,12</Geometry>
       <Geometry x:Key="UnfoldAllIconGeometry">M1,7 L13,7 M4,5 L7,2 L10,5 M4,9 L7,12 L10,9</Geometry>

@@ -47,17 +47,20 @@ public sealed class ChatDictationTests
     }
 
     [Fact]
-    public void CompleteDictationCommand_SendsTheRecordingAsAWavAndOpensTheSavedInputsWithTheEntryBeingConverted()
+    public void CompleteDictationCommand_SendsTheRecordingAsAWavAndOpensTheStoredInputsAtTheDraftBeingConverted()
     {
         ReadOnlyMemory<byte> sent = default;
         SavedInput entry = Converting();
         connection.Setup(x => x.TranscribeSavedInput(workspaceId, It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).Callback((Guid _, ReadOnlyMemory<byte> audio, CancellationToken _) => sent = audio).ReturnsAsync([entry]);
+        int stored = 0;
+        chat.DictationStored += () => stored++;
         chat.DictateCommand.Execute(null);
 
         chat.CompleteDictationCommand.Execute(null);
 
         Assert.False(chat.IsRecording);
-        Assert.True(chat.IsSavedInputsOpen);
+        Assert.Equal(1, stored);
+        Assert.True(chat.IsStoredInputsOpen);
         Assert.Equal(entry, Assert.Single(chat.SavedInputs));
         Assert.Equal("RIFF", Encoding.ASCII.GetString(sent.Span[..4]));
         Assert.Equal("WAVE", Encoding.ASCII.GetString(sent.Span[8..12]));
@@ -77,7 +80,7 @@ public sealed class ChatDictationTests
         chat.CancelDictationCommand.Execute(null);
 
         Assert.False(chat.IsRecording);
-        Assert.False(chat.IsSavedInputsOpen);
+        Assert.False(chat.IsStoredInputsOpen);
         Assert.Empty(chat.SavedInputs);
         recorder.Verify(x => x.Stop(), Times.Once);
         connection.Verify(x => x.TranscribeSavedInput(It.IsAny<Guid>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -105,7 +108,7 @@ public sealed class ChatDictationTests
 
         Assert.Equal("Nothing was recorded.", chat.Error);
         Assert.False(chat.IsRecording);
-        Assert.False(chat.IsSavedInputsOpen);
+        Assert.False(chat.IsStoredInputsOpen);
         connection.Verify(x => x.TranscribeSavedInput(It.IsAny<Guid>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -120,7 +123,7 @@ public sealed class ChatDictationTests
 
         Assert.Equal("The recording is empty.", chat.Error);
         Assert.Equal("keep", chat.Input);
-        Assert.False(chat.IsSavedInputsOpen);
+        Assert.False(chat.IsStoredInputsOpen);
         Assert.True(chat.DictateCommand.CanExecute(null));
     }
 

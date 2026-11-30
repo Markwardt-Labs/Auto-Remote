@@ -218,13 +218,12 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .composer .box { display: flex; flex-wrap: wrap; align-content: center; justify-content: flex-end; align-items: center; gap: 6px; padding: 4px 0 4px 8px; box-sizing: border-box; height: 120px; min-height: 60px; }
 .composer textarea, .composer textarea:focus, .composer textarea:hover { flex: 1 1 100px; min-width: 100px; background: transparent; border: 0; border-radius: 0; padding: 0; min-height: 0; max-height: 100%; height: auto; resize: none; outline: none; align-self: center; }
 .composer .box button { align-self: center; user-select: none; -webkit-touch-callout: none; }
-.composer .box button.act.saved { border-color: var(--accent); }
 .composer .box button.act.toggled { background: var(--selection); border: 2px solid var(--accent); }
 .composer .work-row { display: flex; margin: 0 0 6px 8px; }
 .composer .work-row button.when-done { flex: 1; width: auto; height: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap; }
 .composer .work-row button.when-done.toggled { background: var(--selection); border: 2px solid var(--accent); padding: 3px 7px; }
 .composer .box button.act { flex: none; width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-.composer .box button.act.load-saved, .composer .box button.act.up-next { position: relative; }
+.composer .box button.act.stored { position: relative; }
 .composer .box .badge { position: absolute; top: 1px; right: 1px; min-width: 13px; height: 13px; box-sizing: border-box; border-radius: 7px; padding: 0 3px; font-size: 9px; line-height: 13px; background: var(--accent); color: #fff; }
 .composer .box .badge.paused { background: var(--warning); color: #1E1E1E; }
 .composer .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 0 0 4px 8px; }
@@ -431,26 +430,42 @@ button.refbtn .ref { margin: 0; }
 .pane-body.chat { position: relative; }
 .saved-inputs { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--background); padding: 8px 20px 12px; }
 .saved-inputs[hidden] { display: none; }
-.saved-inputs .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.saved-inputs .head { display: flex; align-items: center; justify-content: space-between; margin: 0 16px 4px; }
 .saved-inputs .head h3 { margin: 0; font-size: 18px; }
-.saved-inputs .list { flex: 1; min-height: 0; overflow-y: auto; }
-.saved-inputs .none { color: var(--muted); }
-.saved-inputs .saved-row { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border); }
-.saved-inputs .saved-row > button.icon { flex: none; padding: 8px; }
-.saved-inputs .saved-row > button.saved-commit.toggled, .saved-inputs .row-actions button.saved-commit.toggled { background: var(--selection); border: 2px solid var(--accent); border-radius: 4px; padding: 6px; }
-.saved-inputs .agenda-row { flex-direction: column; align-items: stretch; gap: 0; }
-.saved-inputs .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 6px 8px; }
-.saved-inputs .row-actions button { font-size: 12px; padding: 4px 10px; }
-.saved-inputs .row-actions button.icon { padding: 6px; }
-.saved-inputs .agenda-item { padding: 8px 6px 4px; font-size: 13px; overflow-wrap: anywhere; }
-.saved-inputs .saved-row > button.load { display: block; flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 10px 6px; color: inherit; cursor: pointer; font-size: 13px; line-height: 1.35; }
-.saved-inputs .saved-row > button.load:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
+.saved-inputs .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 12px; }
+.saved-inputs .stored-hint { color: var(--muted); font-size: 11px; }
+.saved-inputs .stored-heading { display: flex; gap: 6px; margin: 12px 0 8px; font-weight: 600; }
+.saved-inputs .stored-heading.drafts { margin-top: 16px; }
+.saved-inputs .stored-count { color: var(--muted); font-weight: 400; }
+.saved-inputs .stored-none { color: var(--muted); font-size: 12px; }
+.saved-inputs .stored-stopped { display: flex; align-items: center; gap: 8px; border: 1px solid var(--warning); border-radius: 6px; padding: 6px 8px 6px 12px; margin-bottom: 8px; font-size: 12px; }
+.saved-inputs .stored-stopped span { flex: 1; }
+.saved-inputs .stored-stopped button { flex: none; font-size: 12px; padding: 5px 10px; }
+.saved-inputs .stored-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
+.saved-inputs .stored-card:hover { border-color: #5A5A5A; }
+/* What the workspace does by itself is not an input that can be taken, and does not look like one. */
+.saved-inputs .stored-card.automatic { background: transparent; }
+.saved-inputs .stored-card.automatic:hover { border-color: var(--border); }
+.saved-inputs .stored-card > button.load { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 5px 5px 0 0; padding: 10px 12px 6px; color: inherit; cursor: pointer; font-size: 13px; line-height: 1.35; }
+.saved-inputs .stored-card > button.load:hover:not(:disabled) { background: var(--hover); }
+.saved-inputs .stored-card > button.load:disabled { opacity: 1; }
+.saved-inputs .stored-text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.saved-inputs .stored-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; padding: 10px 12px 6px; font-size: 13px; }
+.saved-inputs .stored-files { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.saved-inputs .stored-text + .stored-files { margin-top: 6px; }
+.saved-inputs .stored-files svg { flex: none; width: 11px; height: 11px; }
+.saved-inputs .stored-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-inputs .stored-pending { padding: 10px 12px 6px; font-size: 13px; }
+.saved-inputs .stored-foot { display: flex; align-items: flex-end; gap: 8px; min-height: 32px; padding: 0 6px 6px 12px; }
+.saved-inputs .stored-meta { flex: 1; min-width: 0; min-height: 32px; display: flex; flex-direction: column; justify-content: center; gap: 2px; color: var(--muted); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
+.saved-inputs .stored-detail.waits { color: var(--warning); }
+.saved-inputs .stored-actions { flex: none; display: flex; gap: 4px; }
+.saved-inputs .stored-actions button.icon { width: 32px; height: 32px; padding: 0; border-radius: 4px; }
+.saved-inputs .stored-actions button.icon.toggled { background: var(--selection); border: 2px solid var(--accent); }
 .saved-inputs .confirm { position: absolute; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .saved-inputs .confirm .card { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .saved-inputs .confirm h3 { margin: 0; font-size: 18px; }
 .saved-inputs .confirm .preview-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-.saved-inputs .text { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-.saved-inputs .pending { flex: 1; min-width: 0; padding: 10px 6px; font-size: 13px; }
 .saved-inputs .bar { height: 3px; margin-top: 6px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat, var(--elevated); animation: saved-bar 1.2s linear infinite; }
 @keyframes saved-bar { from { background-position: -40% 0, 0 0; } to { background-position: 140% 0, 0 0; } }
 .voice-screen { position: fixed; inset: 0; z-index: 100; background: var(--background); display: flex; flex-direction: column; padding: 24px; max-width: 460px; margin: 0 auto; }
@@ -459,7 +474,6 @@ button.refbtn .ref { margin: 0; }
 .voice-screen .voice-mic svg { width: 40px; height: 40px; }
 .voice-screen .voice-time { font-size: 32px; }
 .voice-screen .voice-actions { display: flex; flex-direction: column; gap: 10px; }
-.saved-inputs .when { color: var(--muted); font-size: 11px; line-height: 1.3; margin-top: 4px; }
 .git-working span { flex: 1; color: var(--muted); }
 .settings { overflow-y: auto; }
 details.section[hidden] { display: none; }
@@ -2031,7 +2045,7 @@ const icons = {
   autoCommit: ["M1,10 L4,10 M10,10 L13,10 M10,10 A3,3 0 1 1 4,10 A3,3 0 1 1 10,10 Z M4.5,3 L6.5,5 L10,1", "0 0 14 14", 14],
   trash: ["M1.5,3.5 L12.5,3.5 M5,3.5 L5,1.5 L9,1.5 L9,3.5 M3.5,3.5 L4,12.5 L10,12.5 L10.5,3.5 M5.8,6 L5.8,10 M8.2,6 L8.2,10", "0.5 0.5 13 13", 14],
   saveInput: ["M2,2 L10,2 L12,4 L12,12 L2,12 Z M4.5,2 L4.5,5.5 L9,5.5 L9,2 M4.5,12 L4.5,8 L9.5,8 L9.5,12", "1 1 12 12", 14],
-  loadInput: ["M1.5,8 L1.5,12.5 L12.5,12.5 L12.5,8 M1.5,8 L4.5,8 L5.5,10 L8.5,10 L9.5,8 L12.5,8 M7,1.5 L7,7 M4.5,4.5 L7,7 L9.5,4.5", "1 1 12 12", 14],
+  storedInputs: ["M1.5,8 L1.5,12.5 L12.5,12.5 L12.5,8 M1.5,8 L4.5,8 L5.5,10 L8.5,10 L9.5,8 L12.5,8 M7,1.5 L7,7 M4.5,4.5 L7,7 L9.5,4.5", "1 1 12 12", 14],
   mic: ["M7,1 A2.5,2.5 0 0 1 9.5,3.5 L9.5,7 A2.5,2.5 0 0 1 4.5,7 L4.5,3.5 A2.5,2.5 0 0 1 7,1 Z M2.5,6.5 A4.5,4.5 0 0 0 11.5,6.5 M7,11 L7,13.5 M4.5,13.5 L9.5,13.5", "2 0.75 10 13", 14],
   foldAll: ["M1,7 L13,7 M4,2 L7,5 L10,2 M4,12 L7,9 L10,12", "1 1.5 12 11", 13],
   unfoldAll: ["M1,7 L13,7 M4,5 L7,2 L10,5 M4,9 L7,12 L10,9", "1 1.5 12 11", 13],
@@ -2863,13 +2877,11 @@ class WorkspaceView {
     // What auto commit of a draft loaded into the box is, or null when it holds nothing that was loaded.
     this.loadedAutoCommit = null;
     this.savedInputs = [];
-    this.savedRead = false;
-    this.panelMode = null;
+    this.panelOpen = false;
     this.savedPanel = h("div", { class: "saved-inputs", hidden: true });
     this.saveInputButton = h("button", { class: "act", hidden: true, title: "Save Draft: keep the input for later and clear it", onclick: () => this.saveInput() }, icon("saveInput"));
     this.queuedBadge = h("span", { class: "badge", hidden: true });
-    this.upNextButton = h("button", { class: "act up-next", hidden: true, title: "Up Next", onclick: () => this.toggleUpNext() }, icon("outline"), this.queuedBadge);
-    this.loadInputButton = h("button", { class: "act load-saved", title: "Drafts", onclick: () => this.toggleDrafts() }, icon("loadInput"));
+    this.storedButton = h("button", { class: "act stored", title: "Stored Inputs", onclick: () => this.toggleStoredInputs() }, icon("storedInputs"), this.queuedBadge);
     this.stopButton = h("button", { class: "primary act", hidden: true, title: "Stop the work and keep what it did", onclick: () => this.home.confirmHalt(this) }, icon("stop"));
     this.attachments = [];
     this.chips = h("div", { class: "chips", hidden: true });
@@ -2901,7 +2913,7 @@ class WorkspaceView {
     this.previousInputButton = h("button", { class: "flat icon previnput", title: "Jump to the previous input", onclick: () => this.jumpToPreviousInput() }, icon("previousInput"));
     this.queue = null;
     this.submitted = [];
-    this.statusText = h("button", { class: "text", onclick: () => this.openUpNext() });
+    this.statusText = h("button", { class: "text", onclick: () => this.openStoredInputs() });
     this.resumeAutomationButton = h("button", { class: "primary", onclick: () => this.resumeAutomation() }, "Resume");
     this.stopRetryingButton = h("button", { title: "Give up on the work that waits to be tried again", onclick: () => attempt(() => this.connection.stopWorkspace(this.info.id), this.chatError) }, "Stop Retrying");
     this.cancelPauseButton = h("button", { title: "End the automatic pause without resuming the work and the loop", onclick: () => this.cancelLimitPause() }, "Cancel Auto Resume");
@@ -2918,7 +2930,7 @@ class WorkspaceView {
       h("div", { class: "chat-error" }, this.chatError.element),
       this.grip,
       this.savedPanel,
-      h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.loadInputButton, this.upNextButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.saveInputButton, this.sendButton, this.stopButton)), this.fileInput));
+      h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.storedButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.saveInputButton, this.sendButton, this.stopButton)), this.fileInput));
     this.historyList = h("div", { class: "items" });
     this.historyBody = h("div", { class: "pane-body history", hidden: true },
       h("div", { class: "head" }, h("div", {}, h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo, onclick: () => this.beginGit("remote") }, icon("remote")), h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo, onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
@@ -3551,9 +3563,9 @@ class WorkspaceView {
     const waited = this.hasWorkToCome();
     this.agenda = { items: agenda?.items ?? [], status: agenda?.status ?? null, isStopped: agenda?.isStopped === true };
     this.renderStatusLine();
-    this.renderUpNextButton();
+    this.renderStoredButton();
 
-    if (this.panelMode === "upNext") {
+    if (this.panelOpen) {
       this.renderSaved();
     }
 
@@ -3586,21 +3598,21 @@ class WorkspaceView {
     this.statusLine.hidden = text === "";
     this.statusLine.classList.toggle("warn", agenda.isStopped || paused);
     this.statusText.textContent = text;
-    this.statusText.title = paused ? this.limitPauseText() : "Open Up Next";
+    this.statusText.title = paused ? this.limitPauseText() : "Stored Inputs";
     this.resumeAutomationButton.hidden = !agenda.isStopped;
     this.stopRetryingButton.hidden = agenda.isStopped || !(agenda.items ?? []).some(item => item.kind === "Retry");
     this.cancelPauseButton.hidden = !paused;
     this.cancelWaitingButton.hidden = !this.queue;
   }
 
-  renderUpNextButton() {
+  // The number is of what is queued. Drafts show nowhere on it.
+  renderStoredButton() {
     const queued = this.queuedInputs().length;
     this.queuedBadge.textContent = String(queued);
     this.queuedBadge.hidden = queued === 0;
     this.queuedBadge.classList.toggle("paused", this.agenda.isStopped);
-    this.upNextButton.hidden = !!this.delegation() || queued === 0 || this.input.value.trim().length > 0;
-    this.upNextButton.title = queued === 0 ? "Up Next" : `Up Next: ${queued} queued input${queued === 1 ? "" : "s"}`;
-    this.loadInputButton.classList.toggle("saved", this.drafts().length > 0);
+    this.storedButton.hidden = this.input.value.trim().length > 0;
+    this.storedButton.title = queued === 0 ? "Stored Inputs" : `Stored Inputs: ${queued} queued`;
   }
 
   // Resuming gives the workspace work like queuing does, so its end is waited for in the same way.
@@ -4465,7 +4477,7 @@ class WorkspaceView {
     const delegated = this.delegation();
     this.input.placeholder = this.blockReason() ?? "Enter query...";
     this.showDelegation(delegated);
-    this.renderUpNextButton();
+    this.renderStoredButton();
     this.updateSend();
     this.home.updateWorking(this);
   }
@@ -4473,7 +4485,7 @@ class WorkspaceView {
   showDelegation(delegation) {
     const delegated = delegation !== null;
 
-    for (const control of [this.input, this.attachButton, this.loadInputButton, this.upNextButton, this.renameButton, this.relocateButton, ...this.lockedControls]) {
+    for (const control of [this.input, this.attachButton, this.storedButton, this.renameButton, this.relocateButton, ...this.lockedControls]) {
       control.disabled = delegated;
     }
 
@@ -4484,6 +4496,10 @@ class WorkspaceView {
     if (delegated !== this.treeDelegated) {
       this.treeDelegated = delegated;
       this.renderTree();
+
+      if (delegated) {
+        this.closePanel();
+      }
     }
 
     this.stopButton.title = delegated ? "Cancel the delegated task" : "Stop the work and keep what it did";
@@ -5146,8 +5162,7 @@ class WorkspaceView {
 
   setSavedInputs(saved) {
     this.savedInputs = [...saved];
-    this.savedRead = true;
-    this.renderUpNextButton();
+    this.renderStoredButton();
 
     // The question is dropped with what it asks about, which another client or the queue may have taken.
     if (this.deletingInput && !this.savedInputs.some(entry => entry.id === this.deletingInput.id)) {
@@ -5159,81 +5174,93 @@ class WorkspaceView {
   }
 
   commitToggle(on, title, action) {
-    return h("button", { class: `flat icon saved-commit${on ? " toggled" : ""}`, title, onclick: action }, icon("autoCommit"));
+    return h("button", { class: `flat icon saved-commit${on ? " toggled" : ""}`, title, disabled: !!this.delegation(), onclick: action }, icon("autoCommit"));
   }
 
-  savedCommitToggle(entry) {
-    return this.gitStatus.isRepo && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null;
-  }
+  // A queued input or a draft: its text takes it into the message box, and the buttons are the same wherever it is listed. A queued one also says why it waits.
+  storedCard(entry, waits = "") {
+    const delegated = !!this.delegation();
+    const when = h("div", { title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time));
+    const ready = !entry.isConverting && !entry.error;
+    let content;
 
-  runButton(entry) {
-    return this.gitStatus.isRepo ? h("button", { class: "flat icon run-saved", title: "Run in New Session", onclick: () => this.runInNewSession(entry) }, icon("session")) : null;
-  }
-
-  deleteButton(entry) {
-    return h("button", { class: "flat icon delete", title: "Delete", onclick: () => this.askDelete(entry) }, icon("trash"));
-  }
-
-  draftRow(entry) {
-    const when = h("div", { class: "when", title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time));
-
-    if (entry.isConverting || entry.error) {
-      return h("div", { class: "saved-row" },
-        h("div", { class: "pending" },
-          entry.isConverting ? h("div", { class: "muted" }, "Turning speech into text...") : h("div", { class: "error" }, entry.error),
-          entry.isConverting ? h("div", { class: "bar" }) : "",
-          when),
-        this.savedCommitToggle(entry),
-        this.deleteButton(entry));
+    if (ready) {
+      const parts = splitAttachments(entry.text);
+      content = h("button", { class: "load", disabled: delegated, onclick: () => this.takeSaved(entry) },
+        parts.body ? h("div", { class: "stored-text" }, parts.body) : null,
+        parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null);
+    } else {
+      content = h("div", { class: "stored-pending" },
+        entry.isConverting ? h("div", { class: "muted" }, "Turning speech into text...") : h("div", { class: "error" }, entry.error),
+        entry.isConverting ? h("div", { class: "bar" }) : null);
     }
 
-    return h("div", { class: "saved-row" },
-      h("button", { class: "load", onclick: () => this.takeSaved(entry) }, h("div", { class: "text" }, entry.text), when),
-      this.savedCommitToggle(entry),
-      this.runButton(entry),
-      this.deleteButton(entry));
+    return h("div", { class: "stored-card" },
+      content,
+      h("div", { class: "stored-foot" },
+        h("div", { class: "stored-meta" }, when, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
+        h("div", { class: "stored-actions" },
+          this.gitStatus.isRepo && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null,
+          this.gitStatus.isRepo && ready ? h("button", { class: "flat icon run-saved", title: "Run in New Session", disabled: delegated, onclick: () => this.runInNewSession(entry) }, icon("session")) : null,
+          h("button", { class: "flat icon delete", title: "Delete", disabled: delegated, onclick: () => this.askDelete(entry) }, icon("trash")))));
   }
 
-  agendaRow(item) {
-    const entry = item.kind === "Queued" ? this.savedInputs.find(other => other.id === item.id) ?? null : null;
-    const tip = on => on ? "The changes are committed after it. Press to keep them uncommitted." : "The changes are kept uncommitted after it. Press to commit them.";
-    const actions = entry
-      ? [this.gitStatus.isRepo ? this.commitToggle(entry.autoCommit, tip(entry.autoCommit), () => this.toggleSavedAutoCommit(entry)) : null,
-        h("button", { onclick: () => this.takeSaved(entry) }, "Edit"),
-        this.gitStatus.isRepo ? h("button", { onclick: () => this.runInNewSession(entry) }, "Run in New Session") : null,
-        h("button", { onclick: () => this.askDelete(entry) }, "Delete")]
-      : item.kind === "BringIn" && item.id && this.gitStatus.isRepo
-        ? [this.commitToggle(item.autoCommit === true, tip(item.autoCommit === true), () => this.toggleBringInCommit(item))]
-        : [];
-    const detail = [item.waiting, item.at ? `at ${messageStamp(item.at)}` : null].filter(part => part).join(" - ");
-    return h("div", { class: "saved-row agenda-row", "data-kind": item.kind },
-      h("div", { class: "agenda-item" },
-        h("div", { class: "text" }, item.title),
-        detail ? h("div", { class: "when", title: item.at ? new Date(item.at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) : "" }, detail) : null),
-      actions.length > 0 ? h("div", { class: "row-actions" }, ...actions) : h("div", { style: "height:8px" }));
+  waitText(item) {
+    return [item.waiting, item.at ? `at ${messageStamp(item.at)}` : null].filter(part => part).join(" - ");
+  }
+
+  // What the workspace does by itself that is not a queued input.
+  automaticCard(item) {
+    const detail = this.waitText(item);
+    return h("div", { class: "stored-card automatic", "data-kind": item.kind },
+      h("div", { class: "stored-title" }, item.title),
+      h("div", { class: "stored-foot" },
+        h("div", { class: "stored-meta" }, h("div", {}, "Automatic"), detail ? h("div", { class: "stored-detail", title: item.at ? new Date(item.at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) : "" }, detail) : null),
+        h("div", { class: "stored-actions" },
+          item.kind === "BringIn" && item.id && this.gitStatus.isRepo ? this.commitToggle(item.autoCommit === true, item.autoCommit === true ? "The changes are committed after it. Press to keep them uncommitted." : "The changes are kept uncommitted after it. Press to commit them.", () => this.toggleBringInCommit(item)) : null)));
+  }
+
+  // The queued inputs come from their own list, which is the first to know of a change, and the agenda says why they wait. What else the workspace does by itself stands before or after them.
+  queueCards() {
+    const items = this.agenda.items;
+    const waits = new Map(items.filter(item => item.kind === "Queued").map(item => [item.id, this.waitText(item)]));
+    const after = ["Loop", "LocalAi"];
+    return [
+      ...items.filter(item => item.kind !== "Queued" && !after.includes(item.kind)).map(item => this.automaticCard(item)),
+      ...this.queuedInputs().map(entry => this.storedCard(entry, waits.get(entry.id) ?? "")),
+      ...items.filter(item => after.includes(item.kind)).map(item => this.automaticCard(item))];
+  }
+
+  storedHeading(name, count, kind) {
+    return h("div", { class: `stored-heading ${kind}` }, h("span", {}, name), count > 0 ? h("span", { class: "stored-count" }, String(count)) : null);
   }
 
   renderSaved() {
     // The list is built anew, so it takes over where it was scrolled to.
     const scrolled = this.savedPanel.querySelector(".list")?.scrollTop ?? 0;
-    const upNext = this.panelMode === "upNext";
-    this.savedPanel.hidden = this.panelMode === null;
+    this.savedPanel.hidden = !this.panelOpen;
 
-    if (this.panelMode === null) {
+    if (!this.panelOpen) {
       this.savedPanel.replaceChildren();
       return;
     }
 
-    // What was just taken or deleted goes at once, though what is up next says so a moment later.
-    const rows = upNext
-      ? this.agenda.items.filter(item => item.kind !== "Queued" || !this.savedRead || this.savedInputs.some(entry => entry.id === item.id && entry.isQueued)).map(item => this.agendaRow(item))
-      : this.drafts().map(entry => this.draftRow(entry));
+    const queue = this.queueCards();
+    const drafts = this.drafts();
     const deleting = this.deletingInput;
     const question = !deleting ? "" : deleting.isQueued ? "Delete this queued input? It will not be sent." : deleting.isConverting || deleting.error ? "Delete this recording? Its text is not kept." : "Delete this draft? This cannot be undone.";
 
     this.savedPanel.replaceChildren(...[
-      h("div", { class: "head" }, h("h3", { class: "serif" }, upNext ? "Up Next" : "Drafts"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),
-      h("div", { class: "list" }, ...(rows.length === 0 ? [h("div", { class: "none" }, upNext ? "Nothing is up next." : "No drafts.")] : rows)),
+      h("div", { class: "head" }, h("h3", { class: "serif" }, "Stored Inputs"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),
+      h("div", { class: "list" },
+        h("div", { class: "stored-hint" }, "Select an input to put it in the message box."),
+        this.storedHeading("Queued", this.queuedInputs().length, "queued"),
+        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, "Stopped. What is queued waits until you resume."), h("button", { class: "primary", disabled: !!this.delegation(), onclick: () => this.resumeAutomation() }, "Resume")) : null,
+        queue.length === 0 ? h("div", { class: "stored-none" }, "Nothing is queued.") : null,
+        h("div", { class: "stored-queue" }, ...queue),
+        this.storedHeading("Drafts", drafts.length, "drafts"),
+        drafts.length === 0 ? h("div", { class: "stored-none" }, "No drafts.") : null,
+        h("div", { class: "stored-drafts" }, ...drafts.map(entry => this.storedCard(entry)))),
       deleting ? h("div", { class: "confirm" },
         h("div", { class: "card" },
           h("h3", { class: "serif" }, question),
@@ -5242,6 +5269,16 @@ class WorkspaceView {
           h("button", { class: "block", onclick: () => this.askDelete(null) }, "Cancel"))) : null
     ].filter(node => node !== null));
     this.savedPanel.querySelector(".list").scrollTop = scrolled;
+  }
+
+  // The drafts, which what is queued may push out of sight.
+  showDrafts() {
+    const list = this.savedPanel.querySelector(".list");
+    const heading = list?.querySelector(".stored-heading.drafts");
+
+    if (heading) {
+      list.scrollTop += heading.getBoundingClientRect().top - list.getBoundingClientRect().top - parseFloat(getComputedStyle(heading).marginTop);
+    }
   }
 
   askDelete(entry) {
@@ -5369,30 +5406,26 @@ class WorkspaceView {
     }
   }
 
-  showPanel(mode) {
-    this.panelMode = mode;
+  showPanel(open) {
+    this.panelOpen = open;
     this.deletingInput = null;
     this.renderSaved();
   }
 
   closePanel() {
-    this.showPanel(null);
+    this.showPanel(false);
   }
 
-  toggleDrafts() {
-    this.showPanel(this.panelMode === "drafts" ? null : "drafts");
-  }
-
-  toggleUpNext() {
-    if (this.panelMode === "upNext") {
+  toggleStoredInputs() {
+    if (this.panelOpen) {
       this.closePanel();
     } else {
-      this.openUpNext();
+      this.openStoredInputs();
     }
   }
 
-  openUpNext() {
-    this.showPanel("upNext");
+  openStoredInputs() {
+    this.showPanel(true);
     this.loadAgenda();
   }
 
@@ -5426,6 +5459,10 @@ class WorkspaceView {
   }
 
   inputChanged() {
+    if (this.panelOpen && this.input.value.trim().length > 0) {
+      this.closePanel();
+    }
+
     this.fitInput();
     this.updateSend();
     this.saveDraft();
@@ -5473,14 +5510,8 @@ class WorkspaceView {
     this.resumeButton.hidden = !(empty && state === "Ready");
     this.renderLoaded();
     this.cancelLoopButton.hidden = this.loop === null;
-    const typed = this.input.value.trim().length > 0;
-    this.saveInputButton.hidden = !typed;
-    this.loadInputButton.hidden = typed;
-    this.renderUpNextButton();
-
-    if ((typed && this.panelMode === "drafts") || (this.delegation() && this.panelMode !== null)) {
-      this.closePanel();
-    }
+    this.saveInputButton.hidden = this.input.value.trim().length === 0;
+    this.renderStoredButton();
 
     this.autoCommitButton.hidden = !!this.delegation() || !this.gitStatus.isRepo || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
     const committing = this.autoCommitState === "On";
@@ -5608,7 +5639,8 @@ class WorkspaceView {
 
       if (result.ok) {
         this.setSavedInputs(result.value);
-        this.showPanel("drafts");
+        this.showPanel(true);
+        this.showDrafts();
       }
     } finally {
       this.transcribing = false;

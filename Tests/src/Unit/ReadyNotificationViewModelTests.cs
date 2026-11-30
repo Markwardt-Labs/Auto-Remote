@@ -306,8 +306,10 @@ public sealed class ReadyNotificationViewModelTests
         SavedInput first = Input("first");
         SavedInput second = Input("second");
         Saved(first, second);
-        TaskCompletionSource<IReadOnlyList<SavedInput>> pending = new();
-        connection.Setup(x => x.DiscardSavedInput(workspace.Id, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).Returns(pending.Task);
+        TaskCompletionSource<IReadOnlyList<SavedInput>> firstPending = new();
+        TaskCompletionSource<IReadOnlyList<SavedInput>> secondPending = new();
+        connection.Setup(x => x.DiscardSavedInput(workspace.Id, first.Id, It.IsAny<CancellationToken>())).Returns(firstPending.Task);
+        connection.Setup(x => x.DiscardSavedInput(workspace.Id, second.Id, It.IsAny<CancellationToken>())).Returns(secondPending.Task);
 
         foreach (SavedInput entry in new[] { first, second, first })
         {
@@ -315,7 +317,10 @@ public sealed class ReadyNotificationViewModelTests
             Chat.ConfirmDeleteSavedInputCommand.Execute(null);
         }
 
-        pending.SetResult([]);
+        // One at a time, as the thread of the app takes the answers.
+        firstPending.SetResult([second]);
+        await Task.Delay(50);
+        secondPending.SetResult([]);
         await Task.Delay(50);
 
         connection.Verify(x => x.DiscardSavedInput(workspace.Id, first.Id, It.IsAny<CancellationToken>()), Times.Once);

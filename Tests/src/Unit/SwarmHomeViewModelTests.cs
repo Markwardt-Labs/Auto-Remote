@@ -212,7 +212,7 @@ public sealed class SwarmHomeViewModelTests
         home.Selected = remote;
 
         Assert.False(home.Active.Chat.TakesTyping);
-        Assert.False(home.Active.Chat.ToggleSavedInputsCommand.CanExecute(null));
+        Assert.False(home.Active.Chat.ToggleStoredInputsCommand.CanExecute(null));
         Assert.False(home.Active.OpenSendOptionsCommand.CanExecute(null));
         Assert.False(home.Active.Settings.CanEdit);
         Assert.False(home.BeginRenameCommand.CanExecute(null));

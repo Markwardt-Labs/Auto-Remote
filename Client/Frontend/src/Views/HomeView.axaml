@@ -252,7 +252,7 @@
             <Border Name="StatusLine" DockPanel.Dock="Top" Classes="statusLine" Classes.attention="{Binding IsStopped}" IsVisible="{Binding HasStatusLine}" Padding="8,4">
               <local:AdaptiveRow MinFillWidth="150">
                 <Panel />
-                <local:TouchButton Name="StatusButton" Classes="flat" Command="{Binding ToggleUpNextCommand}" ToolTip.Tip="Up Next" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center" Padding="6,4">
+                <local:TouchButton Name="StatusButton" Classes="flat" Command="{Binding OpenStoredInputsCommand}" ToolTip.Tip="Stored Inputs" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" VerticalAlignment="Center" Padding="6,4">
                   <TextBlock Name="StatusText" Text="{Binding StatusText}" TextWrapping="Wrap" FontSize="12" />
                 </local:TouchButton>
                 <WrapPanel Name="StatusButtons" HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding HasStatusButtons}">
@@ -415,19 +415,13 @@
               </StackPanel>
               <TextBox Name="ChatInput" Classes="bare" Text="{Binding Input}" PlaceholderText="{Binding Placeholder}" IsEnabled="{Binding TakesTyping}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" />
               <WrapPanel Name="ChatButtons" Classes="messageButtons" Margin="4,0,-2,0" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <local:TouchButton Name="DraftsButton" Classes="action" Classes.saved="{Binding HasDrafts}" Command="{Binding ToggleSavedInputsCommand}" ToolTip.Tip="Drafts" ToolTip.Placement="Top"
+                <local:TouchButton Name="StoredInputsButton" Classes="action" Command="{Binding ToggleStoredInputsCommand}" ToolTip.Tip="{Binding StoredInputsTip}" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding !HasText}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                  <Path Classes="lineIcon" Data="{StaticResource LoadInputIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                </local:TouchButton>
-                <local:TouchButton Name="UpNextButton" Classes="action" Command="{Binding ToggleUpNextCommand}" ToolTip.Tip="Up Next" ToolTip.Placement="Top"
-                        Width="34" Height="34" CornerRadius="4" Padding="0"
-                        IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowUpNextButton, FallbackValue=False}"
-                        VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Grid Width="32" Height="32">
-                    <Path Classes="lineIcon" Data="{StaticResource OutlineIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                    <Border Name="QueuedBadge" Classes="badge" Classes.paused="{Binding IsStopped}" HorizontalAlignment="Right" VerticalAlignment="Top" MinWidth="13" Height="13" CornerRadius="7" Padding="3,0">
+                    <Path Classes="lineIcon" Data="{StaticResource StoredInputsIconGeometry}" MaxWidth="14" MaxHeight="14" />
+                    <Border Name="QueuedBadge" Classes="badge" Classes.paused="{Binding IsStopped}" IsVisible="{Binding HasQueuedInputs}" HorizontalAlignment="Right" VerticalAlignment="Top" MinWidth="13" Height="13" CornerRadius="7" Padding="3,0">
                       <TextBlock Text="{Binding QueuedCount}" FontSize="9" LineHeight="13" HorizontalAlignment="Center" />
                     </Border>
                   </Grid>
@@ -501,101 +495,7 @@
             </local:AdaptiveRow>
             </Grid>
            </Grid>
-           <Border Name="DraftsPanel" DataContext="{Binding Chat}" IsVisible="{Binding IsSavedInputsOpen}" Background="{DynamicResource Background}">
-            <Grid RowDefinitions="Auto,*" Margin="20,8,20,12">
-              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                <TextBlock Grid.Column="0" Text="Drafts" Classes="serif" FontSize="18" VerticalAlignment="Center" />
-                <local:TouchButton Grid.Column="1" Content="Close" Command="{Binding ToggleSavedInputsCommand}" Classes="flat" />
-              </Grid>
-              <TextBlock Grid.Row="1" Text="No drafts." Classes="muted" IsVisible="{Binding HasNoDrafts}" />
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !HasNoDrafts}">
-                <ItemsControl Name="SavedInputList" ItemsSource="{Binding Drafts}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Border Classes="savedRow">
-                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
-                          <Panel Grid.Column="0">
-                            <local:TouchButton IsVisible="{Binding IsReady}" Command="{Binding $parent[ItemsControl].DataContext.LoadSavedInputCommand}" CommandParameter="{Binding}" Background="Transparent" BorderThickness="0" CornerRadius="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="6,10">
-                              <StackPanel Spacing="4">
-                                <TextBlock Text="{Binding Text}" MaxLines="8" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
-                                <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}" />
-                              </StackPanel>
-                            </local:TouchButton>
-                            <StackPanel IsVisible="{Binding !IsReady}" Spacing="4" Margin="6,10" VerticalAlignment="Center">
-                              <TextBlock Text="Turning speech into text..." IsVisible="{Binding IsConverting}" Classes="muted" TextWrapping="Wrap" />
-                              <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsConverting}" Foreground="{DynamicResource Accent}" MinWidth="40" />
-                              <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
-                              <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}" />
-                            </StackPanel>
-                          </Panel>
-                          <local:TouchButton Grid.Column="1" Classes="icon savedCommit" Classes.toggled="{Binding AutoCommit}" ToolTip.Tip="{Binding AutoCommitTip}" Command="{Binding $parent[ItemsControl].DataContext.ToggleSavedInputAutoCommitCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" Padding="8">
-                            <local:TouchButton.IsVisible>
-                              <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
-                                <Binding Path="!HasError" />
-                              </MultiBinding>
-                            </local:TouchButton.IsVisible>
-                            <Path Classes="lineIcon" Data="{StaticResource AutoCommitIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                          </local:TouchButton>
-                          <local:TouchButton Grid.Column="2" Classes="icon runSaved" ToolTip.Tip="Run in New Session" Command="{Binding $parent[local:HomeView].DataContext.Active.RunInNewSessionCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" Padding="8">
-                            <local:TouchButton.IsVisible>
-                              <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
-                                <Binding Path="IsReady" />
-                              </MultiBinding>
-                            </local:TouchButton.IsVisible>
-                            <Path Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                          </local:TouchButton>
-                          <local:TouchButton Grid.Column="3" Classes="icon deleteSaved" ToolTip.Tip="Delete" Command="{Binding $parent[ItemsControl].DataContext.AskDeleteSavedInputCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" Padding="8">
-                            <Path Classes="lineIcon" Data="{StaticResource DeleteIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                          </local:TouchButton>
-                        </Grid>
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-            </Grid>
-           </Border>
-           <Border Name="UpNextPanel" DataContext="{Binding Chat}" IsVisible="{Binding IsUpNextOpen}" Background="{DynamicResource Background}">
-            <Grid RowDefinitions="Auto,*" Margin="20,8,20,12">
-              <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                <TextBlock Grid.Column="0" Text="Up Next" Classes="serif" FontSize="18" VerticalAlignment="Center" />
-                <local:TouchButton Grid.Column="1" Content="Close" Command="{Binding ToggleUpNextCommand}" Classes="flat" />
-              </Grid>
-              <TextBlock Grid.Row="1" Text="Nothing is up next." Classes="muted" IsVisible="{Binding HasNoUpNext}" />
-              <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding !HasNoUpNext}">
-                <ItemsControl Name="UpNextList" ItemsSource="{Binding UpNext}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Border Classes="savedRow" Padding="6,8">
-                        <StackPanel Spacing="4">
-                          <TextBlock Text="{Binding Title}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis" />
-                          <TextBlock Text="{Binding Detail}" IsVisible="{Binding HasDetail}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
-                          <WrapPanel IsVisible="{Binding HasCommitChoice}">
-                            <local:TouchButton Classes="icon agendaCommit" Classes.toggled="{Binding IsCommitOn}" ToolTip.Tip="{Binding CommitTip}" Command="{Binding $parent[ItemsControl].DataContext.ToggleAgendaCommitCommand}" CommandParameter="{Binding}" Padding="8" Margin="0,0,6,0" VerticalAlignment="Center"
-                                    IsVisible="{Binding $parent[local:HomeView].DataContext.Active.Git.IsRepo, FallbackValue=False}">
-                              <Path Classes="lineIcon" Data="{StaticResource AutoCommitIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                            </local:TouchButton>
-                            <local:TouchButton Content="Edit" FontSize="12" Padding="8,4" Margin="0,2,6,2" VerticalAlignment="Center" IsVisible="{Binding IsQueued}" Command="{Binding $parent[ItemsControl].DataContext.EditQueuedCommand}" CommandParameter="{Binding}" />
-                            <local:TouchButton Content="Run in New Session" FontSize="12" Padding="8,4" Margin="0,2,6,2" VerticalAlignment="Center" Command="{Binding $parent[local:HomeView].DataContext.Active.RunInNewSessionCommand}" CommandParameter="{Binding}">
-                              <local:TouchButton.IsVisible>
-                                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                  <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
-                                  <Binding Path="IsQueued" />
-                                </MultiBinding>
-                              </local:TouchButton.IsVisible>
-                            </local:TouchButton>
-                            <local:TouchButton Content="Delete" FontSize="12" Padding="8,4" Margin="0,2,6,2" VerticalAlignment="Center" IsVisible="{Binding IsQueued}" Command="{Binding $parent[ItemsControl].DataContext.AskDeleteQueuedCommand}" CommandParameter="{Binding}" />
-                          </WrapPanel>
-                        </StackPanel>
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-            </Grid>
-           </Border>
+           <local:StoredInputsView Name="StoredInputsPanel" DataContext="{Binding Chat}" IsVisible="{Binding IsStoredInputsOpen}" />
            <Border Name="DeleteSavedInputDialog" DataContext="{Binding Chat}" IsVisible="{Binding IsAskingDelete}" Background="{DynamicResource Scrim}">
               <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="24" MaxWidth="420" VerticalAlignment="Center">
                 <StackPanel Spacing="12">
