@@ -676,6 +676,33 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
+    public async Task TheNoteOfAnAutoCommitIsAnEntryOfItsOwnThatTakesTheEndOfNoMessageStillBeingWritten()
+    {
+        await Started();
+        chat.ShowWork = true;
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageDelta, WorkspaceId = workspaceId, Text = "still wri" });
+
+        connection.Raise(x => x.EventReceived += null, Added(Said("Add the thing") with { IsCommit = true }));
+        connection.Raise(x => x.EventReceived += null, Added(Said("still writing")));
+
+        Assert.Equal([("still writing", false), ("Add the thing", true)], chat.Messages.Select(message => (message.Text, message.IsCommit)));
+    }
+
+    [Fact]
+    public async Task ANoteOfAnAutoCommitThatArrivesWhileTheChatIsReadIsKeptBesideAReplyThatReadsTheSame()
+    {
+        TaskCompletionSource<ChatHistory> read = new();
+        connection.Setup(x => x.GetHistory(workspaceId, null, It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).Returns(read.Task);
+        Task starting = chat.Start();
+
+        connection.Raise(x => x.EventReceived += null, Added(Said("Add the thing") with { IsCommit = true }));
+        read.SetResult(new ChatHistory { Messages = [Said("Add the thing")] });
+        await starting;
+
+        Assert.Equal([false, true], chat.Messages.Select(message => message.IsCommit));
+    }
+
+    [Fact]
     public async Task EveryPromptOnItsWayIsReplacedOnceAlsoWhenTheyReadTheSameOrArriveOutOfOrder()
     {
         await Started();

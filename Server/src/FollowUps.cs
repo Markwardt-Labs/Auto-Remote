@@ -1595,6 +1595,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     await git.Commit(workspace.Folder, message, token);
                     subject = message;
                     pushed = await git.IsPushed(workspace.Folder, token);
+                    // Last, since a commit that is stopped or fails before here is undone.
+                    prompts.NoteCommit(id, message);
                 }, stopping);
             }
         }

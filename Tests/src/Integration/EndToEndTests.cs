@@ -308,6 +308,10 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         Assert.Equal(["Add gated-one", "first"], await Commits(workspace.Id));
         List<RemoteEvent> events = await Received(items => items.Any(item => item.Kind == RemoteEventKind.AutoCommitChanged && item.AutoCommit == AutoCommitState.Off));
+        // The chat ends with the note of the commit, which was told before the workspace was ready again.
+        ChatMessage note = (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).Messages[^1];
+        Assert.Equal(("Add gated-one", true), (note.Text, note.IsCommit));
+        Assert.Contains(events, item => item.Kind == RemoteEventKind.MessageAdded && item.Message is { IsCommit: true, Text: "Add gated-one" });
         int committing = events.FindIndex(item => item.AutoCommit == AutoCommitState.Committing);
         int stopped = events.FindIndex(item => item.Kind == RemoteEventKind.WorkingChanged && item.Working == false);
         int ready = events.FindIndex(item => item.Kind == RemoteEventKind.StateChanged && item.State == WorkspaceState.Ready);
@@ -322,6 +326,15 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Idle(workspace.Id);
 
         Assert.Equal(["Add gated-one", "first"], await Commits(workspace.Id));
+
+        // The commit of the Auto Commit action is noted too, a commit with a message of the user's own is not.
+        await connection.GitAutoCommit(workspace.Id, "Add the second file", CancellationToken.None);
+        File.WriteAllText(Path.Combine(folder, "by-hand.txt"), "mine\n");
+        await connection.GitCommit(workspace.Id, "My own commit", CancellationToken.None);
+
+        await Eventually(async () => (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).Messages.Count(message => message.IsCommit) == 2, "The note of the Auto Commit action");
+        Assert.Equal(["Add gated-one", "Add the second file"], (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).Messages.Where(message => message.IsCommit).Select(message => message.Text));
+        Assert.Equal(["My own commit", "Add the second file", "Add gated-one", "first"], await Commits(workspace.Id));
     }
 
     [Fact]

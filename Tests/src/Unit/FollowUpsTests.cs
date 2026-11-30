@@ -657,6 +657,49 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.Contains(await Entries(), entry => entry is { Title: "big job", Outcome: ActivityOutcome.Done });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAutoCommit_IsNotedInTheChatWithItsMessageOnceMadeWhetherOrNotItCouldBePushed(bool isPushed)
+    {
+        await Open();
+        pushed = isPushed;
+        List<(string Message, WorkspaceState State, int Commits)> notes = [];
+        prompts.Setup(x => x.NoteCommit(workspace.Id, It.IsAny<string>())).Callback((Guid _, string message) => notes.Add((message, activity.Get(workspace.Id), Commits())));
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
+
+        End();
+
+        await Until(() => followUps.Get(workspace.Id) == AutoCommitState.Off && activity.Get(workspace.Id) == WorkspaceState.Ready);
+        // After the commit, and while nothing else can start, so no prompt gets into the chat ahead of it.
+        Assert.Equal([("Add the thing", WorkspaceState.Managing, 1)], notes);
+    }
+
+    [Fact]
+    public async Task AnAutoCommitThatCannotBeMade_LeavesNoNoteInTheChat()
+    {
+        await Open();
+        git.Setup(x => x.Commit(workspace.Folder, It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("A hook refused it."));
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
+
+        End();
+
+        await Until(() => Failed("Auto commit failed: A hook refused it."));
+        await Until(() => activity.Get(workspace.Id) == WorkspaceState.Ready);
+        prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+    }
+
+    private bool Failed(string error)
+    {
+        // The server still tells of the work that went on, so the list is only read under its lock.
+        lock (published)
+        {
+            return published.Any(item => item.Kind == RemoteEventKind.Failed && item.Error == error);
+        }
+    }
+
     [Fact]
     public async Task ACommitThatCannotBePushed_IsFlaggedAndToldToTheNextTurnWithoutHoldingAnythingUp()
     {

@@ -26,6 +26,8 @@ What the AI is sent for new work may get an addition the chat does not show: wha
 
 A commit is the one the Auto Commit action makes: the AI writes the message, then everything uncommitted is committed and pushed when there is an `origin`. It takes all uncommitted changes, whoever made them. Nothing is done outside a git repository or when there is nothing to commit. A commit or push that fails is flagged and told to the next turn.
 
+The chat notes every commit made this way with its message, since the chat is where the user follows what happened. The note is the last step of the git action, because an action that is stopped or fails before it ends is undone, commit included: a note therefore only ever names a commit that stays, and it is in the chat while the workspace is still taken, ahead of any new work. A failed push does not undo a commit. The version menu's Auto Commit commits with an ordinary `GitCommit`, so it says with `autoCommit` that its commit is to be noted.
+
 - **Sent messages** are only committed when the user chose Commit for one (`Prompt` with `autoCommit`), so plain sends leave questions and unfinished replies uncommitted. That commit is turned on before the prompt is submitted, so its work cannot end ahead of it, and a send that fails leaves the commit as it was. A message that joins running work is committed with it if its commit is on, and one sent with Commit turns it on.
 - **Queued inputs** each keep their own setting, on unless turned off.
 - **Loops** commit each run when set to.

@@ -221,7 +221,7 @@ public sealed record RemoteRequest
     public string? Data { get; init; }
 
     /// <summary>
-    /// Gets whether the changes are committed after the work an input starts: for <see cref="RemoteCommand.SaveInput" /> and <see cref="RemoteCommand.QueueInput" /> what the input is kept with, on when omitted, and for <see cref="RemoteCommand.Prompt" />, when <see langword="true" />, that auto commit is turned on for the work the prompt starts or joins.
+    /// Gets whether the changes are committed after the work an input starts: for <see cref="RemoteCommand.SaveInput" /> and <see cref="RemoteCommand.QueueInput" /> what the input is kept with, on when omitted, for <see cref="RemoteCommand.Prompt" />, when <see langword="true" />, that auto commit is turned on for the work the prompt starts or joins, and for <see cref="RemoteCommand.GitCommit" />, when <see langword="true" />, that the commit is an Auto Commit, which the chat notes with its message.
     /// </summary>
     public bool? AutoCommit { get; init; }
 

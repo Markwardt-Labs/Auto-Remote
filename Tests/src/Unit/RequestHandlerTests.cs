@@ -766,6 +766,22 @@ public sealed class RequestHandlerTests
         git.Verify(x => x.SetRemote(workspace.Folder, "https://x/y.git", It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(true, false, 1)]
+    [InlineData(null, false, 0)]
+    [InlineData(false, false, 0)]
+    [InlineData(true, true, 0)]
+    public async Task Handle_GitCommit_NotesOnlyAnAutoCommitThatWasMadeInTheChat(bool? autoCommit, bool fails, int noted)
+    {
+        git.Setup(x => x.Commit(workspace.Folder, "message", It.IsAny<CancellationToken>())).Returns(() => fails ? Task.FromException(new RequestException("There is nothing to commit.")) : Task.CompletedTask);
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GitCommit, WorkspaceId = workspace.Id, Text = " message ", AutoCommit = autoCommit }, owner, CancellationToken.None);
+
+        Assert.Equal(fails, response.Error is not null);
+        prompts.Verify(x => x.NoteCommit(workspace.Id, "message"), Times.Exactly(noted));
+        prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Exactly(noted));
+    }
+
     [Fact]
     public async Task Handle_GitActionsThatChangeTheWorkingTree_RefuseWhileTheAiWorks()
     {

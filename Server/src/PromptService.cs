@@ -31,6 +31,13 @@ internal interface IPromptService
     Task<ChatHistory> History(Guid id, string? before, int? limit, int? characters, CancellationToken cancellation);
 
     /// <summary>
+    /// Adds the note of an Auto Commit to the chat of a workspace and tells the clients of it.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="message">The commit message.</param>
+    void NoteCommit(Guid id, string message);
+
+    /// <summary>
     /// Reads how the AI of a workspace is run, as its session stores it, making the session when the workspace has none yet.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -338,6 +345,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             live.Gate.Release();
         }
     }
+
+    /// <inheritdoc />
+    public void NoteCommit(Guid id, string message) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = message, Time = DateTimeOffset.UtcNow, IsCommit = true });
 
     /// <inheritdoc />
     public Task Prompt(Guid id, string text, CancellationToken cancellation) => Prompt(id, text, false, cancellation);

@@ -342,7 +342,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, GitBranch = await versioning.BranchState(await WorkspaceOf(request, cancellation), Require(request.Name, "name"), Require(request.Base, "base"), cancellation) };
             case RemoteCommand.GitCommit:
                 RequireReady(request);
-                await Act(request, true, (folder, token) => git.Commit(folder, Require(request.Text, "message").Trim() is { Length: > 0 } message ? message : throw new RequestException("Enter a commit message."), token), cancellation);
+                await Commit(request, cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.SetShowWork:
                 return new RemoteResponse { Id = 0, Workspace = await workspaces.SetShowWork(RequireWorkspace(request), request.ShowWork ?? throw new RequestException("The request needs ShowWork."), cancellation) };
@@ -736,6 +736,21 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     }
 
     private async Task<WorkspaceInfo> WorkspaceOf(RemoteRequest request, CancellationToken cancellation) => await workspaces.Get(RequireWorkspace(request), cancellation);
+
+    private Task Commit(RemoteRequest request, CancellationToken cancellation) => Act(
+        request,
+        true,
+        async (folder, token) =>
+        {
+            string message = Require(request.Text, "message").Trim() is { Length: > 0 } given ? given : throw new RequestException("Enter a commit message.");
+            await git.Commit(folder, message, token);
+
+            if (request.AutoCommit == true)
+            {
+                prompts.NoteCommit(RequireWorkspace(request), message);
+            }
+        },
+        cancellation);
 
     private async Task Act(RemoteRequest request, bool revert, Func<string, CancellationToken, Task> action, CancellationToken cancellation)
     {

@@ -191,10 +191,12 @@ public sealed class GitViewModelTests
         await git.Start();
 
         git.AutoCommitCommand.Execute(null);
-        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.GitCommit)));
+        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.GitAutoCommit)));
 
         Assert.False(git.IsPrompting);
-        connection.Verify(x => x.GitCommit(id, "Fix the login timeout", It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.GitAutoCommit(id, "Fix the login timeout", It.IsAny<CancellationToken>()), Times.Once);
+        // A plain commit would leave the chat without its note.
+        connection.Verify(x => x.GitCommit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -209,7 +211,7 @@ public sealed class GitViewModelTests
         await Until(() => git.Prompt == GitPrompt.Notice);
 
         Assert.Equal(("Auto Commit", "There is nothing to commit."), (git.PromptTitle, git.PromptHint));
-        connection.Verify(x => x.GitCommit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.GitAutoCommit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -217,7 +219,7 @@ public sealed class GitViewModelTests
     {
         status = status with { HasIdentity = true };
         connection.Setup(x => x.GenerateCommitMessage(id, It.IsAny<CancellationToken>())).ReturnsAsync("Fix it");
-        connection.Setup(x => x.GitCommit(id, "Fix it", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The AI is working."));
+        connection.Setup(x => x.GitAutoCommit(id, "Fix it", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The AI is working."));
         GitViewModel git = new(connection.Object, id);
         await git.Start();
 
@@ -244,9 +246,9 @@ public sealed class GitViewModelTests
         git.PromptEmail = "ann@example.com";
 
         git.ConfirmCommand.Execute(null);
-        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.GitCommit)));
+        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.GitAutoCommit)));
 
         connection.Verify(x => x.GitSetIdentity(id, "Ann", "ann@example.com", It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.GitCommit(id, "Add tests", It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.GitAutoCommit(id, "Add tests", It.IsAny<CancellationToken>()), Times.Once);
     }
 }

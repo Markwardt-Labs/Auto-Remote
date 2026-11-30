@@ -204,6 +204,23 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoteCommit_AddsTheCommitMessageToTheChatForEveryClientWhetherOrNotItShowsTheWork(bool show)
+    {
+        Use(workspace with { ShowWork = show });
+        chats[workspace.Id] = [new ChatMessage { Role = MessageRole.User, Text = "first" }];
+
+        service.NoteCommit(workspace.Id, "Add the thing");
+
+        ChatMessage published = Assert.Single(Events(RemoteEventKind.MessageAdded)).Message!;
+        Assert.Equal((MessageRole.Assistant, "Add the thing", true, false), (published.Role, published.Text, published.IsCommit, published.IsWork));
+        Assert.InRange(published.Time!.Value, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddSeconds(1));
+        ChatHistory history = await service.History(workspace.Id, null, null, null, CancellationToken.None);
+        Assert.Equal([("first", false), ("Add the thing", true)], history.Messages.Select(message => (message.Text, message.IsCommit)));
+    }
+
+    [Theory]
     [InlineData(false, new[] { "first", "answer one", "second", "answer two" })]
     [InlineData(true, new[] { "first", "ls", "answer one", "second", "cat", "answer two" })]
     public async Task History_LeavesTheWorkOutUnlessTheWorkspaceShowsItAndCountsOnlyWhatItReturns(bool show, string[] expected)

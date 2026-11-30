@@ -192,6 +192,11 @@ public sealed partial class HomeView : UserControl
     /// </summary>
     internal TimeSpan FileHoldDelay { get; set; } = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>
+    /// Gets a value indicating whether a jump back to an input is under way, which may be reading older messages; the button does nothing meanwhile.
+    /// </summary>
+    internal bool IsJumping => jumping;
+
     private ChatViewModel? Chat => (DataContext as HomeViewModel)?.Active?.Chat;
 
     /// <inheritdoc />
@@ -1086,7 +1091,7 @@ public sealed partial class HomeView : UserControl
         {
             foreach (Control child in panel.Children)
             {
-                if (child.DataContext is ChatMessage shown && shown.Role == message.Role && shown.Text == message.Text && (shown.Time is null || message.Time is null || shown.Time == message.Time) && ContentTop(child, list) is { } content)
+                if (child.DataContext is ChatMessage shown && shown.Role == message.Role && shown.IsCommit == message.IsCommit && shown.Text == message.Text && (shown.Time is null || message.Time is null || shown.Time == message.Time) && ContentTop(child, list) is { } content)
                 {
                     returning = null;
                     scroller.Offset = new Vector(scroller.Offset.X, Math.Max(0, content - top));

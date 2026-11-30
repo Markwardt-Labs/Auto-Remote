@@ -33,6 +33,12 @@ public sealed record ChatMessage
     public bool IsThought { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the message notes an Auto Commit, whose commit message is its <see cref="Text" />. It is the server's own note, which the AI did not write, though its <see cref="Role" /> is <see cref="MessageRole.Assistant" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsCommit { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether this is a prompt a client shows while it is on its way to the server, until the server's copy takes its place. It is the client's own and never sent.
     /// </summary>
     [JsonIgnore]

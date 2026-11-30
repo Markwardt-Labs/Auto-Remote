@@ -731,6 +731,49 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.True(turnedOff);
     }
 
+    [Theory]
+    [InlineData(360, false)]
+    [InlineData(1280, true)]
+    public async Task HomeView_ShowsAnAutoCommitInTheChatAsAnEntryOfItsOwnWithItsWholeMessage(int width, bool showWork)
+    {
+        string message = "Make the sign in wait for the server before it gives up, and say which of the two took too long when it does";
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app", ShowWork = showWork };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory
+        {
+            ShowWork = showWork,
+            Messages = [new ChatMessage { Role = MessageRole.User, Text = "fix the sign in" }, new ChatMessage { Role = MessageRole.Assistant, Text = "Done." }, new ChatMessage { Role = MessageRole.Assistant, Text = message, IsCommit = true, Time = DateTimeOffset.UtcNow }]
+        });
+
+        (string[] written, bool whole, bool inside, string[] problems, int added) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+
+            for (int attempt = 0; attempt < 100 && !screen.Window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "CommitEntry"); attempt++)
+            {
+                screen.Settle();
+                Thread.Sleep(10);
+            }
+
+            Border entry = screen.Named<Border>("CommitEntry");
+            string[] written = [.. entry.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+            ScrollSafeTextBlock text = entry.GetVisualDescendants().OfType<ScrollSafeTextBlock>().Single();
+            bool whole = text.TextLayout.TextLines.Count > 1 && text.Bounds.Height >= text.TextLayout.Height - 0.5;
+            bool inside = Avalonia.VisualExtensions.TranslatePoint(entry, new Avalonia.Point(entry.Bounds.Width, 0), screen.Window)!.Value.X <= width;
+            string[] problems = screen.Misplaced(entry);
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = workspace.Id, Message = new ChatMessage { Role = MessageRole.Assistant, Text = "A second one", IsCommit = true } });
+            screen.Settle();
+            return (written, whole || width > 600, inside, problems, screen.Window.GetVisualDescendants().OfType<Border>().Count(border => border.Name == "CommitEntry"));
+        });
+
+        Assert.Equal(["Auto Commit", message], written.Take(2));
+        Assert.True(whole);
+        Assert.True(inside);
+        Assert.Empty(problems);
+        Assert.Equal(2, added);
+    }
+
     [Fact]
     public async Task HomeView_SendOptionsRepeatChoosesWhatHappensWhenEachRunIsDoneStartingAsKeepChangesWheneverItOpens()
     {
@@ -1572,7 +1615,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(button, new Avalonia.Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(at, Avalonia.Input.MouseButton.Left);
                 window.MouseUp(at, Avalonia.Input.MouseButton.Left);
-                pump(40);
+                FinishJump((HomeView)window.Content!, pump);
                 return AtTop();
             }
 
@@ -1635,7 +1678,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 pump(2);
             }
 
-            pump(60);
+            FinishJump((HomeView)window.Content!, pump);
             bool atTop = window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "UserEntry" && Math.Abs(Avalonia.VisualExtensions.TranslatePoint(border, new Avalonia.Point(0, 0), scroller)!.Value.Y) <= 1.5);
             return (atTop, chat.AutoScroll, IsAtEnd(scroller), connection.Invocations.Count(call => call.Method.Name == nameof(IServerConnection.GetHistory)));
         }, hasInput ? [3] : []);
@@ -1653,6 +1696,20 @@ public sealed class ViewTests(HeadlessFixture fixture)
             // With nowhere to go, the chat is left as it was.
             Assert.Equal((autoScroll, true), (auto, atEnd || outputArrives && !autoScroll));
         }
+    }
+
+    // A jump may read older messages several times, which takes as long as the machine is slow; then what it moved is laid out.
+    private void FinishJump(HomeView view, Action<int> pump)
+    {
+        pump(2);
+
+        for (int round = 0; round < 1000 && view.IsJumping; round++)
+        {
+            pump(1);
+        }
+
+        Assert.False(view.IsJumping);
+        pump(40);
     }
 
     // Shows a chat of the messages a80 to a99, with older ones to load twenty at a time after a delay as a server takes, and hands the view to the actions of a test.

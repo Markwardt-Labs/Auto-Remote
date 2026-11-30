@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// Builds the view of a chat message from the template of its kind (the user's prompt, the work the AI did on the way, or what the AI said), so only the view that is shown is ever created: a template that held all three and hid two would render the formatted text of every message, user prompts and work included.
+/// Builds the view of a chat message from the template of its kind (the user's prompt, the work the AI did on the way, the note of an Auto Commit, or what the AI said), so only the view that is shown is ever created: a template that held them all and hid all but one would render the formatted text of every message, user prompts and work included.
 /// </summary>
 public sealed class ChatMessageTemplate : IDataTemplate
 {
@@ -14,6 +14,11 @@ public sealed class ChatMessageTemplate : IDataTemplate
     /// Gets or sets the template of a message that is work the AI did on the way, such as a tool call.
     /// </summary>
     public DataTemplate? Work { get; set; }
+
+    /// <summary>
+    /// Gets or sets the template of the note of an Auto Commit.
+    /// </summary>
+    public DataTemplate? Commit { get; set; }
 
     /// <summary>
     /// Gets or sets the template of a message the AI said.
@@ -30,6 +35,7 @@ public sealed class ChatMessageTemplate : IDataTemplate
     {
         { Role: MessageRole.User } => User,
         { IsWork: true } => Work,
+        { IsCommit: true } => Commit,
         _ => Answer
     };
 }
