@@ -1848,6 +1848,7 @@ class Connection {
   // The changes are committed once the work is done; a prompt that joins work under way has that work committed.
   promptWithCommit(workspaceId, text, ignoreLimit) { return this.request("Prompt", { workspaceId, text, ignoreLimit: ignoreLimit || undefined, autoCommit: true }); }
   cancelLimitPause(workspaceId) { return this.request("CancelLimitPause", { workspaceId }); }
+  continueLimitPause(workspaceId) { return this.request("ContinueLimitPause", { workspaceId }); }
   swarm(command, fields = {}) { return this.request(command, fields).then(r => r.swarm); }
   getSwarmTask(taskId) { return this.request("GetSwarmTask", { taskId }).then(r => r.swarmTask); }
   getQueuedWork(workspaceId) { return this.request("GetQueuedWork", { workspaceId }).then(r => r.queue ?? null); }
@@ -2780,6 +2781,7 @@ class WorkspaceView {
     this.messages = [];
     this.start = 0;
     this.limitPause = null;
+    this.continueError = new ErrorLine();
     this.lastScrollTop = 0;
     this.loading = true;
     this.olderRead = null;
@@ -2819,6 +2821,7 @@ class WorkspaceView {
     this.loop = null;
     this.agenda = { items: [], status: null, isStopped: false };
     this.agendaHeard = 0;
+    this.limitHeard = 0;
     this.activity = { entries: [], older: null, loaded: false, loading: false, again: false, early: [], open: new Set() };
     this.activityError = new ErrorLine();
     this.scripts = { entries: [], selected: null, child: null, wanted: null, loaded: false, early: [] };
@@ -3702,8 +3705,49 @@ class WorkspaceView {
     return `Paused automatically: the ${pause.window} usage window is at ${percent(pause.percentUsed)}%, at or past the maximum of ${percent(pause.maxPercent)}%. The AI resumes once it is below the maximum; the server checks again at ${new Date(pause.nextCheckAt).toLocaleTimeString([], { timeStyle: "short" })}.`;
   }
 
+  // What the pause indicator says besides why the workspace is paused: what going on anyway does, or why that is not possible.
+  limitPauseChoice() {
+    if (!this.limitPause) {
+      return "";
+    }
+
+    return this.canContinueLimitPause()
+      ? "Continue Anyway goes on now and ignores your limit until the workspace has nothing left to do, queued inputs and loop runs included, or the usage window resets. It still pauses at 100%."
+      : "None of that usage window is left, so the AI cannot go on until it resets.";
+  }
+
+  // The workspace can be let go on while some of the window is left.
+  canContinueLimitPause() {
+    return this.limitPause !== null && this.limitPause.percentUsed < 100;
+  }
+
+  // It gives the workspace work as resuming does, so its end is waited for in the same way. Why it cannot is also said where it was asked for.
+  async continueLimitPause(errors) {
+    this.chatNotice.hidden = true;
+    errors.set(null);
+    const waited = this.notifyWhenReady;
+    this.notifyWhenReady = true;
+    this.clearReady();
+    requestNotifications().then(() => this.home.updateNotify(this));
+    const result = await attempt(() => this.connection.continueLimitPause(this.info.id), this.chatError);
+
+    if (!result.ok) {
+      errors.set(this.chatError.message);
+      this.settleNotify(waited);
+      return;
+    }
+
+    this.chatNotice.textContent = "The work goes on past your usage limit until it is done. It pauses again at 100%.";
+    this.chatNotice.hidden = false;
+  }
+
   setLimitPause(pause) {
     this.limitPause = pause;
+
+    if (!pause) {
+      this.continueError.set(null);
+    }
+
     this.renderStatusLine();
     this.home.updateLimit(this);
     this.home.updateLoop(this);
@@ -4543,6 +4587,7 @@ class WorkspaceView {
     this.loading = true;
     const saved = await attempt(() => this.connection.getSavedInputs(this.info.id), this.chatError);
     let unshown = saved.ok ? saved.value : null;
+    const limitHeard = this.limitHeard;
     const result = await attempt(() => this.connection.getHistory(this.info.id, null, chatChunkMessages, chatChunkCharacters), this.chatError);
     let lost = false;
 
@@ -4580,7 +4625,11 @@ class WorkspaceView {
       // Both change before the state is applied once, so no state in between, such as ready, is ever seen.
       this.autoCommitState = result.value.autoCommit ?? "Off";
       this.setWorking(result.value.working === true);
-      this.setLimitPause(result.value.limitPause ?? null);
+
+      // A pause told of while the chat was read is newer than what was read.
+      if (limitHeard === this.limitHeard) {
+        this.setLimitPause(result.value.limitPause ?? null);
+      }
 
       if (lost) {
         this.chatAuto = true;
@@ -4838,6 +4887,7 @@ class WorkspaceView {
     }
 
     if (event.kind === "LimitPauseChanged") {
+      this.limitHeard++;
       this.setLimitPause(event.limitPause ?? null);
       return;
     }
@@ -8442,14 +8492,51 @@ class Home {
     }
 
     this.dialogError.set(null);
-    this.dialogHost.replaceChildren(h("div", { class: "dialog", "data-view": view.info.id }, h("h3", { class: "serif" }, "Paused automatically"), h("div", { class: "muted" }, view.limitPauseText()), h("button", { class: "block", onclick: () => this.closeDialog() }, "Close")));
+    const asked = {
+      view,
+      text: h("div", { class: "muted" }),
+      choice: h("div", { class: "muted small" }),
+      anyway: h("button", {
+        class: "primary block continue-anyway", onclick: async () => {
+          asked.anyway.disabled = true;
+          await view.continueLimitPause(view.continueError);
+          asked.anyway.disabled = false;
+        }
+      }, "Continue Anyway")
+    };
+    asked.element = h("div", { class: "dialog", "data-view": view.info.id },
+      h("h3", { class: "serif" }, "Paused automatically"),
+      asked.text,
+      asked.choice,
+      view.continueError.element,
+      asked.anyway,
+      h("button", { class: "block", onclick: () => this.closeDialog() }, "Close"));
+    this.pauseDialog = asked;
+    this.renderLimitDialog();
+    this.dialogHost.replaceChildren(asked.element);
     this.dialogHost.hidden = false;
+  }
+
+  renderLimitDialog() {
+    const { view, text, choice, anyway } = this.pauseDialog;
+    text.textContent = view.limitPauseText();
+    choice.textContent = view.limitPauseChoice();
+    anyway.hidden = !view.canContinueLimitPause();
   }
 
   updateLimit(view) {
     if (view === this.active) {
       this.limitIndicator.hidden = view.limitPause === null;
       this.limitIndicator.title = view.limitPauseText();
+    }
+
+    // What the indicator opened follows the pause, and goes once it ends.
+    if (this.pauseDialog?.view === view && this.dialogHost.firstChild === this.pauseDialog.element) {
+      if (view.limitPause === null) {
+        this.closeDialog();
+      } else {
+        this.renderLimitDialog();
+      }
     }
   }
 

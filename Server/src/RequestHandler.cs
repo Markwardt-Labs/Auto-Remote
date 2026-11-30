@@ -37,7 +37,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
     [
-        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.ResumeAutomation, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
+        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
         RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
     ];
 
@@ -352,6 +352,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 // Work that is not resumed does not end, so nothing follows it, and what runs by itself waits for the user.
                 await followUps.Abandon(RequireWorkspace(request));
                 guard.Cancel(RequireWorkspace(request));
+                return new RemoteResponse { Id = 0 };
+            case RemoteCommand.ContinueLimitPause:
+                await guard.Continue(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GetErrors:
                 return new RemoteResponse { Id = 0, Errors = await errors.List(RequireWorkspace(request), cancellation) };

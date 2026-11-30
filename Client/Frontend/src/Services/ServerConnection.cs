@@ -285,6 +285,14 @@ internal interface IServerConnection : IAsyncDisposable
     Task CancelLimitPause(Guid id, CancellationToken cancellation);
 
     /// <summary>
+    /// Lets a workspace that is paused at the usage limit go on, while no usage window is used up.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <exception cref="RemoteException">The server refused, for example because the workspace is not paused or a usage window is used up.</exception>
+    Task ContinueLimitPause(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Reads the work of a workspace that waits for the local AI.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1366,6 +1374,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task CancelLimitPause(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.CancelLimitPause, WorkspaceId = id }, cancellation);
+
+    /// <inheritdoc />
+    public async Task ContinueLimitPause(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.ContinueLimitPause, WorkspaceId = id }, cancellation);
 
     /// <inheritdoc />
     public async Task<SwarmStatus> GetSwarm(CancellationToken cancellation) => await Swarm(new() { Id = 0, Command = RemoteCommand.GetSwarm }, cancellation);

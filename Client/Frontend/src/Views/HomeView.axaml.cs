@@ -142,6 +142,18 @@ public sealed partial class HomeView : UserControl
             };
         }
 
+        if (this.FindControl<TouchButton>("LimitPauseIndicatorButton") is { Flyout: { } pauseOptions } pauseIndicator)
+        {
+            // What it offers goes once the pause ends, which takes the indicator with it.
+            pauseIndicator.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == Visual.IsVisibleProperty && !pauseIndicator.IsVisible)
+                {
+                    pauseOptions.Hide();
+                }
+            };
+        }
+
         if (this.FindControl<ListBox>("DrawerList") is { } drawer)
         {
             // The highlight belongs to the whole row, which only the item's container covers; a row that changes is a new item, so preparing it is enough.

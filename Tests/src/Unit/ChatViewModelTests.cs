@@ -1375,6 +1375,74 @@ public sealed class ChatViewModelTests
         Assert.Contains("automatic resume was cancelled", chat.Notice);
     }
 
+    private void Told(LimitPause? pause) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspaceId, LimitPause = pause });
+
+    [Theory]
+    [InlineData(95, true)]
+    [InlineData(99.9, true)]
+    [InlineData(100, false)]
+    public async Task ContinueLimitPause_IsOfferedOnlyWhileSomeOfTheWindowIsLeft(double percent, bool offered)
+    {
+        connection.Setup(x => x.GetSavedInputs(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(workspaceId, null, It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        await chat.Start();
+        Assert.Equal((false, false, string.Empty), (chat.CanContinueLimitPause, chat.ContinueLimitPauseCommand.CanExecute(null), chat.LimitPauseChoice));
+        List<string?> changed = [];
+        chat.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        Told(Pause(percent));
+
+        Assert.Equal((offered, offered), (chat.CanContinueLimitPause, chat.ContinueLimitPauseCommand.CanExecute(null)));
+        Assert.Contains(offered ? "ignores your limit" : "None of that usage window is left", chat.LimitPauseChoice);
+        Assert.Contains(nameof(ChatViewModel.CanContinueLimitPause), changed);
+        Assert.Contains(nameof(ChatViewModel.LimitPauseChoice), changed);
+
+        chat.IsDelegated = true;
+
+        Assert.False(chat.ContinueLimitPauseCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ContinueLimitPause_AsksTheServerWaitsForTheWorkAndSaysSoUnderTheConversation()
+    {
+        connection.Setup(x => x.ContinueLimitPause(workspaceId, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        List<string> told = [];
+        chat.PromptStarted += () => told.Add("started");
+        chat.PromptFailed += () => told.Add("failed");
+
+        chat.ContinueLimitPauseCommand.Execute(null);
+        await Until(() => chat.Notice is not null);
+
+        connection.Verify(x => x.ContinueLimitPause(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(["started"], told);
+        Assert.Contains("past your usage limit", chat.Notice);
+        Assert.False(chat.HasContinueError);
+    }
+
+    [Fact]
+    public async Task ContinueLimitPause_ShowsWhyTheServerRefusedUntilThePauseEnds()
+    {
+        connection.Setup(x => x.GetSavedInputs(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(workspaceId, null, It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [], LimitPause = Pause() });
+        connection.Setup(x => x.ContinueLimitPause(workspaceId, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The 5h usage window is used up."));
+        await chat.Start();
+        List<string> told = [];
+        chat.PromptStarted += () => told.Add("started");
+        chat.PromptFailed += () => told.Add("failed");
+
+        chat.ContinueLimitPauseCommand.Execute(null);
+        await Until(() => chat.HasContinueError);
+        // A newer reading of the pause leaves the reason there.
+        Told(Pause(100));
+
+        Assert.Equal(("The 5h usage window is used up.", "The 5h usage window is used up.", (string?)null), (chat.ContinueError, chat.Error, chat.Notice));
+        Assert.Equal(["started", "failed"], told);
+
+        Told(null);
+
+        Assert.Equal((false, (string?)null), (chat.HasContinueError, chat.ContinueError));
+    }
+
     [Fact]
     public async Task CancelLimitPause_ShowsWhyTheServerRefused()
     {

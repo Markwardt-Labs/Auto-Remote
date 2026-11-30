@@ -29,4 +29,10 @@ public sealed record LimitPause
     /// Gets when the server reads the usage windows again to see whether the AI can resume.
     /// </summary>
     public required DateTimeOffset NextCheckAt { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace can be let go on although it is paused, which it can while some of the window is left.
+    /// </summary>
+    [JsonIgnore]
+    public bool CanContinue => PercentUsed < 100;
 }

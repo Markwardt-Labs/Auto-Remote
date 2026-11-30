@@ -68,7 +68,14 @@
                 <Path Name="LimitPauseIndicator" Classes="lineIcon" Data="{StaticResource PauseIconGeometry}" Stroke="{DynamicResource Warning}" MaxWidth="16" MaxHeight="16" />
                 <Button.Flyout>
                   <Flyout Placement="Bottom">
-                    <TextBlock Text="{Binding Active.Chat.LimitPauseText, FallbackValue=''}" TextWrapping="Wrap" MaxWidth="280" />
+                    <StackPanel Name="LimitPausePanel" Width="280" Spacing="10">
+                      <TextBlock Text="{Binding Active.Chat.LimitPauseText, FallbackValue=''}" TextWrapping="Wrap" />
+                      <TextBlock Name="LimitPauseChoiceText" Text="{Binding Active.Chat.LimitPauseChoice, FallbackValue=''}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                      <TextBlock Name="LimitPauseError" Text="{Binding Active.Chat.ContinueError, FallbackValue=''}" Classes="error" TextWrapping="Wrap"
+                                 IsVisible="{Binding Active.Chat.HasContinueError, FallbackValue=False}" />
+                      <local:TouchButton Name="ContinueAnywayButton" Content="Continue Anyway" Classes="primary popped" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                         Command="{Binding Active.Chat.ContinueLimitPauseCommand}" IsVisible="{Binding Active.Chat.CanContinueLimitPause, FallbackValue=False}" />
+                    </StackPanel>
                   </Flyout>
                 </Button.Flyout>
               </local:TouchButton>

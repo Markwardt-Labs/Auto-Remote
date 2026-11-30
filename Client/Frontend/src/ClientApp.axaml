@@ -197,14 +197,15 @@
     <Style Selector="Border.topbar.working Button">
       <Setter Property="Foreground" Value="{DynamicResource OnWorking}" />
     </Style>
-    <Style Selector="Border.topbar Button">
+    <!-- What a button of the top bar pops up belongs to it, so a button in there says that it is not one of the bar's own. -->
+    <Style Selector="Border.topbar Button:not(.popped)">
       <Setter Property="Width" Value="34" />
       <Setter Property="Height" Value="34" />
       <Setter Property="Padding" Value="0" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="Border.topbar Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Border.topbar Button:not(.popped):pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#40FFFFFF" />
     </Style>
 

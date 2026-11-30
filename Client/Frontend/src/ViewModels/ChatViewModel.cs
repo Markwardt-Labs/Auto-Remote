@@ -28,6 +28,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             return Task.CompletedTask;
         });
         CancelLimitPauseCommand = new AsyncCommand(_ => CancelLimitPause());
+        ContinueLimitPauseCommand = new AsyncCommand(_ => ContinueLimitPause(), () => !isDelegated && CanContinueLimitPause);
         CancelQueuedCommand = new AsyncCommand(_ => CancelQueued());
         RemoveAttachmentCommand = new AsyncCommand(parameter => Remove(parameter), null);
         SaveInputCommand = new AsyncCommand(_ => SaveInput(), () => HasText);
@@ -141,6 +142,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private LimitPause? limitPause;
 
+    private string? continueError;
+
     private QueueStatus? queue;
 
     private readonly List<MessageParts> submitted = [];
@@ -244,6 +247,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
                 AskDeleteSavedInputCommand.Refresh();
                 QueueCommand.Refresh();
                 ResumeAutomationCommand.Refresh();
+                ContinueLimitPauseCommand.Refresh();
                 StopRetryingCommand.Refresh();
                 ToggleAgendaCommitCommand.Refresh();
             }
@@ -617,8 +621,16 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         {
             if (Set(ref limitPause, value))
             {
+                if (value is null)
+                {
+                    ContinueError = null;
+                }
+
                 Raise(nameof(HasLimitPause));
                 Raise(nameof(LimitPauseText));
+                Raise(nameof(CanContinueLimitPause));
+                Raise(nameof(LimitPauseChoice));
+                ContinueLimitPauseCommand.Refresh();
                 RaiseStatus();
             }
         }
@@ -648,6 +660,46 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Gets the command that ends the automatic pause without resuming anything and ends the loop, so nothing goes on by itself.
     /// </summary>
     public AsyncCommand CancelLimitPauseCommand { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace is paused at the usage limit with some of the window left, so it can be let go on.
+    /// </summary>
+    public bool CanContinueLimitPause => limitPause?.CanContinue == true;
+
+    /// <summary>
+    /// Gets what the pause indicator says besides why the workspace is paused: what going on anyway does, or why that is not possible.
+    /// </summary>
+    public string LimitPauseChoice => limitPause switch
+    {
+        null => string.Empty,
+        { CanContinue: true } => "Continue Anyway goes on now and ignores your limit until the workspace has nothing left to do, queued inputs and loop runs included, or the usage window resets. It still pauses at 100%.",
+        _ => "None of that usage window is left, so the AI cannot go on until it resets."
+    };
+
+    /// <summary>
+    /// Gets the command that lets the paused workspace go on past the maximum, which is available while some of the window is left.
+    /// </summary>
+    public AsyncCommand ContinueLimitPauseCommand { get; }
+
+    /// <summary>
+    /// Gets why the workspace could not be let go on, or <see langword="null" />.
+    /// </summary>
+    public string? ContinueError
+    {
+        get => continueError;
+        private set
+        {
+            if (Set(ref continueError, value))
+            {
+                Raise(nameof(HasContinueError));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether there is a <see cref="ContinueError" />.
+    /// </summary>
+    public bool HasContinueError => continueError is not null;
 
     /// <summary>
     /// Gets a value indicating whether the AI of the workspace is paused automatically because of a usage window, which the chat and the header show.
@@ -2141,6 +2193,24 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     private bool Holds(MessageParts queued, MessageParts sent) => sent.Body.Length > 0
         ? $"\n\n{queued.Body}\n\n".Contains($"\n\n{sent.Body}\n\n", StringComparison.Ordinal)
         : sent.Files.Any(file => queued.Files.Any(other => other.Path == file.Path));
+
+    // It gives the workspace work as resuming does, so its end is waited for in the same way.
+    private async Task ContinueLimitPause()
+    {
+        Notice = null;
+        ContinueError = null;
+        PromptStarted?.Invoke();
+
+        if (!await Attempt(() => connection.ContinueLimitPause(workspaceId, CancellationToken.None)))
+        {
+            // Also said where it was asked for, which the message under the conversation may be out of sight of.
+            ContinueError = Error;
+            PromptFailed?.Invoke();
+            return;
+        }
+
+        Notice = "The work goes on past your usage limit until it is done. It pauses again at 100%.";
+    }
 
     private async Task CancelLimitPause()
     {

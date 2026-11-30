@@ -1339,6 +1339,17 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ContinueLimitPause_OverTheWireRefusesAWorkspaceThatIsNotPaused()
+    {
+        FolderListing folder = await connection.CreateFolder(temp.Path, "unpaused", CancellationToken.None);
+        WorkspaceInfo workspace = await connection.CreateWorkspace(folder.Path, null, null, null, CancellationToken.None);
+
+        RemoteException refused = await Assert.ThrowsAsync<RemoteException>(() => connection.ContinueLimitPause(workspace.Id, CancellationToken.None));
+
+        Assert.Equal("The workspace is not paused at the usage limit.", refused.Message);
+    }
+
+    [Fact]
     public async Task RunScript_GivesAScriptTheDisplayOfAClientOnTheSameMachineAndNothingElseOfItsEnvironment()
     {
         FolderListing folder = await connection.CreateFolder(temp.Path, "scripted", CancellationToken.None);

@@ -4198,6 +4198,63 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
+    public async Task PauseIndicator_OffersToContinueAnywayWhileSomeOfTheWindowIsLeftAndClosesOnceThePauseEnds(int width)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.ContinueLimitPause(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The 5h usage window is used up, so the AI cannot go on until it resets."));
+        LimitPause Paused(double percent) => new() { Window = "5h", PercentUsed = percent, MaxPercent = 95, PausedAt = DateTimeOffset.UtcNow, NextCheckAt = DateTimeOffset.UtcNow.AddMinutes(15) };
+        void Tell(LimitPause? pause) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspace.Id, LimitPause = pause });
+
+        (string[] offered, string[] problems, string[] refused, string[] usedUp, bool[] open, bool whole) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            Tell(Paused(96));
+            screen.Settle();
+            TouchButton indicator = screen.Named<TouchButton>("LimitPauseIndicatorButton");
+            Flyout flyout = (Flyout)indicator.Flyout!;
+            StackPanel panel = (StackPanel)flyout.Content!;
+            Click(screen.Window, indicator);
+            Wait(() => flyout.IsOpen && panel.IsEffectivelyVisible, 5000);
+            screen.Settle();
+            string[] Shown() => [.. panel.Children.Where(child => child.IsEffectivelyVisible).Select(child => child is TextBlock block ? block.Text! : $"[{((Button)child).Content}]")];
+            List<bool> open = [flyout.IsOpen];
+            string[] offered = Shown();
+            string[] problems = screen.Misplaced(panel);
+            // A button as wide as what pops up, not one squeezed to the size of those of the top bar it hangs from.
+            Button button = panel.Children.OfType<Button>().Single();
+            bool whole = Math.Abs(button.Bounds.Width - panel.Bounds.Width) < 1 && button.Bounds.Height >= 30 && button.Padding.Left > 0;
+            Click(screen.Window, panel.Children.OfType<Button>().Single());
+            screen.Settle();
+            string[] refused = Shown();
+            problems = [.. problems, .. screen.Misplaced(panel)];
+            open.Add(flyout.IsOpen);
+            Tell(Paused(100));
+            screen.Settle();
+            string[] usedUp = Shown();
+            Tell(null);
+            screen.Settle();
+            open.Add(flyout.IsOpen);
+            return (offered, problems, refused, usedUp, open.ToArray(), whole);
+        });
+
+        Assert.Equal(3, offered.Length);
+        Assert.Contains("5h usage window is at 96%", offered[0]);
+        Assert.StartsWith("Continue Anyway goes on now and ignores your limit", offered[1]);
+        Assert.Equal("[Continue Anyway]", offered[2]);
+        Assert.True(whole, "The button is not as wide as what pops up.");
+        Assert.Empty(problems);
+        Assert.Equal("The 5h usage window is used up, so the AI cannot go on until it resets.", refused[2]);
+        Assert.Equal("[Continue Anyway]", refused[3]);
+        Assert.Contains("is at 100%", usedUp[0]);
+        Assert.Equal("None of that usage window is left, so the AI cannot go on until it resets.", usedUp[1]);
+        Assert.DoesNotContain("[Continue Anyway]", usedUp);
+        Assert.Equal([true, true, false], open);
+        connection.Verify(x => x.ContinueLimitPause(workspace.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
     public async Task SendOptions_ShowsTheChoicesOfEachModeWithoutClippingAndNamesWhatItsButtonDoes(int width)
     {
         WorkspaceInfo workspace = Repository();

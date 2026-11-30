@@ -37,6 +37,8 @@ public sealed class WindowGuardTests : IDisposable
 
     private UsageStatus? fresh;
 
+    private bool unfinished;
+
     public WindowGuardTests()
     {
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
@@ -46,7 +48,7 @@ public sealed class WindowGuardTests : IDisposable
         usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(() => reading!);
         usage.Setup(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(() => fresh);
         hub.Subscribe(published.Add);
-        guard = new WindowGuard(workspaces.Object, prompts.Object, usage.Object, host.Object, hub, time) { CheckEvery = TimeSpan.FromDays(1) };
+        guard = new WindowGuard(workspaces.Object, prompts.Object, usage.Object, host.Object, hub, time, null, (_, _) => Task.FromResult(unfinished)) { CheckEvery = TimeSpan.FromDays(1) };
         guard.Open(stopping.Token);
     }
 
@@ -431,6 +433,271 @@ public sealed class WindowGuardTests : IDisposable
 
         await guard.Sweep(CancellationToken.None);
 
+        Assert.False(guard.IsPaused(workspace.Id));
+    }
+
+    // Paused at 96% while its AI works, and let go on while the window is still there.
+    private async Task WentOn()
+    {
+        await Paused(96);
+        fresh = Status(96);
+        await guard.Continue(workspace.Id, CancellationToken.None);
+    }
+
+    // The AI ends its work, with nothing busy afterwards.
+    private void Ends()
+    {
+        busy = false;
+        Works(false);
+    }
+
+    // Whether the maximum of the settings holds the idle workspace at 96%, which it does not while it was let go on.
+    private async Task<bool> IsHeldAgain()
+    {
+        reading = Status(96);
+        return await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None);
+    }
+
+    private void Resumed(Times times) => prompts.Verify(x => x.Prompt(workspace.Id, "resume unfinished work", It.IsAny<bool>(), It.IsAny<CancellationToken>()), times);
+
+    [Fact]
+    public async Task Continue_RefusesAWorkspaceThatIsNotPaused()
+    {
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => guard.Continue(workspace.Id, CancellationToken.None));
+
+        Assert.Contains("not paused", refused.Message);
+        usage.Verify(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>()), Times.Never);
+        Resumed(Times.Never());
+    }
+
+    [Fact]
+    public async Task Continue_TellsThePausedAiToResumeAtOnceAlsoWhileItStillWorksAndEndsThePause()
+    {
+        await WentOn();
+
+        prompts.Verify(x => x.Prompt(workspace.Id, "resume unfinished work", false, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(guard.IsPaused(workspace.Id));
+        Assert.Null(Changes().Last());
+    }
+
+    [Fact]
+    public async Task Continue_ReleasesWorkThatWasOnlyHeldBackWithoutSendingAnything()
+    {
+        reading = Status(96);
+        Assert.True(await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None));
+        fresh = Status(96);
+
+        await guard.Continue(workspace.Id, CancellationToken.None);
+
+        Assert.False(await IsHeldAgain());
+        Resumed(Times.Never());
+    }
+
+    [Fact]
+    public async Task AWorkspaceThatWentOnIsOnlyPausedOnceAWindowIsUsedUp()
+    {
+        await WentOn();
+        Works();
+
+        reading = Status(99.9);
+        await guard.Sweep(CancellationToken.None);
+
+        Assert.False(guard.IsPaused(workspace.Id));
+        Assert.Null(await guard.Over(workspace.Id, AiService.ClaudeCode, "more", CancellationToken.None));
+
+        reading = Status(100);
+        LimitPause? over = await guard.Over(workspace.Id, AiService.ClaudeCode, "more", CancellationToken.None);
+        await guard.Sweep(CancellationToken.None);
+
+        Assert.Equal((100d, 100d, false), (over!.PercentUsed, over.MaxPercent, over.CanContinue));
+        Assert.Equal((100d, 100d, false), (guard.Get(workspace.Id)!.PercentUsed, guard.Get(workspace.Id)!.MaxPercent, guard.Get(workspace.Id)!.CanContinue));
+        await Assert.ThrowsAsync<RequestException>(async () =>
+        {
+            fresh = Status(100);
+            await guard.Continue(workspace.Id, CancellationToken.None);
+        });
+    }
+
+    [Fact]
+    public async Task APauseAtAUsedUpWindowOfAWorkspaceThatWentOnResumesItAfterTheReset()
+    {
+        await WentOn();
+        Works();
+        reading = Status(100);
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        fresh = Status(0);
+        time.Advance(TimeSpan.FromMinutes(15));
+
+        await guard.Sweep(CancellationToken.None);
+
+        Assert.False(guard.IsPaused(workspace.Id));
+        Resumed(Times.Exactly(2));
+        // The window has reset, so the maximum of the settings is back.
+        Assert.True(await IsHeldAgain());
+    }
+
+    [Fact]
+    public async Task Continue_RefusesOnceTheWindowIsUsedUpByNowAndThePauseShowsTheNewReading()
+    {
+        await Paused(96);
+        fresh = Status(100);
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => guard.Continue(workspace.Id, CancellationToken.None));
+
+        Assert.Contains("5h usage window is used up", refused.Message);
+        Assert.Equal((100d, false), (guard.Get(workspace.Id)!.PercentUsed, guard.Get(workspace.Id)!.CanContinue));
+        Assert.Equal(100d, Changes().Last()!.PercentUsed);
+        Resumed(Times.Never());
+    }
+
+    [Theory]
+    [InlineData(96, true)]
+    [InlineData(100, false)]
+    public async Task Continue_GoesByTheReadingOfThePauseWhenTheWindowsCannotBeRead(double percent, bool goes)
+    {
+        await Paused(percent);
+        fresh = null;
+
+        Exception? refused = await Record.ExceptionAsync(() => guard.Continue(workspace.Id, CancellationToken.None));
+
+        Assert.Equal((goes, !goes), (refused is null, guard.IsPaused(workspace.Id)));
+        Resumed(goes ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task Continue_ThatTheAiCannotBeToldKeepsThePauseAndTheMaximum()
+    {
+        await Paused(96);
+        fresh = Status(96);
+        prompts.Setup(x => x.Prompt(workspace.Id, "resume unfinished work", It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Git is running."));
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => guard.Continue(workspace.Id, CancellationToken.None));
+
+        Assert.Equal(("Git is running.", true), (refused.Message, guard.IsPaused(workspace.Id)));
+        hub.Publish(new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = Guid.NewGuid() });
+        Ends();
+        Works();
+        reading = Status(96);
+        Assert.NotNull(await guard.Over(workspace.Id, AiService.ClaudeCode, "more", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task TheMaximumComesBackOnceNothingIsLeftToRunAtTwoChecksInARow()
+    {
+        await WentOn();
+        unfinished = true;
+        Ends();
+
+        await guard.Sweep(CancellationToken.None);
+        await guard.Sweep(CancellationToken.None);
+        Assert.False(await IsHeldAgain());
+
+        unfinished = false;
+        await guard.Sweep(CancellationToken.None);
+        Assert.False(await IsHeldAgain());
+        await guard.Sweep(CancellationToken.None);
+
+        Assert.True(await IsHeldAgain());
+    }
+
+    [Fact]
+    public async Task WorkThatStartsAgainBetweenTwoChecksKeepsTheWorkspaceGoing()
+    {
+        await WentOn();
+        Ends();
+        await guard.Sweep(CancellationToken.None);
+
+        Works();
+        Works(false);
+        await guard.Sweep(CancellationToken.None);
+
+        Assert.False(await IsHeldAgain());
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task APromptJoinsWhatTheWorkspaceWentOnForAndOneThatComesAfterItIsHeldToTheMaximumAtOnce(bool working, bool toCome, bool refused)
+    {
+        await WentOn();
+        unfinished = toCome;
+
+        if (!working)
+        {
+            Ends();
+        }
+
+        reading = Status(96);
+        LimitPause? over = await guard.Over(workspace.Id, AiService.ClaudeCode, "more", CancellationToken.None);
+
+        Assert.Equal(refused ? 95d : null, over?.MaxPercent);
+    }
+
+    [Theory]
+    [InlineData(10, 10, true)]
+    [InlineData(null, 10, false)]
+    [InlineData(10, 99, false)]
+    [InlineData(95, 10, false)]
+    public async Task TheMaximumComesBackOnceTheWindowItWasPausedForIsReadBelowItAndNoOtherIsPastIt(int? five, int week, bool back)
+    {
+        await WentOn();
+        Works();
+        reading = Status(five ?? 0, week);
+
+        if (five is null)
+        {
+            reading = reading with { Windows = [reading.Windows[1]] };
+        }
+
+        await guard.Sweep(CancellationToken.None);
+
+        Assert.False(guard.IsPaused(workspace.Id));
+        Ends();
+        unfinished = true;
+        Assert.Equal(back, await IsHeldAgain());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StoppingTheWorkOrCancellingEndsGoingOn(bool stopped)
+    {
+        await WentOn();
+
+        if (stopped)
+        {
+            hub.Publish(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = workspace.Id, State = WorkspaceState.Stopping });
+        }
+        else
+        {
+            guard.Cancel(workspace.Id);
+        }
+
+        Ends();
+        unfinished = true;
+
+        Assert.True(await IsHeldAgain());
+    }
+
+    [Fact]
+    public async Task ACheckThatIsDueWhileTheUserLetsTheWorkspaceGoOnDoesNotTellTheAiToResumeAgain()
+    {
+        await Paused(96);
+        busy = false;
+        time.Advance(TimeSpan.FromMinutes(15));
+        TaskCompletionSource<UsageStatus?> first = new();
+        usage.SetupSequence(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>())).Returns(first.Task).ReturnsAsync(Status(10));
+
+        Task going = guard.Continue(workspace.Id, CancellationToken.None);
+        Task checking = guard.Sweep(CancellationToken.None);
+        Assert.False(checking.IsCompleted);
+        first.SetResult(Status(96));
+        await going;
+        await checking;
+
+        Resumed(Times.Once());
         Assert.False(guard.IsPaused(workspace.Id));
     }
 }

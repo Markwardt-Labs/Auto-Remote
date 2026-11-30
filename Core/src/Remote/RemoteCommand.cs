@@ -367,6 +367,11 @@ public enum RemoteCommand
     CancelLimitPause,
 
     /// <summary>
+    /// Lets a workspace that is paused at the usage limit go on, while no usage window is used up: paused work is told to resume, and the workspace is only held to the whole of each window until it has nothing left to run by itself, its work is stopped, or the window it was paused for is below the maximum again.
+    /// </summary>
+    ContinueLimitPause,
+
+    /// <summary>
     /// Draws the Mermaid diagram in <see cref="RemoteRequest.Text" /> as SVG, answered in <see cref="RemoteResponse.Diagram" />, so a client can show the diagram a markdown file describes without a diagram engine of its own.
     /// </summary>
     RenderDiagram,

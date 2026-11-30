@@ -336,6 +336,7 @@ public sealed class RequestHandlerTests
     [InlineData(RemoteCommand.GitCommit)]
     [InlineData(RemoteCommand.GetGitDiff)]
     [InlineData(RemoteCommand.DelegateTask)]
+    [InlineData(RemoteCommand.ContinueLimitPause)]
     public async Task Handle_ADelegatedWorkspaceTakesNoWorkSettingsScriptsOrGit(RemoteCommand command)
     {
         swarm.Setup(x => x.IsDelegated(workspace.Id)).Returns(true);
@@ -432,6 +433,19 @@ public sealed class RequestHandlerTests
         Assert.Null(response.Error);
         guard.Verify(x => x.Cancel(workspace.Id), Times.Once);
         loops.Verify(x => x.Cancel(workspace.Id), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ContinueLimitPause_LetsTheWorkspaceGoOnAndSaysWhyItCannot()
+    {
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.ContinueLimitPause, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        guard.Setup(x => x.Continue(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The 5h usage window is used up."));
+        RemoteResponse refused = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.ContinueLimitPause, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+
+        Assert.Null(response.Error);
+        Assert.Equal("The 5h usage window is used up.", refused.Error);
+        guard.Verify(x => x.Continue(workspace.Id, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        followUps.Verify(x => x.Abandon(It.IsAny<Guid>()), Times.Never);
     }
 
     [Fact]
