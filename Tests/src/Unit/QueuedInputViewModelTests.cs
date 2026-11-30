@@ -58,7 +58,7 @@ public sealed class QueuedInputViewModelTests
         Working(true);
 
         Assert.True(view.ShowAutoCommitButton);
-        Assert.Equal((false, "When Done: Keep Changes"), (Chat.IsAutoCommitOn, Chat.AutoCommitText));
+        Assert.Equal((false, "When Done: Don't Commit"), (Chat.IsAutoCommitOn, Chat.AutoCommitText));
 
         Chat.ToggleAutoCommitCommand.Execute(null);
 

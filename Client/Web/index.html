@@ -3848,7 +3848,7 @@ class WorkspaceView {
 
     // Kept apart for each choice of when.
     const commits = { Now: "Keep", Next: custom && this.loadedAutoCommit === false ? "Keep" : "Commit", Repeat: "Keep" };
-    const done = segments([["Commit", "Commit"], ["Keep", "Keep Changes"]], "Keep", value => { commits[when.value] = value; });
+    const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[when.value] = value; });
     const joinsCommit = note("This joins the running work, which already commits when it is done.");
     const doneField = field("When Done", done.element, joinsCommit);
 
@@ -5516,7 +5516,7 @@ class WorkspaceView {
     this.autoCommitButton.hidden = !!this.delegation() || !this.gitStatus.isRepo || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
     const committing = this.autoCommitState === "On";
     this.autoCommitButton.classList.toggle("toggled", committing);
-    this.autoCommitText.textContent = committing ? "When Done: Commit" : "When Done: Keep Changes";
+    this.autoCommitText.textContent = committing ? "When Done: Commit" : "When Done: Don't Commit";
     this.autoCommitButton.title = committing ? "The changes are committed when the current work is done. Press to keep them uncommitted." : "The changes are left uncommitted when the current work is done. Press to commit them.";
     this.workRow.hidden = this.autoCommitButton.hidden;
     this.stopButton.hidden = !halt;

@@ -775,7 +775,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_SendOptionsRepeatChoosesWhatHappensWhenEachRunIsDoneStartingAsKeepChangesWheneverItOpens()
+    public async Task HomeView_SendOptionsRepeatChoosesWhatHappensWhenEachRunIsDoneStartingAsDontCommitWheneverItOpens()
     {
         Repository();
 
@@ -806,8 +806,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (first, chosen, Done(), switches);
         });
 
-        Assert.Equal(["Commit", "Keep Changes*"], first);
-        Assert.Equal(["Commit*", "Keep Changes"], chosen);
+        Assert.Equal(["Commit", "Don't Commit*"], first);
+        Assert.Equal(["Commit*", "Don't Commit"], chosen);
         Assert.Equal(first, again);
         Assert.Equal(0, switches);
     }
@@ -4230,7 +4230,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.Equal(["Send", "Queue", "Start Loop", "Start Session", "Delegate Task"], confirms);
-        Assert.Equal(["Commit,Keep Changes*", "Commit*,Keep Changes", "Commit,Keep Changes*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate"], choices);
+        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate"], choices);
         Assert.Equal(["This Server", "a-server-with-a-rather-long-name", "Any Server"], targets);
         Assert.Empty(problems);
     }

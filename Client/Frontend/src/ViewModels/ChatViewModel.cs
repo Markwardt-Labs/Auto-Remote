@@ -493,7 +493,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets what the button about committing the current work says.
     /// </summary>
-    public string AutoCommitText => IsAutoCommitOn ? "When Done: Commit" : "When Done: Keep Changes";
+    public string AutoCommitText => IsAutoCommitOn ? "When Done: Commit" : "When Done: Don't Commit";
 
     /// <summary>
     /// Gets what the auto commit button says it does.

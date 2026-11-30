@@ -1071,7 +1071,7 @@
               <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
               <WrapPanel>
                 <RadioButton GroupName="SendDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
-                <RadioButton GroupName="SendDone" Content="Keep Changes" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
+                <RadioButton GroupName="SendDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
               </WrapPanel>
               <TextBlock Name="SendOptionsJoinsCommit" Text="This joins the running work, which already commits when it is done." IsVisible="{Binding ShowJoinsCommit}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
