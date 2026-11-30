@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// What the server keeps of a workspace in its workspaces file: who it is, which AI session holds its folder, provider and configuration, the group it is filed in and the review and expand prompts and the status interval it has of its own. Everything else about a workspace is read from its session.
+/// What the server keeps of a workspace in its workspaces file: who it is, which AI session holds its folder, provider and configuration, the group it is filed in and the saved prompts and the status interval it has of its own. Everything else about a workspace is read from its session.
 /// </summary>
 internal sealed record StoredWorkspace
 {
@@ -21,16 +21,16 @@ internal sealed record StoredWorkspace
     public Guid? GroupId { get; init; }
 
     /// <summary>
-    /// Gets the review prompt of the workspace itself, or <see langword="null" /> when it uses the one of the environment.
+    /// Gets the saved prompts of the workspace itself, or <see langword="null" /> when it has none.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ReviewPrompt { get; init; }
+    public IReadOnlyList<SavedPrompt>? SavedPrompts { get; init; }
 
     /// <summary>
-    /// Gets the expand prompt of the workspace itself, or <see langword="null" /> when it uses the one of the environment.
+    /// Gets the saved prompts of the environment the workspace turned off, or <see langword="null" /> when it offers them all.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? ExpandPrompt { get; init; }
+    public IReadOnlyList<Guid>? DisabledPrompts { get; init; }
 
     /// <summary>
     /// Gets the status interval of the workspace itself, or <see langword="null" /> when it uses the one of the environment.

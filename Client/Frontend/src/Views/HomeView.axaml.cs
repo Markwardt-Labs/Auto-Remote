@@ -121,6 +121,27 @@ public sealed partial class HomeView : UserControl
             };
         }
 
+        if (this.FindControl<TouchButton>("SavedPromptsButton") is { Flyout: { } promptList } promptsButton)
+        {
+            // The list goes once a prompt is picked, and with the workspace it lists.
+            PromptPickerViewModel? picker = null;
+            promptsButton.DataContextChanged += (_, _) =>
+            {
+                if (picker is not null)
+                {
+                    picker.Picked -= promptList.Hide;
+                }
+
+                promptList.Hide();
+                picker = promptsButton.DataContext as PromptPickerViewModel;
+
+                if (picker is not null)
+                {
+                    picker.Picked += promptList.Hide;
+                }
+            };
+        }
+
         if (this.FindControl<ListBox>("DrawerList") is { } drawer)
         {
             // The highlight belongs to the whole row, which only the item's container covers; a row that changes is a new item, so preparing it is enough.

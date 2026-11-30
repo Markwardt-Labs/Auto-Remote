@@ -54,14 +54,17 @@
           </StackPanel>
         </Expander>
 
-        <Expander Classes="section" Header="Status and prompts" IsExpanded="False">
+        <Expander Classes="section" Header="Status" IsExpanded="False">
           <StackPanel Spacing="8" Margin="0,4,0,8">
             <TextBlock Text="Status interval (minutes)" Classes="muted" />
             <NumericUpDown Value="{Binding StatusMinutes}" Minimum="1" Maximum="1440" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
-            <TextBlock Text="Review prompt" Classes="muted" />
-            <TextBox Text="{Binding ReviewPrompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="160" />
-            <TextBlock Text="Expand prompt" Classes="muted" />
-            <TextBox Text="{Binding ExpandPrompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="160" />
+          </StackPanel>
+        </Expander>
+
+        <Expander Classes="section" Header="Saved prompts" IsExpanded="False">
+          <StackPanel Spacing="8" Margin="0,4,0,8">
+            <TextBlock Text="Every workspace offers these, unless its settings turn one off." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+            <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
           </StackPanel>
         </Expander>
 

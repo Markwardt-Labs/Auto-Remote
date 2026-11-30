@@ -1990,72 +1990,116 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.StartsWith("hello", sent[0], StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task HomeView_ShowsABlueReviewActionButtonWhereTheSendButtonIsWhileNothingIsTypedAndSendsTheReviewPrompt()
+    private readonly SavedPrompt[] offered =
+    [
+        new() { Id = Guid.NewGuid(), Name = "Review", Prompt = "review it" },
+        new() { Id = Guid.NewGuid(), Name = "A saved prompt with a name far too long to fit the width of the list it is shown in", Prompt = "a prompt that goes on and on, long enough to need more than the two lines of it the list shows, so that what is left over is trimmed away at the end of the second line, which this sentence makes sure of" }
+    ];
+
+    // Taps the saved prompts button and waits for the list it pops up.
+    private TouchButton[] OpenPrompts(Screen screen)
     {
-        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
-        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { ExpandPrompt = "my expand", GlobalReviewPrompt = "review workspace and fix any problems or inconsistencies", GlobalExpandPrompt = "global expand" });
-        string? prompted = null;
-        connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => prompted = text).Returns(Task.CompletedTask);
+        TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
+        Click(screen.Window, button);
+        Control content = (Control)((Flyout)button.Flyout!).Content!;
+        TouchButton[] Items() => [.. content.GetVisualDescendants().OfType<TouchButton>().Where(item => item.Classes.Contains("savedPrompt") && item.IsEffectivelyVisible)];
+        Wait(() => Items().Length == offered.Length, 5000);
+        screen.Settle();
+        return Items();
+    }
 
-        (bool emptyReview, bool emptySend, bool typedReview, bool typedSend, bool reviewIsAction, string? sent, bool expandNextToReview, bool expandHiddenWhenTyped, string? expanded) = await fixture.Run(() =>
+    private bool PromptsAreOpen(Screen screen) => ((Flyout)screen.Named<TouchButton>("SavedPromptsButton").Flyout!).IsOpen;
+
+    // The list may pop up in a window of its own.
+    private Window WindowOf(Control control) => TopLevel.GetTopLevel(control) as Window ?? throw new InvalidOperationException($"It is in {TopLevel.GetTopLevel(control)?.GetType().Name ?? "nothing"}.");
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task HomeView_PopsUpTheSavedPromptsWhereTheSendButtonIsWhileNothingIsTypedAndSendsTheOneChosen(int width)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
+        List<string> sent = [];
+        connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => sent.Add(text)).Returns(Task.CompletedTask);
+
+        (bool looks, bool closedFirst, string[] listed, string[] problems, string area, bool closedAfter, bool escaped, bool gone) = await fixture.Run(() =>
         {
-            HomeViewModel model = new(connection.Object);
-            model.Start().GetAwaiter().GetResult();
-            HomeView view = new() { DataContext = model };
-            Window window = new() { Width = 390, Height = 800, Content = view };
-            window.Show();
-            TouchButton? Review() => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && ToolTip.GetTip(button)?.ToString()?.StartsWith("Review the workspace", StringComparison.Ordinal) == true);
-            TouchButton? Send() => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && button.Content?.ToString() == "\u2191");
-            bool emptyReview = Review() is not null;
-            bool emptySend = Send() is not null;
-            bool reviewIsAction = Review() is { } review && review.Classes.Contains("primary") && !review.Classes.Contains("icon") && review.Width == 34 && review.Height == 34 && ToolTip.GetPlacement(review) == PlacementMode.Top && review.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any();
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
+            bool looks = button.IsEffectivelyVisible && button.Classes.Contains("primary") && !button.Classes.Contains("icon") && button.Width == 34 && button.Height == 34 && Equals(ToolTip.GetTip(button), "Saved Prompts") && button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any();
+            bool closedFirst = !PromptsAreOpen(screen);
 
-            model.Active!.Chat.ReviewCommand.Execute(null);
-            for (int attempt = 0; attempt < 100 && prompted is null; attempt++)
-            {
-                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                Thread.Sleep(10);
-            }
+            TouchButton[] items = OpenPrompts(screen);
+            string[] listed = [.. items.Select(item => item.GetVisualDescendants().OfType<TextBlock>().First().Text!)];
+            Control content = (Control)((Flyout)button.Flyout!).Content!;
+            string[] problems = screen.Misplaced(content);
+            // It stays within the window, also on the narrowest.
+            Window popup = WindowOf(content);
+            Avalonia.Point corner = Avalonia.VisualExtensions.TranslatePoint(content, new Avalonia.Point(), popup)!.Value;
+            string area = corner.X >= 0 && corner.Y >= 0 && corner.X + content.Bounds.Width <= popup.Bounds.Width + 0.5 && corner.Y + content.Bounds.Height <= popup.Bounds.Height + 0.5 ? "within" : $"{corner} {content.Bounds.Size} of {popup.Bounds.Size}";
 
-            string? reviewed = prompted;
-            prompted = null;
-            TouchButton? Expand() => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && ToolTip.GetTip(button)?.ToString()?.StartsWith("Expand upon", StringComparison.Ordinal) == true);
-            Avalonia.Point reviewAt = Avalonia.VisualExtensions.TranslatePoint(Review()!, new Avalonia.Point(), window)!.Value;
-            Avalonia.Point expandAt = Avalonia.VisualExtensions.TranslatePoint(Expand()!, new Avalonia.Point(), window)!.Value;
-            bool expandNextToReview = expandAt.X > reviewAt.X && expandAt.X - reviewAt.X < 60 && Math.Abs(expandAt.Y - reviewAt.Y) < 1 && Expand()!.Width == 34 && Expand()!.Classes.Contains("primary");
-            model.Active.Chat.ExpandCommand.Execute(null);
-            for (int attempt = 0; attempt < 100 && prompted is null; attempt++)
-            {
-                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                Thread.Sleep(10);
-            }
+            Click(popup, items[0]);
+            Wait(() => sent.Count > 0);
+            screen.Settle();
+            bool closedAfter = !PromptsAreOpen(screen) && !screen.Model.Active!.SendOptions.IsOpen;
 
-            string? expanded = prompted;
-            model.Active.Chat.Input = "check the parser";
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool typedReview = Review() is not null;
-            bool typedSend = Send() is not null;
-            bool expandHiddenWhenTyped = Expand() is null;
-            window.Close();
-            return (emptyReview, emptySend, typedReview, typedSend, reviewIsAction, reviewed, expandNextToReview, expandHiddenWhenTyped, expanded);
+            OpenPrompts(screen);
+            WindowOf(content).KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+            screen.Settle();
+            bool escaped = !PromptsAreOpen(screen);
+
+            screen.Model.Active!.Chat.Input = "check the parser";
+            screen.Settle();
+            return (looks, closedFirst, listed, problems, area, closedAfter, escaped, !button.IsEffectivelyVisible);
         });
 
-        Assert.Equal((true, false, false, true, true), (emptyReview, emptySend, typedReview, typedSend, reviewIsAction));
-        Assert.Equal("review workspace and fix any problems or inconsistencies", sent);
-        Assert.True(expandNextToReview);
-        Assert.True(expandHiddenWhenTyped);
-        Assert.Equal("my expand", expanded);
+        Assert.True(looks);
+        Assert.True(closedFirst);
+        Assert.Equal(offered.Select(prompt => prompt.Name), listed);
+        Assert.Empty(problems);
+        Assert.Equal("within", area);
+        Assert.Equal(["review it"], sent);
+        Assert.True(closedAfter);
+        Assert.True(escaped, "Escape left the list open.");
+        Assert.True(gone);
+    }
+
+    [Theory]
+    [InlineData(false, "No saved prompts. Add them in the workspace settings or the global settings.")]
+    [InlineData(true, "The saved prompts could not be read: down")]
+    public async Task HomeView_TheListOfSavedPromptsSaysWhenItHasNoneAndWhenItCannotBeRead(bool fails, string said)
+    {
+        WorkspaceInfo workspace = Repository();
+
+        if (fails)
+        {
+            connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
+        }
+        else
+        {
+            connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        }
+
+        string[] shown = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 390, ClientLayout.Tabs);
+            TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
+            Click(screen.Window, button);
+            Control content = (Control)((Flyout)button.Flyout!).Content!;
+            string[] Said() => [.. content.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Name is "PromptsNone" or "PromptsError" or "PromptsLoading").Select(block => block.Text!)];
+            Wait(() => Said().Contains(said), 5000);
+            return Said();
+        });
+
+        Assert.Equal([said], shown);
     }
 
     [Fact]
     public async Task HomeView_StartsALoopFromSendOptionsAndShowsItInTheHeaderWithAButtonToCancelIt()
     {
         WorkspaceInfo workspace = Repository();
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review it" });
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Session", PercentUsed = 10, WindowMinutes = 300 }] });
 
         (bool[] idle, int conditions, bool[] fields, bool[] looping, bool repeat, bool[] working) = await fixture.Run(() =>
@@ -2065,9 +2109,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Window window = screen.Window;
             TouchButton? Find(string tip) => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && ToolTip.GetTip(button)?.ToString()?.StartsWith(tip, StringComparison.Ordinal) == true);
             bool Indicator() => window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(path => path.Name == "LoopIndicator" && path.IsEffectivelyVisible);
-            bool[] idle = [Find("Review the workspace") is not null && Find("Resume: ask") is not null && Find("Pause: ask") is null, Find("Loop: send") is not null, Find("Send Options") is not null, Find("Cancel the loop") is not null, Indicator()];
+            bool[] idle = [Find("Saved Prompts") is not null && Find("Resume: ask") is not null && Find("Pause: ask") is null, Find("Loop: send") is not null, Find("Send Options") is not null, Find("Cancel the loop") is not null, Indicator()];
 
-            RightClick(window, screen.Named<TouchButton>("ReviewButton"));
+            TouchButton review = OpenPrompts(screen)[0];
+            RightClick(WindowOf(review), review);
             screen.Settle();
             SendOptionsViewModel panel = model.Active!.SendOptions;
             bool opened = panel.IsOpen && panel.IsNow && screen.Named<TextBlock>("SubmissionTitle").Text == "Review" && !PanelShows(screen, "review it");
@@ -2097,7 +2142,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id });
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
             screen.Settle();
-            bool[] working = [Find("Stop the work") is not null, Find("Review the workspace") is not null, Find("Pause: ask") is { } pause && pause.Classes.Contains("primary"), Find("Resume: ask") is not null];
+            bool[] working = [Find("Stop the work") is not null, Find("Saved Prompts") is not null, Find("Pause: ask") is { } pause && pause.Classes.Contains("primary"), Find("Resume: ask") is not null];
             return (idle, conditions, fields, looping, repeat, working);
         });
 
@@ -2148,38 +2193,44 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData("SendButton", "do it", false, "Custom", "do it")]
     [InlineData("SendButton", "do it", true, "Custom", "do it")]
-    [InlineData("ReviewButton", "", false, "Review", "review it")]
-    [InlineData("ReviewButton", "", true, "Review", "review it")]
-    [InlineData("ExpandButton", "", false, "Expand", "expand it")]
-    [InlineData("ExpandButton", "", true, "Expand", "expand it")]
+    [InlineData("0", "", false, "Review", "review it")]
+    [InlineData("0", "", true, "Review", "review it")]
+    [InlineData("1", "", false, "A saved prompt with a name far too long to fit the width of the list it is shown in", "a prompt that goes on")]
+    [InlineData("1", "", true, "A saved prompt with a name far too long to fit the width of the list it is shown in", "a prompt that goes on")]
     public async Task MessageBox_ARightClickOrAHeldFingerOnASubmitButtonOpensSendOptionsForWhatItSubmitsAndSubmitsNothing(string name, string typed, bool touch, string kind, string submitted)
     {
         WorkspaceInfo workspace = Repository();
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review it", GlobalExpandPrompt = "expand it" });
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
 
         (bool open, bool now, string shownKind, bool ready, bool showsContent, string input) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, 390, ClientLayout.Tabs);
             screen.Model.Active!.Chat.Input = typed;
             screen.Settle();
-            TouchButton button = screen.Named<TouchButton>(name);
+            // A number names an entry of the list of saved prompts.
+            TouchButton button = int.TryParse(name, out int entry) ? OpenPrompts(screen)[entry] : screen.Named<TouchButton>(name);
+            Window over = WindowOf(button);
             SendOptionsViewModel panel = screen.Model.Active.SendOptions;
 
             if (touch)
             {
                 button.HoldDelay = TimeSpan.FromMilliseconds(30);
                 Avalonia.Input.Pointer pointer = Finger();
-                Press(button, screen.Window, pointer);
+                Press(button, over, pointer);
                 Wait(() => panel.IsOpen, 10000);
                 screen.Settle();
-                Lift(button, screen.Window, pointer);
+
+                // The list is gone by now, and with it what the finger is on.
+                if (TopLevel.GetTopLevel(button) is not null && button.IsEffectivelyVisible)
+                {
+                    Lift(button, over, pointer);
+                }
             }
             else
             {
-                RightClick(screen.Window, button);
+                RightClick(over, button);
             }
 
-            // A prompt of the workspace is read before it can be submitted.
             Wait(() => panel.ConfirmCommand.CanExecute(null), 10000);
             screen.Settle();
             return (panel.IsOpen, panel.IsNow, screen.Named<TextBlock>("SubmissionTitle").Text!, panel.ConfirmCommand.CanExecute(null), PanelShows(screen, submitted), screen.Model.Active.Chat.Input);
@@ -2911,7 +2962,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_MessageBoxShowsStopAndCancelInsteadOfReviewAndSendWhileWorkRunsAndAsksFirst()
+    public async Task HomeView_MessageBoxShowsStopAndCancelBesideSavedPromptsWhileWorkRunsAndAsksFirst()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
@@ -2928,7 +2979,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             HomeView view = new() { DataContext = model };
             Window window = new() { Width = 390, Height = 800, Content = view };
             window.Show();
-            string[] Shown() => [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Command == model.Active?.SubmitCommand ? "send" : button.Command == model.Active?.Chat.ReviewCommand ? "review" : button.Command == model.BeginStopCommand ? "stop" : string.Empty).Where(name => name.Length > 0)];
+            string[] Shown() => [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Command == model.Active?.SubmitCommand ? "send" : button.Name == "SavedPromptsButton" ? "prompts" : button.Command == model.BeginStopCommand ? "stop" : string.Empty).Where(name => name.Length > 0)];
             string[] ready = Shown();
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
             string[] working = Shown();
@@ -2944,8 +2995,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (ready, working, enabled, typing, asking, dismiss, !model.IsEditing);
         });
 
-        Assert.Equal(["review"], ready);
-        Assert.Equal(["review", "stop"], working);
+        Assert.Equal(["prompts"], ready);
+        Assert.Equal(["prompts", "stop"], working);
         Assert.Equal([true], enabled);
         Assert.True(typing);
         Assert.True(asking);
@@ -3635,7 +3686,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
         connection.Setup(x => x.GetSavedInputs(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([newer, older]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review it" });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
 
         (bool[] empty, bool[] typed, bool listed, string[] order, bool[] closed) = await fixture.Run(() =>
@@ -3656,7 +3707,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             model.Active.Chat.Input = "something";
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool[] typed = [Find("Drafts") is null, Find("Save Draft") is not null, Find("Review the workspace") is null, Panel()];
+            bool[] typed = [Find("Drafts") is null, Find("Save Draft") is not null, Find("Saved Prompts") is null, Panel()];
             model.Active.Chat.Input = string.Empty;
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             bool[] closed = [Find("Drafts") is not null, Panel()];
@@ -3686,7 +3737,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetSavedInputs(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.TranscribeSavedInput(workspace.Id, It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync([converting, failed, ready]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review it" });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
 
         (bool before, string[] recording, bool after, string[] listed) = await fixture.Run(() =>
@@ -4047,7 +4098,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (shown, problems, box, above, across);
         });
 
-        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["DraftsButton", "UpNextButton", "CancelLoopButton", "ReviewButton", "ExpandButton", "Pause", "Stop"] : ["DraftsButton", "UpNextButton", "CancelLoopButton", "ReviewButton", "ExpandButton", "Resume"];
+        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["DraftsButton", "UpNextButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["DraftsButton", "UpNextButton", "CancelLoopButton", "SavedPromptsButton", "Resume"];
         Assert.Equal(expected, shown);
         Assert.Empty(problems);
         Assert.True(box >= 70, $"The message box is {box} wide.");
@@ -4125,7 +4176,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     public async Task SendOptions_ShowsTheChoicesOfEachModeWithoutClippingAndNamesWhatItsButtonDoes(int width)
     {
         WorkspaceInfo workspace = Repository();
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review" });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "here" }, Peers = [new SwarmPeer { Id = "p", Name = "a-server-with-a-rather-long-name", Fingerprint = "f", Mode = SwarmMode.Direct, SendWork = true }] });
 
         (string[] confirms, string[] choices, string[] targets, string[] problems) = await fixture.Run(() =>
@@ -4416,9 +4467,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (workspaceSections, workspaceOpen, workspaceWidth, globalSections, globalOpen, globalWidth, opens);
         });
 
-        Assert.Equal(["AI", "Access", "Instructions and prompts", "Side sessions", "Resources", "How it runs", "Errors", "Workspace"], workspaceSections);
+        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Errors", "Workspace"], workspaceSections);
         Assert.All(workspaceOpen, open => Assert.False(open));
-        Assert.Equal(["Resources", "New workspaces", "Status and prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation"], globalSections);
+        Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation"], globalSections);
         Assert.All(globalOpen, open => Assert.False(open));
         Assert.InRange(workspaceWidth, 600, 640);
         Assert.InRange(globalWidth, 600, 640);
@@ -4766,6 +4817,132 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Assert.True(until(() => ImageIsShown(screen)));
             return true;
         });
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task SavedPromptSettings_AreEditedAddedDeletedAndTurnedOffInTheSettingsOfTheWorkspaceWithoutClipping(int width)
+    {
+        WorkspaceInfo workspace = Repository();
+        string longName = "A saved prompt with a name far too long to fit the width of the settings it is shown in";
+        SavedPrompt global = new() { Id = Guid.NewGuid(), Name = longName, Prompt = "a prompt that goes on and on, far past the width of any phone, so that it has to be trimmed" };
+        SavedPrompt own = new() { Id = Guid.NewGuid(), Name = longName + " too", Prompt = "mine\nover two lines" };
+        List<WorkspaceSettings> saved = [];
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalSavedPrompts = [global], SavedPrompts = [own] });
+        connection.Setup(x => x.SetWorkspaceSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, WorkspaceSettings given, CancellationToken _) =>
+        {
+            saved.Add(given);
+            return given;
+        });
+
+        (string[] problems, bool[] steps) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Window.Height = 2400;
+            screen.Model.Active!.ToggleSettingsCommand.Execute(null);
+            screen.Settle();
+            Expander section = screen.Window.GetVisualDescendants().OfType<Expander>().Single(item => item.IsEffectivelyVisible && Equals(item.Header, "Saved prompts"));
+            section.IsExpanded = true;
+            Wait(() => screen.Model.Active.Settings.SavedPrompts.Rows.Count == 1, 5000);
+            screen.Settle();
+            T[] All<T>(string name) where T : Control => [.. section.GetVisualDescendants().OfType<T>().Where(item => item.Name == name && item.IsEffectivelyVisible)];
+            T One<T>(string name) where T : Control => All<T>(name).Single();
+            void Tap(Control control)
+            {
+                control.BringIntoView();
+                screen.Settle();
+                Click(screen.Window, control);
+                screen.Settle();
+            }
+
+            ToggleSwitch offered = section.GetVisualDescendants().OfType<ToggleSwitch>().Single(item => item.IsEffectivelyVisible);
+            bool on = offered.IsChecked == true;
+            List<string> problems = [.. screen.Misplaced(section)];
+            bool closed = All<TextBox>("SavedPromptName").Length == 0;
+
+            Tap(One<TouchButton>("SavedPromptHeader"));
+            bool opens = One<TextBox>("SavedPromptName").Text == own.Name && One<TextBox>("SavedPromptText").Text == own.Prompt;
+            problems.AddRange(screen.Misplaced(section));
+
+            Tap(One<TouchButton>("DeletePromptButton"));
+            bool asks = All<TouchButton>("ConfirmDeletePromptButton").Length == 1 && screen.Model.Active.Settings.SavedPrompts.Rows.Count == 1;
+            problems.AddRange(screen.Misplaced(section));
+            Tap(One<TouchButton>("ConfirmDeletePromptButton"));
+            bool deleted = One<TextBlock>("NoSavedPrompts").IsEffectivelyVisible;
+
+            Tap(One<TouchButton>("AddPromptButton"));
+            One<TextBox>("SavedPromptName").Text = "Ship";
+            One<TextBox>("SavedPromptText").Text = "ship it";
+            screen.Settle();
+            offered.IsChecked = false;
+            screen.Settle();
+            screen.Model.Active.ToggleSettingsCommand.Execute(null);
+            Wait(() => saved.Count > 0, 5000);
+            return (problems.ToArray(), new[] { on, closed, opens, asks, deleted });
+        });
+
+        Assert.Empty(problems);
+        Assert.Equal([true, true, true, true, true], steps);
+        WorkspaceSettings sent = Assert.Single(saved);
+        Assert.Equal([("Ship", "ship it")], sent.SavedPrompts.Select(prompt => (prompt.Name, prompt.Prompt)));
+        Assert.Equal([global.Id], sent.DisabledPrompts);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task SavedPromptSettings_AreEditedInTheGlobalSettingsWithoutClipping(int width)
+    {
+        SavedPrompt global = new() { Id = Guid.NewGuid(), Name = "A saved prompt with a name far too long to fit the width of the settings it is shown in", Prompt = "text" };
+        List<AiEnvironment> saved = [];
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { SavedPrompts = [global] });
+        connection.Setup(x => x.SetAiEnvironment(It.IsAny<AiEnvironment>(), It.IsAny<CancellationToken>())).ReturnsAsync((AiEnvironment given, CancellationToken _) =>
+        {
+            saved.Add(given);
+            return given;
+        });
+
+        (string[] problems, bool shown) = await fixture.Run(() =>
+        {
+            EnvironmentViewModel model = new(connection.Object);
+            model.Load().GetAwaiter().GetResult();
+            Window window = new() { Width = width, Height = 1600, Content = new EnvironmentView { DataContext = model } };
+            window.Show();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Expander section = window.GetVisualDescendants().OfType<Expander>().Single(item => item.IsEffectivelyVisible && Equals(item.Header, "Saved prompts"));
+            section.IsExpanded = true;
+            Wait(() => section.GetVisualDescendants().OfType<TouchButton>().Any(button => button.Name == "SavedPromptHeader" && button.IsEffectivelyVisible), 5000);
+            model.SavedPrompts.Rows[0].IsExpanded = true;
+            model.SavedPrompts.AddCommand.Execute(null);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            TextBox[] names = [.. section.GetVisualDescendants().OfType<TextBox>().Where(box => box.Name == "SavedPromptName" && box.IsEffectivelyVisible)];
+            names[1].Text = "Ship";
+            section.GetVisualDescendants().OfType<TextBox>().Where(box => box.Name == "SavedPromptText" && box.IsEffectivelyVisible).Last().Text = "ship it";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            List<string> problems = [];
+
+            foreach (Control control in section.GetVisualDescendants().OfType<Control>().Where(control => control.IsEffectivelyVisible && control is Button or TextBox))
+            {
+                double left = Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), window)!.Value.X;
+
+                if (left < 0 || left + control.Bounds.Width > width + 0.5)
+                {
+                    problems.Add($"{control.Name} reaches from {left} to {left + control.Bounds.Width}");
+                }
+            }
+
+            model.CloseCommand.Execute(null);
+            Wait(() => saved.Count > 0, 5000);
+            window.Close();
+            return (problems.ToArray(), names.Length == 2 && names[0].Text == global.Name);
+        });
+
+        Assert.Empty(problems);
+        Assert.True(shown);
+        Assert.Equal([global.Name, "Ship"], Assert.Single(saved).SavedPrompts.Select(prompt => prompt.Name));
     }
 
     private sealed class Screen : IDisposable

@@ -30,7 +30,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping);
         SendOptions.SessionMade += made => SessionMade?.Invoke(made);
         SendOptions.Delegated += tasks => Delegated?.Invoke(tasks);
-        OpenSendOptionsCommand = new AsyncCommand(parameter => SendOptions.Open(parameter is SubmissionKind kind ? kind : SubmissionKind.Custom), () => delegation is null, false);
+        OpenSendOptionsCommand = new AsyncCommand(parameter => SendOptions.Open(parameter as SavedPrompt), () => delegation is null, false);
+        PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, prompt => SendOptions.Open(prompt));
         SubmitCommand = new AsyncCommand(_ => Submit(), () => delegation is null && Chat.HasContent && (Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
@@ -41,8 +42,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             {
                 Raise(nameof(ShowHaltButtons));
                 Raise(nameof(ShowSendButton));
-                Raise(nameof(ShowReviewButton));
-                Raise(nameof(ShowExpandButton));
+                Raise(nameof(ShowPromptsButton));
                 Raise(nameof(ShowPauseButton));
                 Raise(nameof(ShowResumeButton));
                 Raise(nameof(ShowUpNextButton));
@@ -378,6 +378,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public bool ShowHaltButtons => State is WorkspaceState.Managing or WorkspaceState.Canceling || State == WorkspaceState.Working && !Chat.HasContent;
 
     /// <summary>
+    /// Gets the list of saved prompts the message box pops up.
+    /// </summary>
+    public PromptPickerViewModel PromptPicker { get; }
+
+    /// <summary>
     /// Gets the command that opens Send Options.
     /// </summary>
     public AsyncCommand OpenSendOptionsCommand { get; }
@@ -456,14 +461,9 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public bool ShowSendButton => delegation is null && Chat.HasContent;
 
     /// <summary>
-    /// Gets a value indicating whether the message box shows the review button in place of the send button: nothing is typed or attached and no git action or cancellation is running. It also shows while the AI works, next to the stop button, since its prompt can be sent to work in progress.
+    /// Gets a value indicating whether the message box shows the saved prompts button in place of the send button: nothing is typed or attached. It shows whatever the workspace does, since a prompt that cannot be sent at once opens Send Options. A delegated workspace takes nothing.
     /// </summary>
-    public bool ShowReviewButton => !Chat.HasContent && State is not (WorkspaceState.Managing or WorkspaceState.Canceling);
-
-    /// <summary>
-    /// Gets a value indicating whether the message box shows the expand button next to the review button, which is whenever the review button shows.
-    /// </summary>
-    public bool ShowExpandButton => ShowReviewButton;
+    public bool ShowPromptsButton => delegation is null && !Chat.HasContent;
 
     /// <summary>
     /// Gets a value indicating whether the workspace is in any state but <see cref="WorkspaceState.Ready" />, which turns the header blue.
@@ -786,8 +786,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(CanHalt));
         Raise(nameof(ShowHaltButtons));
         Raise(nameof(ShowSendButton));
-        Raise(nameof(ShowReviewButton));
-        Raise(nameof(ShowExpandButton));
+        Raise(nameof(ShowPromptsButton));
         Raise(nameof(ShowPauseButton));
         Raise(nameof(ShowResumeButton));
         Raise(nameof(ShowUpNextButton));
@@ -866,11 +865,14 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
+    private Task SubmitSaved(SavedPrompt prompt) => delegation is not null ? Task.CompletedTask : Chat.BlockReason is not null ? SendOptions.Open(prompt) : Chat.SendPrompt(prompt.Prompt, false);
+
     private Task Submit()
     {
         if (Chat.BlockReason is not null)
         {
-            return SendOptions.Open(SubmissionKind.Custom);
+            return SendOptions.Open();
         }
 
         Chat.SendCommand.Execute(null);

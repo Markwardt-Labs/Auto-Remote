@@ -136,7 +136,7 @@ internal sealed class WorkspaceStore : IWorkspaceStore
     {
         this.maxMessages = maxMessages;
         this.maxBytes = maxBytes;
-        file = new StoredFile([UpgradeToTwo, UpgradeToThree]);
+        file = new StoredFile([UpgradeToTwo, UpgradeToThree, UpgradeToFour]);
     }
 
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -495,6 +495,34 @@ internal sealed class WorkspaceStore : IWorkspaceStore
                 workspace.Remove("folder");
                 workspace.Remove("service");
                 workspace["adopt"] = true;
+            }
+        }
+    }
+
+    // A review or expand prompt of its own becomes a saved prompt, which takes the place of the one of that name from the environment, so the workspace offers what it did.
+    private void UpgradeToFour(JsonObject content)
+    {
+        foreach (JsonObject workspace in (content["workspaces"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            JsonArray own = [];
+            JsonArray disabled = [];
+
+            foreach ((string field, SavedPrompt replaced) in new[] { ("reviewPrompt", SavedPrompt.DefaultReview), ("expandPrompt", SavedPrompt.DefaultExpand) })
+            {
+                string? prompt = workspace[field] is JsonValue value && value.TryGetValue(out string? text) ? text?.Trim() : null;
+                workspace.Remove(field);
+
+                if (!string.IsNullOrEmpty(prompt))
+                {
+                    own.Add(new JsonObject { ["id"] = Guid.NewGuid(), ["name"] = replaced.Name, ["prompt"] = prompt });
+                    disabled.Add(replaced.Id);
+                }
+            }
+
+            if (own.Count > 0)
+            {
+                workspace["savedPrompts"] = own;
+                workspace["disabledPrompts"] = disabled;
             }
         }
     }

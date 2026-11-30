@@ -1282,10 +1282,22 @@ public sealed class RequestHandlerTests
     }
 
     [Fact]
+    public async Task Handle_GetSavedPrompts_AnswersWithWhatTheWorkspaceOffers()
+    {
+        SavedPrompt offered = new() { Id = Guid.NewGuid(), Name = "Ship", Prompt = "ship it" };
+        prompts.Setup(x => x.OfferedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([offered]);
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GetSavedPrompts, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+
+        Assert.Equal([offered], response.SavedPrompts);
+        Assert.NotNull((await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.GetSavedPrompts }, owner, CancellationToken.None)).Error);
+    }
+
+    [Fact]
     public async Task Handle_SetWorkspaceSettings_LogsWhatChangedAndWhoChangedItButNothingWhenNothingChanged()
     {
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
-        WorkspaceSettings before = new() { Effort = AiEffort.High, IsSandboxed = true, IsWebAllowed = true, IsImageGenerationAllowed = true, ExpandPrompt = "mine" };
+        WorkspaceSettings before = new() { Effort = AiEffort.High, IsSandboxed = true, IsWebAllowed = true, IsImageGenerationAllowed = true, SavedPrompts = [new SavedPrompt { Id = new Guid("11111111-1111-1111-1111-111111111111"), Name = "Mine", Prompt = "a long prompt" }] };
         WorkspaceSettings defaults = new();
         List<string> written = [];
         log.Setup(x => x.Write(It.IsAny<string>())).Callback<string>(written.Add);
@@ -1305,7 +1317,8 @@ public sealed class RequestHandlerTests
         Assert.Contains("sandbox True -> False", line);
         Assert.Contains("web True -> False", line);
         Assert.Contains("images True -> False", line);
-        Assert.Contains("expand prompt mine -> ", line);
+        Assert.Contains("saved prompts [Mine] -> []", line);
+        Assert.DoesNotContain("a long prompt", line);
         Assert.DoesNotContain("capability", line);
     }
 

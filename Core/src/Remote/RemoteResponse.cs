@@ -136,6 +136,11 @@ public sealed record RemoteResponse
     public IReadOnlyList<SavedInput>? SavedInputs { get; init; }
 
     /// <summary>
+    /// Gets the saved prompts a workspace offers, answering <see cref="RemoteCommand.GetSavedPrompts" />.
+    /// </summary>
+    public IReadOnlyList<SavedPrompt>? SavedPrompts { get; init; }
+
+    /// <summary>
     /// Gets the saved input that was taken, answering <see cref="RemoteCommand.TakeSavedInput" />.
     /// </summary>
     public SavedInput? SavedInput { get; init; }

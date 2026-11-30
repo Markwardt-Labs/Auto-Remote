@@ -78,16 +78,16 @@ internal interface IWorkspaceManager
     Task AttachSession(Guid id, string sessionId, CancellationToken cancellation);
 
     /// <summary>
-    /// Sets the review and expand prompts and the status interval a workspace has of its own, which its buttons and its AI use instead of the ones of the environment.
+    /// Keeps what a workspace has of its own in place of the server's environment.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
-    /// <param name="reviewPrompt">The review prompt, or <see langword="null" /> or blank to use the one of the environment.</param>
-    /// <param name="expandPrompt">The expand prompt, or <see langword="null" /> or blank to use the one of the environment.</param>
-    /// <param name="statusMinutes">The status interval in minutes, or <see langword="null" /> to use the one of the environment.</param>
-    /// <param name="cancellation">Cancels the call.</param>
-    /// <returns>The updated workspace.</returns>
-    /// <exception cref="RequestException">The workspace is unknown.</exception>
-    Task<WorkspaceInfo> SetOverrides(Guid id, string? reviewPrompt, string? expandPrompt, int? statusMinutes, CancellationToken cancellation);
+    /// <param name="savedPrompts">Its own saved prompts, as they are kept.</param>
+    /// <param name="disabledPrompts">The saved prompts of the environment it turned off.</param>
+    /// <param name="statusMinutes">Its status interval, or <see langword="null" /> to use the one of the environment.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns>The workspace as it is now.</returns>
+    /// <exception cref="RequestException">The workspace no longer exists.</exception>
+    Task<WorkspaceInfo> SetOverrides(Guid id, IReadOnlyList<SavedPrompt> savedPrompts, IReadOnlyList<Guid> disabledPrompts, int? statusMinutes, CancellationToken cancellation);
 
     /// <summary>
     /// Sets what new side sessions of a workspace are set up with.
@@ -314,11 +314,11 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 if (stored.Side is { } side)
                 {
                     sides[stored.Id] = side;
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, ReviewPrompt = stored.ReviewPrompt, ExpandPrompt = stored.ExpandPrompt, StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
                 }
                 else if (stored.SessionId is { } sessionId && sessions.TryGetValue(sessionId, out PromptSessionInfo? info) && info.WorkspacePath is { } folder)
                 {
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, ReviewPrompt = stored.ReviewPrompt, ExpandPrompt = stored.ExpandPrompt, StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
 
                     if (stored.Adopt)
                     {
@@ -548,14 +548,14 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetOverrides(Guid id, string? reviewPrompt, string? expandPrompt, int? statusMinutes, CancellationToken cancellation)
+    public async Task<WorkspaceInfo> SetOverrides(Guid id, IReadOnlyList<SavedPrompt> savedPrompts, IReadOnlyList<Guid> disabledPrompts, int? statusMinutes, CancellationToken cancellation)
     {
         using (await Lock(cancellation))
         {
             WorkspaceInfo workspace = Find(id);
-            string? review = string.IsNullOrWhiteSpace(reviewPrompt) ? null : reviewPrompt.Trim();
-            string? expand = string.IsNullOrWhiteSpace(expandPrompt) ? null : expandPrompt.Trim();
-            return review == workspace.ReviewPrompt && expand == workspace.ExpandPrompt && statusMinutes == workspace.StatusMinutes ? Present(workspace) : await Replace(workspace with { ReviewPrompt = review, ExpandPrompt = expand, StatusMinutes = statusMinutes }, cancellation, false);
+            return savedPrompts.SequenceEqual(workspace.SavedPrompts) && disabledPrompts.SequenceEqual(workspace.DisabledPrompts) && statusMinutes == workspace.StatusMinutes
+                ? Present(workspace)
+                : await Replace(workspace with { SavedPrompts = savedPrompts, DisabledPrompts = disabledPrompts, StatusMinutes = statusMinutes }, cancellation, false);
         }
     }
 
@@ -583,7 +583,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 throw new RequestException("A side session cannot have side sessions of its own.");
             }
 
-            WorkspaceInfo created = new() { Id = id, Folder = side.Folder, Service = side.Service, LastUpdated = DateTimeOffset.UtcNow, ShowWork = parent.ShowWork, IsSandboxed = parent.IsSandboxed, AllowDelegation = parent.AllowDelegation, ReviewPrompt = parent.ReviewPrompt, ExpandPrompt = parent.ExpandPrompt, StatusMinutes = parent.StatusMinutes };
+            WorkspaceInfo created = new() { Id = id, Folder = side.Folder, Service = side.Service, LastUpdated = DateTimeOffset.UtcNow, ShowWork = parent.ShowWork, IsSandboxed = parent.IsSandboxed, AllowDelegation = parent.AllowDelegation, SavedPrompts = parent.SavedPrompts, DisabledPrompts = parent.DisabledPrompts, StatusMinutes = parent.StatusMinutes };
             sides[id] = side;
             workspaces.Add(created);
             Order();
@@ -916,7 +916,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, ReviewPrompt = workspace.ReviewPrompt, ExpandPrompt = workspace.ExpandPrompt, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

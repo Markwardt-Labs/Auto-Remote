@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.SavedPromptListView"
+             x:CompileBindings="False">
+  <StackPanel Spacing="6">
+    <TextBlock Name="NoSavedPrompts" Text="No saved prompts." Classes="muted" FontSize="12" IsVisible="{Binding HasNone}" />
+    <ItemsControl ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Name="SavedPromptRow" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Margin="0,0,0,6">
+            <StackPanel>
+              <local:TouchButton Name="SavedPromptHeader" Classes="flat" Padding="10,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Command="{Binding ToggleCommand}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Preview}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" IsVisible="{Binding Preview.Length}" />
+                  </StackPanel>
+                  <Panel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="▸" Classes="muted" IsVisible="{Binding !IsExpanded}" />
+                    <TextBlock Text="▾" Classes="muted" IsVisible="{Binding IsExpanded}" />
+                  </Panel>
+                </Grid>
+              </local:TouchButton>
+              <StackPanel IsVisible="{Binding IsExpanded}" Spacing="6" Margin="10,2,10,10">
+                <TextBlock Text="Name" Classes="muted" />
+                <TextBox Name="SavedPromptName" Text="{Binding Name}" MaxLength="100" />
+                <TextBlock Text="Prompt" Classes="muted" />
+                <TextBox Name="SavedPromptText" Text="{Binding Prompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="200" />
+                <local:TouchButton Name="DeletePromptButton" Content="Delete Prompt" Command="{Binding AskDeleteCommand}" IsVisible="{Binding !IsConfirmingDelete}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <StackPanel IsVisible="{Binding IsConfirmingDelete}" Spacing="6">
+                  <TextBlock Text="Delete this prompt?" Classes="muted" TextWrapping="Wrap" />
+                  <Grid ColumnDefinitions="*,8,*">
+                    <local:TouchButton Name="KeepPromptButton" Grid.Column="0" Content="Cancel" Command="{Binding CancelDeleteCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <local:TouchButton Name="ConfirmDeletePromptButton" Grid.Column="2" Content="Delete" Classes="danger" Command="{Binding DeleteCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <local:TouchButton Name="AddPromptButton" Content="Add Prompt" Command="{Binding AddCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+  </StackPanel>
+</UserControl>

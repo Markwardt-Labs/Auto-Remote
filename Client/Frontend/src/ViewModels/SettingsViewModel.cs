@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The settings of one workspace's AI session: how capable it is, how hard it thinks, what it may do and its standing instructions, plus the review and expand prompts the workspace has of its own. The provider is fixed when the workspace is created and only shown. Edits are pending and are sent to the server together by <see cref="Apply" /> when the settings are closed; the server reads the values from the session and writes them back to it, so nothing is kept here beyond what is on screen.
+/// The settings of one workspace's AI session: how capable it is, how hard it thinks, what it may do and its standing instructions, plus the saved prompts the workspace has of its own and which of the global ones it offers. The provider is fixed when the workspace is created and only shown. Edits are pending and are sent to the server together by <see cref="Apply" /> when the settings are closed; the server reads the values from the session and writes them back to it, so nothing is kept here beyond what is on screen.
 /// </summary>
 internal sealed class SettingsViewModel : ViewModelBase
 {
@@ -16,16 +16,11 @@ internal sealed class SettingsViewModel : ViewModelBase
         ProviderName = workspace.Service.Label();
         workspaceId = workspace.Id;
         HasSessionSettings = workspace.Side is null;
-        ClearReviewPromptCommand = new AsyncCommand(_ =>
+        SavedPrompts.Edited += () =>
         {
-            ReviewPrompt = string.Empty;
-            return Task.CompletedTask;
-        });
-        ClearExpandPromptCommand = new AsyncCommand(_ =>
-        {
-            ExpandPrompt = string.Empty;
-            return Task.CompletedTask;
-        });
+            IReadOnlyList<SavedPrompt> own = SavedPrompts.Build();
+            Edit(settings => settings with { SavedPrompts = own });
+        };
         ClearStatusMinutesCommand = new AsyncCommand(_ =>
         {
             StatusMinutes = null;
@@ -178,30 +173,19 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets or sets the review prompt of this workspace; empty to use the one of the global settings.
+    /// Gets the saved prompts the workspace has of its own.
     /// </summary>
-    public string ReviewPrompt
-    {
-        get => pending.ReviewPrompt ?? string.Empty;
-        set
-        {
-            Edit(settings => settings with { ReviewPrompt = value });
-            Raise(nameof(ReviewPrompt));
-        }
-    }
+    public SavedPromptListViewModel SavedPrompts { get; } = new();
 
     /// <summary>
-    /// Gets or sets the expand prompt of this workspace; empty to use the one of the global settings.
+    /// Gets the saved prompts of the global settings, each of which this workspace offers unless it is turned off.
     /// </summary>
-    public string ExpandPrompt
-    {
-        get => pending.ExpandPrompt ?? string.Empty;
-        set
-        {
-            Edit(settings => settings with { ExpandPrompt = value });
-            Raise(nameof(ExpandPrompt));
-        }
-    }
+    public ObservableCollection<InheritedPromptViewModel> GlobalPrompts { get; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether the global settings have any saved prompt.
+    /// </summary>
+    public bool HasGlobalPrompts => GlobalPrompts.Count > 0;
 
     /// <summary>
     /// Gets or sets how often, in minutes, the AI of this workspace is told to report its status; empty uses the interval of the global settings.
@@ -227,16 +211,6 @@ internal sealed class SettingsViewModel : ViewModelBase
     public AsyncCommand ClearStatusMinutesCommand { get; }
 
     /// <summary>
-    /// Gets the review prompt of the global settings, which the review button sends while this workspace has none of its own.
-    /// </summary>
-    public string GlobalReviewPrompt => pending.GlobalReviewPrompt;
-
-    /// <summary>
-    /// Gets the expand prompt of the global settings, which the expand button sends while this workspace has none of its own.
-    /// </summary>
-    public string GlobalExpandPrompt => pending.GlobalExpandPrompt;
-
-    /// <summary>
     /// Gets a value indicating whether there are settings for new side sessions, which only a workspace itself has.
     /// </summary>
     public bool HasSessionSettings { get; }
@@ -260,16 +234,6 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets the command that clears the review prompt of this workspace, so that the global one is used again.
-    /// </summary>
-    public AsyncCommand ClearReviewPromptCommand { get; }
-
-    /// <summary>
-    /// Gets the command that clears the expand prompt of this workspace, so that the global one is used again.
-    /// </summary>
-    public AsyncCommand ClearExpandPromptCommand { get; }
-
-    /// <summary>
     /// Reads the settings from the server again, unless there are edits that were not applied (they stay).
     /// </summary>
     /// <returns>A task that completes once the read has finished.</returns>
@@ -287,7 +251,7 @@ internal sealed class SettingsViewModel : ViewModelBase
         }
 
         WorkspaceSettings? saved = null;
-        WorkspaceSettings wanted = pending with { Instructions = (pending.Instructions ?? string.Empty).Trim(), ReviewPrompt = Blank(pending.ReviewPrompt), ExpandPrompt = Blank(pending.ExpandPrompt), SessionFiles = Blank(pending.SessionFiles), SessionSetupScript = Blank(pending.SessionSetupScript) };
+        WorkspaceSettings wanted = pending with { Instructions = (pending.Instructions ?? string.Empty).Trim(), SessionFiles = Blank(pending.SessionFiles), SessionSetupScript = Blank(pending.SessionSetupScript) };
 
         if (await Attempt(async () => saved = await connection.SetWorkspaceSettings(workspaceId, wanted, CancellationToken.None)) && saved is not null)
         {
@@ -299,7 +263,9 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     private bool Differs(WorkspaceSettings first, WorkspaceSettings second)
-        => (first.Capability, first.Effort, first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, first.IsDelegationAllowed, (first.Instructions ?? string.Empty).Trim(), Blank(first.ReviewPrompt), Blank(first.ExpandPrompt), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, second.IsDelegationAllowed, (second.Instructions ?? string.Empty).Trim(), Blank(second.ReviewPrompt), Blank(second.ExpandPrompt), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript));
+        => (first.Capability, first.Effort, first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, first.IsDelegationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, second.IsDelegationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
+            || !first.SavedPrompts.SequenceEqual(second.SavedPrompts)
+            || !first.DisabledPrompts.ToHashSet().SetEquals(second.DisabledPrompts);
 
     private string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
@@ -310,6 +276,26 @@ internal sealed class SettingsViewModel : ViewModelBase
         pending = change(pending);
         Raise(nameof(HasPending));
     }
+
+    private void ShowPrompts()
+    {
+        SavedPrompts.Show(pending.SavedPrompts);
+
+        // Rows that show the same stay, so that a switch being pressed is not replaced under the finger.
+        if (!GlobalPrompts.Select(row => (row.Source, row.IsOn)).SequenceEqual(pending.GlobalSavedPrompts.Select(prompt => (prompt, !pending.DisabledPrompts.Contains(prompt.Id)))))
+        {
+            GlobalPrompts.Clear();
+
+            foreach (SavedPrompt prompt in pending.GlobalSavedPrompts)
+            {
+                GlobalPrompts.Add(new InheritedPromptViewModel(prompt, !pending.DisabledPrompts.Contains(prompt.Id), Offer));
+            }
+
+            Raise(nameof(HasGlobalPrompts));
+        }
+    }
+
+    private void Offer(Guid prompt, bool isOn) => Edit(settings => settings with { DisabledPrompts = isOn ? [.. settings.DisabledPrompts.Where(id => id != prompt)] : [.. settings.DisabledPrompts.Where(id => id != prompt), prompt] });
 
     private async Task Load()
     {
@@ -357,12 +343,9 @@ internal sealed class SettingsViewModel : ViewModelBase
         Raise(nameof(IsImageGenerationAllowed));
         Raise(nameof(IsDelegationAllowed));
         Raise(nameof(Instructions));
-        Raise(nameof(ReviewPrompt));
-        Raise(nameof(ExpandPrompt));
         Raise(nameof(StatusMinutes));
         Raise(nameof(GlobalStatusMinutes));
-        Raise(nameof(GlobalReviewPrompt));
-        Raise(nameof(GlobalExpandPrompt));
+        ShowPrompts();
         Raise(nameof(SessionFiles));
         Raise(nameof(SessionSetupScript));
     }

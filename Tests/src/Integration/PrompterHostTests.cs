@@ -148,19 +148,43 @@ public sealed class PrompterHostTests : IDisposable
     }
 
     [Fact]
-    public async Task Set_KeepsTrimmedReviewAndExpandPromptsAndRestoresTheDefaultForBlankOnes()
+    public async Task Set_KeepsTheSavedPromptsAsTheyAreGivenAlsoWhenAllWereDeleted()
     {
         PrompterHost host = await Configured();
-        AiEnvironment defaults = new();
-        Assert.Equal(("review workspace and fix any problems or inconsistencies", "expand upon content in workspace in areas that make sense"), (host.Get().ReviewPrompt, host.Get().ExpandPrompt));
+        Assert.Equal([SavedPrompt.DefaultReview, SavedPrompt.DefaultExpand], host.Get().SavedPrompts);
+        Assert.Equal(("Review", "review workspace and fix any problems or inconsistencies", "Expand", "expand upon content in workspace in areas that make sense"), (host.Get().SavedPrompts[0].Name, host.Get().SavedPrompts[0].Prompt, host.Get().SavedPrompts[1].Name, host.Get().SavedPrompts[1].Prompt));
 
-        AiEnvironment own = await host.Set(host.Get() with { ReviewPrompt = "  review it  ", ExpandPrompt = "grow it" }, CancellationToken.None);
+        AiEnvironment own = await host.Set(host.Get() with { SavedPrompts = [SavedPrompt.DefaultExpand with { Name = " Grow ", Prompt = " grow it " }, new SavedPrompt { Id = Guid.Empty, Name = "Ship", Prompt = "ship it" }, new SavedPrompt { Id = SavedPrompt.DefaultExpand.Id, Name = "Copy", Prompt = "copied" }] }, CancellationToken.None);
         PrompterHost next = await Configured();
-        AiEnvironment blank = await host.Set(host.Get() with { ReviewPrompt = "   ", ExpandPrompt = string.Empty }, CancellationToken.None);
 
-        Assert.Equal(("review it", "grow it"), (own.ReviewPrompt, own.ExpandPrompt));
-        Assert.Equal(("review it", "grow it"), (next.Get().ReviewPrompt, next.Get().ExpandPrompt));
-        Assert.Equal((defaults.ReviewPrompt, defaults.ExpandPrompt), (blank.ReviewPrompt, blank.ExpandPrompt));
+        Assert.Equal(["Grow:grow it", "Ship:ship it", "Copy:copied"], own.SavedPrompts.Select(prompt => $"{prompt.Name}:{prompt.Prompt}"));
+        // Each has an identifier of its own, and the first keeps the one it had.
+        Assert.Equal(SavedPrompt.DefaultExpand.Id, own.SavedPrompts[0].Id);
+        Assert.Equal(3, own.SavedPrompts.Select(prompt => prompt.Id).Where(id => id != Guid.Empty).Distinct().Count());
+        Assert.Equal(own.SavedPrompts, next.Get().SavedPrompts);
+
+        await Assert.ThrowsAsync<RequestException>(() => next.Set(next.Get() with { SavedPrompts = [new SavedPrompt { Id = Guid.Empty, Name = "No text", Prompt = " " }] }, CancellationToken.None));
+        Assert.Equal(own.SavedPrompts, next.Get().SavedPrompts);
+
+        await next.Set(next.Get() with { SavedPrompts = [] }, CancellationToken.None);
+        Assert.Empty((await Configured()).Get().SavedPrompts);
+    }
+
+    [Theory]
+    [InlineData("""{"reviewPrompt":"look it over","expandPrompt":"grow it"}""", "look it over", "grow it")]
+    [InlineData("""{"reviewPrompt":"  look it over  "}""", "look it over", "expand upon content in workspace in areas that make sense")]
+    [InlineData("""{"statusMinutes":7}""", "review workspace and fix any problems or inconsistencies", "expand upon content in workspace in areas that make sense")]
+    public async Task Configure_TurnsTheReviewAndExpandPromptsOfAnEarlierReleaseIntoSavedPrompts(string stored, string review, string expand)
+    {
+        File.WriteAllText(Path.Combine(temp.Path, "environment.json"), stored);
+
+        PrompterHost host = await Configured();
+
+        Assert.Equal([SavedPrompt.DefaultReview with { Prompt = review }, SavedPrompt.DefaultExpand with { Prompt = expand }], host.Get().SavedPrompts);
+        string written = File.ReadAllText(Path.Combine(temp.Path, "environment.json"));
+        Assert.DoesNotContain("reviewPrompt", written);
+        Assert.Contains("\"version\": 2", written);
+        Assert.Equal(stored, File.ReadAllText(Path.Combine(temp.Path, "environment.json.v1.bak")));
     }
 
     [Fact]
@@ -343,12 +367,12 @@ public sealed class PrompterHostTests : IDisposable
         PrompterHost host = await Configured();
         await host.Set(new AiEnvironment { DefaultService = AiService.Codex }, CancellationToken.None);
 
-        Assert.Equal(1, JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")))!["version"]!.GetValue<int>());
+        Assert.Equal(2, JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")))!["version"]!.GetValue<int>());
         Assert.Equal(AiService.Codex, (await Configured()).DefaultService);
     }
 
     [Fact]
-    public async Task Configure_TakesAnEnvironmentStoredBeforeFilesWereVersionedForTheInitialVersionAndStampsItWhenItIsNextWritten()
+    public async Task Configure_TakesAnEnvironmentStoredBeforeFilesWereVersionedForTheInitialVersionAndUpgradesItKeepingTheOriginal()
     {
         string path = Path.Combine(temp.Path, "environment.json");
         await File.WriteAllTextAsync(path, """{ "defaultService": "Codex", "claudeCommand": "/opt/claude" }""");
@@ -356,9 +380,8 @@ public sealed class PrompterHostTests : IDisposable
         PrompterHost host = await Configured();
 
         Assert.Equal((AiService.Codex, "/opt/claude"), (host.DefaultService, host.Get().ClaudeCommand));
-        Assert.Empty(Directory.GetFiles(temp.Path, "*.bak"));
-        await host.Set(host.Get(), CancellationToken.None);
-        Assert.Equal(1, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+        Assert.Equal([path + ".v1.bak"], Directory.GetFiles(temp.Path, "*.bak"));
+        Assert.Equal(2, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
     }
 
     [Fact]

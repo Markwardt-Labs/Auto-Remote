@@ -21,8 +21,7 @@ public sealed class EnvironmentViewModelTests
         LocalImageServer = "http://localhost:7860",
         LocalImageModels = new CapabilityNames { Fast = "a", Balanced = "b", Strong = "c", Max = "d" },
         NewWorkspaces = new WorkspaceDefaults { Capability = AiCapability.Strong, Effort = AiEffort.Low, IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "be brief" },
-        ReviewPrompt = "check everything",
-        ExpandPrompt = "write more"
+        SavedPrompts = [new SavedPrompt { Id = new Guid("22222222-2222-2222-2222-222222222222"), Name = "Check", Prompt = "check everything" }, new SavedPrompt { Id = new Guid("33333333-3333-3333-3333-333333333333"), Name = "Write", Prompt = "write more" }]
     };
 
     private async Task Until(Func<bool> condition)
@@ -188,18 +187,38 @@ public sealed class EnvironmentViewModelTests
     }
 
     [Fact]
-    public async Task Prompts_AreReadFromTheEnvironmentAndSentTrimmedWhenTheSettingsClose()
+    public async Task SavedPrompts_AreReadFromTheEnvironmentAndSentAsEditedWhenTheSettingsClose()
     {
         EnvironmentViewModel model = Open();
         await model.Load();
-        Assert.Equal(("check everything", "write more"), (model.ReviewPrompt, model.ExpandPrompt));
+        Assert.Equal([("Check", "check everything"), ("Write", "write more")], model.SavedPrompts.Rows.Select(row => (row.Name, row.Prompt)));
 
-        model.ReviewPrompt = "  review it twice  ";
-        model.ExpandPrompt = string.Empty;
+        model.SavedPrompts.Rows[0].Prompt = "  check it twice  ";
+        model.SavedPrompts.Rows[1].DeleteCommand.Execute(null);
+        model.SavedPrompts.AddCommand.Execute(null);
+        model.SavedPrompts.Rows[1].Name = "Ship";
+        model.SavedPrompts.Rows[1].Prompt = "ship it";
         model.CloseCommand.Execute(null);
         await Until(() => saved.Count == 1);
 
-        Assert.Equal(("review it twice", string.Empty), (saved[0].ReviewPrompt, saved[0].ExpandPrompt));
+        Assert.Equal([("Check", "check it twice"), ("Ship", "ship it")], saved[0].SavedPrompts.Select(prompt => (prompt.Name, prompt.Prompt)));
+        Assert.Equal(new Guid("22222222-2222-2222-2222-222222222222"), saved[0].SavedPrompts[0].Id);
+    }
+
+    [Fact]
+    public async Task SavedPrompts_LeftAsTheyAreSendNothing()
+    {
+        EnvironmentViewModel model = Open();
+        await model.Load();
+        int closed = 0;
+        model.Closed += () => closed++;
+        model.SavedPrompts.Rows[0].IsExpanded = true;
+        model.SavedPrompts.AddCommand.Execute(null);
+
+        model.CloseCommand.Execute(null);
+        await Until(() => closed == 1);
+
+        Assert.Empty(saved);
     }
 
     [Fact]

@@ -1163,22 +1163,29 @@ public sealed class EndToEndTests : IAsyncLifetime
     public void ServerVersion_IsTheOneTheServerSaysInItsHandshake() => Assert.Equal("1.2.3", connection.ServerVersion);
 
     [Fact]
-    public async Task ReviewAndExpandPrompts_GlobalOnesComeWithTheWorkspaceSettingsAndAWorkspaceCanOverrideAndClearThem()
+    public async Task SavedPrompts_AWorkspaceOffersTheGlobalOnesItDidNotTurnOffAndItsOwnAsEitherSettingsChange()
     {
         FolderListing app = await connection.CreateFolder((await connection.ListFolders(temp.Path, CancellationToken.None)).Path, "prompts", CancellationToken.None);
         WorkspaceInfo workspace = await connection.CreateWorkspace(app.Path, null, null, null, CancellationToken.None);
-        AiEnvironment environment = await connection.GetAiEnvironment(CancellationToken.None);
+        async Task<string[]> Offered() => [.. (await connection.GetSavedPrompts(workspace.Id, CancellationToken.None)).Select(prompt => $"{prompt.Name}:{prompt.Prompt}")];
+
+        Assert.Equal(["Review:review workspace and fix any problems or inconsistencies", "Expand:expand upon content in workspace in areas that make sense"], await Offered());
 
         WorkspaceSettings first = await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
-        await connection.SetAiEnvironment(environment with { ReviewPrompt = "global review" }, CancellationToken.None);
-        WorkspaceSettings own = await connection.SetWorkspaceSettings(workspace.Id, first with { ExpandPrompt = " my expand " }, CancellationToken.None);
-        WorkspaceInfo listed = Assert.Single((await connection.ListWorkspaces(CancellationToken.None)).Workspaces);
-        WorkspaceSettings cleared = await connection.SetWorkspaceSettings(workspace.Id, own with { ExpandPrompt = null }, CancellationToken.None);
+        WorkspaceSettings own = await connection.SetWorkspaceSettings(workspace.Id, first with { SavedPrompts = [new SavedPrompt { Id = Guid.Empty, Name = "Mine", Prompt = " my prompt " }], DisabledPrompts = [SavedPrompt.DefaultExpand.Id] }, CancellationToken.None);
 
-        Assert.Equal((null, null, "review workspace and fix any problems or inconsistencies", "expand upon content in workspace in areas that make sense"), (first.ReviewPrompt, first.ExpandPrompt, first.GlobalReviewPrompt, first.GlobalExpandPrompt));
-        Assert.Equal((null, "my expand", "global review"), (own.ReviewPrompt, own.ExpandPrompt, own.GlobalReviewPrompt));
-        Assert.Equal("my expand", listed.ExpandPrompt);
-        Assert.Null(cleared.ExpandPrompt);
+        Assert.Equal(["Review:review workspace and fix any problems or inconsistencies", "Mine:my prompt"], await Offered());
+        Assert.NotEqual(Guid.Empty, Assert.Single(own.SavedPrompts).Id);
+        Assert.Equal([SavedPrompt.DefaultExpand.Id], own.DisabledPrompts);
+        Assert.Equal(2, own.GlobalSavedPrompts.Count);
+
+        AiEnvironment environment = await connection.GetAiEnvironment(CancellationToken.None);
+        await connection.SetAiEnvironment(environment with { SavedPrompts = [SavedPrompt.DefaultExpand, new SavedPrompt { Id = Guid.Empty, Name = "Ship", Prompt = "ship it" }] }, CancellationToken.None);
+
+        // A new global prompt is offered at once, a deleted one is gone, and what was turned off stays off.
+        Assert.Equal(["Ship:ship it", "Mine:my prompt"], await Offered());
+        await Assert.ThrowsAsync<RemoteException>(() => connection.SetWorkspaceSettings(workspace.Id, own with { SavedPrompts = [new SavedPrompt { Id = Guid.Empty, Name = "Empty", Prompt = string.Empty }] }, CancellationToken.None));
+        Assert.Equal(["Ship:ship it", "Mine:my prompt"], await Offered());
     }
 
     [Fact]
@@ -1638,7 +1645,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         AiEnvironment again = await connection.GetAiEnvironment(CancellationToken.None);
 
         Assert.Equal((AiService.Codex, "/opt/codex", true, null), (saved.DefaultService, saved.CodexCommand, saved.HasCodexApiKey, saved.CodexApiKey));
-        Assert.Equal(saved, again);
+        Assert.Equal(saved with { SavedPrompts = again.SavedPrompts }, again);
+        Assert.Equal(saved.SavedPrompts, again.SavedPrompts);
         await Assert.ThrowsAsync<RemoteException>(() => connection.SetAiEnvironment(first with { ClaudeCommand = " " }, CancellationToken.None));
     }
 
@@ -1716,7 +1724,9 @@ public sealed class EndToEndTests : IAsyncLifetime
         WorkspaceSettings settings = await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
 
         Assert.Equal(string.Empty, saved.NewWorkspaces.Instructions);
-        Assert.Equal(saved, await connection.GetAiEnvironment(CancellationToken.None));
+        AiEnvironment again = await connection.GetAiEnvironment(CancellationToken.None);
+        Assert.Equal(saved with { SavedPrompts = again.SavedPrompts }, again);
+        Assert.Equal(saved.SavedPrompts, again.SavedPrompts);
         Assert.Equal((AiCapability.Strong, AiEffort.Low, true, true, false), (settings.Capability, settings.Effort, settings.IsSandboxed, settings.IsWebAllowed, settings.IsImageGenerationAllowed));
         Assert.Equal((false, false), (prompterOf.Sessions.Last().Configuration.IsShellAllowed, prompterOf.Sessions.Last().Configuration.IsSystemAccessAllowed));
         Assert.True(string.IsNullOrEmpty(settings.Instructions));

@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Send Options panel of a workspace: what kind of thing is submitted (what is in the message box, or the review or expand prompt, as the button it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
+/// The Send Options panel of a workspace: what is submitted (what is in the message box, or a saved prompt, as what it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
 /// </summary>
 internal sealed class SendOptionsViewModel : ViewModelBase
 {
@@ -65,10 +65,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool isOpen;
 
-    private SubmissionKind submission;
-
-    // The review or expand prompt, once it is read.
-    private string prompt = string.Empty;
+    // The saved prompt that is submitted, or null for what is in the message box.
+    private SavedPrompt? saved;
 
     private SendWhen when;
 
@@ -127,9 +125,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets what kind of thing is submitted, which cannot be changed: it follows from the button the panel is opened from.
+    /// Gets what is submitted, which cannot be changed, since it follows from what the panel is opened from: the name of a saved prompt, or "Custom" for what is in the message box.
     /// </summary>
-    public string SubmissionTitle => submission.ToString();
+    public string SubmissionTitle => saved?.Name ?? "Custom";
 
     /// <summary>
     /// Gets or sets a value indicating whether the work is given to the AI at once. Setting it to <see langword="false" /> changes nothing: another choice is made by setting that one.
@@ -429,11 +427,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool CanSendNow => chat.BlockReason is null;
 
-    // The text that is submitted: what is typed, or the review or expand prompt once it is read.
-    private string SubmittedText => submission == SubmissionKind.Custom ? chat.Input.Trim() : prompt;
+    // The text that is submitted: what is typed, or the saved prompt.
+    private string SubmittedText => saved?.Prompt ?? chat.Input.Trim();
 
-    // Attached files can only go to this chat, now or next.
-    private bool HasFiles => submission == SubmissionKind.Custom && chat.HasAttachments;
+    // Attached files can only go to this chat, now or next, and only with what is typed.
+    private bool HasFiles => saved is null && chat.HasAttachments;
 
     /// <summary>
     /// Takes note that a loop started or ended.
@@ -443,18 +441,17 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <summary>
     /// Opens the panel on sending to this chat now, or next while the chat takes nothing at once.
     /// </summary>
-    /// <param name="kind">What it submits.</param>
+    /// <param name="prompt">The saved prompt it submits, or <see langword="null" /> for what is in the message box.</param>
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
-    public async Task Open(SubmissionKind kind)
+    public async Task Open(SavedPrompt? prompt = null)
     {
         int mine = ++turn;
         Error = null;
-        submission = kind;
-        prompt = string.Empty;
+        saved = prompt;
         when = CanSendNow ? SendWhen.Now : SendWhen.Next;
         isNewSession = false;
         commitsNow = false;
-        commitsQueued = kind != SubmissionKind.Custom || (chat.LoadedAutoCommit ?? true);
+        commitsQueued = prompt is not null || (chat.LoadedAutoCommit ?? true);
         commitsRuns = false;
         bringInChoice = null;
         Name = string.Empty;
@@ -466,36 +463,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Raise(nameof(UseCurrentCommit));
         RaiseModes();
         IsOpen = true;
-        await Task.WhenAll(ReadPrompt(mine), Loop.Prepare(), ReadTargets(mine));
-    }
-
-    private async Task ReadPrompt(int mine)
-    {
-        if (submission == SubmissionKind.Custom)
-        {
-            return;
-        }
-
-        string read = string.Empty;
-        string? problem = null;
-
-        try
-        {
-            WorkspaceSettings settings = await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
-            read = (submission == SubmissionKind.Review ? settings.ReviewPrompt ?? settings.GlobalReviewPrompt : settings.ExpandPrompt ?? settings.GlobalExpandPrompt).Trim();
-            problem = read.Length == 0 ? "The prompt of this button is empty." : null;
-        }
-        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or ObjectDisposedException or InvalidDataException)
-        {
-            problem = $"The prompt could not be read: {exception.Message}";
-        }
-
-        if (mine == turn)
-        {
-            prompt = read;
-            Error = problem;
-            RaiseModes();
-        }
+        await Task.WhenAll(Loop.Prepare(), ReadTargets(mine));
     }
 
     private async Task ReadTargets(int mine)
@@ -612,7 +580,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool CanConfirm()
     {
-        if (submission == SubmissionKind.Custom ? !chat.HasContent : prompt.Length == 0)
+        if (saved is null && !chat.HasContent)
         {
             return false;
         }
@@ -624,9 +592,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
         return when switch
         {
-            SendWhen.Next => submission != SubmissionKind.Custom || chat.QueueCommand.CanExecute(null),
+            SendWhen.Next => saved is not null || chat.QueueCommand.CanExecute(null),
             SendWhen.Repeat => CanRepeat,
-            _ => submission == SubmissionKind.Custom ? chat.SendCommand.CanExecute(null) : CanSendNow
+            _ => saved is null ? chat.SendCommand.CanExecute(null) : CanSendNow
         };
     }
 
@@ -651,20 +619,20 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         {
             bool commit = commitsQueued;
             IsOpen = false;
-            await (submission == SubmissionKind.Custom ? chat.QueueTyped(commit) : chat.QueuePrompt(prompt, commit));
+            await (saved is null ? chat.QueueTyped(commit) : chat.QueuePrompt(saved.Prompt, commit));
         }
         else
         {
             bool commit = git.IsRepo && commitsNow;
             IsOpen = false;
-            await (submission == SubmissionKind.Custom ? chat.SendTyped(commit) : chat.SendPrompt(prompt, commit));
+            await (saved is null ? chat.SendTyped(commit) : chat.SendPrompt(saved.Prompt, commit));
         }
     }
 
     private async Task StartLoop()
     {
         string typed = chat.Input;
-        bool sendsTyped = submission == SubmissionKind.Custom;
+        bool sendsTyped = saved is null;
         LoopSettings settings;
 
         try
@@ -692,7 +660,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     private async Task StartSession()
     {
         string given = name.Trim();
-        bool fromBox = submission == SubmissionKind.Custom;
+        bool fromBox = saved is null;
         string typed = chat.Input;
         string task = SubmittedText;
 

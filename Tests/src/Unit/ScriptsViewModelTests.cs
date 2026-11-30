@@ -429,23 +429,22 @@ public sealed class ScriptsViewModelTests
     }
 
     [Fact]
-    public async Task Workspace_OffersReviewWhileNothingIsTypedSendOnceSomethingIsAndTheWorkButtonsInsteadWhenTheyApply()
+    public async Task Workspace_OffersSavedPromptsWhileNothingIsTypedSendOnceSomethingIsAndTheWorkButtonsInsteadWhenTheyApply()
     {
         WorkspaceViewModel model = await StartedWorkspace(true);
-        Assert.Equal((false, true, false), (model.ShowHaltButtons, model.ShowReviewButton, model.ShowSendButton));
+        Assert.Equal((false, true, false), (model.ShowHaltButtons, model.ShowPromptsButton, model.ShowSendButton));
 
         model.Chat.Input = "look at Parser.cs";
-        Assert.Equal((false, false, true), (model.ShowHaltButtons, model.ShowReviewButton, model.ShowSendButton));
+        Assert.Equal((false, false, true), (model.ShowHaltButtons, model.ShowPromptsButton, model.ShowSendButton));
 
         model.Chat.Input = string.Empty;
-        Assert.Equal((false, true, false), (model.ShowHaltButtons, model.ShowReviewButton, model.ShowSendButton));
+        Assert.Equal((false, true, false), (model.ShowHaltButtons, model.ShowPromptsButton, model.ShowSendButton));
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
-        Assert.Equal((true, true, false), (model.ShowHaltButtons, model.ShowReviewButton, model.ShowSendButton));
-        Assert.True(model.ShowExpandButton);
+        Assert.Equal((true, true, false), (model.ShowHaltButtons, model.ShowPromptsButton, model.ShowSendButton));
 
         model.Chat.Input = "and also this";
-        Assert.Equal((false, false, true), (model.ShowHaltButtons, model.ShowReviewButton, model.ShowSendButton));
+        Assert.Equal((false, false, true), (model.ShowHaltButtons, model.ShowPromptsButton, model.ShowSendButton));
     }
 
     [Fact]
@@ -542,7 +541,7 @@ public sealed class ScriptsViewModelTests
         WorkspaceViewModel model = await StartedWorkspace(true);
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
-        Assert.Equal((true, true, true), (model.ShowHaltButtons, model.OpenSendOptionsCommand.CanExecute(null), model.ShowReviewButton));
+        Assert.Equal((true, true, true), (model.ShowHaltButtons, model.OpenSendOptionsCommand.CanExecute(null), model.ShowPromptsButton));
 
         model.Chat.Input = "one more thing";
         Assert.Equal((false, true), (model.ShowHaltButtons, model.OpenSendOptionsCommand.CanExecute(null)));

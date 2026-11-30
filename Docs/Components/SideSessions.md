@@ -21,7 +21,7 @@ Files git ignores are not copied. A workspace can list files and folders to copy
 
 ## What the AI knows
 
-The session's AI conversation is a fork of main's that holds only main's finished exchanges: work main is in the middle of is left out, and the side's AI could otherwise believe it should continue it. A main session without any gives the side a fresh conversation. The fork is closed and loaded again for the side, so it takes over none of the tools that act for main. It starts with main's AI settings.
+The session's AI conversation is a fork of main's that holds only main's finished exchanges: work main is in the middle of is left out, and the side's AI could otherwise believe it should continue it. A main session without any gives the side a fresh conversation. The fork is closed and loaded again for the side, so it takes over none of the tools that act for main. It starts with main's AI settings, and with a copy of main's own saved prompts and the global ones main turns off.
 
 The chat is separate from the conversation and starts empty. An empty log is stored when the session is made, and it is never filled from the AI conversation, even if the log is lost, so main's history can never show up as the side's. Standing instructions, which are not part of the chat, tell the AI where it works, what it started from, that the earlier conversation is background it must not continue, and what git it must not do.
 

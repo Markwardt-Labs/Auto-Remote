@@ -7,7 +7,7 @@ public sealed class SendOptionsViewModelTests
         connection.Setup(x => x.GetSavedInputs(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(workspace.Id, It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new GitStatus { IsRepo = true, Branch = "main" });
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { GlobalReviewPrompt = "review it", GlobalExpandPrompt = "expand it" });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(() => swarm);
         connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
@@ -33,7 +33,7 @@ public sealed class SendOptionsViewModelTests
     {
         WorkspaceViewModel view = await Started();
         view.Chat.Input = typed;
-        await view.SendOptions.Open(SubmissionKind.Custom);
+        await view.SendOptions.Open();
         return (view, view.SendOptions);
     }
 
@@ -173,7 +173,7 @@ public sealed class SendOptionsViewModelTests
         connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
         view.Chat.LoadSavedInputCommand.Execute(draft);
 
-        await view.SendOptions.Open(SubmissionKind.Custom);
+        await view.SendOptions.Open();
         view.SendOptions.IsNext = true;
 
         Assert.True(view.SendOptions.KeepsChanges);
@@ -268,7 +268,7 @@ public sealed class SendOptionsViewModelTests
         Assert.Equal(["This Server", "box", "Any Server"], options.Targets.Select(target => target.Name));
 
         swarm = new SwarmStatus { Server = new SwarmServer(), Peers = [Peer("b", "listener", false)] };
-        await options.Open(SubmissionKind.Custom);
+        await options.Open();
 
         Assert.Equal(["This Server"], options.Targets.Select(target => target.Name));
         Assert.True(options.Target.IsLocal);
@@ -368,9 +368,9 @@ public sealed class SendOptionsViewModelTests
     [Theory]
     [InlineData("Review", "review it")]
     [InlineData("Expand", "expand it")]
-    public async Task OpenedForAPromptOfTheWorkspaceItSubmitsThatPromptWhateverIsChosen(string name, string prompt)
+    public async Task OpenedForASavedPromptItSubmitsThatPromptWhateverIsChosen(string name, string prompt)
     {
-        SubmissionKind kind = Enum.Parse<SubmissionKind>(name);
+        SavedPrompt saved = new() { Id = Guid.NewGuid(), Name = name, Prompt = prompt };
         WorkspaceViewModel view = await Started();
         SendOptionsViewModel options = view.SendOptions;
         List<LoopSettings> loops = [];
@@ -378,7 +378,7 @@ public sealed class SendOptionsViewModelTests
 
         async Task Open()
         {
-            view.OpenSendOptionsCommand.Execute(kind);
+            view.OpenSendOptionsCommand.Execute(saved);
             await Task.Delay(20);
         }
 
@@ -405,28 +405,6 @@ public sealed class SendOptionsViewModelTests
         connection.Verify(x => x.QueueInput(workspace.Id, prompt, true, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal((prompt, false), (Assert.Single(loops).Prompt, loops[0].AutoCommit));
         connection.Verify(x => x.CreateSideSession(workspace.Id, "second", SideSessionStart.Files, prompt, true, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Theory]
-    [InlineData(false, "The prompt of this button is empty.")]
-    [InlineData(true, "The prompt could not be read: down")]
-    public async Task APromptThatIsEmptyOrCannotBeReadIsNotSubmitted(bool fails, string reason)
-    {
-        WorkspaceViewModel view = await Started();
-
-        if (fails)
-        {
-            connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
-        }
-        else
-        {
-            connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { ReviewPrompt = " ", GlobalReviewPrompt = "global" });
-        }
-
-        view.OpenSendOptionsCommand.Execute(SubmissionKind.Review);
-        await Task.Delay(30);
-
-        Assert.Equal((reason, false), (view.SendOptions.Error, view.SendOptions.ConfirmCommand.CanExecute(null)));
     }
 
     [Theory]
@@ -525,6 +503,6 @@ public sealed class SendOptionsViewModelTests
 
         view.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
 
-        Assert.Equal((false, false, false), (options.IsOpen, view.OpenSendOptionsCommand.CanExecute(null), view.OpenSendOptionsCommand.CanExecute(SubmissionKind.Review)));
+        Assert.Equal((false, false, false), (options.IsOpen, view.OpenSendOptionsCommand.CanExecute(null), view.OpenSendOptionsCommand.CanExecute(SavedPrompt.DefaultReview)));
     }
 }

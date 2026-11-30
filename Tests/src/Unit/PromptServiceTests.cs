@@ -79,7 +79,7 @@ public sealed class PromptServiceTests : IDisposable
     {
         workspace = info;
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => workspace);
-        workspaces.Setup(x => x.SetOverrides(workspace.Id, It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, string? review, string? expand, int? minutes, CancellationToken _) => workspace = workspace with { ReviewPrompt = string.IsNullOrWhiteSpace(review) ? null : review.Trim(), ExpandPrompt = string.IsNullOrWhiteSpace(expand) ? null : expand.Trim(), StatusMinutes = minutes });
+        workspaces.Setup(x => x.SetOverrides(workspace.Id, It.IsAny<IReadOnlyList<SavedPrompt>>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, IReadOnlyList<SavedPrompt> own, IReadOnlyList<Guid> disabled, int? minutes, CancellationToken _) => workspace = workspace with { SavedPrompts = own, DisabledPrompts = disabled, StatusMinutes = minutes });
         workspaces.Setup(x => x.SetSandbox(workspace.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, bool sandboxed, CancellationToken _) => workspace = workspace with { IsSandboxed = sandboxed });
         workspaces.Setup(x => x.AttachSession(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, session, _) => workspace = workspace with { SessionId = session }).Returns(Task.CompletedTask);
     }
@@ -1017,19 +1017,55 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal((AiService.ClaudeCode, AiCapability.Max, AiEffort.Low), (saved.Service, saved.Capability, saved.Effort));
     }
 
+    private SavedPrompt Kept(string name, string prompt) => new() { Id = Guid.NewGuid(), Name = name, Prompt = prompt };
+
     [Fact]
-    public async Task SettingsCarryTheReviewAndExpandPromptsOfTheWorkspaceNextToTheGlobalOnes()
+    public async Task SettingsCarryTheSavedPromptsOfTheWorkspaceAndTheGlobalOnesWithThoseTurnedOff()
     {
-        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { ReviewPrompt = "global review", ExpandPrompt = "global expand" });
+        SavedPrompt review = Kept("Review", "global review");
+        SavedPrompt ship = Kept("Ship", "ship it");
+        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { SavedPrompts = [review, ship] });
         WorkspaceSettings none = await service.GetSettings(workspace.Id, CancellationToken.None);
 
-        WorkspaceSettings own = await service.SetSettings(workspace.Id, none with { ReviewPrompt = "  my review ", ExpandPrompt = "my expand" }, CancellationToken.None);
-        WorkspaceSettings cleared = await service.SetSettings(workspace.Id, own with { ReviewPrompt = null, ExpandPrompt = "   " }, CancellationToken.None);
+        // An identifier the environment does not have is forgotten, and a row nothing was typed in is not kept.
+        WorkspaceSettings own = await service.SetSettings(workspace.Id, none with { SavedPrompts = [new SavedPrompt { Id = Guid.Empty, Name = "  Mine ", Prompt = " my prompt " }, new SavedPrompt { Id = Guid.Empty, Name = " ", Prompt = string.Empty }], DisabledPrompts = [Guid.NewGuid(), ship.Id, ship.Id] }, CancellationToken.None);
 
-        Assert.Equal((null, null, "global review", "global expand"), (none.ReviewPrompt, none.ExpandPrompt, none.GlobalReviewPrompt, none.GlobalExpandPrompt));
-        Assert.Equal(("my review", "my expand", "global review", "global expand"), (own.ReviewPrompt, own.ExpandPrompt, own.GlobalReviewPrompt, own.GlobalExpandPrompt));
-        Assert.Equal((null, null), (cleared.ReviewPrompt, cleared.ExpandPrompt));
-        workspaces.Verify(x => x.SetOverrides(workspace.Id, null, "   ", null, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((0, 0), (none.SavedPrompts.Count, none.DisabledPrompts.Count));
+        Assert.Equal([review, ship], none.GlobalSavedPrompts);
+        SavedPrompt mine = Assert.Single(own.SavedPrompts);
+        Assert.Equal(("Mine", "my prompt", true), (mine.Name, mine.Prompt, mine.Id != Guid.Empty));
+        Assert.Equal([ship.Id], own.DisabledPrompts);
+        Assert.Equal([review, ship], own.GlobalSavedPrompts);
+    }
+
+    [Theory]
+    [InlineData("name", "", "The saved prompt \"name\" needs a prompt.")]
+    [InlineData(" ", "text", "Every saved prompt needs a name.")]
+    public async Task SetSettings_RefusesASavedPromptThatLacksItsNameOrTextAndChangesNothing(string name, string prompt, string reason)
+    {
+        WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, settings with { Capability = AiCapability.Max, SavedPrompts = [Kept(name, prompt)] }, CancellationToken.None));
+
+        Assert.Equal(reason, refused.Message);
+        Assert.NotEqual(PromptCapability.Max, Session.Configuration.Capability);
+        workspaces.Verify(x => x.SetOverrides(It.IsAny<Guid>(), It.IsAny<IReadOnlyList<SavedPrompt>>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OfferedPrompts_AreTheGlobalOnesNotTurnedOffAndThenTheWorkspacesOwnWithoutOpeningASession()
+    {
+        SavedPrompt review = Kept("Review", "global review");
+        SavedPrompt ship = Kept("Ship", "ship it");
+        SavedPrompt mine = Kept("Mine", "my prompt");
+        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { SavedPrompts = [review, ship] });
+        Use(workspace with { SavedPrompts = [mine], DisabledPrompts = [review.Id] });
+        int sessions = prompter.Sessions.Count;
+
+        IReadOnlyList<SavedPrompt> offered = await service.OfferedPrompts(workspace.Id, CancellationToken.None);
+
+        Assert.Equal([ship, mine], offered);
+        Assert.Equal(sessions, prompter.Sessions.Count);
     }
 
     [Fact]
@@ -1055,7 +1091,7 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal((3, 12), (own.StatusMinutes, own.GlobalStatusMinutes));
         Assert.Equal(host.BuiltIn.Compose(null, 3), withOwn);
         Assert.Null(cleared.StatusMinutes);
-        workspaces.Verify(x => x.SetOverrides(workspace.Id, It.IsAny<string?>(), It.IsAny<string?>(), 3, It.IsAny<CancellationToken>()), Times.Once);
+        workspaces.Verify(x => x.SetOverrides(workspace.Id, It.IsAny<IReadOnlyList<SavedPrompt>>(), It.IsAny<IReadOnlyList<Guid>>(), 3, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]

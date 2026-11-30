@@ -242,23 +242,35 @@ public sealed class WorkspaceManagerTests
     }
 
     [Fact]
-    public async Task SetOverrides_StoresTheTrimmedOverridesWithTheWorkspaceAndClearsBlankOnes()
+    public async Task SetOverrides_StoresTheSavedPromptsOfTheWorkspaceAndThoseItTurnedOffAndWritesNothingWhenNothingChanged()
     {
         string session = await Session("/work/a");
         Guid id = Guid.NewGuid();
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, ReviewPrompt = "old review", ExpandPrompt = "old expand" }] });
+        Guid off = Guid.NewGuid();
+        SavedPrompt old = new() { Id = Guid.NewGuid(), Name = "old", Prompt = "old prompt" };
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, SavedPrompts = [old] }] });
         List<StoredCatalog> saved = [];
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
         await manager.Open("workspaces.json", CancellationToken.None);
-        Assert.Equal(("old review", "old expand"), ((await manager.Get(id, CancellationToken.None)).ReviewPrompt, (await manager.Get(id, CancellationToken.None)).ExpandPrompt));
+        WorkspaceInfo opened = await manager.Get(id, CancellationToken.None);
+        Assert.Equal([old], opened.SavedPrompts);
+        Assert.Empty(opened.DisabledPrompts);
+        SavedPrompt fresh = old with { Prompt = "new prompt" };
 
-        WorkspaceInfo changed = await manager.SetOverrides(id, "  new review ", "   ", null, CancellationToken.None);
-        WorkspaceInfo same = await manager.SetOverrides(id, "new review", null, null, CancellationToken.None);
+        WorkspaceInfo changed = await manager.SetOverrides(id, [fresh], [off], null, CancellationToken.None);
+        await manager.SetOverrides(id, [fresh with { }], [off], null, CancellationToken.None);
 
-        Assert.Equal(("new review", null), (changed.ReviewPrompt, changed.ExpandPrompt));
-        Assert.Equal(changed, same);
+        Assert.Equal([fresh], changed.SavedPrompts);
+        Assert.Equal([off], changed.DisabledPrompts);
         StoredWorkspace stored = Assert.Single(Assert.Single(saved).Workspaces);
-        Assert.Equal(("new review", null), (stored.ReviewPrompt, stored.ExpandPrompt));
+        Assert.Equal([fresh], stored.SavedPrompts!);
+        Assert.Equal([off], stored.DisabledPrompts!);
+
+        await manager.SetOverrides(id, [], [], null, CancellationToken.None);
+
+        // Nothing is written for a workspace without any.
+        StoredWorkspace emptied = Assert.Single(saved[^1].Workspaces);
+        Assert.Equal((null, null), (emptied.SavedPrompts, emptied.DisabledPrompts));
         events.Verify(x => x.Publish(It.IsAny<RemoteEvent>()), Times.Never);
     }
 
@@ -326,8 +338,8 @@ public sealed class WorkspaceManagerTests
         await manager.Open("workspaces.json", CancellationToken.None);
         Assert.Equal(15, (await manager.Get(id, CancellationToken.None)).StatusMinutes);
 
-        WorkspaceInfo changed = await manager.SetOverrides(id, null, null, 4, CancellationToken.None);
-        WorkspaceInfo cleared = await manager.SetOverrides(id, null, null, null, CancellationToken.None);
+        WorkspaceInfo changed = await manager.SetOverrides(id, [], [], 4, CancellationToken.None);
+        WorkspaceInfo cleared = await manager.SetOverrides(id, [], [], null, CancellationToken.None);
 
         Assert.Equal((4, null), (changed.StatusMinutes, cleared.StatusMinutes));
         Assert.Equal([4, null], saved.Select(catalog => Assert.Single(catalog.Workspaces).StatusMinutes));
@@ -338,7 +350,7 @@ public sealed class WorkspaceManagerTests
     {
         await manager.Open("workspaces.json", CancellationToken.None);
 
-        await Assert.ThrowsAsync<RequestException>(() => manager.SetOverrides(Guid.NewGuid(), "a", "b", null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.SetOverrides(Guid.NewGuid(), [], [], null, CancellationToken.None));
     }
 
     [Fact]

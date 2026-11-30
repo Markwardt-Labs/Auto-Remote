@@ -19,8 +19,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         this.workspaceId = workspaceId;
         this.drafts = drafts;
         SendCommand = new AsyncCommand(_ => Send(false), () => blockReason is null && HasContent);
-        ReviewCommand = new AsyncCommand(_ => Preset(settings => settings.ReviewPrompt ?? settings.GlobalReviewPrompt), () => blockReason is null && !HasContent);
-        ExpandCommand = new AsyncCommand(_ => Preset(settings => settings.ExpandPrompt ?? settings.GlobalExpandPrompt), () => blockReason is null && !HasContent);
         PauseCommand = new AsyncCommand(_ => Deliver(PausePrompt, [], false), () => blockReason is null && !HasContent);
         ResumeCommand = new AsyncCommand(_ => Deliver(ResumePrompt, [], false), () => blockReason is null && !HasContent);
         ConfirmOverLimitCommand = new AsyncCommand(_ => ConfirmOverLimit());
@@ -792,7 +790,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public string ResumePrompt { get; } = "resume unfinished work";
 
     /// <summary>
-    /// Gets a value indicating whether there is anything to send: text in the message box or a file waiting to go with it. Without it the message box offers the review button instead of the send button.
+    /// Gets a value indicating whether there is anything to send: text in the message box or a file waiting to go with it. The message box offers the saved prompts only without it.
     /// </summary>
     public bool HasContent => !string.IsNullOrWhiteSpace(input) || Attachments.Count > 0;
 
@@ -817,22 +815,12 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public AsyncCommand SendCommand { get; }
 
     /// <summary>
-    /// Gets the command that asks the AI to review the workspace by sending the review prompt of the workspace, or the global one when it has none; it is available while nothing is typed, in the same states as <see cref="SendCommand" />.
-    /// </summary>
-    public AsyncCommand ReviewCommand { get; }
-
-    /// <summary>
-    /// Gets the command that asks the AI to expand upon the content of the workspace by sending the expand prompt of the workspace, or the global one when it has none; it is available in the same states as <see cref="ReviewCommand" />.
-    /// </summary>
-    public AsyncCommand ExpandCommand { get; }
-
-    /// <summary>
-    /// Gets the command that asks the AI to pause its current work by sending <see cref="PausePrompt" />; it is available in the same states as <see cref="ReviewCommand" />.
+    /// Gets the command that asks the AI to pause its current work by sending <see cref="PausePrompt" />; it is available while nothing is typed and the AI can be sent a prompt at once.
     /// </summary>
     public AsyncCommand PauseCommand { get; }
 
     /// <summary>
-    /// Gets the command that asks the AI to pick up the work it left unfinished by sending <see cref="ResumePrompt" />; it is available in the same states as <see cref="ReviewCommand" />.
+    /// Gets the command that asks the AI to pick up the work it left unfinished by sending <see cref="ResumePrompt" />; it is available while nothing is typed and the AI can be sent a prompt at once.
     /// </summary>
     public AsyncCommand ResumeCommand { get; }
 
@@ -1819,7 +1807,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Queues a prompt that is not in the message box, such as the review prompt.
+    /// Queues a prompt that is not in the message box, such as a saved prompt.
     /// </summary>
     /// <param name="text">The prompt.</param>
     /// <param name="commit">Whether the changes are committed after its work.</param>
@@ -1836,7 +1824,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Sends a prompt that is not in the message box, such as the review prompt, to the AI at once.
+    /// Sends a prompt that is not in the message box, such as a saved prompt, to the AI at once.
     /// </summary>
     /// <param name="text">The prompt.</param>
     /// <param name="commit">Whether the changes are committed after its work.</param>
@@ -1907,26 +1895,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private void RefreshQuick()
     {
-        ReviewCommand.Refresh();
-        ExpandCommand.Refresh();
         PauseCommand.Refresh();
         ResumeCommand.Refresh();
-    }
-
-    private async Task Preset(Func<WorkspaceSettings, string> choose)
-    {
-        string text = string.Empty;
-
-        if (await Attempt(async () => text = choose(await connection.GetWorkspaceSettings(workspaceId, CancellationToken.None)).Trim()))
-        {
-            if (text.Length == 0)
-            {
-                Error = "The prompt of this button is empty.";
-                return;
-            }
-
-            await Deliver(text, [], false);
-        }
     }
 
     private async Task<bool> Deliver(string text, List<ChatAttachment> sending, bool typed, bool? loaded = null, bool commit = false)

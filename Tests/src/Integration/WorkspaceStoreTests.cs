@@ -236,7 +236,7 @@ public sealed class WorkspaceStoreTests
         Assert.Equal((null, "/work/two", AiService.Local), (loaded.Workspaces[1].SessionId, loaded.Workspaces[1].Folder, loaded.Workspaces[1].Service));
         Assert.Equal((null, "/work/three"), (loaded.Workspaces[2].SessionId, loaded.Workspaces[2].Folder));
         JsonObject stored = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
-        Assert.Equal(3, stored["version"]!.GetValue<int>());
+        Assert.Equal(4, stored["version"]!.GetValue<int>());
         Assert.All(stored["workspaces"]!.AsArray(), workspace => Assert.True(workspace!["model"] is null && workspace["effort"] is null && workspace["aiSessionId"] is null));
         Assert.Equal(original, await File.ReadAllTextAsync(path + ".v1.bak"));
     }
@@ -259,6 +259,35 @@ public sealed class WorkspaceStoreTests
     }
 
     [Fact]
+    public async Task Load_TurnsTheReviewAndExpandPromptsOfAWorkspaceIntoPromptsOfItsOwnInPlaceOfTheGlobalOnes()
+    {
+        using TempFolder temp = new();
+        string path = temp.Combine("workspaces.json");
+        string original = $$"""
+            { "version": 3, "groups": [], "workspaces": [
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "reviewPrompt": "my review", "expandPrompt": " my expand ", "statusMinutes": 3 },
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "expandPrompt": "only expand" },
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "reviewPrompt": " " } ] }
+            """;
+        await File.WriteAllTextAsync(path, original);
+        WorkspaceStore store = new();
+        store.Open(path);
+
+        StoredCatalog loaded = await store.Load(CancellationToken.None);
+
+        Assert.Equal(["Review:my review", "Expand:my expand"], loaded.Workspaces[0].SavedPrompts!.Select(prompt => $"{prompt.Name}:{prompt.Prompt}"));
+        Assert.Equal([SavedPrompt.DefaultReview.Id, SavedPrompt.DefaultExpand.Id], loaded.Workspaces[0].DisabledPrompts!);
+        // An identifier of their own, since the global ones go on under theirs.
+        Assert.Equal(4, loaded.Workspaces[0].SavedPrompts!.Select(prompt => prompt.Id).Concat(loaded.Workspaces[0].DisabledPrompts!).Distinct().Count());
+        Assert.Equal(3, loaded.Workspaces[0].StatusMinutes);
+        Assert.Equal(["Expand:only expand"], loaded.Workspaces[1].SavedPrompts!.Select(prompt => $"{prompt.Name}:{prompt.Prompt}"));
+        Assert.Equal([SavedPrompt.DefaultExpand.Id], loaded.Workspaces[1].DisabledPrompts!);
+        Assert.Equal((null, null), (loaded.Workspaces[2].SavedPrompts, loaded.Workspaces[2].DisabledPrompts));
+        Assert.DoesNotContain("reviewPrompt", await File.ReadAllTextAsync(path));
+        Assert.Equal(original, await File.ReadAllTextAsync(path + ".v3.bak"));
+    }
+
+    [Fact]
     public async Task Save_StoresTheVersionAndTheFileReadsBackAsIs()
     {
         using TempFolder temp = new();
@@ -269,7 +298,7 @@ public sealed class WorkspaceStoreTests
         await store.Save(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = Guid.NewGuid(), SessionId = Guid.NewGuid().ToString("N") }] }, CancellationToken.None);
         StoredCatalog loaded = await store.Load(CancellationToken.None);
 
-        Assert.Equal(3, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+        Assert.Equal(4, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
         Assert.Single(loaded.Workspaces);
         Assert.Empty(Directory.GetFiles(temp.Path, "*.bak"));
     }

@@ -401,6 +401,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, Queue = queue.Get(RequireWorkspace(request)) };
             case RemoteCommand.CancelQueuedWork:
                 return new RemoteResponse { Id = 0, Queue = await CancelQueued(RequireWorkspace(request), request.Keep == true, cancellation) };
+            case RemoteCommand.GetSavedPrompts:
+                return new RemoteResponse { Id = 0, SavedPrompts = await prompts.OfferedPrompts(RequireWorkspace(request), cancellation) };
             case RemoteCommand.GetSavedInputs:
                 return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.SaveInput:
@@ -786,8 +788,17 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         Note("delegation", before.IsDelegationAllowed, after.IsDelegationAllowed);
         Note("instructions", before.Instructions ?? string.Empty, after.Instructions ?? string.Empty);
         Note("status interval", before.StatusMinutes, after.StatusMinutes);
-        Note("review prompt", before.ReviewPrompt ?? string.Empty, after.ReviewPrompt ?? string.Empty);
-        Note("expand prompt", before.ExpandPrompt ?? string.Empty, after.ExpandPrompt ?? string.Empty);
+        // Their texts can be long, so the log names them.
+        if (!before.SavedPrompts.SequenceEqual(after.SavedPrompts))
+        {
+            changes.Add($"saved prompts [{string.Join(", ", before.SavedPrompts.Select(prompt => prompt.Name))}] -> [{string.Join(", ", after.SavedPrompts.Select(prompt => prompt.Name))}]");
+        }
+
+        if (!before.DisabledPrompts.SequenceEqual(after.DisabledPrompts))
+        {
+            changes.Add($"global saved prompts turned off {before.DisabledPrompts.Count} -> {after.DisabledPrompts.Count}");
+        }
+
         Note("files of new side sessions", before.SessionFiles ?? string.Empty, after.SessionFiles ?? string.Empty);
         Note("setup script of new side sessions", before.SessionSetupScript ?? string.Empty, after.SessionSetupScript ?? string.Empty);
 

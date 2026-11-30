@@ -337,6 +337,11 @@ public enum RemoteCommand
     GetSavedInputs,
 
     /// <summary>
+    /// Lists the saved prompts <see cref="RemoteRequest.WorkspaceId" /> offers: those of the server's environment it has not turned off, then its own; answered in <see cref="RemoteResponse.SavedPrompts" />.
+    /// </summary>
+    GetSavedPrompts,
+
+    /// <summary>
     /// Saves the chat input <see cref="RemoteRequest.Text" /> in <see cref="RemoteRequest.WorkspaceId" /> as the newest saved input and answers the list in <see cref="RemoteResponse.SavedInputs" />; every client is told with a <see cref="RemoteEventKind.SavedInputsChanged" /> event. Fails for an empty or too long text.
     /// </summary>
     SaveInput,

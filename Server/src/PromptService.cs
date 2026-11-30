@@ -38,6 +38,15 @@ internal interface IPromptService
     void NoteCommit(Guid id, string message);
 
     /// <summary>
+    /// Lists the saved prompts a workspace offers, which needs no AI session.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>Those of the environment the workspace has not turned off, then its own.</returns>
+    /// <exception cref="RequestException">The workspace no longer exists.</exception>
+    Task<IReadOnlyList<SavedPrompt>> OfferedPrompts(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Reads how the AI of a workspace is run, as its session stores it, making the session when the workspace has none yet.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -350,6 +359,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     public void NoteCommit(Guid id, string message) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = message, Time = DateTimeOffset.UtcNow, IsCommit = true });
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<SavedPrompt>> OfferedPrompts(Guid id, CancellationToken cancellation)
+    {
+        WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
+        return [.. host.Get().SavedPrompts.Where(prompt => !workspace.DisabledPrompts.Contains(prompt.Id)), .. workspace.SavedPrompts];
+    }
+
+    /// <inheritdoc />
     public Task Prompt(Guid id, string text, CancellationToken cancellation) => Prompt(id, text, false, cancellation);
 
     /// <inheritdoc />
@@ -645,6 +661,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             throw new RequestException("The status interval must be from 1 to 1440 minutes.");
         }
 
+        // Checked before anything is changed.
+        IReadOnlyList<SavedPrompt> ownPrompts = (settings.SavedPrompts ?? []).Checked();
+
         WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
         Live live = lives.GetOrAdd(id, _ => new Live());
         await live.Gate.WaitAsync(cancellation);
@@ -674,7 +693,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 throw new RequestException(exception.Message);
             }
 
-            WorkspaceInfo overridden = await workspaces.SetOverrides(id, settings.ReviewPrompt, settings.ExpandPrompt, settings.StatusMinutes, cancellation);
+            // Only what the environment has can be turned off; what it no longer has is forgotten.
+            List<Guid> disabled = [.. host.Get().SavedPrompts.Select(prompt => prompt.Id).Where((settings.DisabledPrompts ?? []).Contains)];
+            WorkspaceInfo overridden = await workspaces.SetOverrides(id, ownPrompts, disabled, settings.StatusMinutes, cancellation);
 
             if (workspace.Side is null && (settings.SessionFiles != overridden.SessionFiles || settings.SessionSetupScript != overridden.SessionSetupScript))
             {
@@ -1081,12 +1102,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             Instructions = host.UserInstructions(session.Configuration.Instructions),
             StatusMinutes = workspace.StatusMinutes,
             GlobalStatusMinutes = environment.StatusMinutes,
-            ReviewPrompt = workspace.ReviewPrompt,
-            ExpandPrompt = workspace.ExpandPrompt,
+            SavedPrompts = workspace.SavedPrompts,
+            DisabledPrompts = workspace.DisabledPrompts,
             SessionFiles = workspace.SessionFiles,
             SessionSetupScript = workspace.SessionSetupScript,
-            GlobalReviewPrompt = environment.ReviewPrompt,
-            GlobalExpandPrompt = environment.ExpandPrompt,
+            GlobalSavedPrompts = environment.SavedPrompts,
             Descriptors = session.Descriptors.ToDictionary(pair => pair.Key, pair => pair.Value)
         };
     }

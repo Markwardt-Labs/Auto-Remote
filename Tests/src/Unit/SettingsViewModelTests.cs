@@ -122,44 +122,113 @@ public sealed class SettingsViewModelTests
         Assert.Equal("be brief", settings.Instructions);
     }
 
-    [Fact]
-    public async Task Prompts_ShowTheOverridesOfTheWorkspaceNextToTheGlobalPromptsAndApplyWithTheOtherEdits()
+    private readonly SavedPrompt globalReview = new() { Id = Guid.NewGuid(), Name = "Review", Prompt = "global review" };
+
+    private readonly SavedPrompt globalShip = new() { Id = Guid.NewGuid(), Name = "Ship", Prompt = "ship\nit" };
+
+    private readonly SavedPrompt own = new() { Id = Guid.NewGuid(), Name = "Mine", Prompt = "my prompt" };
+
+    private async Task<SettingsViewModel> WithPrompts()
     {
-        Session(Current with { ReviewPrompt = "own review", GlobalReviewPrompt = "global review", GlobalExpandPrompt = "global expand" });
+        Session(Current with { Instructions = "x", SavedPrompts = [own], DisabledPrompts = [globalShip.Id], GlobalSavedPrompts = [globalReview, globalShip] });
         Accept();
         SettingsViewModel settings = Settings();
         await Until(() => settings.Instructions.Length > 0);
-
-        Assert.Equal(("own review", string.Empty, "global review", "global expand"), (settings.ReviewPrompt, settings.ExpandPrompt, settings.GlobalReviewPrompt, settings.GlobalExpandPrompt));
-        Assert.False(settings.HasPending);
-
-        settings.ExpandPrompt = "  grow it  ";
-        Assert.True(settings.HasPending);
-        Assert.True(await settings.Apply());
-
-        Assert.Equal(("own review", "grow it"), (saved.Single().ReviewPrompt, saved.Single().ExpandPrompt));
+        return settings;
     }
 
     [Fact]
-    public async Task ClearingAPrompt_SendsNoOverrideSoTheGlobalPromptIsUsedAgain()
+    public async Task SavedPrompts_ShowTheOnesOfTheWorkspaceAndEveryGlobalOneOnUnlessTurnedOff()
     {
-        Session(Current with { ReviewPrompt = "own review", ExpandPrompt = "own expand", GlobalReviewPrompt = "global review" });
-        Accept();
-        SettingsViewModel settings = Settings();
-        await Until(() => settings.ReviewPrompt.Length > 0);
-        List<string?> changed = [];
-        settings.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+        SettingsViewModel settings = await WithPrompts();
 
-        settings.ClearReviewPromptCommand.Execute(null);
-        settings.ExpandPrompt = "   ";
-
-        Assert.Equal((string.Empty, true), (settings.ReviewPrompt, settings.HasPending));
-        Assert.Contains(nameof(SettingsViewModel.ReviewPrompt), changed);
-        Assert.True(await settings.Apply());
-        Assert.Equal((null, null), (saved.Single().ReviewPrompt, saved.Single().ExpandPrompt));
-
-        settings.ClearExpandPromptCommand.Execute(null);
+        Assert.Equal([("Mine", "my prompt")], settings.SavedPrompts.Rows.Select(row => (row.Name, row.Prompt)));
+        Assert.Equal([("Review", "global review", true), ("Ship", "ship it", false)], settings.GlobalPrompts.Select(row => (row.Name, row.Preview, row.IsOn)));
+        Assert.True(settings.HasGlobalPrompts);
         Assert.False(settings.HasPending);
+    }
+
+    [Fact]
+    public async Task SavedPrompts_TurningAGlobalOneOffOrOnIsSentWhenTheSettingsClose()
+    {
+        SettingsViewModel settings = await WithPrompts();
+        InheritedPromptViewModel review = settings.GlobalPrompts[0];
+
+        review.IsOn = false;
+        Assert.True(settings.HasPending);
+        review.IsOn = true;
+        Assert.False(settings.HasPending);
+
+        review.IsOn = false;
+        settings.GlobalPrompts[1].IsOn = true;
+        Assert.True(await settings.Apply());
+
+        Assert.Equal([globalReview.Id], saved.Single().DisabledPrompts);
+        Assert.Equal([own], saved.Single().SavedPrompts);
+        Assert.Equal([false, true], settings.GlobalPrompts.Select(row => row.IsOn));
+        Assert.False(settings.HasPending);
+    }
+
+    [Fact]
+    public async Task SavedPrompts_OfTheWorkspaceCanBeAddedEditedAndDeletedAndAreSentWhenTheSettingsClose()
+    {
+        SettingsViewModel settings = await WithPrompts();
+        SavedPromptListViewModel list = settings.SavedPrompts;
+
+        // A row nothing was typed in is nothing to send.
+        list.AddCommand.Execute(null);
+        Assert.Equal((2, true, "New Prompt", false), (list.Rows.Count, list.Rows[1].IsExpanded, list.Rows[1].Title, settings.HasPending));
+
+        list.Rows[1].Name = "  Docs ";
+        list.Rows[1].Prompt = " write the docs ";
+        list.Rows[0].Prompt = "my better prompt";
+        Assert.True(settings.HasPending);
+        Assert.True(await settings.Apply());
+
+        Assert.Equal([own with { Prompt = "my better prompt" }, new SavedPrompt { Id = Guid.Empty, Name = "Docs", Prompt = "write the docs" }], saved.Single().SavedPrompts);
+
+        list.Rows[0].AskDeleteCommand.Execute(null);
+        Assert.Equal((true, 2, false), (list.Rows[0].IsConfirmingDelete, list.Rows.Count, settings.HasPending));
+        list.Rows[0].CancelDeleteCommand.Execute(null);
+        Assert.False(list.Rows[0].IsConfirmingDelete);
+        list.Rows[0].AskDeleteCommand.Execute(null);
+        list.Rows[0].DeleteCommand.Execute(null);
+
+        Assert.True(settings.HasPending);
+        Assert.True(await settings.Apply());
+        Assert.Equal(["Docs"], saved[^1].SavedPrompts.Select(prompt => prompt.Name));
+    }
+
+    [Fact]
+    public async Task SavedPrompts_ABlankRowIsDeletedAtOnceAndStaysWhileTheSettingsAreReadAgain()
+    {
+        SettingsViewModel settings = await WithPrompts();
+        SavedPromptListViewModel list = settings.SavedPrompts;
+        list.Rows[0].IsExpanded = true;
+        list.AddCommand.Execute(null);
+
+        await settings.Reload();
+
+        Assert.Equal((2, true), (list.Rows.Count, list.Rows[0].IsExpanded));
+
+        list.Rows[1].AskDeleteCommand.Execute(null);
+
+        Assert.Equal((1, false), (list.Rows.Count, settings.HasPending));
+    }
+
+    [Fact]
+    public async Task SavedPrompts_CannotBeAddedBeforeTheSettingsWereReadSinceThatWouldReplaceThem()
+    {
+        TaskCompletionSource<WorkspaceSettings> slow = new();
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
+        SettingsViewModel settings = Settings();
+
+        Assert.False(settings.SavedPrompts.AddCommand.CanExecute(null));
+        Assert.False(settings.SavedPrompts.HasNone);
+
+        slow.SetResult(Current);
+        await Until(() => settings.SavedPrompts.AddCommand.CanExecute(null));
+        Assert.True(settings.SavedPrompts.HasNone);
     }
 
     [Fact]

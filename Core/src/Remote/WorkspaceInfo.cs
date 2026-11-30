@@ -41,14 +41,16 @@ public sealed record WorkspaceInfo
     public int? StatusMinutes { get; init; }
 
     /// <summary>
-    /// Gets the prompt the workspace's review button sends instead of the one of the server's environment, or <see langword="null" /> when it has none of its own. Set with <see cref="RemoteCommand.SetWorkspaceSettings" />.
+    /// Gets the saved prompts the workspace has of its own. The server's own view of the workspace: clients read them with <see cref="RemoteCommand.GetWorkspaceSettings" />, so that the list of workspaces does not carry them.
     /// </summary>
-    public string? ReviewPrompt { get; init; }
+    [JsonIgnore]
+    public IReadOnlyList<SavedPrompt> SavedPrompts { get; init; } = [];
 
     /// <summary>
-    /// Gets the prompt the workspace's expand button sends instead of the one of the server's environment, or <see langword="null" /> when it has none of its own. Set with <see cref="RemoteCommand.SetWorkspaceSettings" />.
+    /// Gets the identifiers of the saved prompts of the server's environment the workspace turned off. The server's own view of the workspace, like <see cref="SavedPrompts" />.
     /// </summary>
-    public string? ExpandPrompt { get; init; }
+    [JsonIgnore]
+    public IReadOnlyList<Guid> DisabledPrompts { get; init; } = [];
 
     /// <summary>
     /// Gets the files and folders, one path relative to the workspace folder per line, copied into every new side session, for what git ignores, or <see langword="null" /> for none.

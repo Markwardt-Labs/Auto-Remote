@@ -193,6 +193,28 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .msg.assistant .stamp { margin-top: 2px; }
 .chat-error { max-width: 820px; width: 100%; margin: 0 auto; padding: 4px 20px; }
 .composer { max-width: 820px; width: 100%; margin: 0 auto; padding: 4px 12px 12px; }
+/* The list the saved prompts button pops up, above it and within the window however narrow the chat is. */
+.prompt-menu { position: fixed; z-index: 20; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; padding: 12px; background: var(--elevated); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px #0008; }
+.prompt-menu[hidden] { display: none; }
+.prompt-menu .heading { font-weight: 600; }
+.prompt-menu .hint { font-size: 11px; }
+.prompt-menu .items { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.composer .prompt-menu button.prompt-item { display: block; width: 100%; height: auto; font-size: inherit; text-align: left; background: transparent; border: 0; border-radius: 4px; padding: 8px 6px; margin: 1px 0; user-select: none; -webkit-touch-callout: none; }
+.composer .prompt-menu button.prompt-item:hover { background: var(--hover); }
+.prompt-item .prompt-title { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prompt-item .prompt-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+/* The editor of a list of saved prompts in settings. */
+.prompt-row { border: 1px solid var(--border); border-radius: 4px; }
+.prompt-row > button.head { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; background: transparent; border: 0; padding: 6px 10px; }
+.prompt-row .titles { flex: 1; min-width: 0; }
+.prompt-row .titles > span, .prompt-switch .prompt-summary { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prompt-row .prompt-title { font-weight: 600; }
+.prompt-row .prompt-summary, .prompt-switch .prompt-summary { font-size: 11px; }
+.prompt-row .fields { padding: 2px 10px 10px; }
+.prompt-row .fields[hidden], .prompt-row .confirm-delete[hidden] { display: none; }
+.prompt-row .confirm-delete .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.prompt-switch { min-width: 0; }
+.prompt-switch label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer .box { display: flex; flex-wrap: wrap; align-content: center; justify-content: flex-end; align-items: center; gap: 6px; padding: 4px 0 4px 8px; box-sizing: border-box; height: 120px; min-height: 60px; }
 .composer textarea, .composer textarea:focus, .composer textarea:hover { flex: 1 1 100px; min-width: 100px; background: transparent; border: 0; border-radius: 0; padding: 0; min-height: 0; max-height: 100%; height: auto; resize: none; outline: none; align-self: center; }
 .composer .box button { align-self: center; user-select: none; -webkit-touch-callout: none; }
@@ -1833,6 +1855,7 @@ class Connection {
   // The commit of the Auto Commit action, which the chat notes with its message.
   gitAutoCommit(workspaceId, text) { return this.request("GitCommit", { workspaceId, text, autoCommit: true }); }
   getSavedInputs(workspaceId) { return this.request("GetSavedInputs", { workspaceId }).then(r => r.savedInputs); }
+  getSavedPrompts(workspaceId) { return this.request("GetSavedPrompts", { workspaceId }).then(r => r.savedPrompts); }
   saveInput(workspaceId, text, autoCommit) { return this.request("SaveInput", { workspaceId, text, autoCommit }).then(r => r.savedInputs); }
   queueInput(workspaceId, text, autoCommit) { return this.request("QueueInput", { workspaceId, text, autoCommit }).then(r => r.savedInputs); }
   setSavedInputAutoCommit(workspaceId, inputId, enabled) { return this.request("SetSavedInputAutoCommit", { workspaceId, inputId, enabled }).then(r => r.savedInputs); }
@@ -2004,8 +2027,7 @@ const icons = {
   pause: ["M4.5,2 L4.5,12 M9.5,2 L9.5,12", "1 1 12 12", 14],
   resume: ["M3.5,1.5 L11.5,7 L3.5,12.5 Z", "1.5 1 12 12", 14],
   finished: ["M1.5,6.5 L4.5,9.5 L10.5,2.5", "1 1.5 10 9", 12],
-  review: ["M6,1.5 A4.5,4.5 0 1 1 6,10.5 A4.5,4.5 0 1 1 6,1.5 Z M9.3,9.3 L12.5,12.5 M4,6 L5.4,7.4 L8,4.6", "1 1 12 12", 14],
-  expand: ["M8.5,1.5 L12.5,1.5 L12.5,5.5 M12.5,1.5 L7.8,6.2 M5.5,12.5 L1.5,12.5 L1.5,8.5 M1.5,12.5 L6.2,7.8", "1 1 12 12", 14],
+  savedPrompts: ["M3.5,1.5 L10.5,1.5 L10.5,12.5 L7,9.5 L3.5,12.5 Z M5.5,4.5 L8.5,4.5 M5.5,6.5 L8.5,6.5", "2.5 0.5 9 13", 14],
   autoCommit: ["M1,10 L4,10 M10,10 L13,10 M10,10 A3,3 0 1 1 4,10 A3,3 0 1 1 10,10 Z M4.5,3 L6.5,5 L10,1", "0 0 14 14", 14],
   trash: ["M1.5,3.5 L12.5,3.5 M5,3.5 L5,1.5 L9,1.5 L9,3.5 M3.5,3.5 L4,12.5 L10,12.5 L10.5,3.5 M5.8,6 L5.8,10 M8.2,6 L8.2,10", "0.5 0.5 13 13", 14],
   saveInput: ["M2,2 L10,2 L12,4 L12,12 L2,12 Z M4.5,2 L4.5,5.5 L9,5.5 L9,2 M4.5,12 L4.5,8 L9.5,8 L9.5,12", "1 1 12 12", 14],
@@ -2632,6 +2654,108 @@ class ImageViewer {
   }
 }
 
+const emptyId = "00000000-0000-0000-0000-000000000000";
+
+const samePrompts = (first, second) => first.length === second.length && first.every((prompt, i) => prompt.id === second[i].id && prompt.name === second[i].name && prompt.prompt === second[i].prompt);
+
+// A list of saved prompts as it is edited in settings, those of the global settings or a workspace's own: each row opens to its name, its text and the button that deletes it, which asks first.
+class PromptListEditor {
+  constructor(changed) {
+    this.changed = changed;
+    this.rows = [];
+    this.shown = false;
+    this.locked = false;
+    this.none = h("div", { class: "muted small", hidden: true }, "No saved prompts.");
+    this.list = h("div", { class: "stack tight" });
+    // Nothing is added before the list was read, since what was added would replace it.
+    this.addButton = h("button", { class: "block", disabled: true, onclick: () => this.add() }, "Add Prompt");
+    this.element = h("div", { class: "stack tight prompt-editor" }, this.none, this.list, this.addButton);
+  }
+
+  // Rows that hold the same already stay as they are, open or with a row yet to be filled in.
+  show(prompts) {
+    if (this.shown && samePrompts(this.build(), prompts)) {
+      return;
+    }
+
+    this.rows = prompts.map(prompt => this.row(prompt));
+    this.shown = true;
+    this.arrange();
+  }
+
+  // The list as it is sent to the server, trimmed as the server keeps it and without rows nothing was typed in.
+  build() {
+    return this.rows
+      .map(row => ({ id: row.id, name: row.name.value.replace(/[\r\n]+/g, " ").trim(), prompt: row.text.value.trim() }))
+      .filter(prompt => prompt.name || prompt.prompt);
+  }
+
+  setLocked(locked) {
+    this.locked = locked;
+    this.arrange();
+  }
+
+  add() {
+    const row = this.row({ id: emptyId, name: "", prompt: "" });
+    row.open(true);
+    this.rows.push(row);
+    this.arrange();
+  }
+
+  remove(row) {
+    this.rows = this.rows.filter(item => item !== row);
+    this.arrange();
+    this.changed();
+  }
+
+  arrange() {
+    this.list.replaceChildren(...this.rows.map(row => row.element));
+    this.none.hidden = !this.shown || this.rows.length > 0;
+    this.addButton.disabled = this.locked || !this.shown;
+
+    for (const control of this.list.querySelectorAll("input, textarea, button")) {
+      control.disabled = this.locked;
+    }
+  }
+
+  row(prompt) {
+    const row = { id: prompt.id };
+    const title = h("span", { class: "prompt-title" });
+    const preview = h("span", { class: "prompt-summary muted" });
+    const arrow = h("span", { class: "muted" });
+    const sync = () => {
+      title.textContent = row.name.value.trim() || "New Prompt";
+      preview.textContent = row.text.value.replace(/\s*\n\s*/g, " ").trim();
+      preview.hidden = preview.textContent === "";
+    };
+    const edit = () => { sync(); this.changed(); };
+    row.name = h("input", { type: "text", maxLength: 100, value: prompt.name, oninput: edit });
+    row.text = h("textarea", { rows: 3, value: prompt.prompt, oninput: edit });
+    const confirm = asking => {
+      deleteButton.hidden = asking;
+      confirmBox.hidden = !asking;
+    };
+    // Nothing is lost with a row nothing was typed in.
+    const deleteButton = h("button", { class: "block delete-prompt", onclick: () => row.name.value.trim() || row.text.value.trim() ? confirm(true) : this.remove(row) }, "Delete Prompt");
+    const confirmBox = h("div", { class: "stack tight confirm-delete", hidden: true },
+      h("div", { class: "muted" }, "Delete this prompt?"),
+      h("div", { class: "buttons" }, h("button", { onclick: () => confirm(false) }, "Cancel"), h("button", { class: "danger", onclick: () => this.remove(row) }, "Delete")));
+    const fields = h("div", { class: "stack tight fields", hidden: true }, h("div", { class: "muted" }, "Name"), row.name, h("div", { class: "muted" }, "Prompt"), row.text, deleteButton, confirmBox);
+    row.open = open => {
+      fields.hidden = !open;
+      arrow.textContent = open ? "\u25BE" : "\u25B8";
+
+      if (!open) {
+        confirm(false);
+      }
+    };
+    row.element = h("div", { class: "prompt-row" }, h("button", { class: "head", onclick: () => row.open(fields.hidden) }, h("span", { class: "titles" }, title, preview), arrow), fields);
+    row.open(false);
+    sync();
+    return row;
+  }
+}
+
 class WorkspaceView {
   constructor(connection, info, home) {
     this.connection = connection;
@@ -2715,8 +2839,17 @@ class WorkspaceView {
     this.restoreHeight = null;
     this.input = h("textarea", { rows: 1, placeholder: "Enter query...", oninput: () => this.inputChanged(), onkeydown: event => this.keyed(event) });
     this.sendButton = h("button", { class: "primary act", title: "Send. Right-click or hold for Send Options", hidden: true, onclick: () => this.submit() }, "↑");
-    this.reviewButton = h("button", { class: "primary act", title: "Review the workspace and its changes and fix any problems. Right-click or hold for Send Options", onclick: () => this.preset("review") }, icon("review"));
-    this.expandButton = h("button", { class: "primary act", title: "Expand upon the content of the workspace. Right-click or hold for Send Options", onclick: () => this.preset("expand") }, icon("expand"));
+    this.promptsButton = h("button", { class: "primary act prompts", title: "Saved Prompts", onclick: () => this.togglePromptMenu() }, icon("savedPrompts"));
+    this.promptItems = h("div", { class: "items" });
+    this.promptStatus = h("div", { class: "muted" });
+    this.promptMenu = h("div", { class: "prompt-menu", hidden: true },
+      h("div", { class: "heading" }, "Saved Prompts"),
+      h("div", { class: "hint muted" }, "Right-click or hold one for Send Options"),
+      this.promptStatus,
+      this.promptItems);
+    // Those read last, which show while they are read again.
+    this.knownPrompts = null;
+    this.promptReads = 0;
     this.pauseButton = h("button", { class: "primary act", title: "Pause: ask the AI to pause its current work", onclick: () => this.quick(pausePrompt) }, icon("pause"));
     this.resumeButton = h("button", { class: "primary act", title: "Resume: ask the AI to resume its unfinished work", onclick: () => this.quick(resumePrompt) }, icon("resume"));
     this.cancelLoopButton = h("button", { class: "act", hidden: true, title: "Cancel the loop (the work in progress keeps going)", onclick: () => this.cancelLoop() }, icon("loopcancel"));
@@ -2724,9 +2857,7 @@ class WorkspaceView {
     this.autoCommitText = h("span", {});
     this.autoCommitButton = h("button", { class: "when-done", hidden: true, onclick: () => this.toggleAutoCommit() }, icon("autoCommit"), this.autoCommitText);
     this.workRow = h("div", { class: "work-row", hidden: true }, this.autoCommitButton);
-    for (const [button, kind] of [[this.sendButton, "Custom"], [this.reviewButton, "Review"], [this.expandButton, "Expand"]]) {
-      offerOnHold(button, () => this.openSendOptions({ kind }));
-    }
+    offerOnHold(this.sendButton, () => this.openSendOptions());
 
     this.deletingInput = null;
     // What auto commit of a draft loaded into the box is, or null when it holds nothing that was loaded.
@@ -2787,7 +2918,7 @@ class WorkspaceView {
       h("div", { class: "chat-error" }, this.chatError.element),
       this.grip,
       this.savedPanel,
-      h("div", { class: "composer" }, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.loadInputButton, this.upNextButton, this.cancelLoopButton, this.reviewButton, this.expandButton, this.pauseButton, this.resumeButton, this.saveInputButton, this.sendButton, this.stopButton)), this.fileInput));
+      h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.loadInputButton, this.upNextButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.saveInputButton, this.sendButton, this.stopButton)), this.fileInput));
     this.historyList = h("div", { class: "items" });
     this.historyBody = h("div", { class: "pane-body history", hidden: true },
       h("div", { class: "head" }, h("div", {}, h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo, onclick: () => this.beginGit("remote") }, icon("remote")), h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo, onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
@@ -2947,11 +3078,12 @@ class WorkspaceView {
     };
     this.instructionsBox = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
     this.statusBox = h("input", { type: "number", min: "1", max: "1440", step: "1" });
-    this.reviewPromptBox = h("textarea", { rows: 2 });
-    this.expandPromptBox = h("textarea", { rows: 2 });
-    const promptRow = (label, box, title) => [
-      h("div", { class: "muted", style: "margin-top:8px" }, label),
-      h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, box, h("button", { class: "flat icon", title, onclick: () => { box.value = ""; this.settingsEdits++; } }, icon("close")))];
+    this.ownPrompts = new PromptListEditor(() => { this.settingsEdits++; });
+    this.promptSwitches = [];
+    this.promptSwitchList = h("div", { class: "stack tight" });
+    this.promptSwitchBox = h("div", { class: "stack tight", hidden: true },
+      h("div", { class: "muted small" }, "From the global settings. Turn one off to leave it out of this workspace."),
+      this.promptSwitchList);
     this.detailsBox = h("div", { class: "stack tight" });
     this.detailsSection = section("How it runs", this.detailsBox);
     this.detailsSection.hidden = true;
@@ -2975,12 +3107,14 @@ class WorkspaceView {
         switchRow("isWebAllowed", "Use the web"),
         switchRow("isImageGenerationAllowed", "Generate images"),
         switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task.")),
-      section("Instructions and prompts",
+      section("Instructions",
         h("div", { class: "muted" }, "Instructions"), this.instructionsBox,
         h("div", { class: "muted", style: "margin-top:8px" }, "Status interval (minutes)"),
-        h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, this.statusBox, h("button", { class: "flat icon", title: "Use the status interval of the global settings", onclick: () => { this.statusBox.value = ""; this.settingsEdits++; } }, icon("close"))),
-        ...promptRow("Review prompt", this.reviewPromptBox, "Use the review prompt of the global settings"),
-        ...promptRow("Expand prompt", this.expandPromptBox, "Use the expand prompt of the global settings"))
+        h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, this.statusBox, h("button", { class: "flat icon", title: "Use the status interval of the global settings", onclick: () => { this.statusBox.value = ""; this.settingsEdits++; } }, icon("close")))),
+      section("Saved prompts",
+        this.promptSwitchBox,
+        h("div", { class: "muted", style: "margin-top:8px" }, "This workspace's own"),
+        this.ownPrompts.element)
     ];
     this.sessionFilesBox = h("textarea", { rows: 3, placeholder: ".env" });
     this.setupScriptBox = h("input", { type: "text", placeholder: "Scripts/setup.cs" });
@@ -3023,6 +3157,21 @@ class WorkspaceView {
       }
     };
     document.addEventListener("keydown", this.keyListener);
+    // The list of saved prompts goes with a press outside it, Escape and a window that changes its size.
+    this.promptListeners = [
+      [document, "pointerdown", event => {
+        if (!this.promptMenu.contains(event.target) && !this.promptsButton.contains(event.target)) {
+          this.closePromptMenu();
+        }
+      }],
+      [document, "keydown", event => {
+        if (event.key === "Escape" && !this.promptMenu.hidden) {
+          event.preventDefault();
+          this.closePromptMenu();
+        }
+      }],
+      [window, "resize", () => this.closePromptMenu()]];
+    this.promptListeners.forEach(([target, name, listener]) => target.addEventListener(name, listener));
   }
 
   separator(left, right) {
@@ -3102,15 +3251,23 @@ class WorkspaceView {
     this.instructionsBox.value = settings.instructions ?? "";
     this.statusBox.value = settings.statusMinutes ?? "";
     this.statusBox.placeholder = settings.globalStatusMinutes ?? "";
-    this.reviewPromptBox.value = settings.reviewPrompt ?? "";
-    this.expandPromptBox.value = settings.expandPrompt ?? "";
-    this.reviewPromptBox.placeholder = settings.globalReviewPrompt ?? "";
-    this.expandPromptBox.placeholder = settings.globalExpandPrompt ?? "";
+    this.ownPrompts.show(settings.savedPrompts ?? []);
+    this.showPromptSwitches(settings.globalSavedPrompts ?? [], settings.disabledPrompts ?? []);
     this.sessionFilesBox.value = settings.sessionFiles ?? "";
     this.setupScriptBox.value = settings.sessionSetupScript ?? "";
     const details = Object.entries(settings.descriptors ?? {});
     this.detailsSection.hidden = details.length === 0;
     this.detailsBox.replaceChildren(...details.map(([name, value]) => h("div", { class: "row small", style: "display:flex;gap:12px" }, h("span", { class: "muted" }, name), h("span", {}, value))));
+  }
+
+  // Every global prompt, which the workspace offers unless it is turned off.
+  showPromptSwitches(prompts, disabled) {
+    this.promptSwitches = prompts.map(prompt => {
+      const box = h("input", { type: "checkbox", checked: !disabled.includes(prompt.id), disabled: !!this.delegation(), onchange: () => { this.settingsEdits++; } });
+      return { id: prompt.id, box, element: h("div", { class: "prompt-switch" }, h("label", { class: "check" }, box, h("span", {}, prompt.name)), h("span", { class: "prompt-summary muted" }, prompt.prompt.replace(/\s*\n\s*/g, " "))) };
+    });
+    this.promptSwitchList.replaceChildren(...this.promptSwitches.map(item => item.element));
+    this.promptSwitchBox.hidden = prompts.length === 0;
   }
 
   editedSettings() {
@@ -3121,8 +3278,8 @@ class WorkspaceView {
       ...Object.fromEntries(Object.entries(this.switches).map(([key, box]) => [key, box.checked])),
       instructions: this.instructionsBox.value.trim(),
       statusMinutes: this.statusBox.value.trim() === "" ? undefined : Math.min(1440, Math.max(1, Math.round(Number(this.statusBox.value)))),
-      reviewPrompt: this.reviewPromptBox.value.trim() || undefined,
-      expandPrompt: this.expandPromptBox.value.trim() || undefined,
+      savedPrompts: this.ownPrompts.build(),
+      disabledPrompts: this.promptSwitches.filter(item => !item.box.checked).map(item => item.id),
       sessionFiles: this.sessionFilesBox.value.trim() || undefined,
       sessionSetupScript: this.setupScriptBox.value.trim() || undefined
     };
@@ -3139,8 +3296,8 @@ class WorkspaceView {
       || ["isSandboxed", "isWebAllowed", "isImageGenerationAllowed", "isDelegationAllowed"].some(key => !!edited[key] !== !!this.current[key])
       || edited.instructions !== (this.current.instructions ?? "").trim()
       || (edited.statusMinutes ?? null) !== (this.current.statusMinutes ?? null)
-      || (edited.reviewPrompt ?? "") !== (this.current.reviewPrompt ?? "").trim()
-      || (edited.expandPrompt ?? "") !== (this.current.expandPrompt ?? "").trim()
+      || !samePrompts(edited.savedPrompts, this.current.savedPrompts ?? [])
+      || [...edited.disabledPrompts].sort().join() !== [...this.current.disabledPrompts ?? []].sort().join()
       || (edited.sessionFiles ?? "") !== (this.current.sessionFiles ?? "").trim()
       || (edited.sessionSetupScript ?? "") !== (this.current.sessionSetupScript ?? "").trim();
   }
@@ -3615,7 +3772,7 @@ class WorkspaceView {
   }
 
   // The choices of when and where something is sent and what happens afterwards.
-  async openSendOptions({ kind = "Custom" } = {}) {
+  async openSendOptions({ saved = null } = {}) {
     if (this.openingOptions || this.delegation()) {
       return;
     }
@@ -3624,40 +3781,27 @@ class WorkspaceView {
 
     // A dialog that opens after another workspace was chosen would be taken as one about that workspace.
     try {
-      let problem = null;
-      const read = async (ask, failed = () => {}) => {
+      const read = async ask => {
         try {
           return this.home.active === this ? await ask() : null;
         } catch (exception) {
-          failed(exception);
           return null;
         }
       };
-      let prompt = "";
-
-      if (kind !== "Custom") {
-        const settings = await read(() => this.connection.getWorkspaceSettings(this.info.id), exception => { problem = `The prompt could not be read: ${exception.message}`; });
-        prompt = ((kind === "Review" ? settings?.reviewPrompt ?? settings?.globalReviewPrompt : settings?.expandPrompt ?? settings?.globalExpandPrompt) ?? "").trim();
-        problem ??= prompt ? null : "The prompt of this button is empty.";
-      }
 
       const usage = await read(() => this.connection.getUsage(this.info.service));
       const swarm = await read(() => this.connection.swarm("GetSwarm"));
 
       if (this.home.active === this) {
-        this.showSendOptions({ kind, prompt, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
-
-        if (problem) {
-          this.home.dialogError.set(problem);
-        }
+        this.showSendOptions({ saved, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
       }
     } finally {
       this.openingOptions = false;
     }
   }
 
-  // Shows what is submitted (kind: what is in the message box, or the review or expand prompt) and when and where it goes.
-  showSendOptions({ kind: submission, prompt, windows, peers }) {
+  // Shows what is submitted (a saved prompt, or what is in the message box) and when and where it goes.
+  showSendOptions({ saved, windows, peers }) {
     const home = this.home;
     const main = home.workspaces.find(workspace => workspace.id === home.mainOf(this.info.id));
 
@@ -3666,7 +3810,8 @@ class WorkspaceView {
     }
 
     const repo = this.gitStatus.isRepo === true;
-    const custom = submission === "Custom";
+    const custom = saved === null;
+    const prompt = saved?.prompt ?? "";
     const typed = () => this.input.value.trim();
     // What a new session or a delegated task is given.
     const given = () => custom ? this.input.value : prompt;
@@ -3678,7 +3823,7 @@ class WorkspaceView {
     const canRepeat = () => this.loop === null && !hasFiles() && (canSendNow() || this.autoCommitState === "Committing");
     let update = () => {};
 
-    const submitted = h("div", { class: "submission" }, submission);
+    const submitted = h("div", { class: "submission" }, saved?.name ?? "Custom");
     const when = segments([["Now", "Now"], ["Next", "Next"], ["Repeat", "Repeat"]], canSendNow() ? "Now" : "Next", value => {
       // Where this chat takes nothing at once, Now is about a new session.
       where.set(value === "Now" && !canSendNow() ? "New" : value === "Now" ? where.value : "Chat");
@@ -4333,6 +4478,8 @@ class WorkspaceView {
     }
 
     this.lockedNote.hidden = !delegated;
+    this.ownPrompts.setLocked(delegated);
+    this.promptSwitches.forEach(item => { item.box.disabled = delegated; });
 
     if (delegated !== this.treeDelegated) {
       this.treeDelegated = delegated;
@@ -4347,6 +4494,8 @@ class WorkspaceView {
     this.connection.listeners.delete(this.listener);
     document.removeEventListener("keydown", this.keyListener);
     document.removeEventListener("click", this.menuListener);
+    this.promptListeners.forEach(([target, name, listener]) => target.removeEventListener(name, listener));
+    this.closePromptMenu();
     this.stopSync();
     this.voiceStarting = null;
 
@@ -5207,7 +5356,7 @@ class WorkspaceView {
     }
   }
 
-  // Queues a prompt that is not in the message box, such as the review prompt.
+  // Queues a prompt that is not in the message box, such as a saved prompt.
   async queuePrompt(text, commits) {
     this.chatNotice.hidden = true;
     const waited = this.notifyWhenReady;
@@ -5311,11 +5460,13 @@ class WorkspaceView {
     const empty = this.input.value.trim().length === 0 && this.attachments.length === 0;
     const halt = (state === "Working" && empty) || state === "Managing" || state === "Canceling";
     this.sendButton.hidden = empty || !!this.delegation();
-    this.reviewButton.disabled = !this.takesAiInput();
-    const prompting = empty && state !== "Managing" && state !== "Canceling";
-    this.reviewButton.hidden = !prompting;
-    this.expandButton.disabled = !this.takesAiInput();
-    this.expandButton.hidden = !prompting;
+    // It shows whatever the workspace does, since a prompt that cannot be sent at once opens Send Options.
+    this.promptsButton.hidden = !empty || !!this.delegation();
+
+    if (this.promptsButton.hidden) {
+      this.closePromptMenu();
+    }
+
     this.pauseButton.disabled = !this.takesAiInput();
     this.pauseButton.hidden = !(empty && state === "Working");
     this.resumeButton.disabled = !this.takesAiInput();
@@ -5512,26 +5663,72 @@ class WorkspaceView {
     this.renderAttachments();
   }
 
-  async preset(kind) {
-    if (this.input.value.trim() || this.attachments.length > 0 || !this.takesAiInput()) {
+  togglePromptMenu() {
+    if (this.promptMenu.hidden) {
+      this.openPromptMenu();
+    } else {
+      this.closePromptMenu();
+    }
+  }
+
+  closePromptMenu() {
+    this.promptMenu.hidden = true;
+  }
+
+  // The prompts are read anew each time the list opens, so what any client changed in the settings is there.
+  async openPromptMenu() {
+    this.promptMenu.hidden = false;
+    this.renderPromptMenu(null);
+    const read = ++this.promptReads;
+    const failure = new ErrorLine();
+    const result = await attempt(() => this.connection.getSavedPrompts(this.info.id), failure);
+
+    // Only the latest read counts, and what can no longer be told to be offered is not left to be chosen.
+    if (read === this.promptReads) {
+      this.knownPrompts = result.ok ? result.value : null;
+      this.renderPromptMenu(result.ok ? null : `The saved prompts could not be read: ${failure.element.textContent}`);
+    }
+  }
+
+  renderPromptMenu(problem) {
+    const prompts = this.knownPrompts;
+    this.promptStatus.textContent = problem ?? (prompts === null ? "Reading..." : prompts.length === 0 ? "No saved prompts. Add them in the workspace settings or the global settings." : "");
+    this.promptStatus.className = problem ? "error" : "muted";
+    this.promptStatus.hidden = this.promptStatus.textContent === "";
+    this.promptItems.replaceChildren(...(prompts ?? []).map(saved => {
+      const item = h("button", { class: "prompt-item", onclick: () => this.choosePrompt(saved) }, h("span", { class: "prompt-title" }, saved.name), h("span", { class: "prompt-summary muted" }, saved.prompt));
+      offerOnHold(item, () => {
+        this.closePromptMenu();
+        this.openSendOptions({ saved });
+      });
+      return item;
+    }));
+    this.placePromptMenu();
+  }
+
+  // Above the button and ending where it ends, moved right as far as it takes to stay in the window.
+  placePromptMenu() {
+    const button = this.promptsButton.getBoundingClientRect();
+    const width = Math.min(306, window.innerWidth - 16);
+    this.promptMenu.style.width = `${width}px`;
+    this.promptMenu.style.right = `${Math.min(Math.max(window.innerWidth - button.right, 8), window.innerWidth - width - 8)}px`;
+    this.promptMenu.style.bottom = `${window.innerHeight - button.top + 4}px`;
+    this.promptMenu.style.maxHeight = `${Math.max(button.top - 12, 120)}px`;
+  }
+
+  // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
+  async choosePrompt(saved) {
+    this.closePromptMenu();
+
+    if (this.input.value.trim() || this.attachments.length > 0 || this.delegation()) {
       return;
     }
 
-    const result = await attempt(async () => {
-      const settings = await this.connection.getWorkspaceSettings(this.info.id);
-      return ((kind === "review" ? settings.reviewPrompt ?? settings.globalReviewPrompt : settings.expandPrompt ?? settings.globalExpandPrompt) ?? "").trim();
-    }, this.chatError);
-
-    if (!result.ok) {
-      return;
+    if (!this.takesAiInput()) {
+      return this.openSendOptions({ saved });
     }
 
-    if (!result.value) {
-      this.chatError.set("The prompt of this button is empty.");
-      return;
-    }
-
-    await this.deliver(result.value, []);
+    await this.deliver(saved.prompt, []);
   }
 
   async quick(prompt) {
@@ -9484,8 +9681,7 @@ class AiEnvironmentScreen {
     const limitTip = "When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 15 minutes and told to resume once no window is at or past it";
     this.claudeMax = h("input", { type: "number", min: "1", max: "100", step: "any", title: limitTip });
     this.codexMax = h("input", { type: "number", min: "1", max: "100", step: "any", title: limitTip });
-    this.reviewPrompt = h("textarea", { rows: 2 });
-    this.expandPrompt = h("textarea", { rows: 2 });
+    this.promptEditor = new PromptListEditor(() => {});
     this.claudeCommand = this.text();
     this.claudeFolder = this.text();
     this.claudeKey = this.keyField("API key");
@@ -9540,10 +9736,11 @@ class AiEnvironmentScreen {
             newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
             newSwitch("showWork", "Show the work of the AI in the chat"),
             this.field("Instructions", this.newInstructions)),
-          section("Status and prompts",
-            this.field("Status interval (minutes)", this.statusMinutes),
-            this.field("Review prompt", this.reviewPrompt),
-            this.field("Expand prompt", this.expandPrompt)),
+          section("Status",
+            this.field("Status interval (minutes)", this.statusMinutes)),
+          section("Saved prompts",
+            h("div", { class: "muted small" }, "Every workspace offers these, unless its settings turn one off."),
+            this.promptEditor.element),
           section("Claude Code",
             this.field("Command", this.claudeCommand),
             this.field("Configuration folder (optional)", this.claudeFolder),
@@ -9662,8 +9859,7 @@ class AiEnvironmentScreen {
     this.statusMinutes.value = environment.statusMinutes ?? 5;
     this.claudeMax.value = environment.claudeMaxWindowPercent ?? 95;
     this.codexMax.value = environment.codexMaxWindowPercent ?? 95;
-    this.reviewPrompt.value = environment.reviewPrompt ?? "";
-    this.expandPrompt.value = environment.expandPrompt ?? "";
+    this.promptEditor.show(environment.savedPrompts ?? []);
 
     for (const [key, box] of Object.entries(this.newSwitches)) {
       box.checked = !!defaults[key];
@@ -9728,8 +9924,7 @@ class AiEnvironmentScreen {
       statusMinutes: this.statusMinutes.value.trim() === "" ? 5 : Math.min(1440, Math.max(1, Math.round(Number(this.statusMinutes.value)))),
       claudeMaxWindowPercent: this.percent(this.claudeMax),
       codexMaxWindowPercent: this.percent(this.codexMax),
-      reviewPrompt: this.reviewPrompt.value.trim(),
-      expandPrompt: this.expandPrompt.value.trim()
+      savedPrompts: this.promptEditor.build()
     };
   }
 

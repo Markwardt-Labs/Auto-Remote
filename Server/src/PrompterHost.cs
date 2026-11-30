@@ -145,7 +145,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
     private readonly IBuiltInInstructions builtIn = new BuiltInInstructions();
 
-    private readonly IStoredFile stored = new StoredFile([], true);
+    private readonly IStoredFile stored = new StoredFile([UpgradeToSavedPrompts], true);
 
     private IPrompter? prompter;
 
@@ -238,8 +238,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
                 ClaudeConfigFolder = Blank(environment.ClaudeConfigFolder),
                 CodexConfigFolder = Blank(environment.CodexConfigFolder),
                 NewWorkspaces = given.NewWorkspaces with { Instructions = (given.NewWorkspaces.Instructions ?? string.Empty).Trim() },
-                ReviewPrompt = string.IsNullOrWhiteSpace(environment.ReviewPrompt) ? defaults.ReviewPrompt : environment.ReviewPrompt.Trim(),
-                ExpandPrompt = string.IsNullOrWhiteSpace(environment.ExpandPrompt) ? defaults.ExpandPrompt : environment.ExpandPrompt.Trim(),
+                SavedPrompts = (environment.SavedPrompts ?? kept.SavedPrompts).Checked(),
                 ClaudeCommand = given.ClaudeCommand.Trim(),
                 CodexCommand = given.CodexCommand.Trim(),
                 LocalCommand = given.LocalCommand.Trim(),
@@ -481,6 +480,21 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
         AiEnvironment defaults = new();
         return defaults with { ClaudeCommand = claude ?? defaults.ClaudeCommand, CodexCommand = codex ?? defaults.CodexCommand, LocalCommand = local ?? defaults.LocalCommand, LocalServer = valid ? server! : defaults.LocalServer };
+    }
+
+    // The review and expand prompts become the first two saved prompts, with the texts they had.
+    private static void UpgradeToSavedPrompts(JsonObject content)
+    {
+        JsonArray prompts = [];
+
+        foreach ((string field, SavedPrompt standard) in new[] { ("reviewPrompt", SavedPrompt.DefaultReview), ("expandPrompt", SavedPrompt.DefaultExpand) })
+        {
+            string? prompt = content[field] is JsonValue value && value.TryGetValue(out string? text) ? text?.Trim() : null;
+            content.Remove(field);
+            prompts.Add(new JsonObject { ["id"] = standard.Id, ["name"] = standard.Name, ["prompt"] = string.IsNullOrEmpty(prompt) ? standard.Prompt : prompt });
+        }
+
+        content["savedPrompts"] = prompts;
     }
 
     private async Task<AiEnvironment> Read(CancellationToken cancellation)

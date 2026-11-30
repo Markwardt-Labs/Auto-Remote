@@ -103,10 +103,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
 
     private decimal? codexMaxWindowPercent = 95;
 
-    private string reviewPrompt = string.Empty;
-
-    private string expandPrompt = string.Empty;
-
     private IReadOnlyList<string> localModelNames = [];
 
     private IReadOnlyList<string> imageModelNames = [];
@@ -655,6 +651,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     public bool HasUpdate => Update is not null;
 
     /// <summary>
+    /// Gets the saved prompts every workspace offers, unless it turns one off.
+    /// </summary>
+    public SavedPromptListViewModel SavedPrompts { get; } = new();
+
+    /// <summary>
     /// Gets or sets how often, in minutes, the AI is told to report its status in every workspace that has no interval of its own; empty restores the default of 5.
     /// </summary>
     public decimal? StatusMinutes
@@ -679,24 +680,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     {
         get => codexMaxWindowPercent;
         set => Set(ref codexMaxWindowPercent, value);
-    }
-
-    /// <summary>
-    /// Gets or sets the prompt the review button sends in every workspace that has none of its own; empty restores the default.
-    /// </summary>
-    public string ReviewPrompt
-    {
-        get => reviewPrompt;
-        set => Set(ref reviewPrompt, value ?? string.Empty);
-    }
-
-    /// <summary>
-    /// Gets or sets the prompt the expand button sends in every workspace that has none of its own; empty restores the default.
-    /// </summary>
-    public string ExpandPrompt
-    {
-        get => expandPrompt;
-        set => Set(ref expandPrompt, value ?? string.Empty);
     }
 
     /// <summary>
@@ -757,8 +740,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase
             DelegatedTaskLimit = delegatedTaskLimit is { } tasks ? (int)Math.Clamp(Math.Round(tasks), 1, 16) : 1,
             ClaudeMaxWindowPercent = Percent(claudeMaxWindowPercent),
             CodexMaxWindowPercent = Percent(codexMaxWindowPercent),
-            ReviewPrompt = reviewPrompt.Trim(),
-            ExpandPrompt = expandPrompt.Trim()
+            SavedPrompts = SavedPrompts.Build()
         };
     }
 
@@ -792,8 +774,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         delegatedTaskLimit = environment.DelegatedTaskLimit;
         claudeMaxWindowPercent = (decimal)environment.ClaudeMaxWindowPercent;
         codexMaxWindowPercent = (decimal)environment.CodexMaxWindowPercent;
-        reviewPrompt = environment.ReviewPrompt;
-        expandPrompt = environment.ExpandPrompt;
+        SavedPrompts.Show(environment.SavedPrompts);
         defaults = environment.NewWorkspaces;
         string[] local = [environment.LocalModels.Fast, environment.LocalModels.Balanced, environment.LocalModels.Strong, environment.LocalModels.Max];
         int?[] contexts = [environment.LocalContexts?.Fast, environment.LocalContexts?.Balanced, environment.LocalContexts?.Strong, environment.LocalContexts?.Max];
@@ -815,7 +796,8 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         AiEnvironment wanted = Build();
         Notice = null;
 
-        if (baseline is null || wanted == baseline)
+        // A record compares its list as the one object it is, so the prompts are compared apart from the rest.
+        if (baseline is null || wanted with { SavedPrompts = baseline.SavedPrompts } == baseline && wanted.SavedPrompts.SequenceEqual(baseline.SavedPrompts))
         {
             return true;
         }

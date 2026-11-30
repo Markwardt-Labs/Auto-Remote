@@ -613,6 +613,15 @@ internal interface IServerConnection : IAsyncDisposable
     Task GitCommit(Guid id, string message, CancellationToken cancellation);
 
     /// <summary>
+    /// Lists the saved prompts a workspace offers.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>Those of the server's environment the workspace has not turned off, then its own.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IReadOnlyList<SavedPrompt>> GetSavedPrompts(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Commits every change of a workspace as the Auto Commit action, which the chat notes with the message.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1461,6 +1470,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<GitDiff> GetGitDiff(Guid id, string path, string? commit, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetGitDiff, WorkspaceId = id, Path = path, Commit = commit }, cancellation)).GitDiff ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SavedPrompt>> GetSavedPrompts(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetSavedPrompts, WorkspaceId = id }, cancellation)).SavedPrompts ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task GitCommit(Guid id, string message, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.GitCommit, WorkspaceId = id, Text = message }, cancellation);

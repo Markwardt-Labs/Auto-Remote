@@ -438,17 +438,38 @@
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource LoopCancelIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
-                <local:TouchButton Name="ReviewButton" Classes="primary" Command="{Binding ReviewCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.OpenSendOptionsCommand}" OptionsParameter="{x:Static local:SubmissionKind.Review}" ToolTip.Tip="Review the workspace and its changes and fix any problems. Right-click or hold for Send Options" ToolTip.Placement="Top"
+                <local:TouchButton Name="SavedPromptsButton" Classes="primary" DataContext="{Binding $parent[local:HomeView].DataContext.Active.PromptPicker}" Command="{Binding LoadCommand}" ToolTip.Tip="Saved Prompts" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
-                        IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowReviewButton, FallbackValue=False}"
+                        IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowPromptsButton, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                  <Path Classes="lineIcon" Data="{StaticResource ReviewIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                </local:TouchButton>
-                <local:TouchButton Name="ExpandButton" Classes="primary" Command="{Binding ExpandCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.OpenSendOptionsCommand}" OptionsParameter="{x:Static local:SubmissionKind.Expand}" ToolTip.Tip="Expand upon the content of the workspace. Right-click or hold for Send Options" ToolTip.Placement="Top"
-                        Width="34" Height="34" CornerRadius="4" Padding="0"
-                        IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowExpandButton, FallbackValue=False}"
-                        VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                  <Path Classes="lineIcon" MaxWidth="14" MaxHeight="14" Data="{StaticResource ExpandIconGeometry}" />
+                  <Path Classes="lineIcon" Data="{StaticResource SavedPromptsIconGeometry}" MaxWidth="14" MaxHeight="14" />
+                  <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedRight">
+                      <StackPanel Name="SavedPromptsList" Width="280" Spacing="4">
+                        <TextBlock Text="Saved Prompts" FontWeight="SemiBold" />
+                        <TextBlock Text="Right-click or hold one for Send Options" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                        <TextBlock Name="PromptsLoading" Text="Reading..." Classes="muted" IsVisible="{Binding IsLoading}" />
+                        <TextBlock Name="PromptsError" Text="{Binding Error}" Classes="error" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
+                        <TextBlock Name="PromptsNone" Text="No saved prompts. Add them in the workspace settings or the global settings." Classes="muted" TextWrapping="Wrap" IsVisible="{Binding HasNone}" />
+                        <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                          <ItemsControl ItemsSource="{Binding Prompts}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate>
+                                <local:TouchButton Classes="flat savedPrompt" Padding="8,6" Margin="0,1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                   Command="{Binding $parent[ItemsControl].DataContext.ChooseCommand}" CommandParameter="{Binding}"
+                                                   OptionsCommand="{Binding $parent[ItemsControl].DataContext.OptionsCommand}" OptionsParameter="{Binding}">
+                                  <StackPanel Spacing="2">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Prompt}" Classes="muted" FontSize="11" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                  </StackPanel>
+                                </local:TouchButton>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+                      </StackPanel>
+                    </Flyout>
+                  </Button.Flyout>
                 </local:TouchButton>
                 <local:TouchButton Classes="primary" Command="{Binding PauseCommand}" ToolTip.Tip="Pause: ask the AI to pause its current work" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
@@ -1014,7 +1035,7 @@
                   <ToggleSwitch IsChecked="{Binding IsDelegationAllowed}" Content="Let the AI delegate work" OnContent="" OffContent="" ToolTip.Tip="The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task." />
                 </StackPanel>
               </Expander>
-              <Expander Classes="section" Header="Instructions and prompts" IsExpanded="False">
+              <Expander Classes="section" Header="Instructions" IsExpanded="False">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
                   <TextBlock Text="Instructions" Classes="muted" />
                   <TextBox Text="{Binding Instructions}" PlaceholderText="Standing instructions for the AI..." AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="220" />
@@ -1025,20 +1046,29 @@
                       <Path Classes="lineIcon" MaxWidth="9" MaxHeight="9" Data="{StaticResource CloseIconGeometry}" />
                     </local:TouchButton>
                   </Grid>
-                  <TextBlock Text="Review prompt" Classes="muted" Margin="0,8,0,0" />
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                    <TextBox Grid.Column="0" Text="{Binding ReviewPrompt}" PlaceholderText="{Binding GlobalReviewPrompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="160" />
-                    <local:TouchButton Grid.Column="1" Classes="icon" ToolTip.Tip="Use the review prompt of the global settings" Command="{Binding ClearReviewPromptCommand}" VerticalAlignment="Top" Margin="0,4,0,0">
-                      <Path Classes="lineIcon" MaxWidth="9" MaxHeight="9" Data="{StaticResource CloseIconGeometry}" />
-                    </local:TouchButton>
-                  </Grid>
-                  <TextBlock Text="Expand prompt" Classes="muted" Margin="0,8,0,0" />
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                    <TextBox Grid.Column="0" Text="{Binding ExpandPrompt}" PlaceholderText="{Binding GlobalExpandPrompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="160" />
-                    <local:TouchButton Grid.Column="1" Classes="icon" ToolTip.Tip="Use the expand prompt of the global settings" Command="{Binding ClearExpandPromptCommand}" VerticalAlignment="Top" Margin="0,4,0,0">
-                      <Path Classes="lineIcon" MaxWidth="9" MaxHeight="9" Data="{StaticResource CloseIconGeometry}" />
-                    </local:TouchButton>
-                  </Grid>
+                </StackPanel>
+              </Expander>
+              <Expander Classes="section" Header="Saved prompts" IsExpanded="False">
+                <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
+                  <StackPanel Name="GlobalPromptSwitches" Spacing="4" IsVisible="{Binding HasGlobalPrompts}">
+                    <TextBlock Text="From the global settings. Turn one off to leave it out of this workspace." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding GlobalPrompts}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel Margin="0,0,0,4">
+                            <ToggleSwitch IsChecked="{Binding IsOn, Mode=TwoWay}" OnContent="" OffContent="">
+                              <ToggleSwitch.Content>
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                              </ToggleSwitch.Content>
+                            </ToggleSwitch>
+                            <TextBlock Text="{Binding Preview}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                  <TextBlock Text="This workspace's own" Classes="muted" Margin="0,8,0,0" />
+                  <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
                 </StackPanel>
               </Expander>
               <Expander Classes="section" Header="Side sessions" IsExpanded="False" IsVisible="{Binding HasSessionSettings}">

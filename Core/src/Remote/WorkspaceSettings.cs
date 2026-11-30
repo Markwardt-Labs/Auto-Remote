@@ -46,14 +46,14 @@ public sealed record WorkspaceSettings
     public string? Instructions { get; init; }
 
     /// <summary>
-    /// Gets the prompt the review button of this workspace sends instead of the one of the server's environment, or <see langword="null" /> to use that one. It belongs to the workspace, not to its AI session.
+    /// Gets the saved prompts the workspace has of its own, besides those of the server's environment, in the order they are listed. They belong to the workspace, not to its AI session.
     /// </summary>
-    public string? ReviewPrompt { get; init; }
+    public IReadOnlyList<SavedPrompt> SavedPrompts { get; init; } = [];
 
     /// <summary>
-    /// Gets the prompt the expand button of this workspace sends instead of the one of the server's environment, or <see langword="null" /> to use that one. It belongs to the workspace, not to its AI session.
+    /// Gets the identifiers of the saved prompts of the server's environment the workspace turned off, which it does not offer. Every other one, and one added to the environment later, it does. It belongs to the workspace, not to its AI session.
     /// </summary>
-    public string? ExpandPrompt { get; init; }
+    public IReadOnlyList<Guid> DisabledPrompts { get; init; } = [];
 
     /// <summary>
     /// Gets how often, in minutes, the AI of this workspace is told to report its status instead of the interval of the server's environment, or <see langword="null" /> to use that one. From 1 to 1440. It belongs to the workspace, not to its AI session.
@@ -76,14 +76,9 @@ public sealed record WorkspaceSettings
     public int GlobalStatusMinutes { get; init; }
 
     /// <summary>
-    /// Gets the review prompt of the server's environment, which the review button sends while <see cref="ReviewPrompt" /> is not set. It is only read; setting it has no effect.
+    /// Gets the saved prompts of the server's environment, which the workspace offers except those in <see cref="DisabledPrompts" />. It is only read; setting it has no effect.
     /// </summary>
-    public string GlobalReviewPrompt { get; init; } = string.Empty;
-
-    /// <summary>
-    /// Gets the expand prompt of the server's environment, which the expand button sends while <see cref="ExpandPrompt" /> is not set. It is only read; setting it has no effect.
-    /// </summary>
-    public string GlobalExpandPrompt { get; init; } = string.Empty;
+    public IReadOnlyList<SavedPrompt> GlobalSavedPrompts { get; init; } = [];
 
     /// <summary>
     /// Gets what the session reports about how it is run, written for a person: the provider, and once a prompt has chosen the model, the model and its settings. It is only read; setting it has no effect.
