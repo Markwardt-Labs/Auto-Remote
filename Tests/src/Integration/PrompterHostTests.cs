@@ -749,4 +749,47 @@ public sealed class PrompterHostTests : IDisposable
         Assert.Equal("This user may not use sudo on the server.", refused.Message);
         Assert.Equal("Configuring the Ollama service failed.", vague.Message);
     }
+
+    [Fact]
+    public async Task Set_KeepsTheSavedPromptsOfARequestThatLeavesThemOut()
+    {
+        PrompterHost host = await Configured();
+        await host.Set(host.Get() with { SavedPrompts = [new SavedPrompt { Id = Guid.Empty, Name = "Ship", Prompt = "ship it" }] }, CancellationToken.None);
+        JsonSerializerOptions wire = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        JsonObject request = JsonSerializer.SerializeToNode(host.Get(), wire)!.AsObject();
+        Assert.True(request.Remove("savedPrompts"));
+
+        AiEnvironment set = await host.Set(request.Deserialize<AiEnvironment>(wire)!, CancellationToken.None);
+
+        Assert.Equal(["Ship"], set.SavedPrompts.Select(prompt => prompt.Name));
+
+        // A list that is sent empty is one without any.
+        request["savedPrompts"] = new JsonArray();
+
+        Assert.Empty((await host.Set(request.Deserialize<AiEnvironment>(wire)!, CancellationToken.None)).SavedPrompts);
+    }
+
+    [Fact]
+    public async Task Configure_KeepsTheCopyMadeWhileUpgradingAsPrivateAsTheFileAlsoOneAnEarlierReleaseLeftOpen()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        UnixFileMode own = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        string path = Path.Combine(temp.Path, "environment.json");
+        await File.WriteAllTextAsync(path, """{"claudeApiKey":"sk-secret"}""");
+        File.SetUnixFileMode(path, own);
+
+        await Configured();
+
+        Assert.Equal((own, own), (File.GetUnixFileMode(path + ".v1.bak"), File.GetUnixFileMode(path)));
+
+        File.SetUnixFileMode(path + ".v1.bak", own | UnixFileMode.OtherRead | UnixFileMode.GroupRead);
+
+        await Configured();
+
+        Assert.Equal(own, File.GetUnixFileMode(path + ".v1.bak"));
+    }
 }

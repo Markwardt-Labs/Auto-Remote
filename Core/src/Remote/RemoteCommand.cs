@@ -367,7 +367,7 @@ public enum RemoteCommand
     SetShowWork,
 
     /// <summary>
-    /// Ends the automatic pause of a workspace without telling the AI to resume, turns auto commit off, pauses the queued inputs and ends the loop of the workspace if it has one, so nothing goes on by itself.
+    /// Ends the automatic pause of a workspace without telling the AI to resume and gives up the paused work: its commit is turned off, and whatever the chat runs by itself, a loop included, is held until <see cref="ResumeAutomation" />.
     /// </summary>
     CancelLimitPause,
 
@@ -482,7 +482,7 @@ public enum RemoteCommand
     DeleteSideSession,
 
     /// <summary>
-    /// Starts bringing the side session into its main workspace. The main AI is given the work at once, and the session is removed once it finishes.
+    /// Starts bringing the side session into its main workspace. The main AI does it in a turn of its own once main is free, and the session is removed once that finishes.
     /// </summary>
     IntegrateSideSession,
 

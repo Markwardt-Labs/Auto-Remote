@@ -1036,6 +1036,11 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal(("Mine", "my prompt", true), (mine.Name, mine.Prompt, mine.Id != Guid.Empty));
         Assert.Equal([ship.Id], own.DisabledPrompts);
         Assert.Equal([review, ship], own.GlobalSavedPrompts);
+
+        // One deleted from the environment since is no longer said to be turned off, which a client could not show.
+        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { SavedPrompts = [review] });
+
+        Assert.Empty((await service.GetSettings(workspace.Id, CancellationToken.None)).DisabledPrompts);
     }
 
     [Theory]

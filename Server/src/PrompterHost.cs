@@ -238,7 +238,8 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
                 ClaudeConfigFolder = Blank(environment.ClaudeConfigFolder),
                 CodexConfigFolder = Blank(environment.CodexConfigFolder),
                 NewWorkspaces = given.NewWorkspaces with { Instructions = (given.NewWorkspaces.Instructions ?? string.Empty).Trim() },
-                SavedPrompts = (environment.SavedPrompts ?? kept.SavedPrompts).Checked(),
+                // A request that leaves the list out reads as holding the very list a new server starts with, which is not to replace the one kept.
+                SavedPrompts = (environment.SavedPrompts is null || ReferenceEquals(environment.SavedPrompts, SavedPrompt.Defaults) ? kept.SavedPrompts : environment.SavedPrompts).Checked(),
                 ClaudeCommand = given.ClaudeCommand.Trim(),
                 CodexCommand = given.CodexCommand.Trim(),
                 LocalCommand = given.LocalCommand.Trim(),

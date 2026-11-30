@@ -1,17 +1,6 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// A running Ollama that Auto Remote started.
-/// </summary>
-internal interface IOllamaRun : IDisposable
-{
-    /// <summary>
-    /// Gets a value indicating whether the process is still running.
-    /// </summary>
-    bool IsRunning { get; }
-}
-
-/// <summary>
 /// Keeps the Ollama the local models run on set up the way the environment asks. Ollama reads its settings (the key and value cache type, flash attention, how long a model load may stall) from variables when it starts, so they cannot be changed in a running one: Auto Remote starts Ollama itself with them when it is not running, restarts the one it started when the choice changes, and says so when Ollama runs outside it.
 /// </summary>
 internal interface IOllamaService : IAsyncDisposable

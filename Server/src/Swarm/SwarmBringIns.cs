@@ -289,7 +289,11 @@ internal sealed class SwarmBringIns : ISwarmBringIns
 
         try
         {
-            (Guid workspace, SwarmTaskState state, bool changed, bool busy) = await book.Read(document => Find(document, taskId) is var task ? (task.WorkspaceId, task.State, task.ResultCommit is not null, task.TurnId is not null) : default);
+            (Guid workspace, SwarmTaskState state, bool changed, bool busy) = await book.Read(document =>
+            {
+                SwarmOutgoing task = Find(document, taskId);
+                return (task.WorkspaceId, task.State, task.ResultCommit is not null, task.TurnId is not null);
+            });
 
             if (state != SwarmTaskState.Done || !changed)
             {
@@ -331,7 +335,11 @@ internal sealed class SwarmBringIns : ISwarmBringIns
 
         try
         {
-            (Guid workspace, Guid? turn) = await book.Read(document => Find(document, taskId) is var task ? (task.WorkspaceId, task.TurnId) : default);
+            (Guid workspace, Guid? turn) = await book.Read(document =>
+            {
+                SwarmOutgoing task = Find(document, taskId);
+                return (task.WorkspaceId, task.TurnId);
+            });
 
             if (enabled)
             {
@@ -464,7 +472,11 @@ internal sealed class SwarmBringIns : ISwarmBringIns
                     throw new RequestException("The task is being brought in. Cancel that first, or let it finish.");
                 }
 
-                task = await book.Read(document => Find(document, taskId) is var found ? (found.WorkspaceId, found.Title, found.PeerName, found.Report, found.BaseCommit, found.ResultCommit ?? found.BaseCommit, found.BringIn, found.IsAsked) : default);
+                task = await book.Read(document =>
+                {
+                    SwarmOutgoing found = Find(document, taskId);
+                    return (found.WorkspaceId, found.Title, found.PeerName, found.Report, found.BaseCommit, found.ResultCommit ?? found.BaseCommit, found.BringIn, found.IsAsked);
+                });
                 RequireOpen(task.WorkspaceId);
                 // Held back, so it is not brought in while the session is made.
                 await book.Change(document =>
@@ -793,7 +805,11 @@ internal sealed class SwarmBringIns : ISwarmBringIns
 
     private async Task<IReadOnlyList<string>?> Prepare(WorkspaceInfo workspace, Guid taskId)
     {
-        (string title, string start, string result, string? report) = await book.Read(document => Find(document, taskId) is var task ? (task.Title, task.BaseCommit, task.ResultCommit!, task.Report) : default);
+        (string title, string start, string result, string? report) = await book.Read(document =>
+        {
+            SwarmOutgoing task = Find(document, taskId);
+            return (task.Title, task.BaseCommit, task.ResultCommit!, task.Report);
+        });
         string folder = ResultFolder(taskId);
 
         try

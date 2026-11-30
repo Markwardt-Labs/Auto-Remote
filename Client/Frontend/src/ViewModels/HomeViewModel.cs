@@ -177,6 +177,10 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private readonly Dictionary<Guid, bool> busyHeard = [];
 
+    private readonly Dictionary<Guid, bool> loopingHeard = [];
+
+    private readonly Dictionary<Guid, bool> waitingHeard = [];
+
     // The workspaces that finished and that no client has had on screen since, with when each did.
     private readonly Dictionary<Guid, DateTimeOffset> finished = [];
 
@@ -474,6 +478,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 if (before is not null)
                 {
                     before.Blur();
+                    // What is open about the workspace that goes is closed with it.
+                    before.SendOptions.IsOpen = false;
+                    before.LoopEditor.IsOpen = false;
                 }
 
                 Resources.IsSectionShown = value?.ShowSettings ?? false;
@@ -1207,17 +1214,27 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             BuildTopSections();
             LookAtFocused();
         }
-        else if (remoteEvent.Kind == RemoteEventKind.LoopChanged && (remoteEvent.Loop is not null ? looping.Add(remoteEvent.WorkspaceId) : looping.Remove(remoteEvent.WorkspaceId)))
+        else if (remoteEvent.Kind == RemoteEventKind.LoopChanged)
         {
-            BuildEntries();
+            loopingHeard[remoteEvent.WorkspaceId] = remoteEvent.Loop is not null;
+
+            if (Mark(looping, remoteEvent.WorkspaceId, remoteEvent.Loop is not null))
+            {
+                BuildEntries();
+            }
         }
         else if (remoteEvent.Kind == RemoteEventKind.SwarmChanged)
         {
             _ = RefreshSwarm();
         }
-        else if (remoteEvent.Kind == RemoteEventKind.QueueChanged && (remoteEvent.Queue is not null ? waiting.Add(remoteEvent.WorkspaceId) : waiting.Remove(remoteEvent.WorkspaceId)))
+        else if (remoteEvent.Kind == RemoteEventKind.QueueChanged)
         {
-            BuildEntries();
+            waitingHeard[remoteEvent.WorkspaceId] = remoteEvent.Queue is not null;
+
+            if (Mark(waiting, remoteEvent.WorkspaceId, remoteEvent.Queue is not null))
+            {
+                BuildEntries();
+            }
         }
     }
 
@@ -1470,8 +1487,20 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
         looping.Clear();
         looping.UnionWith(catalog.Looping);
+
+        foreach ((Guid id, bool runs) in loopingHeard)
+        {
+            Mark(looping, id, runs);
+        }
+
         waiting.Clear();
         waiting.UnionWith(catalog.Queued);
+
+        foreach ((Guid id, bool waits) in waitingHeard)
+        {
+            Mark(waiting, id, waits);
+        }
+
         delegations.Clear();
 
         foreach (WorkspaceDelegation delegation in catalog.Delegations)
@@ -1490,10 +1519,15 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // Puts a workspace into a set of them or takes it out, and says whether that changed the set.
+    private bool Mark(HashSet<Guid> set, Guid id, bool isIn) => isIn ? set.Add(id) : set.Remove(id);
+
     // States change often, so one heard while the list was on its way may be newer than what the list says.
     private Task<WorkspaceCatalog> List()
     {
         busyHeard.Clear();
+        loopingHeard.Clear();
+        waitingHeard.Clear();
         finishedHeard.Clear();
         return connection.ListWorkspaces(CancellationToken.None);
     }

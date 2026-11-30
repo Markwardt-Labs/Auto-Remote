@@ -31,7 +31,7 @@ public sealed record RemoteRequest
     public Guid? ParentId { get; init; }
 
     /// <summary>
-    /// Gets the saved input that <see cref="RemoteCommand.TakeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> is about.
+    /// Gets the saved input that <see cref="RemoteCommand.TakeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> is about, or the bring-in that <see cref="RemoteCommand.SetBringInCommit" /> is about.
     /// </summary>
     public Guid? InputId { get; init; }
 
@@ -106,7 +106,7 @@ public sealed record RemoteRequest
     public SideSessionStart? Start { get; init; }
 
     /// <summary>
-    /// Gets whether <see cref="RemoteCommand.ConfigureOllamaService" /> turns the optimized context on (<see langword="true" />) or off, whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> turns that on or off, or whether <see cref="RemoteCommand.SetAutoCommit" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> turns auto commit on or off.
+    /// Gets whether <see cref="RemoteCommand.ConfigureOllamaService" /> turns the optimized context on (<see langword="true" />) or off, whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> or <see cref="RemoteCommand.SetSwarmTaskBringIn" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, or whether <see cref="RemoteCommand.SetAutoCommit" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> turns auto commit on or off.
     /// </summary>
     public bool? Enabled { get; init; }
 
@@ -131,12 +131,12 @@ public sealed record RemoteRequest
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
     /// <summary>
-    /// Gets the cursor, taken from <see cref="ChatHistory.Older" />, before which <see cref="RemoteCommand.GetHistory" /> reads, or <see langword="null" /> to read the newest messages.
+    /// Gets the cursor, taken from <see cref="ChatHistory.Older" />, before which <see cref="RemoteCommand.GetHistory" /> reads, or the one from <see cref="ActivityPage.Older" /> before which <see cref="RemoteCommand.GetActivity" /> reads, or <see langword="null" /> to read the newest.
     /// </summary>
     public string? Before { get; init; }
 
     /// <summary>
-    /// Gets how many messages <see cref="RemoteCommand.GetHistory" /> reads at most, or <see langword="null" /> for the server's default.
+    /// Gets how many messages <see cref="RemoteCommand.GetHistory" />, commits <see cref="RemoteCommand.GetGitHistory" /> or entries <see cref="RemoteCommand.GetActivity" /> reads at most, or <see langword="null" /> for the server's default.
     /// </summary>
     public int? Limit { get; init; }
 

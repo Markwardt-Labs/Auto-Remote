@@ -235,6 +235,9 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private LoopInfo? activeLoop;
 
+    // Counts the changes of the loop that were told of.
+    private int loopHeard;
+
     private CancellationTokenSource? loopClock;
 
     private WorkspaceTab tab;
@@ -938,6 +941,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         }
         else if (remoteEvent.Kind == RemoteEventKind.LoopChanged)
         {
+            loopHeard++;
             ActiveLoop = remoteEvent.Loop;
             Chat.Notice = remoteEvent.Loop is null ? remoteEvent.Text : null;
         }
@@ -994,9 +998,17 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private async Task ReadLoop()
     {
+        int heard = loopHeard;
+
         try
         {
-            ActiveLoop = await connection.GetLoop(Workspace.Id, CancellationToken.None);
+            LoopInfo? read = await connection.GetLoop(Workspace.Id, CancellationToken.None);
+
+            // A loop told of while it was read is newer than what was read.
+            if (heard == loopHeard)
+            {
+                ActiveLoop = read;
+            }
         }
         catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
         {

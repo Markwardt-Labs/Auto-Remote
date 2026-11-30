@@ -71,6 +71,9 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
 
     private readonly TimeSpan previewInterval;
 
+    // Set while a read of the previewed file is waited for or under way and the file changes, which that read may not hold.
+    private bool previewAgain;
+
     private readonly int maxHistory = 100;
 
     private DateTimeOffset previewRead = DateTimeOffset.MinValue;
@@ -966,6 +969,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
     {
         if (previewWaiting)
         {
+            previewAgain = true;
             return;
         }
 
@@ -973,36 +977,41 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
 
         try
         {
-            TimeSpan wait = previewRead + previewInterval - DateTimeOffset.UtcNow;
-
-            if (wait > TimeSpan.Zero)
+            do
             {
-                await Task.Delay(wait);
-            }
+                TimeSpan wait = previewRead + previewInterval - DateTimeOffset.UtcNow;
 
-            if (preview is not { } open)
-            {
-                return;
-            }
+                if (wait > TimeSpan.Zero)
+                {
+                    await Task.Delay(wait);
+                }
 
-            FileContent? content = null;
-            int request = previewRequest;
-            bool read = await Attempt(async () => content = open.Image is { } shown ? await connection.ReadFileAgain(workspaceId, open.Path, shown.Version, CancellationToken.None) : await connection.ReadFile(workspaceId, open.Path, CancellationToken.None));
-            previewRead = DateTimeOffset.UtcNow;
+                // What changed up to here is in what is read now.
+                previewAgain = false;
 
-            if (request != previewRequest || !ReferenceEquals(preview, open))
-            {
-                return;
-            }
+                if (preview is not { } open)
+                {
+                    return;
+                }
 
-            if (!read)
-            {
-                Preview = null;
+                FileContent? content = null;
+                int request = previewRequest;
+                bool read = await Attempt(async () => content = open.Image is { } shown ? await connection.ReadFileAgain(workspaceId, open.Path, shown.Version, CancellationToken.None) : await connection.ReadFile(workspaceId, open.Path, CancellationToken.None));
+                previewRead = DateTimeOffset.UtcNow;
+
+                if (request == previewRequest && ReferenceEquals(preview, open))
+                {
+                    if (!read)
+                    {
+                        Preview = null;
+                    }
+                    else if (content is not null && (content.Text != open.Text || content.Truncated != open.Truncated || content.Path != open.Path || content.Image?.Version != open.Image?.Version))
+                    {
+                        Preview = content;
+                    }
+                }
             }
-            else if (content is not null && (content.Text != open.Text || content.Truncated != open.Truncated || content.Path != open.Path || content.Image?.Version != open.Image?.Version))
-            {
-                Preview = content;
-            }
+            while (previewAgain);
         }
         finally
         {

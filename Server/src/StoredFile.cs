@@ -11,7 +11,7 @@ internal interface IStoredFile
     int Version { get; }
 
     /// <summary>
-    /// Reads the file and upgrades what an earlier release wrote: the upgraded content replaces the file, after the original was kept next to it as <c>name.vN.bak</c> (<c>N</c> being the version it had; a copy that is already there is not overwritten).
+    /// Reads the file and upgrades what an earlier release wrote: the upgraded content replaces the file, after the original was kept next to it as <c>name.vN.bak</c> (<c>N</c> being the version it had; a copy that is already there is not overwritten). The copies of a private file are as private as the file.
     /// </summary>
     /// <param name="path">The path of the file.</param>
     /// <param name="cancellation">Cancels the read.</param>
@@ -47,6 +47,8 @@ internal sealed class StoredFile(IReadOnlyList<Action<JsonObject>> steps, bool i
     /// <inheritdoc />
     public async Task<JsonObject?> Read(string path, CancellationToken cancellation)
     {
+        KeepBackupsPrivate(path);
+
         if (!File.Exists(path))
         {
             return null;
@@ -90,7 +92,7 @@ internal sealed class StoredFile(IReadOnlyList<Action<JsonObject>> steps, bool i
 
         if (!File.Exists(backup))
         {
-            await File.WriteAllTextAsync(backup, text, cancellation);
+            await Create(backup, text, cancellation);
         }
 
         JsonObject upgraded = Stamped(content);
@@ -120,13 +122,37 @@ internal sealed class StoredFile(IReadOnlyList<Action<JsonObject>> steps, bool i
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temporary = path + ".tmp";
-        await File.WriteAllTextAsync(temporary, stamped.ToJsonString(options), cancellation);
+        await Create(temporary, stamped.ToJsonString(options), cancellation);
+        File.Move(temporary, path, true);
+    }
 
-        if (isPrivate && !OperatingSystem.IsWindows())
+    // A private file is never there for others to read, not even between being created and being given its mode.
+    private async Task Create(string path, string text, CancellationToken cancellation)
+    {
+        if (!isPrivate || OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            await File.WriteAllTextAsync(path, text, cancellation);
+            return;
         }
 
-        File.Move(temporary, path, true);
+        // A file left behind would keep its mode, so one is made anew.
+        File.Delete(path);
+        await using FileStream stream = new(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite });
+        await using StreamWriter writer = new(stream);
+        await writer.WriteAsync(text.AsMemory(), cancellation);
+    }
+
+    // An earlier release left its copies of private files readable by others.
+    private void KeepBackupsPrivate(string path)
+    {
+        if (!isPrivate || OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (string backup in Enumerable.Range(initial, Version).Select(version => $"{path}.v{version}.bak").Where(File.Exists))
+        {
+            File.SetUnixFileMode(backup, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
     }
 }

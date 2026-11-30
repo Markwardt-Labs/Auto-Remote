@@ -249,7 +249,7 @@ internal sealed class WorkQueue : IWorkQueue
         {
         }
 
-        // Loops do not survive a restart, and the swarm submits the delegated tasks it still has to do itself.
+        // A restored loop submits its own run, and the swarm submits the delegated tasks it still has to do itself.
         foreach (StoredEntry waiting in restored.Where(entry => entry.Source == WorkSource.Direct))
         {
             try

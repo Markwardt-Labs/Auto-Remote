@@ -1,39 +1,6 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// How a change of the Ollama service ended.
-/// </summary>
-internal enum RootOutcome
-{
-    /// <summary>
-    /// The change was made.
-    /// </summary>
-    Done,
-
-    /// <summary>
-    /// <c>sudo</c> did not accept the password.
-    /// </summary>
-    WrongPassword,
-
-    /// <summary>
-    /// The user may not use <c>sudo</c>, or <c>sudo</c> is not installed.
-    /// </summary>
-    NotAllowed,
-
-    /// <summary>
-    /// The change failed for another reason, which the result says.
-    /// </summary>
-    Failed
-}
-
-/// <summary>
-/// What a change of the Ollama service came to.
-/// </summary>
-/// <param name="Outcome">How it ended.</param>
-/// <param name="Message">The reason for an outcome that is not <see cref="RootOutcome.Done" />, or <see langword="null" />.</param>
-internal sealed record RootResult(RootOutcome Outcome, string? Message = null);
-
-/// <summary>
 /// The <c>ollama.service</c> unit of a Linux machine with systemd, which can only be changed with root rights: a drop-in file that sets the variables of the optimized context is written (or removed) and the service restarted through <c>sudo</c>, with the password of the server's user given on its standard input when passwordless sudo does not work.
 /// </summary>
 internal interface IOllamaServiceUnit

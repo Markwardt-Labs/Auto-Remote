@@ -21,12 +21,12 @@ public sealed record RemoteResponse
     public WorkspaceCatalog? Catalog { get; init; }
 
     /// <summary>
-    /// Gets the workspace answering <see cref="RemoteCommand.CreateWorkspace" />, <see cref="RemoteCommand.CloneWorkspace" />, <see cref="RemoteCommand.RenameWorkspace" />, <see cref="RemoteCommand.MoveWorkspace" />, <see cref="RemoteCommand.MoveWorkspaceToFolder" />, <see cref="RemoteCommand.SetShowWork" />, <see cref="RemoteCommand.CreateSideSession" /> or <see cref="RemoteCommand.RenameSideSession" />.
+    /// Gets the workspace answering <see cref="RemoteCommand.CreateWorkspace" />, <see cref="RemoteCommand.CloneWorkspace" />, <see cref="RemoteCommand.RenameWorkspace" />, <see cref="RemoteCommand.MoveWorkspace" />, <see cref="RemoteCommand.MoveWorkspaceToFolder" />, <see cref="RemoteCommand.SetShowWork" />, <see cref="RemoteCommand.CreateSideSession" />, <see cref="RemoteCommand.RenameSideSession" /> or <see cref="RemoteCommand.ContinueSwarmTask" />.
     /// </summary>
     public WorkspaceInfo? Workspace { get; init; }
 
     /// <summary>
-    /// Gets the group answering <see cref="RemoteCommand.CreateGroup" /> or <see cref="RemoteCommand.RenameGroup" />.
+    /// Gets the group answering <see cref="RemoteCommand.CreateGroup" />, <see cref="RemoteCommand.RenameGroup" /> or <see cref="RemoteCommand.MoveGroup" />.
     /// </summary>
     public WorkspaceGroup? Group { get; init; }
 

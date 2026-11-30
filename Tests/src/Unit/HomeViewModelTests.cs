@@ -388,6 +388,54 @@ public sealed class HomeViewModelTests
     }
 
     [Fact]
+    public async Task ALoopOrAWaitHeardWhileTheListWasOnItsWay_WinsOverWhatTheListSays()
+    {
+        TaskCompletionSource<WorkspaceCatalog> listing = new();
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).Returns(listing.Task);
+        Task starting = model.Start(focusFirst: false);
+
+        Looping(first, true);
+        Looping(second, false);
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = first.Id, Queue = new QueueStatus { Position = 1, Text = "x" } });
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = second.Id });
+        listing.SetResult(Catalog([], first, second) with { Looping = [second.Id], Queued = [second.Id] });
+        await starting;
+
+        Assert.Equal([("a", true, true), ("b", false, false)], model.Entries.Select(entry => (entry.Workspace!.Name, entry.IsLooping, entry.IsQueued)).Order());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALoopHeardOfWhileTheLoopWasRead_WinsOverWhatWasRead(bool runs)
+    {
+        TaskCompletionSource<LoopInfo?> reading = new();
+        connection.Setup(x => x.GetLoop(first.Id, It.IsAny<CancellationToken>())).Returns(reading.Task);
+        await model.Start();
+        await Task.Delay(50);
+
+        Looping(first, runs);
+        reading.SetResult(runs ? null : new LoopInfo { Settings = new LoopSettings { Prompt = "stale" }, StartedAt = DateTimeOffset.UnixEpoch });
+        await Task.Delay(50);
+
+        Assert.Equal(runs, model.Active!.IsLooping);
+    }
+
+    [Fact]
+    public async Task SwitchingToAnotherWorkspace_ClosesWhatIsOpenAboutTheOneLeft()
+    {
+        await model.Start();
+        WorkspaceViewModel left = model.Active!;
+        left.SendOptions.IsOpen = true;
+        left.LoopEditor.IsOpen = true;
+
+        model.Selected = second;
+
+        Assert.NotSame(left, model.Active);
+        Assert.Equal((false, false), (left.SendOptions.IsOpen, left.LoopEditor.IsOpen));
+    }
+
+    [Fact]
     public async Task SwitchingToAnotherWorkspace_AppliesTheSettingsEditsOfTheOneLeft()
     {
         connection.Setup(x => x.GetWorkspaceSettings(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());

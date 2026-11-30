@@ -2818,9 +2818,10 @@ class PromptListEditor {
       .filter(prompt => prompt.name || prompt.prompt);
   }
 
+  // The rows are left where they are, since taking one out would take the cursor out of it, and this is done with every change of the workspace's state.
   setLocked(locked) {
     this.locked = locked;
-    this.arrange();
+    this.enable();
   }
 
   add() {
@@ -2839,6 +2840,10 @@ class PromptListEditor {
   arrange() {
     this.list.replaceChildren(...this.rows.map(row => row.element));
     this.none.hidden = !this.shown || this.rows.length > 0;
+    this.enable();
+  }
+
+  enable() {
     this.addButton.disabled = this.locked || !this.shown;
 
     for (const control of this.list.querySelectorAll("input, textarea, button")) {
@@ -2906,6 +2911,7 @@ class WorkspaceView {
     this.nodes = [];
     this.previewRead = 0;
     this.previewWaiting = false;
+    this.previewAgain = false;
     this.previewRequest = 0;
     this.preview = null;
     this.tokens = [];
@@ -2935,6 +2941,7 @@ class WorkspaceView {
     this.agenda = { items: [], status: null, isStopped: false };
     this.agendaHeard = 0;
     this.limitHeard = 0;
+    this.loopHeard = 0;
     this.activity = { entries: [], older: null, loaded: false, loading: false, again: false, early: [], open: new Set() };
     this.activityError = new ErrorLine();
     this.scripts = { entries: [], selected: null, child: null, wanted: null, loaded: false, early: [] };
@@ -3172,7 +3179,7 @@ class WorkspaceView {
     this.searchList = h("div", { class: "list" });
     this.searchPane = h("div", { class: "searchpane", hidden: true },
       this.searchInput,
-      h("label", { class: "muted small" }, this.searchContent, " Search file contents"),
+      h("label", { class: "muted small" }, this.searchContent, " Search File Contents"),
       this.searchEmpty,
       this.searchList);
     this.searchOpen = false;
@@ -3801,8 +3808,15 @@ class WorkspaceView {
   }
 
   async loadLoop() {
+    const heard = this.loopHeard;
+
     try {
-      this.setLoop(await this.connection.getLoop(this.info.id), null);
+      const loop = await this.connection.getLoop(this.info.id);
+
+      // A loop told of while it was read is newer than what was read.
+      if (heard === this.loopHeard) {
+        this.showLoop(loop);
+      }
     } catch (exception) {
     }
   }
@@ -3866,11 +3880,16 @@ class WorkspaceView {
     this.home.updateLoop(this);
   }
 
+  // What a change of the loop that was told of brings: the loop, and why it ended, if it said, in place of the note under the chat.
   setLoop(loop, notice) {
-    const ended = this.loop !== null && !loop;
-    this.loop = loop;
     this.chatNotice.textContent = notice ?? "";
     this.chatNotice.hidden = !notice;
+    this.showLoop(loop);
+  }
+
+  showLoop(loop) {
+    const ended = this.loop !== null && !loop;
+    this.loop = loop;
     this.updateSend();
     this.home.updateLoop(this);
 
@@ -3896,7 +3915,7 @@ class WorkspaceView {
     }[settings.condition];
     const runs = loop.runs ?? 0;
     const line = settings.prompt.replace(/\s+/g, " ").trim();
-    return `Loop: "${line.length <= 40 ? line : `${line.slice(0, 40).trimEnd()}...`}", ${settings.intervalSeconds > 0 ? `every ${Math.round(settings.intervalSeconds / 6) / 10} min` : "back to back"}, ${ends ? ends() : "until cancelled"}${settings.autoCommit ? ", committing each run" : ""}, ${runs} run${runs === 1 ? "" : "s"} so far${loop.limitCheckAt ? ", waiting until the AI can run" : ""}${this.limitPause ? ", paused with the AI at the max usage window limit" : ""}`;
+    return `Loop: "${line.length <= 40 ? line : `${line.slice(0, 40).trimEnd()}...`}", ${settings.intervalSeconds > 0 ? `every ${Math.round(settings.intervalSeconds / 6) / 10} min` : "back to back"}, ${ends ? ends() : "until cancelled"}, ${runs} run${runs === 1 ? "" : "s"} so far${settings.autoCommit ? ", committing each run" : ""}${loop.limitCheckAt ? ", waiting until the AI can run" : ""}${this.limitPause ? ", paused with the AI at the max usage window limit" : ""}`;
   }
 
   loopNext() {
@@ -4925,6 +4944,7 @@ class WorkspaceView {
     }
 
     if (event.kind === "LoopChanged") {
+      this.loopHeard++;
       this.setLoop(event.loop ?? null, event.loop ? null : event.text ?? null);
       return;
     }
@@ -5342,6 +5362,7 @@ class WorkspaceView {
   renderSaved() {
     // The list is built anew, so it takes over where it was scrolled to.
     const scrolled = this.savedPanel.querySelector(".list")?.scrollTop ?? 0;
+    this.savedRepo = !!this.gitStatus.isRepo;
     this.savedPanel.hidden = !this.panelOpen;
 
     if (!this.panelOpen) {
@@ -5549,7 +5570,14 @@ class WorkspaceView {
   }
 
   async takeSaved(entry) {
+    // A second press before the answer would be told the input is gone.
+    if (this.takingSaved) {
+      return;
+    }
+
+    this.takingSaved = true;
     const result = await attempt(() => this.connection.takeSavedInput(this.info.id, entry.id), this.chatError);
+    this.takingSaved = false;
     this.closePanel();
 
     if (result.ok) {
@@ -6763,42 +6791,46 @@ class WorkspaceView {
   }
 
   async reloadPreview() {
+    // A change that comes while a read is waited for or under way may not be in it.
     if (this.previewWaiting) {
+      this.previewAgain = true;
       return;
     }
 
     this.previewWaiting = true;
 
     try {
-      const wait = this.previewRead + 3000 - Date.now();
+      do {
+        const wait = this.previewRead + 3000 - Date.now();
 
-      if (wait > 0) {
-        await new Promise(resolve => setTimeout(resolve, wait));
-      }
+        if (wait > 0) {
+          await new Promise(resolve => setTimeout(resolve, wait));
+        }
 
-      const open = this.preview;
+        // What changed up to here is in what is read now.
+        this.previewAgain = false;
+        const open = this.preview;
 
-      if (!open) {
-        return;
-      }
+        if (!open) {
+          return;
+        }
 
-      // A background read does not count as a request of its own, so it never supersedes what the user is opening.
-      const request = this.previewRequest;
-      const errors = new ErrorLine();
-      const result = await attempt(() => this.connection.readFile(this.info.id, open.path, open.image?.version), errors);
-      this.previewRead = Date.now();
+        // A background read does not count as a request of its own, so it never supersedes what the user is opening.
+        const request = this.previewRequest;
+        const errors = new ErrorLine();
+        const result = await attempt(() => this.connection.readFile(this.info.id, open.path, open.image?.version), errors);
+        this.previewRead = Date.now();
 
-      if (request !== this.previewRequest || this.preview?.path !== open.path) {
-        return;
-      }
+        if (request === this.previewRequest && this.preview?.path === open.path) {
+          this.filesError.set(errors.element.textContent);
 
-      this.filesError.set(errors.element.textContent);
-
-      if (!result.ok) {
-        this.closePreview();
-      } else if (open.image || result.value.image ? result.value.image?.version !== open.image?.version || result.value.path !== open.path : result.value.text !== open.text || result.value.truncated !== open.truncated || result.value.path !== open.path) {
-        this.showPreview(result.value);
-      }
+          if (!result.ok) {
+            this.closePreview();
+          } else if (open.image || result.value.image ? result.value.image?.version !== open.image?.version || result.value.path !== open.path : result.value.text !== open.text || result.value.truncated !== open.truncated || result.value.path !== open.path) {
+            this.showPreview(result.value);
+          }
+        }
+      } while (this.previewAgain);
     } finally {
       this.previewWaiting = false;
     }
@@ -6902,6 +6934,12 @@ class WorkspaceView {
 
   renderGit() {
     const status = this.gitStatus;
+
+    // The stored inputs offer committing only in a repository, which may be told after the list opened.
+    if (this.panelOpen && this.savedRepo !== !!status.isRepo) {
+      this.renderSaved();
+    }
+
     this.versionWrap.hidden = !status.isRepo;
     this.changesToggle.hidden = !status.isRepo;
     this.historyTab.hidden = !status.isRepo;
@@ -7723,6 +7761,8 @@ class Home {
     this.dialogError = new ErrorLine();
     this.busy = new Set();
     this.busyHeard = new Map();
+    this.loopingHeard = new Map();
+    this.queuedHeard = new Map();
     // The workspaces that finished and that no client has had on screen since, with when each did.
     this.finished = new Map();
     this.finishedHeard = new Map();
@@ -7748,6 +7788,7 @@ class Home {
       } else if (event.kind === "ActivityChanged") {
         this.callAttention(event.workspaceId, event.activityEntry);
       } else if (event.kind === "QueueChanged") {
+        this.queuedHeard.set(event.workspaceId, !!event.queue);
         const had = this.queued.has(event.workspaceId);
 
         if (event.queue) {
@@ -7775,6 +7816,7 @@ class Home {
         this.renderDrawer();
         this.lookAtFocused();
       } else if (event.kind === "LoopChanged") {
+        this.loopingHeard.set(event.workspaceId, !!event.loop);
         const had = this.looping.has(event.workspaceId);
 
         if (event.loop) {
@@ -8351,8 +8393,7 @@ class Home {
     this.groups = catalog.groups;
     this.setBusy(catalog.busy);
     this.setFinished(catalog.finished);
-    this.looping = new Set(catalog.looping ?? []);
-    this.queued = new Set(catalog.queued ?? []);
+    this.setLooping(catalog);
     this.setDelegations(catalog.delegations);
 
     for (const id of [...this.expanded]) {
@@ -8620,7 +8661,8 @@ class Home {
         }
       }, "Continue Anyway")
     };
-    asked.element = h("div", { class: "dialog", "data-view": view.info.id },
+    // Enter presses only the button that has the keyboard, so it never goes on past the limit by itself.
+    asked.element = h("div", { class: "dialog", "data-view": view.info.id, "data-button-only": "true" },
       h("h3", { class: "serif" }, "Paused automatically"),
       asked.text,
       asked.choice,
@@ -8723,6 +8765,8 @@ class Home {
   // States change often, so one heard while the list was on its way may be newer than what the list says.
   listWorkspaces() {
     this.busyHeard.clear();
+    this.loopingHeard.clear();
+    this.queuedHeard.clear();
     this.finishedHeard.clear();
     return this.connection.listWorkspaces();
   }
@@ -8732,6 +8776,22 @@ class Home {
       this.finished.set(id, at);
     } else {
       this.finished.delete(id);
+    }
+  }
+
+  // Which workspaces have a loop and which wait for the local AI, as a list of them says and as was heard since it was asked for.
+  setLooping(catalog) {
+    this.looping = new Set(catalog.looping ?? []);
+    this.queued = new Set(catalog.queued ?? []);
+
+    for (const [set, heard] of [[this.looping, this.loopingHeard], [this.queued, this.queuedHeard]]) {
+      for (const [id, is] of heard) {
+        if (is) {
+          set.add(id);
+        } else {
+          set.delete(id);
+        }
+      }
     }
   }
 
@@ -8786,8 +8846,7 @@ class Home {
     this.groups = result.value.groups;
     this.setBusy(result.value.busy);
     this.setFinished(result.value.finished);
-    this.looping = new Set(result.value.looping ?? []);
-    this.queued = new Set(result.value.queued ?? []);
+    this.setLooping(result.value);
     this.setDelegations(result.value.delegations);
     this.refreshSwarm();
 
@@ -9163,8 +9222,7 @@ class Home {
       this.sideSessions = (result.value.sessions ?? []).filter(session => session.side);
       this.groups = result.value.groups;
       this.setBusy(result.value.busy);
-      this.looping = new Set(result.value.looping ?? []);
-      this.queued = new Set(result.value.queued ?? []);
+      this.setLooping(result.value);
       this.setDelegations(result.value.delegations);
       this.buildEntries();
       this.renderDrawer();

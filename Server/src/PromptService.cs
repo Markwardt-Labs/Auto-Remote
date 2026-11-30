@@ -1103,7 +1103,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             StatusMinutes = workspace.StatusMinutes,
             GlobalStatusMinutes = environment.StatusMinutes,
             SavedPrompts = workspace.SavedPrompts,
-            DisabledPrompts = workspace.DisabledPrompts,
+            // One that was turned off and then deleted from the environment is left out, as it is when the settings are saved.
+            DisabledPrompts = [.. environment.SavedPrompts.Select(prompt => prompt.Id).Where(workspace.DisabledPrompts.Contains)],
             SessionFiles = workspace.SessionFiles,
             SessionSetupScript = workspace.SessionSetupScript,
             GlobalSavedPrompts = environment.SavedPrompts,

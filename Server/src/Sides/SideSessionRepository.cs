@@ -203,7 +203,7 @@ internal sealed class SideSessionRepository(IGitService git) : ISideSessionRepos
         string commit = await Output(main, ["rev-parse", "--verify", $"{baseCommit}^{{commit}}"], cancellation);
 
         // The commits the swarm made to hold uncommitted files, for any of its versions, are no history of the project.
-        while ((await Output(main, ["log", "-1", "--format=%an%n%s", commit], cancellation)).Split('\n') is ["Auto Remote", var subject] && subject.EndsWith("(Auto Remote)", StringComparison.Ordinal))
+        while ((await Output(main, ["log", "-1", "--format=%an%n%s", commit], cancellation)).Split('\n') is ["Auto Remote", string subject] && subject.EndsWith("(Auto Remote)", StringComparison.Ordinal))
         {
             commit = await Output(main, ["rev-parse", "--verify", $"{commit}^1"], cancellation);
         }

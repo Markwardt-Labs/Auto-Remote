@@ -657,7 +657,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public AsyncCommand CancelOverLimitCommand { get; }
 
     /// <summary>
-    /// Gets the command that ends the automatic pause without resuming anything and ends the loop, so nothing goes on by itself.
+    /// Gets the command that ends the automatic pause without resuming the work; what runs by itself in the chat, a loop included, is then held until it is resumed.
     /// </summary>
     public AsyncCommand CancelLimitPauseCommand { get; }
 

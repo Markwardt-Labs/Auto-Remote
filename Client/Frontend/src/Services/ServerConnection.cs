@@ -277,7 +277,7 @@ internal interface IServerConnection : IAsyncDisposable
     Task<string> RenderDiagram(string source, CancellationToken cancellation);
 
     /// <summary>
-    /// Ends the automatic pause of a workspace without telling the AI to resume, and ends the loop of the workspace if it has one.
+    /// Ends the automatic pause of a workspace without telling the AI to resume; what the chat runs by itself, a loop included, is then held until it is resumed.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="cancellation">Cancels the wait.</param>

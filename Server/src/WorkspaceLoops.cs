@@ -163,8 +163,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         DateTimeOffset? deadline = endsAsBefore ? run.Deadline : await Condition(run.Service, settings, DateTimeOffset.UtcNow, cancellation);
         int made = Volatile.Read(ref run.Runs);
 
-        // The run in progress is counted already, so with as many as were made it is the last.
-        if (!endsAsBefore && settings.Condition == LoopCondition.Runs && (settings.Runs < made || settings.Runs == made && !run.Running))
+        // With as many as were made, a run in progress that is one of them is the last; one that still waits to start is not counted yet.
+        if (!endsAsBefore && settings.Condition == LoopCondition.Runs && (settings.Runs < made || settings.Runs == made && !(run.Running && run.Counted)))
         {
             throw new RequestException($"The loop has made {made} run{(made == 1 ? string.Empty : "s")} already. Choose more than that, or cancel the loop.");
         }
@@ -423,6 +423,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 DateTimeOffset started = DateTimeOffset.UtcNow;
                 run.Schedule(started + TimeSpan.FromSeconds(run.Settings.IntervalSeconds));
                 Interlocked.Increment(ref run.Runs);
+                run.Counted = true;
                 events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
                 await Keep();
                 int gone = 0;
@@ -443,6 +444,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
                 if (ended.Task.IsCompleted && (await ended.Task).CouldNotRun)
                 {
+                    run.Counted = false;
                     Interlocked.Decrement(ref run.Runs);
                     reason = await Rest(id, run, unable++, (await ended.Task).Error);
 
@@ -502,6 +504,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     private void Turn(Guid id, LoopRun run, bool running)
     {
+        if (running)
+        {
+            run.Counted = false;
+        }
+
         run.Running = running;
 
         if (!run.Over)
@@ -630,6 +637,9 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         public volatile bool Over;
 
         public volatile bool Running;
+
+        // Whether the run under way is among the runs made, which it is once it has started.
+        public volatile bool Counted;
 
         public LoopSettings Settings => settings;
 

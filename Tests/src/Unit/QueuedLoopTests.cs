@@ -141,6 +141,28 @@ public sealed class QueuedLoopTests
     }
 
     [Fact]
+    public async Task ARunThatStillWaitsToStartIsNotAmongTheRunsALoopCanBeCutTo()
+    {
+        TaskCompletionSource<bool> second = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.Setup(x => x.Submit(workspace.Id, "again", WorkSource.Loop, It.IsAny<CancellationToken>())).ReturnsAsync(() => new WorkTicket(true, Interlocked.Increment(ref submitted) == 1 ? started.Task : second.Task));
+        following.Setup(x => x.TryExpect(workspace.Id, It.IsAny<WorkStep>(), It.IsAny<Action<WorkEnd>?>(), It.IsAny<Func<string?>?>())).Returns((Guid _, WorkStep _, Action<WorkEnd>? ended, Func<string?>? _) =>
+        {
+            ended!(new WorkEnd(ActivityOutcome.Done));
+            return true;
+        });
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "again" }, CancellationToken.None);
+        await Until(() => submitted == 1);
+        started.SetResult(true);
+        await Until(() => submitted == 2 && loops.IsRunning(workspace.Id));
+        Assert.Equal(1, loops.Get(workspace.Id)!.Runs);
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "again", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None));
+
+        Assert.StartsWith("The loop has made 1 run already.", refused.Message);
+        await loops.Cancel(workspace.Id);
+    }
+
+    [Fact]
     public async Task NoRunIsMadeWhileAQueuedInputGoesFirst()
     {
         goesFirst = true;

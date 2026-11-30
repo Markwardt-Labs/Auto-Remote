@@ -197,6 +197,16 @@
     <Style Selector="Border.topbar.working Button">
       <Setter Property="Foreground" Value="{DynamicResource OnWorking}" />
     </Style>
+    <!-- The words of what a button of the bar pops up lie on its own dark ground, not on the bar, and keep their own colors. -->
+    <Style Selector="Border.topbar.working StackPanel.popped > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    </Style>
+    <Style Selector="Border.topbar.working StackPanel.popped > TextBlock.muted">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+    </Style>
+    <Style Selector="Border.topbar.working StackPanel.popped > TextBlock.error">
+      <Setter Property="Foreground" Value="{DynamicResource Danger}" />
+    </Style>
     <!-- What a button of the top bar pops up belongs to it, so a button in there says that it is not one of the bar's own. -->
     <Style Selector="Border.topbar Button:not(.popped)">
       <Setter Property="Width" Value="34" />

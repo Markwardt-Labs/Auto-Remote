@@ -75,7 +75,8 @@ public sealed class FilesWatchTests
     [Fact]
     public async Task FilesChanged_ReloadsTheOpenFileAtMostOncePerIntervalNoMatterHowOftenItChanges()
     {
-        FilesViewModel files = await Previewing(TimeSpan.FromMilliseconds(600));
+        // Long enough that every change comes before the one read is due, also on a machine under load.
+        FilesViewModel files = await Previewing(TimeSpan.FromSeconds(2));
         int before = reads;
         text = "two";
 
@@ -89,6 +90,25 @@ public sealed class FilesWatchTests
         await Task.Delay(200);
 
         Assert.Equal(1, reads - before);
+    }
+
+    [Fact]
+    public async Task FilesChanged_WhileTheFileIsBeingReadAgainHasItReadOnceMore()
+    {
+        FilesViewModel files = await Previewing(TimeSpan.Zero);
+        TaskCompletionSource<FileContent> answer = new();
+        connection.SetupSequence(x => x.ReadFile(id, "src/a.txt", It.IsAny<CancellationToken>()))
+            .Returns(answer.Task)
+            .ReturnsAsync(new FileContent { Path = "src/a.txt", Text = "three" });
+        Changed("src");
+        await Task.Delay(100);
+
+        // The read under way was answered from the file as it was before this change.
+        Changed("src");
+        await Task.Delay(100);
+        answer.SetResult(new FileContent { Path = "src/a.txt", Text = "two" });
+
+        await Until(() => files.Preview?.Text == "three");
     }
 
     [Fact]

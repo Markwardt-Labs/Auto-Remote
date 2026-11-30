@@ -4330,6 +4330,34 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(happens, result);
     }
 
+    [Fact]
+    public async Task PauseIndicator_PopsUpWordsInTheirOwnColorsAlsoWhileTheBarIsColoredForWork()
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.ContinueLimitPause(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("no"));
+
+        string[] colors = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 1280);
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspace.Id, LimitPause = new LimitPause { Window = "5h", PercentUsed = 96, MaxPercent = 95, PausedAt = DateTimeOffset.UtcNow, NextCheckAt = DateTimeOffset.UtcNow } });
+            screen.Settle();
+            TouchButton indicator = screen.Named<TouchButton>("LimitPauseIndicatorButton");
+            Flyout flyout = (Flyout)indicator.Flyout!;
+            StackPanel panel = (StackPanel)flyout.Content!;
+            Click(screen.Window, indicator);
+            Wait(() => flyout.IsOpen && panel.IsEffectivelyVisible, 5000);
+            screen.Settle();
+            Click(screen.Window, panel.Children.OfType<Button>().Single());
+            screen.Settle();
+            Assert.Contains("working", indicator.GetVisualAncestors().OfType<Border>().First(border => border.Classes.Contains("topbar")).Classes);
+            Avalonia.Media.Color Of(string resource) => ((Avalonia.Media.ISolidColorBrush)Avalonia.Application.Current!.FindResource(resource)!).Color;
+            return panel.Children.OfType<TextBlock>().Select(block => new[] { "Text", "Muted", "Danger", "OnWorking" }.First(name => Of(name) == ((Avalonia.Media.ISolidColorBrush)block.Foreground!).Color)).ToArray();
+        });
+
+        Assert.Equal(["Text", "Muted", "Danger"], colors);
+    }
+
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]

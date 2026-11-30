@@ -1,0 +1,32 @@
+namespace Markwardt.AutoRemote.Server;
+
+/// <summary>
+/// How a <see cref="IHandshake" /> ended.
+/// </summary>
+internal enum HandshakeOutcome
+{
+    /// <summary>
+    /// The client supplied the correct key.
+    /// </summary>
+    Accepted,
+
+    /// <summary>
+    /// The client supplied a different key.
+    /// </summary>
+    WrongKey,
+
+    /// <summary>
+    /// The client closed the connection, sent more than the allowed length or sent something that is not a handshake line.
+    /// </summary>
+    Invalid,
+
+    /// <summary>
+    /// The client is a paired server, which sends no key and gets only the exchange of signed packages.
+    /// </summary>
+    Peer,
+
+    /// <summary>
+    /// No complete handshake line arrived in time.
+    /// </summary>
+    TimedOut
+}
