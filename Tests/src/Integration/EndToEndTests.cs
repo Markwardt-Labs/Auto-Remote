@@ -622,6 +622,28 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpdateLoop_OverTheWireChangesWhatTheNextRunOfTheSameLoopSends()
+    {
+        (WorkspaceInfo workspace, _) = await Repository("changed");
+        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate first way" }, CancellationToken.None);
+        await Sent(workspace.Id, "gate first way");
+        LoopInfo before = (await Loop(workspace.Id))!;
+
+        await connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "gate second way", Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+
+        LoopInfo after = (await Loop(workspace.Id))!;
+        Assert.Equal(("gate second way", 2, before.StartedAt, 1), (after.Settings.Prompt, after.Settings.Runs, after.StartedAt, after.Runs));
+        Gate("gate first way").Release();
+        await Sent(workspace.Id, "gate second way");
+        Gate("gate second way").Release();
+        await Received(items => items.Any(item => item.Kind == RemoteEventKind.LoopChanged && item.Loop is null && item.Text == "The loop made all its runs."));
+        await Idle(workspace.Id);
+        Assert.Equal(1, await SaidTimes(workspace.Id, "gate first way"));
+        RemoteException refused = await Assert.ThrowsAsync<RemoteException>(() => connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "x" }, CancellationToken.None));
+        Assert.Equal("No loop runs in this workspace.", refused.Message);
+    }
+
+    [Fact]
     public async Task AFailedRunNeverEndsALoopAndEachOneIsFlagged()
     {
         (WorkspaceInfo workspace, _) = await Repository("unlucky");

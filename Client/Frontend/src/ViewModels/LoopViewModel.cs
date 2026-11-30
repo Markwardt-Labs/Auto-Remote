@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The settings of a loop of the AI in a workspace, as Send Options takes them for Repeat: how often the prompt is sent and when the loop ends by itself.
+/// The settings of a loop of the AI in a workspace, as Send Options takes them for Repeat and the editor of a running loop changes them: how often the prompt is sent and when the loop ends by itself.
 /// </summary>
 internal sealed class LoopViewModel : ViewModelBase
 {
@@ -38,6 +38,9 @@ internal sealed class LoopViewModel : ViewModelBase
     private string? selectedWindow;
 
     private decimal? percent = 90;
+
+    // The settings of the running loop that is edited, whose values stay exactly as they were while what shows for them is left alone.
+    private LoopSettings? original;
 
     /// <summary>
     /// Gets the ways a loop can end by itself: the ones that need a usage window only when the AI service reports some.
@@ -165,21 +168,14 @@ internal sealed class LoopViewModel : ViewModelBase
     /// <returns>A task that completes once everything is read.</returns>
     public async Task Prepare()
     {
+        original = null;
         IntervalMinutes = 15;
         EndTime = new TimeSpan(TimeSpan.FromHours(23).Ticks);
         Hours = 2;
         Minutes = 0;
         Runs = 5;
         Percent = 90;
-        IReadOnlyList<string> names = [];
-
-        try
-        {
-            names = [.. (await connection.GetUsage(workspace.Service, CancellationToken.None)).Windows.Select(window => window.Name)];
-        }
-        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or ObjectDisposedException or InvalidDataException)
-        {
-        }
+        IReadOnlyList<string> names = await ReadWindows();
 
         windows = names;
         selectedWindow = names.Contains(selectedWindow ?? string.Empty) ? selectedWindow : names.FirstOrDefault();
@@ -190,6 +186,61 @@ internal sealed class LoopViewModel : ViewModelBase
         Raise(nameof(Windows));
         Raise(nameof(SelectedWindow));
     }
+
+    /// <summary>
+    /// Shows the settings of a running loop so they can be changed, with what they start from for the other ways of ending, and reads which usage windows the AI service reports.
+    /// </summary>
+    /// <param name="settings">What the loop runs with.</param>
+    /// <returns>A task that completes once everything is read. What the settings hold shows before that, and stays as it is changed meanwhile.</returns>
+    public async Task Load(LoopSettings settings)
+    {
+        original = settings;
+        IntervalMinutes = settings.IntervalSeconds / 60m;
+        EndTime = settings.Until is { } until ? TimeOfDay(until) : new TimeSpan(TimeSpan.FromHours(23).Ticks);
+        Hours = settings.DurationSeconds is { } seconds ? seconds / 3600 : 2;
+        Minutes = settings.DurationSeconds % 3600 / 60 ?? 0;
+        Runs = settings.Runs ?? 5;
+        Percent = (decimal?)settings.Percent ?? 90;
+        ShowWindows(settings.Window is { } watched ? [watched] : [], settings.Window);
+        SelectedCondition = All.First(choice => choice.Condition == settings.Condition);
+
+        IReadOnlyList<string> names = await ReadWindows();
+
+        // Another loop may be shown by now. The window the loop watches is offered even while the service does not report it.
+        if (ReferenceEquals(original, settings))
+        {
+            ShowWindows(settings.Window is { } kept && !names.Contains(kept) ? [.. names, kept] : names, selectedWindow);
+        }
+    }
+
+    private async Task<IReadOnlyList<string>> ReadWindows()
+    {
+        try
+        {
+            return [.. (await connection.GetUsage(workspace.Service, CancellationToken.None)).Windows.Select(window => window.Name)];
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or ObjectDisposedException or InvalidDataException)
+        {
+            return [];
+        }
+    }
+
+    private void ShowWindows(IReadOnlyList<string> names, string? selected)
+    {
+        string? chosen = selected is not null && names.Contains(selected) ? selected : names.FirstOrDefault();
+        LoopConditionChoice condition = selectedCondition;
+        windows = names;
+        Raise(nameof(Conditions));
+        Raise(nameof(Windows));
+        // A list that is replaced can drop what was chosen from it, which is therefore said after.
+        selectedWindow = chosen;
+        selectedCondition = condition;
+        Raise(nameof(SelectedWindow));
+        Raise(nameof(SelectedCondition));
+    }
+
+    // A time of day as the time picker holds it, to the minute.
+    private TimeSpan TimeOfDay(DateTimeOffset time) => new(time.ToLocalTime().Hour, time.ToLocalTime().Minute, 0);
 
     /// <summary>
     /// Builds the settings of the loop.
@@ -217,9 +268,21 @@ internal sealed class LoopViewModel : ViewModelBase
         switch (selectedCondition.Condition)
         {
             case LoopCondition.UntilTime:
+                // An end that was not touched stays the same moment, however far off it is.
+                if (original is { Condition: LoopCondition.UntilTime, Until: { } kept } && kept > now && endTime == TimeOfDay(kept))
+                {
+                    return settings with { Until = kept };
+                }
+
                 DateTimeOffset end = new DateTimeOffset(now.LocalDateTime.Date + (endTime ?? throw new InvalidOperationException("Choose the time the loop ends.")));
                 return settings with { Until = end <= now ? end.AddDays(1) : end };
             case LoopCondition.ForDuration:
+                // The boxes hold whole minutes, so a length left alone keeps the seconds they do not show.
+                if (original is { Condition: LoopCondition.ForDuration, DurationSeconds: { } length } && hours == length / 3600 && minutes == length % 3600 / 60)
+                {
+                    return settings with { DurationSeconds = length };
+                }
+
                 int seconds = (int)(((hours ?? 0) * 3600) + ((minutes ?? 0) * 60));
                 return seconds is > 0 and <= 24 * 86400 ? settings with { DurationSeconds = seconds } : throw new InvalidOperationException("The loop must run for a time between a minute and 24 days.");
             case LoopCondition.Runs:

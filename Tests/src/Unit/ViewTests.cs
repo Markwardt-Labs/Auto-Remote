@@ -4198,6 +4198,121 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
+    public async Task LoopIndicator_OpensAnEditorOfTheLoopWhoseChangesAreSavedFromIt(int width)
+    {
+        WorkspaceInfo workspace = Repository();
+        LoopSettings running = new() { Prompt = "check the build and fix what fails, as often as it takes", IntervalSeconds = 600, Condition = LoopCondition.UntilWindow, Window = "Week", Percent = 80, AutoCommit = true };
+        LoopInfo loop = new() { Settings = running, StartedAt = DateTimeOffset.UtcNow, Runs = 2, NextRunAt = DateTimeOffset.UtcNow.AddMinutes(9) };
+        connection.Setup(x => x.GetLoop(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(loop);
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Session", PercentUsed = 1, WindowMinutes = 300 }, new UsagePeriod { Name = "Week", PercentUsed = 1, WindowMinutes = 10080 }] });
+        LoopSettings? saved = null;
+        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Callback((Guid _, LoopSettings settings, CancellationToken _) => saved = settings).Returns(Task.CompletedTask);
+
+        (bool[] closed, string[] shown, string[] problems, bool[] ended) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            Grid panel = screen.Named<Grid>("LoopEditorPanel");
+            bool before = panel.IsEffectivelyVisible;
+            Click(screen.Window, screen.Named<TouchButton>("LoopIndicatorButton"));
+            screen.Settle();
+            T[] Seen<T>() where T : Control => [.. panel.GetVisualDescendants().OfType<T>().Where(item => item.IsEffectivelyVisible)];
+            ComboBox[] boxes = Seen<ComboBox>();
+            string[] shown =
+            [
+                $"{panel.IsEffectivelyVisible}",
+                screen.Named<TextBox>("LoopEditorPrompt").Text!,
+                screen.Named<TextBlock>("LoopEditorStatus").Text!,
+                // What was chosen stays chosen once the usage windows were read.
+                $"{(boxes[0].SelectedItem as LoopConditionChoice)?.Condition} {boxes[1].SelectedItem} of {boxes[1].ItemCount}",
+                string.Join(' ', Seen<NumericUpDown>().Select(box => $"{box.Value:0.##}")),
+                string.Join(' ', Seen<RadioButton>().Select(radio => $"{radio.Content}{(radio.IsChecked == true ? "*" : string.Empty)}")),
+                $"{screen.Named<Button>("LoopEditorClose").Content} {screen.Named<Button>("LoopEditorSave").Content}"
+            ];
+            string[] problems = screen.Misplaced(screen.Named<Border>("LoopEditorCard"));
+            screen.Named<TextBox>("LoopEditorPrompt").Text = "check the tests";
+            Seen<RadioButton>()[1].IsChecked = true;
+            screen.Settle();
+            Click(screen.Window, screen.Named<Button>("LoopEditorSave"));
+            screen.Settle();
+            bool afterSave = panel.IsEffectivelyVisible;
+            Click(screen.Window, screen.Named<TouchButton>("LoopIndicatorButton"));
+            screen.Settle();
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id, Text = "The loop made all its runs." });
+            screen.Settle();
+            bool[] ended = [panel.IsEffectivelyVisible, screen.Named<Button>("LoopEditorSave").IsEffectivelyEnabled, screen.Named<TextBlock>("LoopEditorStatus").Text!.StartsWith("This loop has ended", StringComparison.Ordinal)];
+            Click(screen.Window, screen.Named<Button>("LoopEditorClose"));
+            screen.Settle();
+            return (new[] { before, afterSave, panel.IsEffectivelyVisible }, shown, problems, ended);
+        });
+
+        Assert.Equal([false, false, false], closed);
+        Assert.Equal("True", shown[0]);
+        Assert.Equal(running.Prompt, shown[1]);
+        Assert.StartsWith("2 runs so far. The next prompt is sent in", shown[2]);
+        Assert.Equal("UntilWindow Week of 2", shown[3]);
+        Assert.Equal("10 80", shown[4]);
+        Assert.Equal("Commit* Don't Commit", shown[5]);
+        Assert.Equal("Close Save", shown[6]);
+        Assert.Empty(problems);
+        Assert.Equal(running with { Prompt = "check the tests", AutoCommit = false }, saved);
+        // The editor of a loop that ends under it stays, with what was typed, but saves nothing.
+        Assert.Equal([true, false, true], ended);
+    }
+
+    [Theory]
+    [InlineData("escape", true, "closed")]
+    [InlineData("enter", true, "saved")]
+    [InlineData("enter on close", true, "closed")]
+    [InlineData("shift in prompt", true, "line")]
+    [InlineData("enter in prompt", true, "saved")]
+    [InlineData("enter in prompt", false, "line")]
+    [InlineData("beside", true, "open")]
+    public async Task LoopEditor_EnterSavesAndEscapeClosesAsInSendOptions(string how, bool computer, string happens)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetLoop(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new LoopInfo { Settings = new LoopSettings { Prompt = "x" }, StartedAt = DateTimeOffset.UtcNow });
+
+        string result = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 900, computer ? ClientLayout.Panels : ClientLayout.Tabs);
+            screen.Model.Active!.EditLoopCommand.Execute(null);
+            screen.Settle();
+            TextBox box = screen.Named<TextBox>("LoopEditorPrompt");
+
+            if (how.EndsWith("in prompt", StringComparison.Ordinal))
+            {
+                box.Focus();
+                box.CaretIndex = 1;
+            }
+            else if (how == "enter on close")
+            {
+                screen.Named<Button>("LoopEditorClose").Focus();
+            }
+
+            screen.Settle();
+
+            if (how == "beside")
+            {
+                screen.Window.MouseDown(new Avalonia.Point(3, 3), Avalonia.Input.MouseButton.Left);
+                screen.Window.MouseUp(new Avalonia.Point(3, 3), Avalonia.Input.MouseButton.Left);
+            }
+            else
+            {
+                Avalonia.Input.Key key = how == "escape" ? Avalonia.Input.Key.Escape : Avalonia.Input.Key.Enter;
+                screen.Window.KeyPress(key, how.StartsWith("shift", StringComparison.Ordinal) ? Avalonia.Input.RawInputModifiers.Shift : Avalonia.Input.RawInputModifiers.None, key == Avalonia.Input.Key.Escape ? Avalonia.Input.PhysicalKey.Escape : Avalonia.Input.PhysicalKey.Enter, null);
+            }
+
+            screen.Settle();
+            bool wasSaved = connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.UpdateLoop));
+            return wasSaved ? "saved" : !screen.Model.Active.LoopEditor.IsOpen ? "closed" : box.Text!.Contains('\n') ? "line" : "open";
+        });
+
+        Assert.Equal(happens, result);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
     public async Task PauseIndicator_OffersToContinueAnywayWhileSomeOfTheWindowIsLeftAndClosesOnceThePauseEnds(int width)
     {
         WorkspaceInfo workspace = Repository();

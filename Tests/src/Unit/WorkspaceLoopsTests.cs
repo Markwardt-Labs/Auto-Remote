@@ -704,4 +704,245 @@ public sealed class WorkspaceLoopsTests : IDisposable
         Assert.Equal("The loop ran for the time it was given.", Ended());
         Assert.Single(Session.Prompts);
     }
+
+    private IEnumerable<string> Sent() => prompter.Sessions.SelectMany(session => session.Prompts).Select(prompt => prompt.Text);
+
+    // The prompt of each run is held back until the test lets it go.
+    private TaskCompletionSource Held()
+    {
+        TaskCompletionSource release = new();
+        prompter.OnCreate = session => session.ReplyWith(prompt => release.Task.IsCompleted ? [new PromptMessageEvent { Text = "reply" }] : Slow(release.Task, "held reply"));
+        return release;
+    }
+
+    [Fact]
+    public async Task Update_ChangesWhatTheRunsAfterTheOneUnderWaySendAndKeepsTheSameLoop()
+    {
+        TaskCompletionSource release = Held();
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "first", Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1 } && prompter.Sessions.Count == 1 && Session.Prompts.Count == 1);
+        DateTimeOffset started = loops.Get(workspace.Id)!.StartedAt;
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "  second  ", Condition = LoopCondition.Runs, Runs = 3 }, CancellationToken.None);
+
+        LoopInfo info = loops.Get(workspace.Id)!;
+        Assert.Equal(("second", 3, 1, true, started), (info.Settings.Prompt, info.Settings.Runs, info.Runs, info.IsRunning, info.StartedAt));
+        Assert.Equal("second", Changes().Last().Loop!.Settings.Prompt);
+        Assert.Equal(["first"], Sent());
+        Assert.Empty(Session.Prompts[0].Steered);
+
+        release.SetResult();
+        await Until(() => loops.Get(workspace.Id) is null);
+
+        Assert.Equal(["first", "second", "second"], Sent());
+        Assert.Equal("The loop made all its runs.", Ended());
+    }
+
+    [Fact]
+    public async Task Update_ShorteningTheIntervalEndsTheWaitUnderWayAndMovesWhenTheNextRunIsDue()
+    {
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+        DateTimeOffset due = loops.Get(workspace.Id)!.NextRunAt!.Value;
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 1800, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        Assert.Equal(due.AddSeconds(-1800), loops.Get(workspace.Id)!.NextRunAt);
+        await Task.Delay(100);
+        Assert.Single(Sent());
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 0, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+
+        await Until(() => loops.Get(workspace.Id) is null);
+        Assert.Equal(2, Sent().Count());
+    }
+
+    [Fact]
+    public async Task Update_LengtheningTheIntervalHoldsBackTheRunThatWasAboutDue()
+    {
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 1 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
+        await Task.Delay(1400);
+
+        Assert.Single(Sent());
+        await loops.Cancel(workspace.Id);
+    }
+
+    [Fact]
+    public async Task Update_KeepsTheEndOfAWayOfEndingLeftAsItWasAndCountsAChangedOneFromNow()
+    {
+        using TempFolder data = new();
+        using CancellationTokenSource server = new();
+        TaskCompletionSource release = Held();
+        WorkspaceLoops loops = Create();
+        await loops.Open(data.Path, server.Token);
+        DateTimeOffset? Deadline() => JsonNode.Parse(File.ReadAllText(Path.Combine(data.Path, "loops.json")))!["loops"]![workspace.Id.ToString()]!["deadline"]?.GetValue<DateTimeOffset>();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.ForDuration, DurationSeconds = 600 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1 });
+        DateTimeOffset first = Deadline()!.Value;
+        await Task.Delay(50);
+
+        // What another way of ending went by says nothing about this one.
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.ForDuration, DurationSeconds = 600, Runs = 9 }, CancellationToken.None);
+
+        Assert.Equal(first, Deadline());
+        DateTimeOffset before = DateTimeOffset.UtcNow;
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.ForDuration, DurationSeconds = 1200 }, CancellationToken.None);
+
+        Assert.InRange(Deadline()!.Value, before.AddSeconds(1200), DateTimeOffset.UtcNow.AddSeconds(1200));
+        DateTimeOffset chosen = DateTimeOffset.UtcNow.AddHours(2);
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.UntilTime, Until = chosen }, CancellationToken.None);
+        Assert.Equal(chosen, Deadline());
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.Forever }, CancellationToken.None);
+        Assert.Null(Deadline());
+
+        // Once the server stops nothing more is written, so the folder can go.
+        await server.CancelAsync();
+        release.SetResult();
+        await Task.Delay(100);
+    }
+
+    [Fact]
+    public async Task Update_ToAShorterLengthOfTimeEndsTheLoopThen()
+    {
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.ForDuration, DurationSeconds = 600 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.ForDuration, DurationSeconds = 1 }, CancellationToken.None);
+
+        await Until(() => loops.Get(workspace.Id) is null);
+        Assert.Equal("The loop ran for the time it was given.", Ended());
+    }
+
+    [Theory]
+    [InlineData(" ", 0, LoopCondition.Forever, null, "The loop's prompt is empty.")]
+    [InlineData("new", 86401, LoopCondition.Forever, null, "The interval must be between 0 seconds and 24 hours.")]
+    [InlineData("new", 0, LoopCondition.Runs, null, "Choose how many runs the loop makes.")]
+    [InlineData("new", 0, LoopCondition.Runs, 0, "Choose how many runs the loop makes.")]
+    [InlineData("new", 0, LoopCondition.UntilTime, null, "Choose when the loop ends.")]
+    [InlineData("new", 0, LoopCondition.ForDuration, null, "Choose how long the loop runs.")]
+    [InlineData("new", 0, LoopCondition.UntilWindow, null, "Choose the usage window to watch.")]
+    public async Task Update_RefusesSettingsThatAreNotValidAndLeavesTheLoopAsItWas(string prompt, int interval, LoopCondition condition, int? runs, string message)
+    {
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
+        LoopSettings before = loops.Get(workspace.Id)!.Settings;
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = prompt, IntervalSeconds = interval, Condition = condition, Runs = runs }, CancellationToken.None));
+
+        Assert.Equal(message, refused.Message);
+        Assert.Equal(before, loops.Get(workspace.Id)!.Settings);
+        await loops.Cancel(workspace.Id);
+    }
+
+    [Fact]
+    public async Task Update_RefusesANumberOfRunsThatWasReachedUnlessItsLastRunIsUnderWay()
+    {
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None));
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+
+        Assert.Equal("The loop has made 1 run already. Choose more than that, or cancel the loop.", refused.Message);
+        Assert.Equal(2, loops.Get(workspace.Id)!.Settings.Runs);
+        await loops.Cancel(workspace.Id);
+    }
+
+    [Fact]
+    public async Task Update_ToAsManyRunsAsWereMadeMakesTheRunUnderWayTheLast()
+    {
+        TaskCompletionSource release = Held();
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go" }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: true } && prompter.Sessions.Count == 1);
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        release.SetResult();
+
+        await Until(() => loops.Get(workspace.Id) is null);
+        Assert.Equal("The loop made all its runs.", Ended());
+        Assert.Single(Sent());
+    }
+
+    [Fact]
+    public async Task Update_RefusesWithoutALoopAlsoForOneThatEndedWhileTheWindowsWereRead()
+    {
+        WorkspaceLoops loops = Create();
+        RequestException none = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go" }, CancellationToken.None));
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
+        TaskCompletionSource<UsageStatus> reading = new();
+        usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(reading.Task);
+        Task changing = loops.Update(workspace.Id, new LoopSettings { Prompt = "new", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 50 }, CancellationToken.None);
+
+        await loops.Cancel(workspace.Id);
+        reading.SetResult(Status(10));
+        RequestException ended = await Assert.ThrowsAsync<RequestException>(() => changing);
+
+        Assert.Equal(("No loop runs in this workspace.", "The loop has ended."), (none.Message, ended.Message));
+        Assert.Null(loops.Get(workspace.Id));
+        Assert.Null(Changes().Last().Loop);
+    }
+
+    [Fact]
+    public async Task Update_EndsTheWaitOfALoopThatCouldNotRunAndTriesWithWhatItWasChangedTo()
+    {
+        ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "offline")]);
+        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMinutes(10));
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id)?.LimitCheckAt is not null);
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "try this", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+
+        await Until(() => loops.Get(workspace.Id) is null);
+        Assert.Equal(["go", "try this"], Sent());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, null)]
+    public async Task Update_ChangesWhetherTheRunsAfterItAreCommitted(bool commits, bool? expected)
+    {
+        List<WorkStep> asked = [];
+        WorkspaceLoops loops = Followed(Following(new ConcurrentQueue<WorkEnd>(), asked));
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.Runs, Runs = 2, AutoCommit = !commits }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 2, AutoCommit = commits }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is null);
+
+        Assert.Equal([commits ? null : (bool?)true, expected], asked.Select(step => step.Commit));
+    }
+
+    [Fact]
+    public async Task AChangedLoopGoesOnAsChangedAfterARestart()
+    {
+        using TempFolder data = new();
+        using CancellationTokenSource server = new();
+        WorkspaceLoops loops = Create();
+        await loops.Open(data.Path, server.Token);
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "changed", IntervalSeconds = 1800, Condition = LoopCondition.Runs, Runs = 5 }, CancellationToken.None);
+        LoopInfo changed = loops.Get(workspace.Id)!;
+        await server.CancelAsync();
+        await Task.Delay(100);
+        using CancellationTokenSource again = new();
+        WorkspaceLoops restarted = Create();
+
+        await restarted.Open(data.Path, again.Token);
+
+        LoopInfo restored = restarted.Get(workspace.Id)!;
+        Assert.Equal((changed.Settings, 1, changed.NextRunAt), (restored.Settings, restored.Runs, restored.NextRunAt));
+        await again.CancelAsync();
+    }
 }

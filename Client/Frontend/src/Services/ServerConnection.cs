@@ -956,6 +956,15 @@ internal interface IServerConnection : IAsyncDisposable
     Task StartLoop(Guid id, LoopSettings loop, CancellationToken cancellation);
 
     /// <summary>
+    /// Changes the loop that runs in a workspace, from its next run on.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="loop">The prompt, the interval and the condition as they are to be.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <exception cref="RemoteException">The server refused, for example because no loop runs.</exception>
+    Task UpdateLoop(Guid id, LoopSettings loop, CancellationToken cancellation);
+
+    /// <summary>
     /// Cancels the loop of a workspace without stopping the run in progress.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1592,6 +1601,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task StartLoop(Guid id, LoopSettings loop, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.StartLoop, WorkspaceId = id, Loop = loop }, cancellation);
+
+    /// <inheritdoc />
+    public async Task UpdateLoop(Guid id, LoopSettings loop, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.UpdateLoop, WorkspaceId = id, Loop = loop }, cancellation);
 
     /// <inheritdoc />
     public async Task CancelLoop(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.CancelLoop, WorkspaceId = id }, cancellation);

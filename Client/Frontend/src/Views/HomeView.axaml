@@ -55,13 +55,8 @@
             <!-- The ones that are hidden take no space, which keeps those that show beside the title. -->
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
               <local:TouchButton Name="LoopIndicatorButton" Classes="flat" Padding="2" VerticalAlignment="Center" ToolTip.Tip="{Binding Active.LoopTip, FallbackValue=''}"
-                    IsVisible="{Binding Active.IsLooping, FallbackValue=False}">
+                    Command="{Binding Active.EditLoopCommand}" IsVisible="{Binding Active.IsLooping, FallbackValue=False}">
                 <Path Name="LoopIndicator" Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="16" MaxHeight="16" />
-                <Button.Flyout>
-                  <Flyout Placement="Bottom">
-                    <TextBlock Text="{Binding Active.LoopNext, FallbackValue=''}" TextWrapping="Wrap" MaxWidth="280" />
-                  </Flyout>
-                </Button.Flyout>
               </local:TouchButton>
               <local:TouchButton Name="LimitPauseIndicatorButton" Classes="flat" Padding="2" VerticalAlignment="Center" ToolTip.Tip="{Binding Active.Chat.LimitPauseText, FallbackValue=''}"
                     IsVisible="{Binding Active.Chat.HasLimitPause, FallbackValue=False}">
@@ -1045,6 +1040,39 @@
       </Border>
     </Grid>
 
+    <!-- Pressing beside it does not close it, which would throw away what was typed. -->
+    <Grid Name="LoopEditorPanel" IsVisible="{Binding Active.LoopEditor.IsOpen, FallbackValue=False}">
+      <Border Background="{DynamicResource Scrim}" />
+      <Border Name="LoopEditorCard" Focusable="True" FocusAdorner="{x:Null}" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="16" MaxWidth="380" MaxHeight="640" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="8">
+        <DockPanel DataContext="{Binding Active.LoopEditor}">
+          <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,8,0,0">
+            <TextBlock Name="LoopEditorError" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,8,*">
+              <local:TouchButton Name="LoopEditorClose" Grid.Column="0" Content="Close" Command="{Binding CloseCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <local:TouchButton Name="LoopEditorSave" Grid.Column="2" Content="Save" Command="{Binding SaveCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            </Grid>
+          </StackPanel>
+          <TextBlock DockPanel.Dock="Top" Text="Loop" Classes="serif" FontSize="16" Margin="0,0,0,4" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="8" Margin="0,0,14,0">
+              <TextBlock Name="LoopEditorStatus" Text="{Binding Status}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+              <TextBlock Text="Prompt" Classes="muted" Margin="0,6,0,0" />
+              <TextBox Name="LoopEditorPrompt" Text="{Binding Prompt}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="200" />
+              <local:LoopSettingsView DataContext="{Binding Loop}" />
+              <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
+                <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
+                <WrapPanel>
+                  <RadioButton GroupName="LoopDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
+                  <RadioButton GroupName="LoopDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
+                </WrapPanel>
+              </StackPanel>
+              <TextBlock Text="Changes apply from the next run on; one under way goes on as it is. A new length of time counts from when you save, and a number of runs includes those made." Classes="muted" FontSize="11" TextWrapping="Wrap" />
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+
     <Grid Name="SendOptionsPanel" IsVisible="{Binding Active.SendOptions.IsOpen, FallbackValue=False}">
       <Border Background="{DynamicResource Scrim}" PointerPressed="CloseSendOptions" />
       <Border Name="SendOptionsCard" Focusable="True" FocusAdorner="{x:Null}" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="16" MaxWidth="380" MaxHeight="640" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="8">
@@ -1083,38 +1111,7 @@
               <TextBlock Name="SendOptionsJoinsCommit" Text="This joins the running work, which already commits when it is done." IsVisible="{Binding ShowJoinsCommit}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowLoop}" Spacing="8">
-              <StackPanel DataContext="{Binding Loop}" Spacing="8">
-              <TextBlock Text="Minutes between runs" Classes="muted" Margin="0,6,0,0" />
-              <NumericUpDown Value="{Binding IntervalMinutes}" Minimum="0" Maximum="1440" Increment="1" FormatString="0.##" HorizontalAlignment="Stretch" />
-              <TextBlock Text="Ends" Classes="muted" Margin="0,6,0,0" />
-              <ComboBox ItemsSource="{Binding Conditions}" SelectedItem="{Binding SelectedCondition}" HorizontalAlignment="Stretch">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Name}" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-              <StackPanel IsVisible="{Binding IsUntilTime}" Spacing="4">
-                <TextBlock Text="Time of day (the next time it is)" Classes="muted" />
-                <TimePicker SelectedTime="{Binding EndTime}" ClockIdentifier="24HourClock" MinuteIncrement="5" HorizontalAlignment="Stretch" />
-              </StackPanel>
-              <StackPanel IsVisible="{Binding IsDuration}" Spacing="4">
-                <TextBlock Text="Hours and minutes" Classes="muted" />
-                <Grid ColumnDefinitions="*,8,*">
-                  <NumericUpDown Grid.Column="0" Value="{Binding Hours}" Minimum="0" Maximum="576" Increment="1" FormatString="0" />
-                  <NumericUpDown Grid.Column="2" Value="{Binding Minutes}" Minimum="0" Maximum="59" Increment="5" FormatString="0" />
-                </Grid>
-              </StackPanel>
-              <StackPanel IsVisible="{Binding IsRuns}" Spacing="4">
-                <TextBlock Text="Runs" Classes="muted" />
-                <NumericUpDown Value="{Binding Runs}" Minimum="1" Maximum="100000" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
-              </StackPanel>
-              <StackPanel IsVisible="{Binding IsWindow}" Spacing="4">
-                <TextBlock Text="Usage window and share of its limit (%)" Classes="muted" />
-                <ComboBox ItemsSource="{Binding Windows}" SelectedItem="{Binding SelectedWindow}" HorizontalAlignment="Stretch" />
-                <NumericUpDown Value="{Binding Percent}" Minimum="1" Maximum="100" Increment="5" FormatString="0" HorizontalAlignment="Stretch" />
-              </StackPanel>
-              </StackPanel>
+              <local:LoopSettingsView DataContext="{Binding Loop}" />
             </StackPanel>
             <StackPanel IsVisible="{Binding IsNewSession}" Spacing="8">
               <TextBlock Name="SessionNameLabel" Text="{Binding NameLabel}" Classes="muted" Margin="0,6,0,0" />

@@ -36,7 +36,7 @@ public sealed record RemoteRequest
     public Guid? InputId { get; init; }
 
     /// <summary>
-    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" />.
+    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />.
     /// </summary>
     public LoopSettings? Loop { get; init; }
 

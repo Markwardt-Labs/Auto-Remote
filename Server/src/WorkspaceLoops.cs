@@ -23,6 +23,15 @@ internal interface IWorkspaceLoops
     Task Start(Guid id, LoopSettings settings, CancellationToken cancellation);
 
     /// <summary>
+    /// Changes what the loop of a workspace sends, how often and when it ends, which applies from its next run on: a run in progress goes on as it is, and one that still waits for the local AI is made anew. The loop stays the same one, with the runs it made. A way of ending that is left as it was keeps counting from where it did, and a changed one counts from now, except that a number of runs always counts the runs made. The next run is due the new interval after the start of the last, and a wait after runs that failed or could not be made ends.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="settings">The prompt, the interval and the condition as they are to be.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <exception cref="RequestException">The settings are not valid, no loop runs or it ended meanwhile, it made the number of runs already, or the service reports no such usage window.</exception>
+    Task Update(Guid id, LoopSettings settings, CancellationToken cancellation);
+
+    /// <summary>
     /// Cancels a workspace's loop at once without stopping the run in progress, which finishes. Does nothing when no loop runs.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -116,31 +125,10 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     /// <inheritdoc />
     public async Task Start(Guid id, LoopSettings settings, CancellationToken cancellation)
     {
-        string prompt = settings.Prompt?.Trim() ?? string.Empty;
-
-        if (prompt.Length == 0)
-        {
-            throw new RequestException("The loop's prompt is empty.");
-        }
-
-        if (settings.IntervalSeconds is < 0 or > 86400)
-        {
-            throw new RequestException("The interval must be between 0 seconds and 24 hours.");
-        }
-
+        string prompt = Prompt(settings);
         WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        DateTimeOffset? deadline = Deadline(settings, now);
-
-        if (settings.Condition == LoopCondition.Runs && settings.Runs is not > 0)
-        {
-            throw new RequestException("Choose how many runs the loop makes.");
-        }
-
-        if (settings.Condition == LoopCondition.UntilWindow)
-        {
-            await Validate(workspace.Service, settings, cancellation);
-        }
+        DateTimeOffset? deadline = await Condition(workspace.Service, settings, now, cancellation);
 
         // A commit that follows work ends by itself, and the loop's first run waits for it like for any work.
         if (activity.Get(id) is not (WorkspaceState.Ready or WorkspaceState.Working) && following?.Invoke()?.IsCommitting(id) != true)
@@ -162,6 +150,37 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     }
 
     /// <inheritdoc />
+    public async Task Update(Guid id, LoopSettings settings, CancellationToken cancellation)
+    {
+        string prompt = Prompt(settings);
+
+        if (!loops.TryGetValue(id, out LoopRun? run))
+        {
+            throw new RequestException("No loop runs in this workspace.");
+        }
+
+        bool endsAsBefore = EndsAlike(run.Settings, settings);
+        DateTimeOffset? deadline = endsAsBefore ? run.Deadline : await Condition(run.Service, settings, DateTimeOffset.UtcNow, cancellation);
+        int made = Volatile.Read(ref run.Runs);
+
+        // The run in progress is counted already, so with as many as were made it is the last.
+        if (!endsAsBefore && settings.Condition == LoopCondition.Runs && (settings.Runs < made || settings.Runs == made && !run.Running))
+        {
+            throw new RequestException($"The loop has made {made} run{(made == 1 ? string.Empty : "s")} already. Choose more than that, or cancel the loop.");
+        }
+
+        // It may have ended while the windows were read.
+        if (run.Over)
+        {
+            throw new RequestException("The loop has ended.");
+        }
+
+        run.Change(settings with { Prompt = prompt }, deadline);
+        events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
+        await Keep();
+    }
+
+    /// <inheritdoc />
     public Task Cancel(Guid id)
     {
         if (loops.TryGetValue(id, out LoopRun? run))
@@ -171,6 +190,46 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         return Task.CompletedTask;
     }
+
+    private string Prompt(LoopSettings settings)
+    {
+        string prompt = settings.Prompt?.Trim() ?? string.Empty;
+
+        if (prompt.Length == 0)
+        {
+            throw new RequestException("The loop's prompt is empty.");
+        }
+
+        return settings.IntervalSeconds is < 0 or > 86400 ? throw new RequestException("The interval must be between 0 seconds and 24 hours.") : prompt;
+    }
+
+    // Checks the way the loop is to end, and tells when that is for the ways that end it at a time.
+    private async Task<DateTimeOffset?> Condition(AiService service, LoopSettings settings, DateTimeOffset now, CancellationToken cancellation)
+    {
+        DateTimeOffset? deadline = Deadline(settings, now);
+
+        if (settings.Condition == LoopCondition.Runs && settings.Runs is not > 0)
+        {
+            throw new RequestException("Choose how many runs the loop makes.");
+        }
+
+        if (settings.Condition == LoopCondition.UntilWindow)
+        {
+            await Validate(service, settings, cancellation);
+        }
+
+        return deadline;
+    }
+
+    // Only what the way of ending goes by counts.
+    private bool EndsAlike(LoopSettings first, LoopSettings second) => first.Condition == second.Condition && first.Condition switch
+    {
+        LoopCondition.UntilTime => first.Until == second.Until,
+        LoopCondition.ForDuration => first.DurationSeconds == second.DurationSeconds,
+        LoopCondition.Runs => first.Runs == second.Runs,
+        LoopCondition.UntilWindow => first.Window == second.Window && first.Percent == second.Percent,
+        _ => true
+    };
 
     private DateTimeOffset? Deadline(LoopSettings settings, DateTimeOffset now)
     {
@@ -211,11 +270,12 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         // How often in a row the AI could not run, or a run failed, which makes the loop wait longer before the next.
         int unable = 0;
         int failing = 0;
+        int revision = run.Revision;
 
         try
         {
             // A restored loop keeps its pace.
-            if (run.Next is { } due && await Wait(run, () => DateTimeOffset.UtcNow >= due) is { } over)
+            if (run.Next is not null && await Wait(run, () => run.Next is not { } due || DateTimeOffset.UtcNow >= due) is { } over)
             {
                 End(id, run, over);
                 return;
@@ -245,9 +305,18 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     continue;
                 }
 
+                // What failed or could not run before the loop was changed says nothing about what it sends now.
+                if (revision != run.Revision)
+                {
+                    revision = run.Revision;
+                    unable = 0;
+                    failing = 0;
+                }
+
                 // Said before the prompt is sent, so nobody takes the work it starts for other work.
                 Turn(id, run, true);
-                WorkStep step = new() { Source = ActivitySource.Loop, Text = run.Settings.Prompt, Commit = run.Settings.AutoCommit ? true : null };
+                LoopSettings sent = run.Settings;
+                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null };
                 TaskCompletionSource<WorkEnd> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 IFollowUps? followed = following?.Invoke();
 
@@ -267,18 +336,18 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 {
                     if (queue is null)
                     {
-                        await prompts.Prompt(id, run.Settings.Prompt, true, CancellationToken.None);
+                        await prompts.Prompt(id, sent.Prompt, true, CancellationToken.None);
                     }
                     else
                     {
-                        ticket = await queue.Submit(id, run.Settings.Prompt, WorkSource.Loop, CancellationToken.None);
+                        ticket = await queue.Submit(id, sent.Prompt, WorkSource.Loop, CancellationToken.None);
                     }
 
                     followed?.Sent(id, step.Id);
 
                     if (ticket is { Queued: true })
                     {
-                        reason = await Wait(run, () => ticket.Started.IsCompleted || GoesFirst(id) || delivering?.Invoke(id) == true);
+                        reason = await Wait(run, () => ticket.Started.IsCompleted || GoesFirst(id) || delivering?.Invoke(id) == true || IsOutdated(run, sent));
 
                         if (run.Over || reason is not null)
                         {
@@ -288,7 +357,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
                         if (!ticket.Started.IsCompleted)
                         {
-                            // The run gives up its place in the line, and takes a new one once what goes first is done.
+                            // The run gives up its place in the line, and takes a new one once what goes first is done, or with what the loop was changed to send.
                             await queue!.YieldLoop(id);
                             yielded = ticket.Started.IsCompleted;
 
@@ -387,7 +456,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 }
 
                 unable = 0;
-                failing = ended.Task.IsCompleted && (await ended.Task).Outcome == ActivityOutcome.Failed ? failing + 1 : 0;
+                failing = revision == run.Revision && ended.Task.IsCompleted && (await ended.Task).Outcome == ActivityOutcome.Failed ? failing + 1 : 0;
 
                 if (run.Settings.Condition == LoopCondition.Runs && run.Runs >= run.Settings.Runs)
                 {
@@ -396,11 +465,12 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 }
 
                 Turn(id, run, false);
-                TimeSpan between = TimeSpan.FromSeconds(run.Settings.IntervalSeconds);
                 // A loop whose runs keep failing slows down, so it does not spend usage and fill the chat as fast as it can.
-                reason = failing > 0 && kinds.Delay(failing - 1) is { } pause && DateTimeOffset.UtcNow + pause > started + between
+                reason = failing > 0 && kinds.Delay(failing - 1) is { } pause && DateTimeOffset.UtcNow + pause > started + TimeSpan.FromSeconds(run.Settings.IntervalSeconds)
                     ? await Rest(id, run, failing - 1, null)
-                    : await Wait(run, () => DateTimeOffset.UtcNow - started >= between);
+                    : null;
+                // The interval is read as it goes, since it may be changed while it is waited out.
+                reason ??= await Wait(run, () => DateTimeOffset.UtcNow - started >= TimeSpan.FromSeconds(run.Settings.IntervalSeconds));
 
                 if (reason is not null)
                 {
@@ -417,6 +487,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             End(id, run, $"The loop stopped: {exception.Message}");
         }
     }
+
+    private bool IsOutdated(LoopRun run, LoopSettings sent) => run.Settings.Prompt != sent.Prompt || run.Settings.AutoCommit != sent.AutoCommit;
 
     private bool GoesFirst(Guid id) => following?.Invoke()?.GoesFirst(id) == true;
 
@@ -442,6 +514,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     private async Task<string?> Rest(Guid id, LoopRun run, int attempt, string? why)
     {
         DateTimeOffset next = DateTimeOffset.UtcNow + kinds.Delay(attempt);
+        int revision = run.Revision;
         run.Running = false;
         run.Await(next);
         if (why is not null)
@@ -450,7 +523,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
 
         events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
-        string? reason = await Wait(run, () => DateTimeOffset.UtcNow >= next);
+        string? reason = await Wait(run, () => DateTimeOffset.UtcNow >= next || run.Revision != revision);
         run.Await(null);
         events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
         return reason;
@@ -541,25 +614,43 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Text = reason });
     }
 
-    private sealed class LoopRun(LoopSettings settings, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)
+    private sealed class LoopRun(LoopSettings initial, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)
     {
         private DateTimeOffset? nextRunAt;
 
         private DateTimeOffset? limitCheckAt;
 
+        private volatile LoopSettings settings = initial;
+
         public int Runs;
+
+        // Counts the times the settings were changed.
+        public volatile int Revision;
 
         public volatile bool Over;
 
         public volatile bool Running;
 
-        public LoopSettings Settings { get; } = settings;
+        public LoopSettings Settings => settings;
 
         public AiService Service { get; } = service;
 
-        public DateTimeOffset? Deadline { get; } = deadline;
+        public DateTimeOffset? Deadline { get; private set; } = deadline;
 
         public DateTimeOffset LastWindowCheck { get; set; } = DateTimeOffset.MinValue;
+
+        public void Change(LoopSettings changed, DateTimeOffset? ends)
+        {
+            lock (this)
+            {
+                // What is due is the interval after the start of the last run.
+                nextRunAt += TimeSpan.FromSeconds(changed.IntervalSeconds - settings.IntervalSeconds);
+                Deadline = ends;
+                LastWindowCheck = DateTimeOffset.MinValue;
+                settings = changed;
+                Revision++;
+            }
+        }
 
         public void Await(DateTimeOffset? next)
         {

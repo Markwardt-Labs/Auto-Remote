@@ -37,7 +37,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
     [
-        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
+        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
         RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
     ];
 
@@ -214,6 +214,10 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 }
 
                 await loops.Start(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), cancellation);
+                return new RemoteResponse { Id = 0 };
+            case RemoteCommand.UpdateLoop:
+                // It only changes what the loop does from its next run on, so it is taken whatever the workspace does.
+                await loops.Update(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CancelLoop:
                 await loops.Cancel(RequireWorkspace(request));

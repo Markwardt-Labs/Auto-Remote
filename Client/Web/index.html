@@ -682,6 +682,115 @@ function sessionName(text, taken) {
 }
 
 // One of a few choices, shown side by side.
+// How often a loop runs and when it ends by itself, for Send Options and the editor of a running loop, which shows what that one runs with.
+function loopFields(field, windows, running = null) {
+  const clock = time => { const at = new Date(time); return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`; };
+  const length = running?.durationSeconds ?? null;
+  // What shows for the values of a running loop; one left alone keeps its value exactly, which what shows may round.
+  const shown = {
+    interval: running ? String(Math.round(running.intervalSeconds / 0.6) / 100) : "15",
+    time: running?.until ? clock(running.until) : "23:00",
+    hours: length === null ? "2" : String(Math.floor(length / 3600)),
+    minutes: length === null ? "0" : String(Math.floor(length % 3600 / 60))
+  };
+  const interval = h("input", { type: "number", min: "0", max: "1440", step: "1", value: shown.interval });
+  const time = h("input", { type: "time", value: shown.time });
+  const hours = h("input", { type: "number", min: "0", max: "576", step: "1", value: shown.hours });
+  const minutes = h("input", { type: "number", min: "0", max: "59", step: "5", value: shown.minutes });
+  const runs = h("input", { type: "number", min: "1", max: "100000", step: "1", value: String(running?.runs ?? 5) });
+  const windowSelect = h("select", {});
+  const percent = h("input", { type: "number", min: "1", max: "100", step: "5", value: String(running?.percent ?? 90) });
+  const boxes = {
+    UntilTime: field("Time of day (the next time it is)", time),
+    ForDuration: field("Hours and minutes", h("div", { style: "display:flex;gap:8px" }, hours, minutes)),
+    Runs: field("Runs", runs),
+    UntilWindow: field("Usage window and share of its limit (%)", windowSelect, percent)
+  };
+  const showCondition = () => { for (const [name, box] of Object.entries(boxes)) { box.hidden = name !== kind.value; } };
+  const kind = h("select", { onchange: () => showCondition() });
+
+  // The window a running loop watches is offered even while the service does not report it.
+  const setWindows = names => {
+    const offered = running?.window && !names.includes(running.window) ? [...names, running.window] : names;
+    const chosen = windowSelect.value || running?.window;
+    const condition = kind.value || running?.condition || "Forever";
+    windowSelect.replaceChildren(...offered.map(name => h("option", { value: name }, name)));
+    windowSelect.value = offered.includes(chosen) ? chosen : offered[0] ?? "";
+    const conditions = [["Forever", "Until I cancel it"], ["UntilTime", "Until a time of day"], ["ForDuration", "For a length of time"], ["Runs", "For a number of runs"], ...(offered.length > 0 ? [["UntilWindow", "Until a usage limit reaches a share"]] : [])];
+    kind.replaceChildren(...conditions.map(([value, label]) => h("option", { value }, label)));
+    kind.value = conditions.some(([value]) => value === condition) ? condition : "Forever";
+    showCondition();
+  };
+
+  setWindows(windows);
+
+  // The settings of the loop, or what is missing for one.
+  const build = prompt => {
+    const minutesBetween = Number(interval.value);
+    const condition = kind.value;
+
+    // An empty box counts as 0; a number box also reads as empty while it holds something that is no number.
+    if (interval.validity.badInput || !(minutesBetween >= 0 && minutesBetween <= 1440)) {
+      return { error: "The minutes between runs must be between 0 and 1440." };
+    }
+
+    const loop = { prompt, intervalSeconds: running && interval.value === shown.interval ? running.intervalSeconds : Math.round(minutesBetween * 60), condition };
+
+    if (condition === "UntilTime") {
+      // An end that was not touched stays the same moment, however far off it is.
+      if (running?.condition === "UntilTime" && time.value === shown.time && Date.parse(running.until) > Date.now()) {
+        loop.until = running.until;
+        return { loop };
+      }
+
+      const [hour, minute] = (time.value || "").split(":").map(Number);
+
+      if (Number.isNaN(hour) || Number.isNaN(minute)) {
+        return { error: "Choose the time the loop ends." };
+      }
+
+      const end = new Date();
+      end.setHours(hour, minute, 0, 0);
+
+      if (end.getTime() <= Date.now()) {
+        end.setDate(end.getDate() + 1);
+      }
+
+      loop.until = end.toISOString();
+    } else if (condition === "ForDuration") {
+      const kept = running?.condition === "ForDuration" && hours.value === shown.hours && minutes.value === shown.minutes;
+      const seconds = kept ? running.durationSeconds : Math.round(Number(hours.value || 0) * 3600 + Number(minutes.value || 0) * 60);
+
+      if (!(seconds > 0 && seconds <= 24 * 86400)) {
+        return { error: "The loop must run for a time between a minute and 24 days." };
+      }
+
+      loop.durationSeconds = seconds;
+    } else if (condition === "Runs") {
+      if (!(Number(runs.value) >= 1)) {
+        return { error: "The loop needs at least one run." };
+      }
+
+      loop.runs = Math.trunc(Number(runs.value));
+    } else if (condition === "UntilWindow") {
+      if (!windowSelect.value || !(Number(percent.value) >= 1 && Number(percent.value) <= 100)) {
+        return { error: "Choose a usage window and a share between 1 and 100." };
+      }
+
+      loop.window = windowSelect.value;
+      loop.percent = Number(percent.value);
+    }
+
+    return { loop };
+  };
+
+  const element = h("div", { class: "stack tight" },
+    field("Minutes between runs", interval),
+    field("Ends", kind),
+    ...Object.values(boxes));
+  return { element, build, setWindows };
+}
+
 function segments(options, value, onchange = () => {}) {
   const buttons = new Map();
   const control = {
@@ -1819,6 +1928,7 @@ class Connection {
   getUsage(service) { return this.request("GetUsage", { service }).then(r => r.usage); }
   getResources() { return this.request("GetResources", {}).then(r => r.resources); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
+  updateLoop(workspaceId, loop) { return this.request("UpdateLoop", { workspaceId, loop }); }
   cancelLoop(workspaceId) { return this.request("CancelLoop", { workspaceId }); }
   getLoop(workspaceId) { return this.request("GetLoop", { workspaceId }).then(r => r.loop ?? null); }
   getWorkspaceSettings(workspaceId) { return this.request("GetWorkspaceSettings", { workspaceId }).then(r => r.settings); }
@@ -3896,28 +4006,8 @@ class WorkspaceView {
     const joinsCommit = note("This joins the running work, which already commits when it is done.");
     const doneField = field("When Done", done.element, joinsCommit);
 
-    const interval = h("input", { type: "number", min: "0", max: "1440", step: "1", value: "15" });
-    const conditions = [["Forever", "Until I cancel it"], ["UntilTime", "Until a time of day"], ["ForDuration", "For a length of time"], ["Runs", "For a number of runs"], ...(windows.length > 0 ? [["UntilWindow", "Until a usage limit reaches a share"]] : [])];
-    const time = h("input", { type: "time", value: "23:00" });
-    const hours = h("input", { type: "number", min: "0", max: "576", step: "1", value: "2" });
-    const minutes = h("input", { type: "number", min: "0", max: "59", step: "5", value: "0" });
-    const runs = h("input", { type: "number", min: "1", max: "100000", step: "1", value: "5" });
-    const windowSelect = h("select", {}, windows.map(name => h("option", { value: name }, name)));
-    const percent = h("input", { type: "number", min: "1", max: "100", step: "5", value: "90" });
-    const boxes = {
-      UntilTime: field("Time of day (the next time it is)", time),
-      ForDuration: field("Hours and minutes", h("div", { style: "display:flex;gap:8px" }, hours, minutes)),
-      Runs: field("Runs", runs),
-      UntilWindow: field("Usage window and share of its limit (%)", windowSelect, percent)
-    };
-    const showCondition = () => { for (const [name, box] of Object.entries(boxes)) { box.hidden = name !== kind.value; } };
-    const kind = h("select", { onchange: () => showCondition() }, conditions.map(([value, label]) => h("option", { value }, label)));
-    kind.value = "Forever";
-    showCondition();
-    const repeatBox = h("div", { class: "stack tight" },
-      field("Minutes between runs", interval),
-      field("Ends", kind),
-      ...Object.values(boxes));
+    const repeating = loopFields(field, windows);
+    const repeatBox = repeating.element;
 
     const nameLabel = h("div", { class: "muted" });
     const name = h("input", { type: "text" });
@@ -3995,8 +4085,6 @@ class WorkspaceView {
     };
 
     const startLoop = async () => {
-      const minutesBetween = Number(interval.value);
-      const condition = kind.value;
       const used = this.input.value;
       const text = custom ? used.trim() : prompt;
 
@@ -4004,50 +4092,13 @@ class WorkspaceView {
         return fail("There is nothing for the loop to send.");
       }
 
-      // An empty box counts as 0; a number box also reads as empty while it holds something that is no number.
-      if (interval.validity.badInput || !(minutesBetween >= 0 && minutesBetween <= 1440)) {
-        return fail("The minutes between runs must be between 0 and 1440.");
+      const built = repeating.build(text);
+
+      if (built.error) {
+        return fail(built.error);
       }
 
-      const loop = { prompt: text, intervalSeconds: Math.round(minutesBetween * 60), condition, autoCommit: repo && commits.Repeat === "Commit" };
-
-      if (condition === "UntilTime") {
-        const [hour, minute] = (time.value || "").split(":").map(Number);
-
-        if (Number.isNaN(hour) || Number.isNaN(minute)) {
-          return fail("Choose the time the loop ends.");
-        }
-
-        const end = new Date();
-        end.setHours(hour, minute, 0, 0);
-
-        if (end.getTime() <= Date.now()) {
-          end.setDate(end.getDate() + 1);
-        }
-
-        loop.until = end.toISOString();
-      } else if (condition === "ForDuration") {
-        const seconds = Math.round(Number(hours.value || 0) * 3600 + Number(minutes.value || 0) * 60);
-
-        if (!(seconds > 0 && seconds <= 24 * 86400)) {
-          return fail("The loop must run for a time between a minute and 24 days.");
-        }
-
-        loop.durationSeconds = seconds;
-      } else if (condition === "Runs") {
-        if (!(Number(runs.value) >= 1)) {
-          return fail("The loop needs at least one run.");
-        }
-
-        loop.runs = Math.trunc(Number(runs.value));
-      } else if (condition === "UntilWindow") {
-        if (!windowSelect.value || !(Number(percent.value) >= 1 && Number(percent.value) <= 100)) {
-          return fail("Choose a usage window and a share between 1 and 100.");
-        }
-
-        loop.window = windowSelect.value;
-        loop.percent = Number(percent.value);
-      }
+      const loop = { ...built.loop, autoCommit: repo && commits.Repeat === "Commit" };
 
       home.dialogError.set(null);
       await this.connection.startLoop(this.info.id, loop);
@@ -7745,7 +7796,7 @@ class Home {
     this.sideMarker = h("span", { class: "side-marker", hidden: true, title: "A side session" }, icon("session"), "Side");
     this.chevron = h("span", { class: "chevron", hidden: true }, "▾");
     this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker, this.chevron);
-    this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => this.showLoopNext() }, icon("loop"));
+    this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => this.showLoopEditor() }, icon("loop"));
     this.limitIndicator = h("button", { class: "flat icon loop-indicator limit-indicator", hidden: true, onclick: () => this.showLimitPause() }, icon("pause"));
     this.notifyButton = h("button", { class: "flat icon loop-indicator notify", hidden: true, onclick: () => this.toggleNotify() }, icon("bell"));
     this.title = h("div", { class: "title serif" }, this.sessionsButton, this.loopIndicator, this.limitIndicator, this.notifyButton);
@@ -8454,34 +8505,95 @@ class Home {
       ...(windows.length ? [] : [h("div", { class: "muted" }, "The service reports no usage limits.")]));
   }
 
-  showLoopNext() {
+  // The editor of the loop that runs, which its icon opens.
+  showLoopEditor() {
     const view = this.active;
 
     if (!view || view.loop === null) {
       return;
     }
 
-    const text = h("div", { class: "muted" }, view.loopNext());
+    const edited = view.loop;
+    const repo = view.gitStatus.isRepo === true;
+    const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
+    const status = h("div", { class: "muted small loop-status" });
+    const prompt = h("textarea", { rows: 4, class: "loop-prompt", value: edited.settings.prompt });
+    const fields = loopFields(field, [], edited.settings);
+    const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], edited.settings.autoCommit ? "Commit" : "Keep");
+    done.set(done.value);
+    const doneField = field("When Done", done.element);
+    doneField.hidden = !repo;
+    const save = h("button", { class: "primary block save-loop" }, "Save");
+    const element = h("div", { class: "dialog loop-editor", "data-view": view.info.id },
+      h("h3", { class: "serif" }, "Loop"),
+      status,
+      field("Prompt", prompt),
+      fields.element,
+      doneField,
+      h("div", { class: "note" }, "Changes apply from the next run on; one under way goes on as it is. A new length of time counts from when you save, and a number of runs includes those made."),
+      this.dialogError.element,
+      save,
+      // Its own Enter, like that of a button that cancels.
+      h("button", { class: "block close-loop", "data-dismiss": "true", onclick: () => this.closeDialog() }, "Close"));
+    let saving = false;
+    const render = () => {
+      const loop = view.loop;
+      const ended = loop === null || loop.startedAt !== edited.startedAt;
+      const runs = loop?.runs ?? 0;
+      status.textContent = ended ? "This loop has ended, so there is nothing left to change." : `${runs} run${runs === 1 ? "" : "s"} so far. ${view.loopNext()}`;
+      save.disabled = ended || saving;
+    };
+    save.addEventListener("click", async () => {
+      const text = prompt.value.trim();
+      const built = text ? fields.build(text) : { error: "There is nothing for the loop to send." };
+
+      if (built.error) {
+        this.dialogError.set(built.error);
+        return;
+      }
+
+      saving = true;
+      render();
+
+      try {
+        this.dialogError.set(null);
+        // Where nothing is committed there is no choice, and what the loop has stays.
+        await view.connection.updateLoop(view.info.id, { ...built.loop, autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true });
+
+        if (this.dialogHost.firstChild === element) {
+          this.closeDialog();
+        }
+      } catch (exception) {
+        if (this.dialogHost.firstChild === element) {
+          this.dialogError.set(exception.message);
+        }
+      } finally {
+        saving = false;
+        render();
+      }
+    });
+    // The countdown moves on with the time.
     const timer = setInterval(() => {
-      if (!this.dialogHost.contains(text)) {
+      if (this.dialogHost.firstChild !== element) {
         clearInterval(timer);
         return;
       }
 
-      if (view.loop === null) {
-        close();
-        return;
-      }
-
-      text.textContent = view.loopNext();
+      render();
     }, 1000);
-    const close = () => {
-      clearInterval(timer);
-      this.closeDialog();
-    };
+    this.loopDialog = { view, element, render };
+    render();
     this.dialogError.set(null);
-    this.dialogHost.replaceChildren(h("div", { class: "dialog", "data-view": view.info.id }, h("h3", { class: "serif" }, "Loop"), text, h("button", { class: "block", onclick: close }, "Close")));
+    element.startsOnEnter = save;
+    this.dialogHost.replaceChildren(element);
     this.dialogHost.hidden = false;
+
+    // It takes the keyboard, but not the prompt, which would raise the keyboard of a phone before anything is to be typed.
+    element.tabIndex = -1;
+    element.focus();
+
+    // The windows are read while it shows already, since reading them can take a while.
+    view.connection.getUsage(view.info.service).then(usage => fields.setWindows((usage?.windows ?? []).map(window => window.name)), () => { });
   }
 
   showLimitPause() {
@@ -8541,6 +8653,11 @@ class Home {
   }
 
   updateLoop(view) {
+    // The editor of the loop says what it does by now, and whether it still runs.
+    if (this.loopDialog?.view === view && this.dialogHost.firstChild === this.loopDialog.element) {
+      this.loopDialog.render();
+    }
+
     if (view === this.active) {
       this.loopIndicator.hidden = view.loop === null;
       this.loopIndicator.title = view.loopTip();
@@ -8978,7 +9095,7 @@ class Home {
       // Cancel keeps its own Enter. Shift+Enter starts a new line where there are lines, as Enter does on a touch screen, whose keyboard has no other way to.
       const lines = event.target.tagName === "TEXTAREA" && matchMedia("(pointer: coarse)").matches;
 
-      if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && event.target.textContent !== "Cancel" && !lines) {
+      if (!event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && event.target.textContent !== "Cancel" && !event.target.dataset.dismiss && !lines) {
         event.preventDefault();
         start.click();
       }

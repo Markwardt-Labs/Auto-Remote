@@ -337,6 +337,7 @@ public sealed class RequestHandlerTests
     [InlineData(RemoteCommand.GetGitDiff)]
     [InlineData(RemoteCommand.DelegateTask)]
     [InlineData(RemoteCommand.ContinueLimitPause)]
+    [InlineData(RemoteCommand.UpdateLoop)]
     public async Task Handle_ADelegatedWorkspaceTakesNoWorkSettingsScriptsOrGit(RemoteCommand command)
     {
         swarm.Setup(x => x.IsDelegated(workspace.Id)).Returns(true);
@@ -446,6 +447,36 @@ public sealed class RequestHandlerTests
         Assert.Equal("The 5h usage window is used up.", refused.Error);
         guard.Verify(x => x.Continue(workspace.Id, It.IsAny<CancellationToken>()), Times.Exactly(2));
         followUps.Verify(x => x.Abandon(It.IsAny<Guid>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(WorkspaceState.Working)]
+    [InlineData(WorkspaceState.Managing)]
+    public async Task Handle_UpdateLoop_ChangesTheLoopWhateverTheWorkspaceDoes(WorkspaceState? state)
+    {
+        if (state is { } busy)
+        {
+            activity.TryEnter(workspace.Id, busy);
+        }
+
+        LoopSettings changed = new() { Prompt = "new" };
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id, Loop = changed }, owner, CancellationToken.None);
+
+        Assert.Null(response.Error);
+        loops.Verify(x => x.Update(workspace.Id, changed, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_UpdateLoop_NeedsALoopAndSaysWhyItWasRefused()
+    {
+        loops.Setup(x => x.Update(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("No loop runs in this workspace."));
+
+        RemoteResponse bare = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        RemoteResponse refused = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id, Loop = new LoopSettings { Prompt = "x" } }, owner, CancellationToken.None);
+
+        Assert.Equal(("The request needs a loop.", "No loop runs in this workspace."), (bare.Error, refused.Error));
     }
 
     [Fact]

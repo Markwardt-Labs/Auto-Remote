@@ -1,0 +1,202 @@
+namespace Markwardt.AutoRemote.Tests.Unit;
+
+public sealed class LoopEditorViewModelTests
+{
+    public LoopEditorViewModelTests()
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
+        connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => new GitStatus { IsRepo = repo, Branch = "main" });
+        connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        git = new GitViewModel(connection.Object, workspace.Id);
+        editor = new LoopEditorViewModel(connection.Object, workspace, git, () => running, () => next);
+        running = Loop(new LoopSettings { Prompt = "check it", IntervalSeconds = 600, Condition = LoopCondition.Runs, Runs = 8, AutoCommit = true });
+    }
+
+    private readonly Mock<IServerConnection> connection = new();
+
+    private readonly WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+
+    private readonly GitViewModel git;
+
+    private readonly LoopEditorViewModel editor;
+
+    private LoopInfo? running;
+
+    private string next = "The next prompt is due now.";
+
+    private bool repo = true;
+
+    private LoopInfo Loop(LoopSettings settings, int runs = 2) => new() { Settings = settings, StartedAt = new DateTimeOffset(2026, 11, 3, 15, 0, 0, TimeSpan.Zero), Runs = runs };
+
+    private async Task Opened()
+    {
+        await git.Refresh();
+        await editor.Open();
+    }
+
+    private void Sent(Times times) => connection.Verify(x => x.UpdateLoop(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>()), times);
+
+    [Fact]
+    public async Task Open_ShowsWhatTheLoopRunsWithAndWhatItIsDoing()
+    {
+        await Opened();
+
+        Assert.Equal((true, "check it", true, false, true), (editor.IsOpen, editor.Prompt, editor.CommitsAfter, editor.KeepsChanges, editor.ShowCommitChoice));
+        Assert.Equal((10m, LoopCondition.Runs, 8m), (editor.Loop.IntervalMinutes, editor.Loop.SelectedCondition.Condition, editor.Loop.Runs));
+        Assert.Equal("2 runs so far. The next prompt is due now.", editor.Status);
+        Assert.Equal((false, true), (editor.HasEnded, editor.SaveCommand.CanExecute(null)));
+    }
+
+    [Fact]
+    public async Task Open_DoesNothingWithoutALoop()
+    {
+        running = null;
+
+        await Opened();
+
+        Assert.False(editor.IsOpen);
+    }
+
+    [Fact]
+    public async Task Save_ChangesTheLoopToWhatTheEditorHoldsAndCloses()
+    {
+        await Opened();
+        editor.Prompt = "  check it again  ";
+        editor.Loop.IntervalMinutes = 2;
+        editor.Loop.Runs = 20;
+        editor.KeepsChanges = true;
+
+        editor.SaveCommand.Execute(null);
+
+        connection.Verify(x => x.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "check it again", IntervalSeconds = 120, Condition = LoopCondition.Runs, Runs = 20 }, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((false, (string?)null), (editor.IsOpen, editor.Error));
+    }
+
+    [Fact]
+    public async Task TheCommitChoices_AreTurnedOnByChoosingTheOtherNotByTurningOneOff()
+    {
+        await Opened();
+        List<string?> changed = [];
+        editor.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        editor.CommitsAfter = false;
+        Assert.True(editor.CommitsAfter);
+        Assert.Empty(changed);
+
+        editor.KeepsChanges = true;
+
+        Assert.Equal((false, true), (editor.CommitsAfter, editor.KeepsChanges));
+        Assert.Contains(nameof(LoopEditorViewModel.CommitsAfter), changed);
+        Assert.Contains(nameof(LoopEditorViewModel.KeepsChanges), changed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Save_OutsideARepositoryOffersNoCommitChoiceAndLeavesTheLoopsAsItWas(bool commits)
+    {
+        repo = false;
+        running = Loop(new LoopSettings { Prompt = "x", AutoCommit = commits });
+        await Opened();
+        Assert.False(editor.ShowCommitChoice);
+
+        editor.SaveCommand.Execute(null);
+
+        connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(settings => settings.AutoCommit == commits), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("   ", 8, "There is nothing for the loop to send.")]
+    [InlineData("go", 0, "The loop needs at least one run.")]
+    public async Task Save_SaysWhatIsMissingAndStaysOpen(string prompt, int runs, string error)
+    {
+        await Opened();
+        editor.Prompt = prompt;
+        editor.Loop.Runs = runs;
+
+        editor.SaveCommand.Execute(null);
+
+        Assert.Equal((true, error), (editor.IsOpen, editor.Error));
+        Sent(Times.Never());
+    }
+
+    [Fact]
+    public async Task Save_ThatTheServerRefusesKeepsWhatWasTypedAndSaysWhy()
+    {
+        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The loop has made 2 runs already."));
+        await Opened();
+        editor.Prompt = "typed";
+
+        editor.SaveCommand.Execute(null);
+
+        Assert.Equal((true, "typed", "The loop has made 2 runs already."), (editor.IsOpen, editor.Prompt, editor.Error));
+
+        await editor.Open();
+
+        Assert.Equal(("check it", (string?)null), (editor.Prompt, editor.Error));
+    }
+
+    [Fact]
+    public async Task Close_ChangesNothing()
+    {
+        await Opened();
+        editor.Prompt = "typed";
+
+        editor.CloseCommand.Execute(null);
+
+        Assert.False(editor.IsOpen);
+        Sent(Times.Never());
+        Assert.False(editor.SaveCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Follow_KeepsWhatIsBeingEditedWhileTheLoopGoesOn()
+    {
+        await Opened();
+        editor.Prompt = "typed";
+        editor.Loop.IntervalMinutes = 3;
+        List<string?> changed = [];
+        editor.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        running = running! with { Runs = 3, Settings = running.Settings with { Prompt = "changed elsewhere" } };
+        next = "The next prompt is sent in 9 min.";
+        editor.Follow();
+
+        Assert.Equal(("typed", 3m, false), (editor.Prompt, editor.Loop.IntervalMinutes, editor.HasEnded));
+        Assert.Equal("3 runs so far. The next prompt is sent in 9 min.", editor.Status);
+        Assert.Contains(nameof(LoopEditorViewModel.Status), changed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ALoopThatEnded_OrGaveWayToAnotherCanNoLongerBeSaved(bool another)
+    {
+        await Opened();
+        editor.Prompt = "typed";
+
+        running = another ? running! with { StartedAt = running.StartedAt.AddMinutes(1) } : null;
+        editor.Follow();
+        editor.SaveCommand.Execute(null);
+
+        Assert.Equal((true, true, false, "typed"), (editor.IsOpen, editor.HasEnded, editor.SaveCommand.CanExecute(null), editor.Prompt));
+        Assert.Equal("This loop has ended, so there is nothing left to change.", editor.Status);
+        Sent(Times.Never());
+    }
+
+    [Fact]
+    public async Task Save_ThatEndsAfterTheEditorWasOpenedAgainLeavesItOpen()
+    {
+        TaskCompletionSource answer = new();
+        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Returns(answer.Task);
+        await Opened();
+        editor.SaveCommand.Execute(null);
+        editor.CloseCommand.Execute(null);
+        await editor.Open();
+
+        answer.SetResult();
+        await Task.Delay(50);
+
+        Assert.True(editor.IsOpen);
+    }
+}

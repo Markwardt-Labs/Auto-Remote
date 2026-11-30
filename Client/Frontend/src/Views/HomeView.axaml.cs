@@ -97,6 +97,18 @@ public sealed partial class HomeView : UserControl
             };
         }
 
+        if (this.FindControl<Grid>("LoopEditorPanel") is { } loopEditor && this.FindControl<Border>("LoopEditorCard") is { } loopCard)
+        {
+            // It takes the keyboard as Send Options does, but not its prompt, which would raise the keyboard of a phone before anything is to be typed.
+            loopEditor.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == Visual.IsVisibleProperty && loopEditor.IsVisible)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => loopCard.Focus(), Avalonia.Threading.DispatcherPriority.Background);
+                }
+            };
+        }
+
         if (this.FindControl<Border>("TaskDetailOverlay") is { } taskDetail)
         {
             // It takes the keyboard, so that Escape closes it.
@@ -498,34 +510,46 @@ public sealed partial class HomeView : UserControl
         return submit is not null;
     }
 
-    // Enter goes ahead with what Send Options shows and Escape cancels it. A list or picker that is open over it keeps both, as Cancel keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
-    private bool SendOptionsKey(HomeViewModel home, Avalonia.Input.KeyEventArgs args)
+    // Enter goes ahead with what Send Options or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
+    private bool SubmissionKey(HomeViewModel home, Avalonia.Input.KeyEventArgs args)
     {
-        if (home.Active?.SendOptions is not { IsOpen: true } options || args.Source is Visual source && source != this && !this.IsVisualAncestorOf(source) || this.FindControl<Border>("SendOptionsCard") is not { } card)
+        (ICommand confirm, ICommand cancel, string card, string leaving)? shown = home.Active switch
+        {
+            { SendOptions: { IsOpen: true } options } => (options.ConfirmCommand, options.CancelCommand, "SendOptionsCard", "SendOptionsCancel"),
+            { LoopEditor: { IsOpen: true } editor } => (editor.SaveCommand, editor.CloseCommand, "LoopEditorCard", "LoopEditorClose"),
+            _ => null
+        };
+
+        if (shown is not { } panel || args.Source is Visual source && source != this && !this.IsVisualAncestorOf(source) || this.FindControl<Border>(panel.card) is not { } holder)
         {
             return false;
         }
 
         if (args.Key == Avalonia.Input.Key.Escape)
         {
-            options.CancelCommand.Execute(null);
+            panel.cancel.Execute(null);
             return true;
         }
 
-        if (args.Key != Avalonia.Input.Key.Enter || args.Source is Control { Name: "SendOptionsCancel" } || !home.IsDesktop && args.Source is TextBox { AcceptsReturn: true })
+        if (args.Key != Avalonia.Input.Key.Enter || args.Source is Control control && control.Name == panel.leaving || !home.IsDesktop && args.Source is TextBox { AcceptsReturn: true })
         {
             return false;
         }
 
         // Leaving a field has it take what was typed into it.
-        card.Focus();
-        options.ConfirmCommand.Execute(null);
+        holder.Focus();
+
+        if (panel.confirm.CanExecute(null))
+        {
+            panel.confirm.Execute(null);
+        }
+
         return true;
     }
 
     private void OnPromptKeyDown(object? sender, Avalonia.Input.KeyEventArgs args)
     {
-        if (DataContext is HomeViewModel sending && args.KeyModifiers == Avalonia.Input.KeyModifiers.None && SendOptionsKey(sending, args))
+        if (DataContext is HomeViewModel sending && args.KeyModifiers == Avalonia.Input.KeyModifiers.None && SubmissionKey(sending, args))
         {
             args.Handled = true;
             return;

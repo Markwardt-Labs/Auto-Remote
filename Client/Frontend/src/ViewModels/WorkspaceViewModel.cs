@@ -28,6 +28,20 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
         SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping);
+        LoopEditor = new LoopEditorViewModel(connection, workspace, Git, () => ActiveLoop, () => LoopNext);
+        EditLoopCommand = new AsyncCommand(_ => LoopEditor.Open(), () => delegation is null, false);
+        // The editor says what the loop does, which moves on with it and with the time.
+        PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ActiveLoop))
+            {
+                LoopEditor.Follow();
+            }
+            else if (args.PropertyName == nameof(LoopNext))
+            {
+                LoopEditor.Tick();
+            }
+        };
         SendOptions.SessionMade += made => SessionMade?.Invoke(made);
         SendOptions.Delegated += tasks => Delegated?.Invoke(tasks);
         OpenSendOptionsCommand = new AsyncCommand(parameter => SendOptions.Open(parameter as SavedPrompt), () => delegation is null, false);
@@ -420,12 +434,22 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public bool IsLooping => activeLoop is not null;
 
     /// <summary>
+    /// Gets the editor of the loop that runs.
+    /// </summary>
+    public LoopEditorViewModel LoopEditor { get; }
+
+    /// <summary>
+    /// Gets the command that opens the editor of the loop that runs, which pressing its icon in the header does.
+    /// </summary>
+    public AsyncCommand EditLoopCommand { get; }
+
+    /// <summary>
     /// Gets a description of the loop that runs, for the tooltip of its icon: what it sends, how often, when it ends and how many runs it made.
     /// </summary>
     public string LoopTip => activeLoop is null ? string.Empty : $"Loop: {Shorten(activeLoop.Settings.Prompt)}, {(activeLoop.Settings.IntervalSeconds > 0 ? $"every {activeLoop.Settings.IntervalSeconds / 60.0:0.#} min" : "back to back")}, {Describe(activeLoop.Settings)}, {activeLoop.Runs} run{(activeLoop.Runs == 1 ? string.Empty : "s")} so far{(activeLoop.Settings.AutoCommit ? ", committing each run" : string.Empty)}{(activeLoop.LimitCheckAt is null ? string.Empty : ", waiting until the AI can run")}{(Chat.HasLimitPause ? ", paused with the AI at the max usage window limit" : string.Empty)}";
 
     /// <summary>
-    /// Gets when the next automatic prompt of the loop is sent, in words, which the loop icon in the header shows when clicked and which counts down while it is open.
+    /// Gets when the next automatic prompt of the loop is sent, in words, which the editor of the loop shows and which counts down while it is open.
     /// </summary>
     public string LoopNext => DescribeNext(DateTimeOffset.UtcNow);
 
@@ -759,6 +783,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Files.RunsScripts = delegation is null;
         Settings.IsLocked = delegation is not null;
         OpenSendOptionsCommand.Refresh();
+        EditLoopCommand.Refresh();
         SubmitCommand.Refresh();
         RunInNewSessionCommand.Refresh();
 

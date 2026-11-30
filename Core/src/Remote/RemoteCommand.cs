@@ -147,6 +147,11 @@ public enum RemoteCommand
     GetLoop,
 
     /// <summary>
+    /// Changes the loop that runs in <see cref="RemoteRequest.WorkspaceId" /> to the settings in <see cref="RemoteRequest.Loop" />, from its next run on, and announces it with <see cref="RemoteEventKind.LoopChanged" />.
+    /// </summary>
+    UpdateLoop,
+
+    /// <summary>
     /// Sends <see cref="RemoteRequest.Text" /> to the AI in <see cref="RemoteRequest.WorkspaceId" /> and answers at once; if the AI is already working the text joins that work. The conversation and the work arrive as <see cref="RemoteEvent" /> pushes.
     /// </summary>
     Prompt,

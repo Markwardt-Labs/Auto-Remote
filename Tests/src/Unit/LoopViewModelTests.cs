@@ -133,4 +133,122 @@ public sealed class LoopViewModelTests
         Assert.Equal((900, LoopCondition.Forever), (initial.IntervalSeconds, initial.Condition));
         Assert.Equal(initial, reset);
     }
+
+    // The time of day an end shows as, which the time picker holds to the minute.
+    private TimeSpan Shown(DateTimeOffset time) => new(time.ToLocalTime().Hour, time.ToLocalTime().Minute, 0);
+
+    private LoopSettings Running(LoopCondition condition) => new()
+    {
+        Prompt = "go",
+        IntervalSeconds = 100,
+        Condition = condition,
+        // Days ahead and with seconds, which the time picker can say neither of.
+        Until = condition == LoopCondition.UntilTime ? now.AddDays(3).AddSeconds(42) : null,
+        DurationSeconds = condition == LoopCondition.ForDuration ? 7290 : null,
+        Runs = condition == LoopCondition.Runs ? 12 : null,
+        Window = condition == LoopCondition.UntilWindow ? "Week" : null,
+        Percent = condition == LoopCondition.UntilWindow ? 72.5 : null
+    };
+
+    [Theory]
+    [InlineData(LoopCondition.Forever)]
+    [InlineData(LoopCondition.UntilTime)]
+    [InlineData(LoopCondition.ForDuration)]
+    [InlineData(LoopCondition.Runs)]
+    [InlineData(LoopCondition.UntilWindow)]
+    public async Task Load_ShowsARunningLoopAndBuildsItAgainExactlyWhileNothingIsChanged(LoopCondition condition)
+    {
+        Windows("Session", "Week");
+        LoopViewModel panel = Panel();
+        LoopSettings running = Running(condition);
+
+        await panel.Load(running);
+
+        Assert.Equal(condition, panel.SelectedCondition.Condition);
+        Assert.Equal(running, panel.Build(now, "go"));
+    }
+
+    [Fact]
+    public async Task Load_FillsTheBoxesWithWhatTheLoopRunsWithAndWithTheUsualValuesForTheOtherWaysOfEnding()
+    {
+        Windows("Session", "Week");
+        LoopViewModel panel = Panel();
+
+        await panel.Load(Running(LoopCondition.ForDuration));
+
+        Assert.Equal((100 / 60m, 2m, 1m, 5m, 90m, "Session"), (panel.IntervalMinutes, panel.Hours, panel.Minutes, panel.Runs, panel.Percent, panel.SelectedWindow));
+        Assert.Equal(new TimeSpan(23, 0, 0), panel.EndTime);
+
+        await panel.Load(Running(LoopCondition.UntilTime));
+
+        Assert.Equal((Shown(now.AddDays(3)), 2m, 0m), (panel.EndTime, panel.Hours, panel.Minutes));
+
+        await panel.Load(Running(LoopCondition.UntilWindow));
+
+        Assert.Equal(("Week", 72.5m), (panel.SelectedWindow, panel.Percent));
+    }
+
+    [Fact]
+    public async Task Build_TakesAnEndThatWasChangedAsNewOnes()
+    {
+        Windows();
+        LoopViewModel panel = Panel();
+        await panel.Load(Running(LoopCondition.ForDuration));
+        panel.Minutes = 30;
+        LoopSettings longer = panel.Build(now, "go");
+        await panel.Load(Running(LoopCondition.UntilTime));
+        TimeSpan chosen = panel.EndTime!.Value.Add(TimeSpan.FromMinutes(5));
+        panel.EndTime = chosen;
+        LoopSettings later = panel.Build(now, "go");
+
+        Assert.Equal(9000, longer.DurationSeconds);
+        Assert.Equal(chosen, Shown(later.Until!.Value));
+        // The next time it is that time of day, not days ahead as before.
+        Assert.InRange(later.Until!.Value - now, TimeSpan.Zero, TimeSpan.FromHours(25));
+    }
+
+    [Fact]
+    public async Task Load_KeepsTheWindowTheLoopWatchesAlsoWhileTheServiceReportsNone()
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
+        LoopViewModel panel = Panel();
+
+        await panel.Load(Running(LoopCondition.UntilWindow));
+
+        Assert.Equal(["Week"], panel.Windows);
+        Assert.Equal(("Week", LoopCondition.UntilWindow), (panel.SelectedWindow, panel.SelectedCondition.Condition));
+    }
+
+    [Fact]
+    public async Task Load_ShowsTheLoopAtOnceAndKeepsWhatIsChangedWhileTheWindowsAreRead()
+    {
+        TaskCompletionSource<UsageStatus> reading = new();
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).Returns(reading.Task);
+        LoopViewModel panel = Panel();
+
+        Task loading = panel.Load(Running(LoopCondition.Runs));
+        Assert.Equal((LoopCondition.Runs, 12m), (panel.SelectedCondition.Condition, panel.Runs));
+        panel.SelectedCondition = panel.Conditions.Single(choice => choice.Condition == LoopCondition.ForDuration);
+        panel.Hours = 7;
+        reading.SetResult(new UsageStatus { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Week", PercentUsed = 1, WindowMinutes = 10080 }] });
+        await loading;
+
+        Assert.Equal((LoopCondition.ForDuration, 7m, "Week"), (panel.SelectedCondition.Condition, panel.Hours, panel.SelectedWindow));
+        Assert.Contains(panel.Conditions, choice => choice.Condition == LoopCondition.UntilWindow);
+    }
+
+    [Fact]
+    public async Task Prepare_ForgetsTheLoopThatWasShownBefore()
+    {
+        Windows();
+        LoopViewModel panel = Panel();
+        await panel.Load(Running(LoopCondition.ForDuration));
+
+        await panel.Prepare();
+        panel.SelectedCondition = panel.Conditions.Single(choice => choice.Condition == LoopCondition.ForDuration);
+        panel.Hours = 2;
+        panel.Minutes = 1;
+
+        Assert.Equal(7260, panel.Build(now, "go").DurationSeconds);
+    }
 }

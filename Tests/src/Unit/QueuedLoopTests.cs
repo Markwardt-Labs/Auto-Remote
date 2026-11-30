@@ -105,6 +105,41 @@ public sealed class QueuedLoopTests
         queue.Verify(x => x.YieldLoop(workspace.Id), Times.Once);
     }
 
+    [Theory]
+    [InlineData("changed", false)]
+    [InlineData("again", true)]
+    public async Task ARunThatWaitsForTheLocalAiIsMadeAnewWithWhatTheLoopWasChangedTo(string prompt, bool commits)
+    {
+        TaskCompletionSource<bool> second = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<string> texts = [];
+        queue.Setup(x => x.Submit(workspace.Id, It.IsAny<string>(), WorkSource.Loop, It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, string text, WorkSource _, CancellationToken _) =>
+        {
+            texts.Add(text);
+            return new WorkTicket(true, Interlocked.Increment(ref submitted) == 1 ? started.Task : second.Task);
+        });
+        queue.Setup(x => x.YieldLoop(workspace.Id)).Returns(() =>
+        {
+            started.TrySetResult(false);
+            return Task.CompletedTask;
+        });
+        await Start();
+        await Until(() => submitted == 1);
+
+        // A change of when it ends leaves the waiting run in its place.
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "again", IntervalSeconds = 60, Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await Task.Delay(100);
+        Assert.Equal(1, submitted);
+
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = prompt, AutoCommit = commits, Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+
+        await Until(() => submitted == 2);
+        second.SetResult(true);
+        await Until(() => loops.Get(workspace.Id) is null && !ends.IsEmpty);
+        Assert.Equal(["again", prompt], texts);
+        Assert.Equal("The loop made all its runs.", Assert.Single(ends));
+        queue.Verify(x => x.YieldLoop(workspace.Id), Times.Once);
+    }
+
     [Fact]
     public async Task NoRunIsMadeWhileAQueuedInputGoesFirst()
     {

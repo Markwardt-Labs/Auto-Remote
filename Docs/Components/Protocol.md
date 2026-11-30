@@ -59,7 +59,7 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `apiKey` | string | no | `CreateWorkspace`, `CloneWorkspace`: an API key for just the new workspace's AI session (Claude Code and Codex), which Live AI stores with the session; the server keeps no copy. Refused for `Local`. |
 | `settings` | workspace settings | `SetWorkspaceSettings` | How the workspace's AI session is run. |
 | `aiEnvironment` | ai environment | `SetAiEnvironment` | The environment of the server's AI. |
-| `loop` | loop settings | `StartLoop` | What the loop sends, how often and when it ends. |
+| `loop` | loop settings | `StartLoop`, `UpdateLoop` | What the loop sends, how often and when it ends. |
 | `name` | string | per command | A folder name, a group name, a side session name, a branch or tag name, the git user name for `GitSetIdentity`, the name of the folder `CloneWorkspace` creates, or the file name for `UploadAttachment`. |
 | `data` | string | `UploadAttachment`, `TranscribeSavedInput` | The file content or the WAV recording, base64 encoded. |
 | `path` | string | per command | A folder or file path; for `CloneWorkspace` the existing folder to clone into; for the script commands the `.cs` or `.task` file. |
@@ -139,7 +139,7 @@ Exactly one payload property is set on success (commands whose response column b
 
 ### Commands
 
-While a workspace runs a delegated task, `Prompt`, `QueueInput`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `SetSavedInputAutoCommit`, `UploadAttachment`, `StartLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
+While a workspace runs a delegated task, `Prompt`, `QueueInput`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `SetSavedInputAutoCommit`, `UploadAttachment`, `StartLoop`, `UpdateLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
 
 A missing required property fails with a message that starts `The request needs` and names it (usually `a <field>.`; `workspaceId` reports `a workspace` and `groupId` reports `a group`).
 
@@ -172,6 +172,7 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `GetUsage` | `service` | `usage` | The service's usage limits as the server last read them, at most a minute old. A reading is kept for a little less than a minute, counted from when it began, so a client asking once a minute gets a new one each time. Clients ask once a minute for the focused workspace's service and as soon as they reconnect, and go on asking after a failed ask, since a lost connection reopens by itself. |
 | `GetResources` | none | `resources` | What the server's computer has and what the workspaces take of it now, at most 1.5 seconds old. Clients ask every 3 seconds, only while it is on screen. |
 | `StartLoop` | `workspaceId`, `loop` | none | Starts a loop of the AI: the prompt is sent over and over on the interval until the condition ends it or it is cancelled. A run that fails does not end it, and while the AI cannot run it waits and tries again (`limitCheckAt`). It is kept across restarts. The first run starts when the AI and the workspace are free, the chat is not stopped and nothing goes first. Refused unless the workspace is Ready or Working or the changes are being committed after work, while a loop already runs there, for settings that are not valid, and for a usage window the service does not report. |
+| `UpdateLoop` | `workspaceId`, `loop` | none | Changes the settings of the loop that runs, from its next run on; it keeps `startedAt` and its runs, and a `LoopChanged` event tells of it. When `condition` and what it goes by (`until`, `durationSeconds`, `runs`, or `window` and `percent`) are as they were, the end stays where it was; otherwise it counts from now, except that `runs` includes the runs made. `nextRunAt` moves with the interval. Accepted in any state. Refused for settings `StartLoop` would refuse, a changed number of runs below the runs made (or equal to them with no run under way), and when no loop runs. |
 | `CancelLoop` | `workspaceId` | none | Cancels the loop at once without stopping the run in progress, which finishes, and removes a run that waits for the local AI unless a message of the user joined it; does nothing when no loop runs. |
 | `GetLoop` | `workspaceId` | `loop` | The loop that runs in the workspace, or none. |
 | `GetWorkspaceSettings` | `workspaceId` | `settings` | How the workspace's AI session is run, as the session stores it (the server keeps none of its own): the provider, capability, effort, whether the shell, files outside the workspace, the web and image generation are on, the instructions, the workspace's own saved prompts, the global ones and which of those it has turned off, and descriptors, which are lines the session writes about how it runs (the model it chose and so on). Makes the session when the workspace has none yet. |
@@ -348,7 +349,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `pausedAt` | string | When the AI was told to pause, ISO 8601 UTC. |
 | `nextCheckAt` | string | When the server reads the windows again, ISO 8601 UTC. |
 
-**loop settings** (`loop` of `StartLoop`)
+**loop settings** (`loop` of `StartLoop` and `UpdateLoop`, and `settings` of a loop)
 
 | Property | Type | Meaning |
 | --- | --- | --- |
