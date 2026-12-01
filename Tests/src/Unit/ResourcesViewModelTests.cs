@@ -90,10 +90,10 @@ public sealed class ResourcesViewModelTests
     }
 
     [Fact]
-    public void Notice_SaysWhyThereIsNothingToList()
+    public void Notice_SaysOnlyWhyTheResourcesCannotBeMeasured()
     {
         using ResourcesViewModel elsewhere = Open(Sample(), Guid.NewGuid());
-        Assert.Equal("Nothing is running in this workspace.", elsewhere.Notice);
+        Assert.Null(elsewhere.Notice);
         Assert.Empty(elsewhere.Rows);
 
         using ResourcesViewModel unsupported = Open(new ResourceReport { Supported = false });
@@ -102,7 +102,7 @@ public sealed class ResourcesViewModelTests
         Assert.Empty(unsupported.MachineLines);
 
         using ResourcesViewModel quiet = Open(new ResourceReport { Supported = true });
-        Assert.Equal("No workspace is working.", quiet.Notice);
+        Assert.Null(quiet.Notice);
     }
 
     [Fact]

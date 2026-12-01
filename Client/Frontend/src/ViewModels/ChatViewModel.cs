@@ -396,14 +396,14 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public Agenda Agenda => agenda;
 
     /// <summary>
-    /// Gets a value indicating whether nothing is queued and the workspace is going to do nothing else by itself.
+    /// Gets a value indicating whether anything is queued or the workspace is going to do something else by itself, without which the list leaves its queued part out.
     /// </summary>
-    public bool HasNoQueueRows => QueueRows.Count == 0;
+    public bool HasQueueRows => QueueRows.Count > 0;
 
     /// <summary>
     /// Gets a value indicating whether anything in the queued part of the list is held since the work was stopped, which the list says and offers to resume.
     /// </summary>
-    public bool IsQueueStopped => IsStopped && !HasNoQueueRows;
+    public bool IsQueueStopped => IsStopped && HasQueueRows;
 
     /// <summary>
     /// Gets a value indicating whether the user stopped the work that runs by itself, which the status line offers to resume.
@@ -607,9 +607,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public AsyncCommand CancelDeleteSavedInputCommand { get; }
 
     /// <summary>
-    /// Gets a value indicating whether there is no draft, which the list says in place of its entries.
+    /// Gets a value indicating whether there is any draft, without which the list leaves its drafts part out.
     /// </summary>
-    public bool HasNoDrafts => Drafts.Count == 0;
+    public bool HasDrafts => Drafts.Count > 0;
 
     /// <summary>
     /// Gets the automatic pause the AI of the workspace is in because a usage window of its provider reached the maximum of the global settings, or <see langword="null" /> when it is in none.
@@ -629,7 +629,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
                 Raise(nameof(HasLimitPause));
                 Raise(nameof(LimitPauseText));
                 Raise(nameof(CanContinueLimitPause));
-                Raise(nameof(LimitPauseChoice));
+                Raise(nameof(LimitPauseNote));
+                Raise(nameof(HasLimitPauseNote));
                 ContinueLimitPauseCommand.Refresh();
                 RaiseStatus();
             }
@@ -667,14 +668,14 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public bool CanContinueLimitPause => limitPause?.CanContinue == true;
 
     /// <summary>
-    /// Gets what the pause indicator says besides why the workspace is paused: what going on anyway does, or why that is not possible.
+    /// Gets why the paused workspace cannot be let go on, which the pause indicator says besides why it is paused, or an empty text.
     /// </summary>
-    public string LimitPauseChoice => limitPause switch
-    {
-        null => string.Empty,
-        { CanContinue: true } => "Continue Anyway goes on now and ignores your limit until the workspace has nothing left to do, queued inputs and loop runs included, or the usage window resets. It still pauses at 100%.",
-        _ => "None of that usage window is left, so the AI cannot go on until it resets."
-    };
+    public string LimitPauseNote => limitPause is { CanContinue: false } ? "None of that usage window is left, so the AI cannot go on until it resets." : string.Empty;
+
+    /// <summary>
+    /// Gets a value indicating whether <see cref="LimitPauseNote" /> says anything.
+    /// </summary>
+    public bool HasLimitPauseNote => LimitPauseNote.Length > 0;
 
     /// <summary>
     /// Gets the command that lets the paused workspace go on past the maximum, which is available while some of the window is left.
@@ -1447,9 +1448,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             .. SavedInputs.Where(entry => entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry, waits.GetValueOrDefault(entry.Id, string.Empty))),
             .. agenda.Items.Where(item => item.Kind > AgendaKind.Queued).Select(item => new AgendaRowViewModel(item))]);
         Arrange(Drafts, [.. SavedInputs.Where(entry => !entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry))]);
-        Raise(nameof(HasNoQueueRows));
+        Raise(nameof(HasQueueRows));
         Raise(nameof(IsQueueStopped));
-        Raise(nameof(HasNoDrafts));
+        Raise(nameof(HasDrafts));
         Raise(nameof(DraftCount));
     }
 
@@ -2206,19 +2207,10 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             // Also said where it was asked for, which the message under the conversation may be out of sight of.
             ContinueError = Error;
             PromptFailed?.Invoke();
-            return;
-        }
-
-        Notice = "The work goes on past your usage limit until it is done. It pauses again at 100%.";
-    }
-
-    private async Task CancelLimitPause()
-    {
-        if (await Attempt(() => connection.CancelLimitPause(workspaceId, CancellationToken.None)))
-        {
-            Notice = "The automatic resume was cancelled, so nothing goes on by itself. Send a message to start work again.";
         }
     }
+
+    private Task CancelLimitPause() => Attempt(() => connection.CancelLimitPause(workspaceId, CancellationToken.None));
 
     private sealed record OverLimitAsk(LimitPause Pause, string Prompt, string? Typed, IReadOnlyList<ChatAttachment> Attached, bool? Loaded, bool Commit);
 }

@@ -154,14 +154,14 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets what the pairing code is and for how long it works, or an empty text.
+    /// Gets the pairing code, or an empty text.
     /// </summary>
     public string PairingCodeText => pairingCode?.Code ?? string.Empty;
 
     /// <summary>
-    /// Gets the explanation of the pairing code.
+    /// Gets until when the pairing code works, or an empty text.
     /// </summary>
-    public string PairingCodeHint => pairingCode is { } code ? $"On the other server, enter this server's address and this code under Pair with Code before {code.ExpiresAt.ToLocalTime():t}. It works once." : string.Empty;
+    public string PairingCodeExpiry => pairingCode is { } code ? $"Expires {code.ExpiresAt.ToLocalTime():t}" : string.Empty;
 
     /// <summary>
     /// Gets a value indicating whether a pairing code works now.
@@ -209,9 +209,9 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     public ObservableCollection<SwarmPeerViewModel> Peers { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether no server is paired.
+    /// Gets a value indicating whether any server is paired.
     /// </summary>
-    public bool HasNoPeers => loaded && Peers.Count == 0;
+    public bool HasPeers => Peers.Count > 0;
 
     /// <summary>
     /// Gets the delegated tasks, the newest first.
@@ -219,9 +219,9 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     public ObservableCollection<SwarmTaskViewModel> Tasks { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether there is no delegated task.
+    /// Gets a value indicating whether there is any delegated task.
     /// </summary>
-    public bool HasNoTasks => loaded && Tasks.Count == 0;
+    public bool HasTasks => Tasks.Count > 0;
 
     /// <summary>
     /// Gets what the last action did, or <see langword="null" />.
@@ -716,9 +716,9 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
         Raise(nameof(DriveFolder));
         Raise(nameof(MaxTasks));
         Raise(nameof(PairingCodeText));
-        Raise(nameof(PairingCodeHint));
+        Raise(nameof(PairingCodeExpiry));
         Raise(nameof(HasPairingCode));
-        Raise(nameof(HasNoPeers));
-        Raise(nameof(HasNoTasks));
+        Raise(nameof(HasPeers));
+        Raise(nameof(HasTasks));
     }
 }

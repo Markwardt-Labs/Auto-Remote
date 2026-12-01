@@ -224,11 +224,10 @@ public sealed class SettingsViewModelTests
         SettingsViewModel settings = Settings();
 
         Assert.False(settings.SavedPrompts.AddCommand.CanExecute(null));
-        Assert.False(settings.SavedPrompts.HasNone);
 
         slow.SetResult(Current);
         await Until(() => settings.SavedPrompts.AddCommand.CanExecute(null));
-        Assert.True(settings.SavedPrompts.HasNone);
+        Assert.Empty(settings.SavedPrompts.Rows);
     }
 
     [Fact]

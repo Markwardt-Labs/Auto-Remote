@@ -25,7 +25,7 @@ public sealed class ActivityViewModelTests
         Page("cursor", null, Entry("a", 1));
 
         await model.Load();
-        Assert.Equal((true, false), (model.HasMore, model.IsEmpty));
+        Assert.True(model.HasMore);
 
         model.LoadMoreCommand.Execute(null);
 
@@ -71,7 +71,7 @@ public sealed class ActivityViewModelTests
     {
         Page(null, null);
         await model.Load();
-        Assert.True(model.IsEmpty);
+        Assert.Empty(model.Entries);
 
         connection.Setup(x => x.GetActivity(workspace, null, It.IsAny<int>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("No."));
         await model.Load();

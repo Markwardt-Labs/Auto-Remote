@@ -65,7 +65,7 @@
                   <Flyout Placement="Bottom">
                     <StackPanel Name="LimitPausePanel" Classes="popped" Width="280" Spacing="10">
                       <TextBlock Text="{Binding Active.Chat.LimitPauseText, FallbackValue=''}" TextWrapping="Wrap" />
-                      <TextBlock Name="LimitPauseChoiceText" Text="{Binding Active.Chat.LimitPauseChoice, FallbackValue=''}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                      <TextBlock Name="LimitPauseNoteText" Text="{Binding Active.Chat.LimitPauseNote, FallbackValue=''}" IsVisible="{Binding Active.Chat.HasLimitPauseNote, FallbackValue=False}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
                       <TextBlock Name="LimitPauseError" Text="{Binding Active.Chat.ContinueError, FallbackValue=''}" Classes="error" TextWrapping="Wrap"
                                  IsVisible="{Binding Active.Chat.HasContinueError, FallbackValue=False}" />
                       <local:TouchButton Name="ContinueAnywayButton" Content="Continue Anyway" Classes="primary popped" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
@@ -94,7 +94,6 @@
 
       <Grid Grid.Row="1">
         <StackPanel IsVisible="{Binding !HasSelection}" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" Margin="32">
-          <TextBlock Text="No workspace selected" Classes="serif" FontSize="24" HorizontalAlignment="Center" />
           <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
         </StackPanel>
 
@@ -160,7 +159,6 @@
               <ToggleButton DockPanel.Dock="Top" Classes="icon" IsChecked="{Binding SearchContent, Mode=TwoWay}" Margin="0,4" HorizontalAlignment="Left" HorizontalContentAlignment="Left" Padding="6,2" ToolTip.Tip="Search inside the files instead of their names">
                 <TextBlock Text="Search File Contents" FontSize="11" />
               </ToggleButton>
-              <TextBlock DockPanel.Dock="Top" Text="No results" Classes="muted" FontSize="12" Margin="2,4" IsVisible="{Binding HasNoResults}" />
               <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <ItemsControl ItemsSource="{Binding Results}">
                   <ItemsControl.ItemTemplate>
@@ -246,7 +244,6 @@
            <Grid Name="ChatGrid" DataContext="{Binding Chat}" RowDefinitions="*,Auto,Auto">
             <DockPanel Grid.Row="0">
             <StackPanel DockPanel.Dock="Top" IsVisible="{Binding $parent[local:HomeView].DataContext.IsSideSession, FallbackValue=False}">
-              <TextBlock Name="SessionContextLabel" Text="Has main's context from session creation." Classes="muted" FontSize="11" HorizontalAlignment="Center" Margin="12,4" TextWrapping="Wrap" />
               <Border Name="SideErrorBanner" IsVisible="{Binding $parent[local:HomeView].DataContext.Active.HasSideError, FallbackValue=False}" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Danger}" BorderThickness="0,0,0,1" Padding="14,8">
                 <TextBlock Text="{Binding $parent[local:HomeView].DataContext.Active.SideError, FallbackValue=''}" Classes="error" FontSize="12" />
               </Border>
@@ -445,7 +442,6 @@
                         <TextBlock Text="Saved Prompts" FontWeight="SemiBold" />
                         <TextBlock Name="PromptsLoading" Text="Reading..." Classes="muted" IsVisible="{Binding IsLoading}" />
                         <TextBlock Name="PromptsError" Text="{Binding Error}" Classes="error" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
-                        <TextBlock Name="PromptsNone" Text="No saved prompts. Add them in the workspace settings or the global settings." Classes="muted" TextWrapping="Wrap" IsVisible="{Binding HasNone}" />
                         <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                           <ItemsControl ItemsSource="{Binding Prompts}">
                             <ItemsControl.ItemTemplate>
@@ -569,7 +565,7 @@
             <TextBlock DockPanel.Dock="Top" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" Margin="12,6" />
             <Border DockPanel.Dock="Bottom" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="10,6" IsVisible="{Binding ShowRunning}">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Text="{Binding InputText}" PlaceholderText="Enter input for the running script… (Enter to send)">
+                <TextBox Grid.Column="0" Text="{Binding InputText}" PlaceholderText="Enter input for the running script…">
                   <TextBox.KeyBindings>
                     <KeyBinding Gesture="Enter" Command="{Binding SendInputCommand}" />
                   </TextBox.KeyBindings>
@@ -578,8 +574,6 @@
               </Grid>
             </Border>
             <Grid>
-              <TextBlock Text="No script selected. Pick one from the dropdown above, or double click (long tap on mobile) a .cs or .task file in the file system."
-                         IsVisible="{Binding !HasScript}" TextWrapping="Wrap" TextAlignment="Center" Margin="24,0" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="muted" FontSize="13" />
               <ScrollViewer Name="OutputScroller" IsVisible="{Binding HasScript}" ScrollChanged="OnOutputScrolled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                 <local:ScrollSafeTextBlock Text="{Binding OutputText}" TextWrapping="Wrap" Margin="14,10,14,14" FontFamily="Menlo, Consolas, DejaVu Sans Mono, monospace" FontSize="12" />
               </ScrollViewer>
@@ -589,7 +583,6 @@
            <Panel IsVisible="{Binding ShowActivityView}">
             <ScrollViewer Name="ActivityView" DataContext="{Binding Activity}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel Margin="12,8,12,12">
-                <TextBlock Text="No activity yet." IsVisible="{Binding IsEmpty}" Classes="muted" />
                 <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" Margin="0,0,0,8" />
                 <ItemsControl Name="ActivityList" ItemsSource="{Binding Entries}">
                   <ItemsControl.ItemTemplate>
@@ -649,7 +642,6 @@
             <TextBlock Grid.Row="1" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" Margin="16,0,16,8" />
             <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel Margin="4,0,8,12">
-                <TextBlock Text="No commits yet." IsVisible="{Binding IsEmpty}" Classes="muted" Margin="8,4" />
                 <ItemsControl ItemsSource="{Binding Commits}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -717,7 +709,6 @@
                         <Border Grid.Column="1" Grid.Row="1" IsVisible="{Binding IsExpanded}" Margin="4,0,0,6" Padding="8,6" Background="{DynamicResource Elevated}" CornerRadius="4">
                           <StackPanel Spacing="4">
                             <TextBlock Text="Loading changes…" IsVisible="{Binding IsLoading}" Classes="muted" FontSize="11.5" />
-                            <TextBlock Text="No changes" IsVisible="{Binding HasNoChanges}" Classes="muted" FontSize="11.5" />
                             <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" FontSize="11.5" />
                             <TreeView ItemsSource="{Binding Changes}" Background="Transparent" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                               <TreeView.Styles>
@@ -753,7 +744,6 @@
            </Panel>
           </Grid>
           <Panel Grid.Column="{Binding ContentColumn}" Grid.ColumnSpan="{Binding Span}" MinWidth="160" Background="{DynamicResource Background}" IsVisible="{Binding ShowContentPanel, FallbackValue=False}">
-            <TextBlock Text="Select a file to see its content." Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding !Files.IsPreviewing, FallbackValue=False}" />
             <Grid DataContext="{Binding Files}" IsVisible="{Binding IsPreviewing}" RowDefinitions="Auto,Auto,*">
               <Border Grid.Row="0" Background="{DynamicResource Elevated}" Padding="10,4">
                 <Grid ColumnDefinitions="*,Auto">
@@ -770,7 +760,6 @@
                       <TextBlock Text="{Binding PreviewKind}" FontSize="10" Classes="muted" VerticalAlignment="Center" />
                     </Border>
                     <TextBlock Text="{Binding PreviewTitle}" FontSize="12" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="Read-only, viewing a diff" FontSize="11" FontStyle="Italic" Classes="muted" IsVisible="{Binding IsDiffPreview}" VerticalAlignment="Center" />
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                     <local:TouchButton Name="ImageZoomOutButton" Classes="icon" ToolTip.Tip="Zoom out" IsVisible="{Binding IsImagePreview}" Click="OnImageZoomOut" MinWidth="24">
@@ -926,8 +915,7 @@
               </Expander>
               <Expander Classes="section" Header="Access" IsExpanded="False">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
-                  <ToggleSwitch IsChecked="{Binding IsSandboxed}" Content="Sandbox" OnContent="" OffContent="" />
-                  <TextBlock Text="On: no shell, and no files outside the workspace except what Auto Remote shares." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                  <ToggleSwitch IsChecked="{Binding IsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
                   <ToggleSwitch IsChecked="{Binding IsWebAllowed}" Content="Use the web" OnContent="" OffContent="" />
                   <ToggleSwitch IsChecked="{Binding IsImageGenerationAllowed}" Content="Generate images" OnContent="" OffContent="" />
                   <ToggleSwitch IsChecked="{Binding IsDelegationAllowed}" Content="Let the AI delegate work" OnContent="" OffContent="" ToolTip.Tip="The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task." />
@@ -949,7 +937,7 @@
               <Expander Classes="section" Header="Saved prompts" IsExpanded="False">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
                   <StackPanel Name="GlobalPromptSwitches" Spacing="4" IsVisible="{Binding HasGlobalPrompts}">
-                    <TextBlock Text="From the global settings. Turn one off to leave it out of this workspace." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                    <TextBlock Text="Global" Classes="muted" />
                     <ItemsControl ItemsSource="{Binding GlobalPrompts}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
@@ -965,13 +953,12 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                   </StackPanel>
-                  <TextBlock Text="This workspace's own" Classes="muted" Margin="0,8,0,0" />
+                  <TextBlock Text="Workspace" Classes="muted" Margin="0,8,0,0" IsVisible="{Binding HasGlobalPrompts}" />
                   <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
                 </StackPanel>
               </Expander>
               <Expander Classes="section" Header="Side sessions" IsExpanded="False" IsVisible="{Binding HasSessionSettings}">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
-                  <TextBlock Text="Files ignored by git are not copied into a new session." Classes="muted" FontSize="12" TextWrapping="Wrap" />
                   <TextBlock Text="Files to copy into new sessions (one path per line)" Classes="muted" Margin="0,8,0,0" TextWrapping="Wrap" />
                   <TextBox Text="{Binding SessionFiles}" PlaceholderText=".env" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" />
                   <TextBlock Text="Setup script run in new sessions" Classes="muted" Margin="0,8,0,0" />
@@ -995,9 +982,8 @@
                   </ItemsControl>
                 </StackPanel>
               </Expander>
-              <Expander Classes="section" Header="Errors" IsExpanded="False" DataContext="{Binding $parent[ScrollViewer].DataContext.Errors}">
+              <Expander Classes="section" Header="Errors" IsExpanded="False" DataContext="{Binding $parent[ScrollViewer].DataContext.Errors}" IsVisible="{Binding IsShown}">
                 <StackPanel Spacing="8" Margin="0,4,0,8">
-                  <TextBlock Text="No errors in the last 30 days." Classes="muted" FontSize="12" IsVisible="{Binding HasNoErrors}" />
                   <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
                   <ItemsControl ItemsSource="{Binding Entries}">
                     <ItemsControl.ItemTemplate>
@@ -1062,7 +1048,6 @@
                   <RadioButton GroupName="LoopDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
                 </WrapPanel>
               </StackPanel>
-              <TextBlock Text="Changes apply from the next run on; one under way goes on as it is. A new length of time counts from when you save, and a number of runs includes those made." Classes="muted" FontSize="11" TextWrapping="Wrap" />
             </StackPanel>
           </ScrollViewer>
         </DockPanel>
@@ -1104,7 +1089,7 @@
                 <RadioButton GroupName="SendDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
                 <RadioButton GroupName="SendDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
               </WrapPanel>
-              <TextBlock Name="SendOptionsJoinsCommit" Text="This joins the running work, which already commits when it is done." IsVisible="{Binding ShowJoinsCommit}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+              <TextBlock Name="SendOptionsJoinsCommit" Text="The running work still commits." IsVisible="{Binding ShowJoinsCommit}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowLoop}" Spacing="8">
               <local:LoopSettingsView DataContext="{Binding Loop}" />
@@ -1121,7 +1106,6 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
               <StackPanel IsVisible="{Binding IsRemote}" Spacing="8">
-                <TextBlock Text="Instructions must be complete on their own: the other server does not see this conversation." Classes="muted" FontSize="11" TextWrapping="Wrap" />
                 <TextBlock Text="Expected Result (optional)" Classes="muted" Margin="0,6,0,0" />
                 <TextBox Text="{Binding ExpectedResult}" PlaceholderText="Expected result and how to check it" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
                 <TextBlock Text="Capability" Classes="muted" Margin="0,6,0,0" />
@@ -1137,7 +1121,6 @@
                 <TextBlock Text="Starting files" Classes="muted" Margin="0,6,0,0" />
                 <RadioButton GroupName="SessionStart" Content="Current Commit" IsChecked="{Binding UseCurrentCommit, Mode=TwoWay}" />
                 <RadioButton GroupName="SessionStart" Content="Current Files" IsChecked="{Binding UseCurrentFiles, Mode=TwoWay}" />
-                <TextBlock Text="Current Files includes changes that are not committed, new files too." Classes="muted" FontSize="11" TextWrapping="Wrap" />
               </StackPanel>
               <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
               <WrapPanel>
@@ -1265,7 +1248,6 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
           </StackPanel>
-          <TextBlock Text="The service reports no usage limits." IsVisible="{Binding !HasLimits}" Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
       </Border>
     </Grid>
@@ -1329,7 +1311,6 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <TextBlock Grid.Row="1" Text="No workspaces match." IsVisible="{Binding HasNoMatches}" Classes="muted" Margin="8,4" VerticalAlignment="Top" />
           </Grid>
           <StackPanel Grid.Row="3" Spacing="8" Margin="0,8,0,0">
             <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
@@ -1349,7 +1330,6 @@
           </Border>
           <TextBlock Text="Listening..." Classes="serif" FontSize="24" HorizontalAlignment="Center" />
           <TextBlock Text="{Binding RecordingTime}" FontSize="32" HorizontalAlignment="Center" />
-          <TextBlock Text="Recording stops by itself after a minute." Classes="muted" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel Grid.Row="3" Spacing="10">
           <local:TouchButton Content="Complete" Command="{Binding CompleteDictationCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />

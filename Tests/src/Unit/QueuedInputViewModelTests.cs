@@ -197,7 +197,7 @@ public sealed class QueuedInputViewModelTests
     public async Task StoredInputs_AreQueuedOrDraftsAndTheirButtonSaysOnlyHowManyAreQueued()
     {
         await Started();
-        Assert.Equal(("Stored Inputs", false, true, true), (Chat.StoredInputsTip, Chat.HasQueuedInputs, Chat.HasNoQueueRows, Chat.HasNoDrafts));
+        Assert.Equal(("Stored Inputs", false, false, false), (Chat.StoredInputsTip, Chat.HasQueuedInputs, Chat.HasQueueRows, Chat.HasDrafts));
         List<string> raised = [];
         Chat.PropertyChanged += (_, args) => raised.Add(args.PropertyName!);
 
@@ -205,12 +205,12 @@ public sealed class QueuedInputViewModelTests
 
         Assert.Equal(["a", "b"], Queue());
         Assert.Equal(["c"], Chat.Drafts.Select(draft => draft.Input.Text));
-        Assert.Equal((2, true, "Stored Inputs: 2 queued", false, false, 1), (Chat.QueuedCount, Chat.HasQueuedInputs, Chat.StoredInputsTip, Chat.HasNoQueueRows, Chat.HasNoDrafts, Chat.DraftCount));
+        Assert.Equal((2, true, "Stored Inputs: 2 queued", true, true, 1), (Chat.QueuedCount, Chat.HasQueuedInputs, Chat.StoredInputsTip, Chat.HasQueueRows, Chat.HasDrafts, Chat.DraftCount));
         Assert.Contains(nameof(ChatViewModel.StoredInputsTip), raised);
 
         Saved(Input("c"), Input("d"));
 
-        Assert.Equal(("Stored Inputs", false, true, 2), (Chat.StoredInputsTip, Chat.HasQueuedInputs, Chat.HasNoQueueRows, Chat.DraftCount));
+        Assert.Equal(("Stored Inputs", false, false, 2), (Chat.StoredInputsTip, Chat.HasQueuedInputs, Chat.HasQueueRows, Chat.DraftCount));
     }
 
     [Fact]
@@ -316,7 +316,7 @@ public sealed class QueuedInputViewModelTests
 
         Told(new Agenda());
 
-        Assert.Equal((false, true), (Chat.HasStatusLine, Chat.HasNoQueueRows));
+        Assert.Equal((false, false), (Chat.HasStatusLine, Chat.HasQueueRows));
     }
 
     [Fact]

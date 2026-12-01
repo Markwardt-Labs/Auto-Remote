@@ -23,11 +23,6 @@ internal sealed class SavedPromptListViewModel : ViewModelBase
     public ObservableCollection<SavedPromptRowViewModel> Rows { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether the list was read and has no prompt.
-    /// </summary>
-    public bool HasNone => isShown && Rows.Count == 0;
-
-    /// <summary>
     /// Gets the command that adds a new prompt at the end, open to be filled in.
     /// </summary>
     public AsyncCommand AddCommand { get; }
@@ -52,7 +47,6 @@ internal sealed class SavedPromptListViewModel : ViewModelBase
 
         isShown = true;
         AddCommand.Refresh();
-        Raise(nameof(HasNone));
     }
 
     /// <summary>
@@ -68,7 +62,6 @@ internal sealed class SavedPromptListViewModel : ViewModelBase
         SavedPromptRowViewModel row = Row(new SavedPrompt { Id = Guid.Empty, Name = string.Empty, Prompt = string.Empty });
         row.IsExpanded = true;
         Rows.Add(row);
-        Raise(nameof(HasNone));
         return Task.CompletedTask;
     }
 
@@ -76,7 +69,6 @@ internal sealed class SavedPromptListViewModel : ViewModelBase
     {
         if (Rows.Remove(row))
         {
-            Raise(nameof(HasNone));
             Edited?.Invoke();
         }
     }

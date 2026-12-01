@@ -293,7 +293,7 @@ public sealed class ChatViewModelTests
         await Until(() => chat.Input.Length == 0);
 
         Assert.Equal([entry], chat.SavedInputs);
-        Assert.False(chat.HasNoDrafts);
+        Assert.True(chat.HasDrafts);
         Assert.Equal(entry, Assert.Single(chat.Drafts).Input);
     }
 
@@ -369,7 +369,7 @@ public sealed class ChatViewModelTests
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspaceId, SavedInputs = [] });
 
-        Assert.True(chat.HasNoDrafts);
+        Assert.False(chat.HasDrafts);
         Assert.Empty(chat.Drafts);
     }
 
@@ -1364,15 +1364,15 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
-    public async Task CancelLimitPause_AsksTheServerToEndThePauseWithoutResumingAndSaysSoUnderTheConversation()
+    public async Task CancelLimitPause_AsksTheServerToEndThePauseWithoutResuming()
     {
         connection.Setup(x => x.CancelLimitPause(workspaceId, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
         chat.CancelLimitPauseCommand.Execute(null);
-        await Until(() => chat.Notice is not null);
+        await Until(() => chat.CancelLimitPauseCommand.CanExecute(null));
 
         connection.Verify(x => x.CancelLimitPause(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Contains("automatic resume was cancelled", chat.Notice);
+        Assert.Equal((null, null), (chat.Notice, chat.Error));
     }
 
     private void Told(LimitPause? pause) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspaceId, LimitPause = pause });
@@ -1386,16 +1386,18 @@ public sealed class ChatViewModelTests
         connection.Setup(x => x.GetSavedInputs(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(workspaceId, null, It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         await chat.Start();
-        Assert.Equal((false, false, string.Empty), (chat.CanContinueLimitPause, chat.ContinueLimitPauseCommand.CanExecute(null), chat.LimitPauseChoice));
+        Assert.Equal((false, false, false), (chat.CanContinueLimitPause, chat.ContinueLimitPauseCommand.CanExecute(null), chat.HasLimitPauseNote));
         List<string?> changed = [];
         chat.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
 
         Told(Pause(percent));
 
         Assert.Equal((offered, offered), (chat.CanContinueLimitPause, chat.ContinueLimitPauseCommand.CanExecute(null)));
-        Assert.Contains(offered ? "ignores your limit" : "None of that usage window is left", chat.LimitPauseChoice);
+        Assert.Equal(offered ? string.Empty : "None of that usage window is left, so the AI cannot go on until it resets.", chat.LimitPauseNote);
+        Assert.Equal(!offered, chat.HasLimitPauseNote);
         Assert.Contains(nameof(ChatViewModel.CanContinueLimitPause), changed);
-        Assert.Contains(nameof(ChatViewModel.LimitPauseChoice), changed);
+        Assert.Contains(nameof(ChatViewModel.LimitPauseNote), changed);
+        Assert.Contains(nameof(ChatViewModel.HasLimitPauseNote), changed);
 
         chat.IsDelegated = true;
 
@@ -1403,7 +1405,7 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
-    public async Task ContinueLimitPause_AsksTheServerWaitsForTheWorkAndSaysSoUnderTheConversation()
+    public async Task ContinueLimitPause_AsksTheServerAndWaitsForTheWork()
     {
         connection.Setup(x => x.ContinueLimitPause(workspaceId, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         List<string> told = [];
@@ -1411,11 +1413,11 @@ public sealed class ChatViewModelTests
         chat.PromptFailed += () => told.Add("failed");
 
         chat.ContinueLimitPauseCommand.Execute(null);
-        await Until(() => chat.Notice is not null);
+        await Until(() => chat.ContinueLimitPauseCommand.CanExecute(null) || told.Count > 0);
 
         connection.Verify(x => x.ContinueLimitPause(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(["started"], told);
-        Assert.Contains("past your usage limit", chat.Notice);
+        Assert.Null(chat.Notice);
         Assert.False(chat.HasContinueError);
     }
 

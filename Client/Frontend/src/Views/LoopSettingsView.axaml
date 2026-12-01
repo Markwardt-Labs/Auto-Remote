@@ -15,7 +15,7 @@
       </ComboBox.ItemTemplate>
     </ComboBox>
     <StackPanel IsVisible="{Binding IsUntilTime}" Spacing="4">
-      <TextBlock Text="Time of day (the next time it is)" Classes="muted" />
+      <TextBlock Text="Time of day" Classes="muted" />
       <TimePicker SelectedTime="{Binding EndTime}" ClockIdentifier="24HourClock" MinuteIncrement="5" HorizontalAlignment="Stretch" />
     </StackPanel>
     <StackPanel IsVisible="{Binding IsDuration}" Spacing="4">

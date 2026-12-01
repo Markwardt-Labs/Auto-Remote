@@ -90,7 +90,7 @@ public sealed class SwarmViewModelTests
     {
         SwarmViewModel model = await Loaded();
 
-        Assert.Equal(("here", "Fingerprint AAAA-BBBB", false), (model.ServerName, model.Fingerprint, model.HasNoPeers));
+        Assert.Equal(("here", "Fingerprint AAAA-BBBB", true), (model.ServerName, model.Fingerprint, model.HasPeers));
         Assert.Equal("there", Assert.Single(model.Peers).Name);
         Assert.Equal("→ fix", Assert.Single(model.Tasks).Title);
         Assert.Empty(calls);
@@ -181,7 +181,7 @@ public sealed class SwarmViewModelTests
 
         Assert.Equal(["revoke peer"], calls);
         Assert.Empty(model.Peers);
-        Assert.True(model.HasNoPeers);
+        Assert.False(model.HasPeers);
     }
 
     [Fact]
@@ -204,7 +204,7 @@ public sealed class SwarmViewModelTests
         model.DiscardTaskCommand.Execute(null);
 
         Assert.False(model.HasDetail);
-        Assert.True(model.HasNoTasks);
+        Assert.False(model.HasTasks);
         model.Dispose();
     }
 }

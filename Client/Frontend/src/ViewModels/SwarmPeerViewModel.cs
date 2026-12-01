@@ -151,7 +151,12 @@ internal sealed class SwarmPeerViewModel : ViewModelBase
     /// <summary>
     /// Gets what the server offers, from its last profile.
     /// </summary>
-    public string Capabilities => stored.Capabilities.Count == 0 ? "No models known yet." : string.Join(", ", stored.Capabilities.Select(capability => $"{capability.Capability}: {capability.Model}"));
+    public string Capabilities => string.Join(", ", stored.Capabilities.Select(capability => $"{capability.Capability}: {capability.Model}"));
+
+    /// <summary>
+    /// Gets a value indicating whether the server has told what it offers.
+    /// </summary>
+    public bool HasCapabilities => stored.Capabilities.Count > 0;
 
     /// <summary>
     /// Gets how the server is: connected or when it was last heard from, whether it takes work from here, how old that is and any problem.

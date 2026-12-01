@@ -47,11 +47,6 @@ internal sealed class PromptPickerViewModel : ViewModelBase
     public bool IsLoading => isReading && !isRead;
 
     /// <summary>
-    /// Gets a value indicating whether the workspace offers no saved prompt.
-    /// </summary>
-    public bool HasNone => isRead && !HasError && Prompts.Count == 0;
-
-    /// <summary>
     /// Gets the command that reads the prompts, run as the list opens.
     /// </summary>
     public AsyncCommand LoadCommand { get; }
@@ -124,6 +119,5 @@ internal sealed class PromptPickerViewModel : ViewModelBase
     private void RaiseState()
     {
         Raise(nameof(IsLoading));
-        Raise(nameof(HasNone));
     }
 }

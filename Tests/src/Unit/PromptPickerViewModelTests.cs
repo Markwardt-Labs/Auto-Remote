@@ -55,7 +55,7 @@ public sealed class PromptPickerViewModelTests
 
         picker.LoadCommand.Execute(null);
 
-        Assert.Equal((true, false, 0), (picker.IsLoading, picker.HasNone, picker.Prompts.Count));
+        Assert.Equal((true, 0), (picker.IsLoading, picker.Prompts.Count));
         slow.SetResult([ship, docs]);
         await Until(() => picker.Prompts.Count == 2);
         Assert.False(picker.IsLoading);
@@ -79,14 +79,14 @@ public sealed class PromptPickerViewModelTests
 
         offered = [];
         await picker.Load();
-        Assert.Equal((true, false, 0), (picker.HasNone, picker.HasError, picker.Prompts.Count));
+        Assert.Equal((false, false, 0), (picker.IsLoading, picker.HasError, picker.Prompts.Count));
 
         offered = [ship];
         await picker.Load();
         connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
         await picker.Load();
 
-        Assert.Equal(("The saved prompts could not be read: down", false, 0), (picker.Error, picker.HasNone, picker.Prompts.Count));
+        Assert.Equal(("The saved prompts could not be read: down", 0), (picker.Error, picker.Prompts.Count));
     }
 
     [Fact]

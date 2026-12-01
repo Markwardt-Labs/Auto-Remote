@@ -10,19 +10,18 @@
       <TextBox Text="{Binding ServerName}" />
       <SelectableTextBlock Text="{Binding Fingerprint}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
       <ToggleSwitch IsChecked="{Binding AcceptDelegatedWork}" Content="Accept delegated work" OnContent="" OffContent="" />
-      <TextBlock Text="Folder for delegated workspaces (empty uses the data folder)" Classes="muted" TextWrapping="Wrap" />
-      <TextBox Text="{Binding DelegatedFolder}" TextInputOptions.AutoCapitalization="False" />
+      <TextBlock Text="Folder for delegated workspaces" Classes="muted" TextWrapping="Wrap" />
+      <TextBox Text="{Binding DelegatedFolder}" PlaceholderText="Data folder" TextInputOptions.AutoCapitalization="False" />
       <TextBlock Text="Maximum tasks per delegated job" Classes="muted" />
       <NumericUpDown Value="{Binding MaxTasks}" Minimum="1" Maximum="100" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
     </StackPanel>
 
     <StackPanel Spacing="8">
       <TextBlock Text="Pair a server" Classes="serif" FontSize="18" Margin="0,12,0,0" />
-      <TextBlock Text="Over a network, make a code on one server and enter it on the other. For an air gapped server, write an invitation to the drive. Compare the fingerprints." Classes="muted" TextWrapping="Wrap" />
       <local:TouchButton Content="Create Pairing Code" Command="{Binding CreateCodeCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
       <StackPanel Spacing="4" IsVisible="{Binding HasPairingCode}">
         <SelectableTextBlock Text="{Binding PairingCodeText}" FontFamily="monospace" FontSize="16" TextWrapping="Wrap" />
-        <TextBlock Text="{Binding PairingCodeHint}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+        <TextBlock Text="{Binding PairingCodeExpiry}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
       </StackPanel>
       <TextBlock Text="Pair with Code" Classes="serif" FontSize="15" Margin="0,8,0,0" />
       <TextBox Text="{Binding PairAddress}" PlaceholderText="Address of the other server (host:port)" TextInputOptions.AutoCapitalization="False" />
@@ -45,9 +44,8 @@
       </ItemsControl.ItemTemplate>
     </ItemsControl>
 
-    <StackPanel Spacing="8">
+    <StackPanel Spacing="8" IsVisible="{Binding HasPeers}">
       <TextBlock Text="Paired servers" Classes="serif" FontSize="18" Margin="0,12,0,0" />
-      <TextBlock Text="No paired servers." Classes="muted" IsVisible="{Binding HasNoPeers}" />
       <ItemsControl ItemsSource="{Binding Peers}">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
@@ -55,26 +53,24 @@
               <StackPanel Spacing="8">
                 <TextBlock Text="{Binding Status}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding Problem}" IsVisible="{Binding HasProblem}" Classes="error" TextWrapping="Wrap" />
-                <TextBlock Text="{Binding Capabilities}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding Capabilities}" IsVisible="{Binding HasCapabilities}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
                 <SelectableTextBlock Text="{Binding Fingerprint}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
                 <ToggleSwitch IsChecked="{Binding SendWork}" Content="Send work to this server" OnContent="" OffContent="" />
                 <ToggleSwitch IsChecked="{Binding AcceptWork}" Content="Accept work from this server" OnContent="" OffContent="" />
                 <TextBlock Text="Delivery mode" Classes="muted" />
-                <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" HorizontalAlignment="Stretch">
+                <ComboBox ItemsSource="{Binding Modes}" SelectedItem="{Binding SelectedMode}" ToolTip.Tip="{Binding ModeText}" HorizontalAlignment="Stretch">
                   <ComboBox.ItemTemplate>
                     <DataTemplate>
                       <TextBlock Text="{Binding Name}" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-                <TextBlock Text="{Binding ModeText}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
                 <StackPanel Spacing="4" IsVisible="{Binding IsNetworked}">
-                  <TextBlock Text="Address to connect to (empty waits for it to connect here)" Classes="muted" TextWrapping="Wrap" />
+                  <TextBlock Text="Address to connect to" Classes="muted" TextWrapping="Wrap" />
                   <TextBox Text="{Binding Address}" PlaceholderText="host:port" TextInputOptions.AutoCapitalization="False" />
                 </StackPanel>
-                <TextBlock Text="What its tasks may do here" Classes="serif" FontSize="15" Margin="0,6,0,0" />
-                <ToggleSwitch IsChecked="{Binding IsSandboxed}" Content="Sandbox" OnContent="" OffContent="" />
-                <TextBlock Text="On: no shell, and no files outside the workspace except what Auto Remote shares." Classes="muted" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock Text="Permissions" Classes="serif" FontSize="15" Margin="0,6,0,0" />
+                <ToggleSwitch IsChecked="{Binding IsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
                 <ToggleSwitch IsChecked="{Binding IsWebAllowed}" Content="Use the web" OnContent="" OffContent="" />
                 <ToggleSwitch IsChecked="{Binding IsImageGenerationAllowed}" Content="Generate images" OnContent="" OffContent="" />
                 <local:TouchButton Content="Revoke Server" Command="{Binding RevokeCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
@@ -87,14 +83,13 @@
 
     <StackPanel Spacing="8">
       <TextBlock Text="Drive" Classes="serif" FontSize="18" Margin="0,12,0,0" />
-      <TextBlock Text="Folder of the drive on the machine of the server. Plug in and mount the drive there, not on this device." Classes="muted" TextWrapping="Wrap" />
+      <TextBlock Text="Folder on the server" Classes="muted" />
       <TextBox Text="{Binding DriveFolder}" PlaceholderText="/media/you/drive" TextInputOptions.AutoCapitalization="False" />
       <local:TouchButton Content="Sync Drive" Command="{Binding SyncCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
     </StackPanel>
 
-    <StackPanel Spacing="4">
+    <StackPanel Spacing="4" IsVisible="{Binding HasTasks}">
       <TextBlock Text="Delegated tasks" Classes="serif" FontSize="18" Margin="0,12,0,0" />
-      <TextBlock Text="No delegated tasks." Classes="muted" IsVisible="{Binding HasNoTasks}" />
       <ItemsControl ItemsSource="{Binding Tasks}">
         <ItemsControl.ItemTemplate>
           <DataTemplate>

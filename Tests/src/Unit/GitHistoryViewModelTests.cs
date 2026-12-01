@@ -27,7 +27,6 @@ public sealed class GitHistoryViewModelTests
 
         Assert.Equal(["second", "first"], git.History.Commits.Select(commit => commit.Subject));
         Assert.True(git.History.HasMore);
-        Assert.False(git.History.IsEmpty);
         GitCommitViewModel newest = git.History.Commits[0];
         Assert.Equal("2222222", newest.ShortHash);
         Assert.True(newest.HasRefs);
@@ -46,7 +45,8 @@ public sealed class GitHistoryViewModelTests
 
         await git.History.Start();
 
-        Assert.True(git.History.IsEmpty);
+        Assert.Empty(git.History.Commits);
+        Assert.False(git.History.HasMore);
     }
 
 }

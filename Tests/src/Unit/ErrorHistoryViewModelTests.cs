@@ -36,22 +36,39 @@ public sealed class ErrorHistoryViewModelTests
     }
 
     [Fact]
-    public async Task Load_ShowsTheErrorsOfTheServerNewestFirstAndSaysWhenThereAreNone()
+    public async Task Load_ShowsTheErrorsOfTheServerNewestFirstAndTheSectionOnlyWhileThereIsOne()
     {
         connection.Setup(x => x.GetErrors(first.Id, It.IsAny<CancellationToken>())).ReturnsAsync([Error("newer", 30), Error("older", 5)]);
         ErrorHistoryViewModel model = new(connection.Object, first.Id);
-        Assert.True(model.HasNoErrors);
+        Assert.False(model.IsShown);
+        List<string?> changed = [];
+        model.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
 
         await model.Load();
 
         Assert.Equal(["newer", "older"], model.Entries.Select(entry => entry.Message));
-        Assert.False(model.HasNoErrors);
+        Assert.True(model.IsShown);
+        Assert.Contains(nameof(ErrorHistoryViewModel.IsShown), changed);
 
         connection.Setup(x => x.GetErrors(first.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         await model.Load();
 
         Assert.Empty(model.Entries);
-        Assert.True(model.HasNoErrors);
+        Assert.False(model.IsShown);
+    }
+
+    [Fact]
+    public async Task Load_ShowsTheSectionWithWhyTheErrorsCouldNotBeRead()
+    {
+        connection.Setup(x => x.GetErrors(first.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
+        ErrorHistoryViewModel model = new(connection.Object, first.Id);
+        List<string?> changed = [];
+        model.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
+
+        await model.Load();
+
+        Assert.Equal(("down", true), (model.Error, model.IsShown));
+        Assert.Contains(nameof(ErrorHistoryViewModel.IsShown), changed);
     }
 
     [Fact]
@@ -103,7 +120,7 @@ public sealed class ErrorHistoryViewModelTests
         Assert.Equal(["the AI could not be started"], one.Errors.Entries.Select(entry => entry.Message));
         Assert.Null(other.Chat.Error);
         Assert.Empty(other.Errors.Entries);
-        Assert.True(other.Errors.HasNoErrors);
+        Assert.False(other.Errors.IsShown);
 
         connection.Raise(x => x.EventReceived += null, Changed(second.Id, Error("only in the second", 4)));
 

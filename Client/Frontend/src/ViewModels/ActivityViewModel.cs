@@ -31,8 +31,6 @@ internal sealed class ActivityViewModel : ViewModelBase
 
     private bool loadAgain;
 
-    private bool loaded;
-
     private string? older;
 
     private int generation;
@@ -41,11 +39,6 @@ internal sealed class ActivityViewModel : ViewModelBase
     /// Gets the entries, the newest first.
     /// </summary>
     public ObservableCollection<ActivityEntryViewModel> Entries { get; } = [];
-
-    /// <summary>
-    /// Gets a value indicating whether there is no activity, which the tab says in place of the entries.
-    /// </summary>
-    public bool IsEmpty => loaded && Entries.Count == 0;
 
     /// <summary>
     /// Gets a value indicating whether there are older entries to read.
@@ -136,7 +129,6 @@ internal sealed class ActivityViewModel : ViewModelBase
         }
 
         older = page.Older;
-        loaded = true;
         RaiseList();
     }
 
@@ -210,7 +202,6 @@ internal sealed class ActivityViewModel : ViewModelBase
 
     private void RaiseList()
     {
-        Raise(nameof(IsEmpty));
         Raise(nameof(HasMore));
     }
 }

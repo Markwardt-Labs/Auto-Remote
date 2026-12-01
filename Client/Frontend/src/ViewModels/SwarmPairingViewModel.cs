@@ -18,9 +18,9 @@ internal sealed class SwarmPairingViewModel(SwarmDrivePairing pairing, Func<Swar
     public string Title => pairing.Kind == SwarmPairingKind.Invitation ? $"{pairing.Name} invites this server to pair" : $"{pairing.Name} accepted your invitation";
 
     /// <summary>
-    /// Gets the instruction to compare the fingerprint.
+    /// Gets the fingerprint of the other server, to compare before pairing.
     /// </summary>
-    public string Fingerprint => $"Pair only if its fingerprint is {pairing.Fingerprint}.";
+    public string Fingerprint => $"Fingerprint {pairing.Fingerprint}";
 
     /// <summary>
     /// Gets the command that pairs with the server.

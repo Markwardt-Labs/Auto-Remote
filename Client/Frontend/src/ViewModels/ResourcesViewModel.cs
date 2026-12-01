@@ -127,8 +127,6 @@ internal sealed class ResourcesViewModel : ViewModelBase, IDisposable
         => failure is not null ? $"Resources could not be read: {failure}"
             : report is null ? "Reading…"
             : !report.Supported ? "This server can only measure resources on Linux."
-            : workspace is not null && Shown() is null ? "Nothing is running in this workspace."
-            : workspace is null && report.Workspaces.Count == 0 ? "No workspace is working."
             : null;
 
     /// <summary>

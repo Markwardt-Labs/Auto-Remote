@@ -4,8 +4,7 @@
              x:CompileBindings="False">
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel MaxWidth="440" Margin="24,48" Spacing="14" VerticalAlignment="Center">
-      <TextBlock Text="Auto Remote" Classes="serif" FontSize="34" HorizontalAlignment="Center" />
-      <TextBlock Text="Connect to your AI server" Classes="muted" HorizontalAlignment="Center" Margin="0,0,0,18" />
+      <TextBlock Text="Auto Remote" Classes="serif" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,18" />
 
       <ItemsControl ItemsSource="{Binding LocalServers}" IsVisible="{Binding HasLocalServers}">
         <ItemsControl.ItemTemplate>
@@ -14,7 +13,6 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <TextBlock Text="or enter a server" Classes="muted" HorizontalAlignment="Center" IsVisible="{Binding HasLocalServers}" />
       <TextBlock Text="Host" Classes="muted" />
       <TextBox Text="{Binding Host}" PlaceholderText="192.168.1.20" />
       <TextBlock Text="Port" Classes="muted" />

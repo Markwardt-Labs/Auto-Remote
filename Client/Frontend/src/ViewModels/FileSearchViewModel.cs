@@ -39,8 +39,6 @@ internal sealed class FileSearchViewModel : ViewModelBase
 
     private string query = string.Empty;
 
-    private bool searched;
-
     /// <summary>
     /// Raised with the hit and the text searched when a hit is chosen.
     /// </summary>
@@ -110,11 +108,6 @@ internal sealed class FileSearchViewModel : ViewModelBase
     public string Placeholder => searchContent ? "Search file contents" : "Search files by name";
 
     /// <summary>
-    /// Gets a value indicating whether a search finished without any hit.
-    /// </summary>
-    public bool HasNoResults => searched && Results.Count == 0;
-
-    /// <summary>
     /// Gets the command that chooses the hit passed as its parameter.
     /// </summary>
     public AsyncCommand ChooseCommand { get; }
@@ -130,8 +123,6 @@ internal sealed class FileSearchViewModel : ViewModelBase
         running?.Cancel();
         running = null;
         Results.Clear();
-        searched = false;
-        Raise(nameof(HasNoResults));
     }
 
     private void Run()
@@ -142,8 +133,6 @@ internal sealed class FileSearchViewModel : ViewModelBase
         if (!isOpen || (searchContent && query.Length == 0))
         {
             Results.Clear();
-            searched = false;
-            Raise(nameof(HasNoResults));
             return;
         }
 
@@ -168,8 +157,6 @@ internal sealed class FileSearchViewModel : ViewModelBase
                     Results.Add(new FileSearchItem(result));
                 }
 
-                searched = true;
-                Raise(nameof(HasNoResults));
             }
         }
         catch (OperationCanceledException)

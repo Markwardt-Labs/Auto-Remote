@@ -335,11 +335,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>
-    /// Gets a value indicating whether the filter hides every row.
-    /// </summary>
-    public bool HasNoMatches => IsFiltering && Entries.Count == 0;
-
     private bool IsFiltering => !string.IsNullOrWhiteSpace(filter);
 
     /// <summary>
@@ -1838,7 +1833,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         BuildTopSections();
         building = false;
         RefreshBadges();
-        Raise(nameof(HasNoMatches));
         SyncSelectedEntry();
         RefreshSessions();
     }

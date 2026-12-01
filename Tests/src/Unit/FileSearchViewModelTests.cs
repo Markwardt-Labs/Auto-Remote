@@ -27,7 +27,6 @@ public sealed class FileSearchViewModelTests
 
         Assert.Equal("cfg.cs", search.Results[0].Primary);
         Assert.Equal("src", search.Results[0].Secondary);
-        Assert.False(search.HasNoResults);
     }
 
     [Fact]
@@ -48,13 +47,18 @@ public sealed class FileSearchViewModelTests
     }
 
     [Fact]
-    public async Task NoHits_ReportsNoResults()
+    public async Task NoHits_LeaveTheListEmpty()
     {
+        connection.Setup(x => x.SearchFiles(id, "cfg", false, false, It.IsAny<CancellationToken>())).ReturnsAsync([new FileSearchResult { Path = "src/cfg.cs" }]);
         connection.Setup(x => x.SearchFiles(id, "zzz", false, false, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         FileSearchViewModel search = new(connection.Object, id, () => false) { IsOpen = true };
 
+        search.Query = "cfg";
+        await Until(() => search.Results.Count == 1);
+
         search.Query = "zzz";
-        await Until(() => search.HasNoResults);
+
+        await Until(() => search.Results.Count == 0);
     }
 
     [Fact]

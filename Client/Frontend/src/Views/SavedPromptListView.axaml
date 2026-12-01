@@ -4,7 +4,6 @@
              x:Class="Markwardt.AutoRemote.Client.SavedPromptListView"
              x:CompileBindings="False">
   <StackPanel Spacing="6">
-    <TextBlock Name="NoSavedPrompts" Text="No saved prompts." Classes="muted" FontSize="12" IsVisible="{Binding HasNone}" />
     <ItemsControl ItemsSource="{Binding Rows}">
       <ItemsControl.ItemTemplate>
         <DataTemplate>

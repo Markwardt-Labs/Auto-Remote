@@ -48,11 +48,6 @@ internal sealed class GitHistoryViewModel : ViewModelBase
     public bool HasMore => hasMore;
 
     /// <summary>
-    /// Gets a value indicating whether the repository has no commits.
-    /// </summary>
-    public bool IsEmpty => loaded && Commits.Count == 0;
-
-    /// <summary>
     /// Gets the command that loads older commits.
     /// </summary>
     public AsyncCommand LoadMoreCommand { get; }
@@ -108,7 +103,6 @@ internal sealed class GitHistoryViewModel : ViewModelBase
         hasMore = history.HasMore;
         loaded = true;
         Raise(nameof(HasMore));
-        Raise(nameof(IsEmpty));
         LoadMoreCommand.Refresh();
     }
 }

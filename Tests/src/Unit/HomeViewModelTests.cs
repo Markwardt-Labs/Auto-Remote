@@ -336,7 +336,7 @@ public sealed class HomeViewModelTests
         model.Active!.ToggleSettingsCommand.Execute(null);
 
         connection.Verify(x => x.GetResources(It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal("Nothing is running in this workspace.", model.Resources.Notice);
+        Assert.Null(model.Resources.Notice);
 
         model.Active.ToggleSettingsCommand.Execute(null);
 
@@ -513,7 +513,6 @@ public sealed class HomeViewModelTests
         model.Filter = "ACM";
 
         Assert.Equal([(object)clients, acme], model.Entries.Select(entry => (object?)entry.Group ?? entry.Workspace));
-        Assert.False(model.HasNoMatches);
 
         model.Filter = "client";
 
@@ -526,7 +525,6 @@ public sealed class HomeViewModelTests
         model.Filter = "nothing";
 
         Assert.Empty(model.Entries);
-        Assert.True(model.HasNoMatches);
 
         model.Filter = " ";
 

@@ -148,17 +148,9 @@ internal sealed class GitCommitViewModel : ViewModelBase
         get => isLoading;
         private set
         {
-            if (Set(ref isLoading, value))
-            {
-                Raise(nameof(HasNoChanges));
-            }
+            Set(ref isLoading, value);
         }
     }
-
-    /// <summary>
-    /// Gets a value indicating whether the commit is open and changed nothing.
-    /// </summary>
-    public bool HasNoChanges => loaded && !isLoading && Changes.Count == 0 && !HasError;
 
     /// <summary>
     /// Gets the command that opens or closes the commit.

@@ -116,7 +116,6 @@ internal sealed class DiffView : ContentControl
 
         if (diff.Lines.Count == 0)
         {
-            block.Text = "No changes.";
             return;
         }
 

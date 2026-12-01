@@ -13,9 +13,9 @@ internal sealed class ErrorHistoryViewModel(IServerConnection connection, Guid w
     public ObservableCollection<ErrorEntry> Entries { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether the workspace has no error to show.
+    /// Gets a value indicating whether the section of the errors shows: there is an error to list, or why the list could not be read.
     /// </summary>
-    public bool HasNoErrors => Entries.Count == 0;
+    public bool IsShown => Entries.Count > 0 || HasError;
 
     /// <summary>
     /// Reads the errors from the server, which also drops the ones that are too old.
@@ -28,6 +28,10 @@ internal sealed class ErrorHistoryViewModel(IServerConnection connection, Guid w
         if (await Attempt(async () => errors = await connection.GetErrors(workspaceId, CancellationToken.None)))
         {
             Show(errors!);
+        }
+        else
+        {
+            Raise(nameof(IsShown));
         }
     }
 
@@ -52,6 +56,6 @@ internal sealed class ErrorHistoryViewModel(IServerConnection connection, Guid w
             Entries.Add(entry);
         }
 
-        Raise(nameof(HasNoErrors));
+        Raise(nameof(IsShown));
     }
 }

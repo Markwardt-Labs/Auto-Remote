@@ -92,26 +92,22 @@
     </Grid>
     <ScrollViewer Name="StoredInputsScroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel Name="StoredInputsContent" Margin="16,0,16,12">
-        <TextBlock Text="Select an input to put it in the message box." Classes="muted" FontSize="11" TextWrapping="Wrap" />
-
-        <StackPanel Name="QueuedHeading" Orientation="Horizontal" Spacing="6" Margin="0,12,0,8">
+        <StackPanel Name="QueuedHeading" Orientation="Horizontal" Spacing="6" Margin="0,8,0,8" IsVisible="{Binding HasQueueRows}">
           <TextBlock Text="Queued" FontWeight="SemiBold" />
           <TextBlock Name="QueuedHeadingCount" Text="{Binding QueuedCount}" IsVisible="{Binding HasQueuedInputs}" Classes="muted" />
         </StackPanel>
         <Border Name="QueueStoppedNote" IsVisible="{Binding IsQueueStopped}" BorderBrush="{DynamicResource Warning}" BorderThickness="1" CornerRadius="6" Padding="12,6,8,6" Margin="0,0,0,8">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="Stopped. What is queued waits until you resume." FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+            <TextBlock Text="Stopped" FontSize="12" VerticalAlignment="Center" />
             <local:TouchButton Grid.Column="1" Content="Resume" Command="{Binding ResumeAutomationCommand}" Classes="primary" FontSize="12" Padding="10,5" VerticalAlignment="Center" />
           </Grid>
         </Border>
-        <TextBlock Name="NothingQueued" Text="Nothing is queued." Classes="muted" FontSize="12" IsVisible="{Binding HasNoQueueRows}" />
         <ItemsControl Name="QueuedList" ItemsSource="{Binding QueueRows}" />
 
-        <StackPanel Name="DraftsHeading" Orientation="Horizontal" Spacing="6" Margin="0,16,0,8">
+        <StackPanel Name="DraftsHeading" Orientation="Horizontal" Spacing="6" Margin="0,16,0,8" IsVisible="{Binding HasDrafts}">
           <TextBlock Text="Drafts" FontWeight="SemiBold" />
-          <TextBlock Name="DraftsHeadingCount" Text="{Binding DraftCount}" IsVisible="{Binding !HasNoDrafts}" Classes="muted" />
+          <TextBlock Name="DraftsHeadingCount" Text="{Binding DraftCount}" Classes="muted" />
         </StackPanel>
-        <TextBlock Name="NoDrafts" Text="No drafts." Classes="muted" FontSize="12" IsVisible="{Binding HasNoDrafts}" />
         <ItemsControl Name="DraftList" ItemsSource="{Binding Drafts}" />
       </StackPanel>
     </ScrollViewer>

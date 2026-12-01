@@ -642,7 +642,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal("Strong", capability);
     }
 
-    private (bool Header, string[] Messages, bool NoneShown) ErrorPanel(WorkspaceInfo workspace, int expected)
+    private (bool Header, string[] Messages) ErrorPanel(WorkspaceInfo workspace, int expected)
     {
         HomeViewModel model = new(connection.Object);
         model.Start().GetAwaiter().GetResult();
@@ -661,13 +661,12 @@ public sealed class ViewTests(HeadlessFixture fixture)
         TextBlock[] texts = [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible)];
         bool header = window.GetVisualDescendants().OfType<Expander>().Any(section => section.IsEffectivelyVisible && $"{section.Header}" == "Errors");
         string[] messages = [.. texts.Where(block => block is SelectableTextBlock).Select(block => block.Text ?? string.Empty)];
-        bool none = texts.Any(block => block.Text == "No errors in the last 30 days.");
         window.Close();
-        return (header, messages, none);
+        return (header, messages);
     }
 
     [Fact]
-    public async Task HomeView_SettingsListTheErrorsOfTheWorkspaceWithTheirTimesOrSayThereAreNone()
+    public async Task HomeView_SettingsListTheErrorsOfTheWorkspaceWithTheirTimesAndHaveNoSectionWithoutOne()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
@@ -676,19 +675,17 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetErrors(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([new ErrorEntry { Time = DateTimeOffset.UtcNow, Message = "Codex could not be started" }, new ErrorEntry { Time = DateTimeOffset.UtcNow - TimeSpan.FromDays(3), Message = "Rate limit reached" }]);
 
-        (bool header, string[] messages, bool none) = await fixture.Run(() => ErrorPanel(workspace, 2));
+        (bool header, string[] messages) = await fixture.Run(() => ErrorPanel(workspace, 2));
 
         Assert.True(header);
         Assert.Equal(["Codex could not be started", "Rate limit reached"], messages);
-        Assert.False(none);
 
         connection.Setup(x => x.GetErrors(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        (bool emptyHeader, string[] noMessages, bool noneShown) = await fixture.Run(() => ErrorPanel(workspace, 0));
+        (bool emptyHeader, string[] noMessages) = await fixture.Run(() => ErrorPanel(workspace, 0));
 
-        Assert.True(emptyHeader);
+        Assert.False(emptyHeader);
         Assert.Empty(noMessages);
-        Assert.True(noneShown);
     }
 
     [Fact]
@@ -2163,9 +2160,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
-    [InlineData(false, "No saved prompts. Add them in the workspace settings or the global settings.")]
-    [InlineData(true, "The saved prompts could not be read: down")]
-    public async Task HomeView_TheListOfSavedPromptsSaysWhenItHasNoneAndWhenItCannotBeRead(bool fails, string said)
+    [InlineData(false, new[] { "Saved Prompts" })]
+    [InlineData(true, new[] { "Saved Prompts", "The saved prompts could not be read: down" })]
+    public async Task HomeView_TheListOfSavedPromptsSaysOnlyWhenItCannotBeRead(bool fails, string[] said)
     {
         WorkspaceInfo workspace = Repository();
 
@@ -2184,12 +2181,12 @@ public sealed class ViewTests(HeadlessFixture fixture)
             TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
             Click(screen.Window, button);
             Control content = (Control)((Flyout)button.Flyout!).Content!;
-            string[] Said() => [.. content.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Name is "PromptsNone" or "PromptsError" or "PromptsLoading").Select(block => block.Text!)];
-            Wait(() => Said().Contains(said), 5000);
+            string[] Said() => [.. content.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text!)];
+            Wait(() => Said().SequenceEqual(said), 5000);
             return Said();
         });
 
-        Assert.Equal([said], shown);
+        Assert.Equal(said, shown);
     }
 
     [Fact]
@@ -3979,7 +3976,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             Settle();
             Assert.False(Named<Border>("SideMarker").IsEffectivelyVisible);
-            Assert.False(Named<TextBlock>("SessionContextLabel").IsEffectivelyVisible);
             // The title is the button itself, with nothing beside its words to say that it opens something.
             Assert.Equal(["application"], Named<Button>("SessionsButton").GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text));
             // As much room is left of the words as right of them, so pointing at them shows a button around them.
@@ -4032,8 +4028,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Assert.True(title.Bounds.Width >= 100, $"the title has only {title.Bounds.Width} to show in");
             Button sessions = Named<Button>("SessionsButton");
             Assert.InRange(Avalonia.VisualExtensions.TranslatePoint(sessions, new Avalonia.Point(sessions.Bounds.Width, 0), window)!.Value.X, 0, width);
-            Assert.True(Named<TextBlock>("SessionContextLabel").IsEffectivelyVisible);
-            Assert.True(Shows("Has main's context from session creation."));
             Assert.True(Shows("Setting up the session failed: no"));
 
             model.Active!.ToggleSettingsCommand.Execute(null);
@@ -4208,7 +4202,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] problems = screen.Misplaced(row);
             double box = screen.Named<TextBox>("ChatInput").Bounds.Width;
             TouchButton commit = screen.Named<TouchButton>("AutoCommitButton");
-            bool note = screen.Window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text?.Contains("joins the running work", StringComparison.Ordinal) == true);
+            bool note = screen.Window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "The running work still commits.");
             string above = $"{(commit.IsEffectivelyVisible ? screen.Named<TextBlock>("AutoCommitLabel").Text : "no commit button")}|{(note ? "a note" : "no note")}";
             problems = [.. problems, .. screen.Misplaced((Control)commit.Parent!)];
             // The button is a bar from one side of the message box and its buttons to the other.
@@ -4476,14 +4470,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (offered, problems, refused, usedUp, open.ToArray(), whole);
         });
 
-        Assert.Equal(3, offered.Length);
+        Assert.Equal(2, offered.Length);
         Assert.Contains("5h usage window is at 96%", offered[0]);
-        Assert.StartsWith("Continue Anyway goes on now and ignores your limit", offered[1]);
-        Assert.Equal("[Continue Anyway]", offered[2]);
+        Assert.Equal("[Continue Anyway]", offered[1]);
         Assert.True(whole, "The button is not as wide as what pops up.");
         Assert.Empty(problems);
-        Assert.Equal("The 5h usage window is used up, so the AI cannot go on until it resets.", refused[2]);
-        Assert.Equal("[Continue Anyway]", refused[3]);
+        Assert.Equal("The 5h usage window is used up, so the AI cannot go on until it resets.", refused[1]);
+        Assert.Equal("[Continue Anyway]", refused[2]);
         Assert.Contains("is at 100%", usedUp[0]);
         Assert.Equal("None of that usage window is left, so the AI cannot go on until it resets.", usedUp[1]);
         Assert.DoesNotContain("[Continue Anyway]", usedUp);
@@ -4598,7 +4591,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
-    public async Task StoredInputs_SayWhenASectionIsEmpty(int width)
+    public async Task StoredInputs_LeaveOutASectionThatIsEmpty(int width)
     {
         Repository();
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
@@ -4613,7 +4606,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (texts, screen.Misplaced(panel));
         });
 
-        Assert.Equal(["Stored Inputs", "Close", "Select an input to put it in the message box.", "Queued", "Nothing is queued.", "Drafts", "No drafts."], texts);
+        Assert.Equal(["Stored Inputs", "Close"], texts);
         Assert.Empty(problems);
     }
 
@@ -4888,7 +4881,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (workspaceSections, workspaceOpen, workspaceWidth, globalSections, globalOpen, globalWidth, opens);
         });
 
-        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Errors", "Workspace"], workspaceSections);
+        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Workspace"], workspaceSections);
         Assert.All(workspaceOpen, open => Assert.False(open));
         Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation", "Swarm"], globalSections);
         Assert.All(globalOpen, open => Assert.False(open));
@@ -5290,7 +5283,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool asks = All<TouchButton>("ConfirmDeletePromptButton").Length == 1 && screen.Model.Active.Settings.SavedPrompts.Rows.Count == 1;
             problems.AddRange(screen.Misplaced(section));
             Tap(One<TouchButton>("ConfirmDeletePromptButton"));
-            bool deleted = One<TextBlock>("NoSavedPrompts").IsEffectivelyVisible;
+            bool deleted = All<TouchButton>("SavedPromptHeader").Length == 0;
 
             Tap(One<TouchButton>("AddPromptButton"));
             One<TextBox>("SavedPromptName").Text = "Ship";

@@ -79,8 +79,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 
 .connect { flex: 1; overflow-y: auto; }
 .connect .form { max-width: 440px; margin: 0 auto; padding: 48px 24px; min-height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
-.connect h1 { font-size: 34px; text-align: center; }
-.connect .sub { text-align: center; margin-bottom: 18px; }
+.connect h1 { font-size: 34px; text-align: center; margin-bottom: 18px; }
 .connect .trust { text-align: center; margin-top: 8px; overflow-wrap: anywhere; }
 .connect a { color: var(--accent-hover); }
 
@@ -109,7 +108,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .topbar.working button:hover:not(:disabled) { background: #ffffff40; }
 .content { flex: 1; min-height: 0; position: relative; }
 .empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; }
-.empty h2 { font-size: 24px; }
 
 .workspace { position: absolute; inset: 0; }
 .panels { position: absolute; inset: 0; display: flex; }
@@ -119,7 +117,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .panel.chat { flex: 1 1 0; min-width: 240px; }
 .separator { flex: none; width: 1px; touch-action: none; position: relative; z-index: 1; background: var(--border); }
 .separator::before { content: ""; position: absolute; inset: 0 -2px; cursor: col-resize; }
-.placeholder { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; }
 .pane { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; background: var(--background); }
 .pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tabs { display: flex; flex: none; }
@@ -259,7 +256,6 @@ button.icon.recording { color: var(--danger); }
 .pbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; background: var(--elevated); flex: none; }
 .pbar .kind { background: var(--background); border-radius: 3px; padding: 1px 5px; font-size: 10px; color: var(--muted); }
 .pbar .name { font-size: 12px; color: var(--muted); }
-.pbar .note { font-size: 11px; font-style: italic; color: var(--muted); white-space: nowrap; }
 .pbar button.icon { flex: none; }
 .findbar input { flex: 1; min-width: 60px; min-height: 26px; padding: 3px 6px; font-size: 12px; }
 .findbar .count { min-width: 56px; padding: 0 8px; white-space: nowrap; }
@@ -416,8 +412,7 @@ button.icon.recording { color: var(--danger); }
 .files .bar .since-toggle { margin-right: auto; }
 .since-title { flex: none; font-size: 12px; padding: 0 8px 4px 12px; }
 .since-title[hidden] { display: none; }
-.side-context { flex: none; text-align: center; font-size: 11px; padding: 4px 12px; }
-.side-context[hidden], .side-error[hidden] { display: none; }
+.side-error[hidden] { display: none; }
 .side-error { flex: none; font-size: 12px; padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--danger); color: var(--danger); white-space: pre-wrap; }
 .dialog textarea { resize: vertical; min-height: 60px; }
 .commit-changes { margin: 0 0 6px 4px; padding: 6px 8px; background: var(--elevated); border-radius: 4px; }
@@ -441,11 +436,9 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .head { display: flex; align-items: center; justify-content: space-between; margin: 0 16px 4px; }
 .saved-inputs .head h3 { margin: 0; font-size: 18px; }
 .saved-inputs .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 12px; }
-.saved-inputs .stored-hint { color: var(--muted); font-size: 11px; }
-.saved-inputs .stored-heading { display: flex; gap: 6px; margin: 12px 0 8px; font-weight: 600; }
+.saved-inputs .stored-heading { display: flex; gap: 6px; margin: 8px 0; font-weight: 600; }
 .saved-inputs .stored-heading.drafts { margin-top: 16px; }
 .saved-inputs .stored-count { color: var(--muted); font-weight: 400; }
-.saved-inputs .stored-none { color: var(--muted); font-size: 12px; }
 .saved-inputs .stored-stopped { display: flex; align-items: center; gap: 8px; border: 1px solid var(--warning); border-radius: 6px; padding: 6px 8px 6px 12px; margin-bottom: 8px; font-size: 12px; }
 .saved-inputs .stored-stopped span { flex: 1; }
 .saved-inputs .stored-stopped button { flex: none; font-size: 12px; padding: 5px 10px; }
@@ -673,7 +666,7 @@ const services = {
 const capabilities = ["Fast", "Balanced", "Strong", "Max"];
 const efforts = ["Low", "Medium", "High", "Max"];
 const imageKinds = { None: "None", OpenAi: "OpenAI", Local: "Local Stable Diffusion server" };
-const sandboxNote = "On: no shell, and no files outside the workspace except what Auto Remote shares.";
+const sandboxTip = "No shell, and no files outside the workspace except what Auto Remote shares.";
 const activityPage = 50;
 // A session made from an input is named by its first words, with a number when that name is taken.
 function sessionName(text, taken) {
@@ -709,7 +702,7 @@ function loopFields(field, windows, running = null) {
   const windowSelect = h("select", {});
   const percent = h("input", { type: "number", min: "1", max: "100", step: "5", value: String(running?.percent ?? 90) });
   const boxes = {
-    UntilTime: field("Time of day (the next time it is)", time),
+    UntilTime: field("Time of day", time),
     ForDuration: field("Hours and minutes", h("div", { style: "display:flex;gap:8px" }, hours, minutes)),
     Runs: field("Runs", runs),
     UntilWindow: field("Usage window and share of its limit (%)", windowSelect, percent)
@@ -2294,8 +2287,6 @@ class ResourceFeed {
     const notice = this.failure !== null ? `Resources could not be read: ${this.failure}`
       : !report ? "Reading…"
       : !report.supported ? "This server can only measure resources on Linux."
-      : id !== null && !shown ? "Nothing is running in this workspace."
-      : id === null && report.workspaces.length === 0 ? "No workspace is working."
       : null;
     const machine = report?.machine;
     const lines = [];
@@ -2798,11 +2789,10 @@ class PromptListEditor {
     this.rows = [];
     this.shown = false;
     this.locked = false;
-    this.none = h("div", { class: "muted small", hidden: true }, "No saved prompts.");
     this.list = h("div", { class: "stack tight" });
     // Nothing is added before the list was read, since what was added would replace it.
     this.addButton = h("button", { class: "block", disabled: true, onclick: () => this.add() }, "Add Prompt");
-    this.element = h("div", { class: "stack tight prompt-editor" }, this.none, this.list, this.addButton);
+    this.element = h("div", { class: "stack tight prompt-editor" }, this.list, this.addButton);
   }
 
   // Rows that hold the same already stay as they are, open or with a row yet to be filled in.
@@ -2844,7 +2834,6 @@ class PromptListEditor {
 
   arrange() {
     this.list.replaceChildren(...this.rows.map(row => row.element));
-    this.none.hidden = !this.shown || this.rows.length > 0;
     this.enable();
   }
 
@@ -3172,8 +3161,7 @@ class WorkspaceView {
       h("div", { class: "voice-center" },
         h("div", { class: "voice-mic" }, icon("mic")),
         h("h2", { class: "serif" }, "Listening..."),
-        this.voiceTime,
-        h("div", { class: "muted small" }, "Recording stops by itself after a minute.")),
+        this.voiceTime),
       h("div", { class: "voice-actions" },
         h("button", { class: "primary block", onclick: () => this.completeVoice() }, "Complete"),
         h("button", { class: "block", onclick: () => this.cancelVoice() }, "Cancel")));
@@ -3195,10 +3183,8 @@ class WorkspaceView {
     this.cancelPauseButton = h("button", { title: "End the automatic pause without resuming the work and the loop", onclick: () => this.cancelLimitPause() }, "Cancel Auto Resume");
     this.cancelWaitingButton = h("button", { onclick: () => this.cancelQueued() }, "Cancel Waiting Work");
     this.statusLine = h("div", { class: "status-line", hidden: true }, this.statusText, this.resumeAutomationButton, this.stopRetryingButton, this.cancelPauseButton, this.cancelWaitingButton);
-    this.contextLabel = h("div", { class: "side-context muted", hidden: !this.sideInfo }, "Has main's context from session creation.");
     this.sideErrorBanner = h("div", { class: "side-error", hidden: true });
     this.chatBody = h("div", { class: "pane-body chat" },
-      this.contextLabel,
       this.sideErrorBanner,
       this.statusLine,
       h("div", { class: "messages-wrap" }, this.scroller, this.previousInputButton, this.workButton, this.chatAutoButton),
@@ -3222,10 +3208,9 @@ class WorkspaceView {
     this.scriptCopy = h("button", { class: "flat", title: "Copy output", onclick: () => this.copyScriptOutput() }, "Copy");
     this.scriptStop = h("button", { title: "Forcefully stop this script", onclick: () => this.stopScript() }, "Stop");
     this.scriptBar = h("div", { class: "script-bar", hidden: true }, this.scriptName, this.scriptState, h("span", { class: "spacer" }), this.scriptAutoButton, this.scriptCopy, this.scriptStop);
-    this.scriptEmpty = h("div", { class: "placeholder muted", style: "padding:0 24px" }, "No script selected. Pick one from the dropdown above, or double click a .cs or .task file in the file system.");
     this.scriptOutput = h("pre", { class: "script-output", hidden: true });
-    this.scriptScroller = h("div", { class: "script-scroll" }, this.scriptEmpty, this.scriptOutput);
-    this.scriptInput = h("input", { type: "text", placeholder: "Enter input for the running script… (Enter to send)", onkeydown: event => { if (event.key === "Enter") { this.sendScriptInput(); } } });
+    this.scriptScroller = h("div", { class: "script-scroll" }, this.scriptOutput);
+    this.scriptInput = h("input", { type: "text", placeholder: "Enter input for the running script…", onkeydown: event => { if (event.key === "Enter") { this.sendScriptInput(); } } });
     this.scriptInputBar = h("div", { class: "script-input", hidden: true }, this.scriptInput, h("button", { onclick: () => this.sendScriptInput() }, "Send"));
     this.scriptBody = h("div", { class: "pane-body script", hidden: true },
       this.scriptPick,
@@ -3251,7 +3236,6 @@ class WorkspaceView {
     this.fileList = h("div", { class: "list tree" });
     this.previewKind = h("span", { class: "kind", hidden: true }, "");
     this.previewTitle = h("div", { class: "name" });
-    this.previewNote = h("span", { class: "note", hidden: true }, "Read-only, viewing a diff");
     this.wrapButton = h("button", { class: "flat icon", title: "Word wrap", onclick: () => this.setWrap(!this.wrap) }, icon("wrap"));
     this.folds = { collapsed: new Set(), sections: [], headings: [], toggle: index => this.toggleFold(index), apply: () => this.applyFolds() };
     this.foldButton = h("button", { class: "flat icon", hidden: true, onclick: () => this.foldAll() });
@@ -3295,14 +3279,13 @@ class WorkspaceView {
     this.backButton = h("button", { class: "flat icon", title: "Back", disabled: true, onclick: () => this.navigate(-1) }, icon("back"));
     this.forwardButton = h("button", { class: "flat icon", title: "Forward", disabled: true, onclick: () => this.navigate(1) }, icon("forward"));
     this.previewPane = h("div", { class: "preview", hidden: true },
-      h("div", { class: "pbar" }, this.backButton, this.forwardButton, this.previewKind, this.previewTitle, this.previewNote, ...this.zoomButtons, this.sourceToggle, this.findToggle, this.foldButton, this.numberButton, this.levelWrap, this.outlineWrap, this.wrapButton, h("button", { class: "flat icon", title: "Close", onclick: () => this.closePreview(true) }, icon("close"))),
+      h("div", { class: "pbar" }, this.backButton, this.forwardButton, this.previewKind, this.previewTitle, ...this.zoomButtons, this.sourceToggle, this.findToggle, this.foldButton, this.numberButton, this.levelWrap, this.outlineWrap, this.wrapButton, h("button", { class: "flat icon", title: "Close", onclick: () => this.closePreview(true) }, icon("close"))),
       this.findBar,
       this.imageViewer.element,
       this.previewCode,
       this.crumbBox,
       this.previewMarkdown,
       this.previewDiff);
-    this.placeholder = h("div", { class: "placeholder muted" }, "Select a file to see its content.");
     this.versionTitle = h("div", { class: "branch" });
     this.versionTag = h("div", { class: "tag" });
     this.versionMessage = h("div", { class: "message" });
@@ -3328,12 +3311,10 @@ class WorkspaceView {
     this.searchToggle = h("button", { class: "flat icon", title: "Search files", onclick: () => this.setSearch(!this.searchOpen) }, icon("find"));
     this.searchInput = h("input", { type: "text", placeholder: "Search files by name", oninput: () => this.runSearch(), onkeydown: event => { if (event.key === "Escape") { this.setSearch(false); } } });
     this.searchContent = h("input", { type: "checkbox", onchange: () => { this.searchInput.placeholder = this.searchContent.checked ? "Search file contents" : "Search files by name"; this.runSearch(); } });
-    this.searchEmpty = h("div", { class: "muted small", hidden: true }, "No results");
     this.searchList = h("div", { class: "list" });
     this.searchPane = h("div", { class: "searchpane", hidden: true },
       this.searchInput,
       h("label", { class: "muted small" }, this.searchContent, " Search File Contents"),
-      this.searchEmpty,
       this.searchList);
     this.searchOpen = false;
     this.searchToken = 0;
@@ -3347,7 +3328,7 @@ class WorkspaceView {
       this.searchPane,
       this.fileList,
       this.changeList);
-    this.contentPane = h("div", { class: "panel content" }, this.placeholder, this.previewPane);
+    this.contentPane = h("div", { class: "panel content" }, this.previewPane);
     this.panels = h("div", { class: "panels" },
       this.filesPane,
       this.separator(this.filesPane, this.contentPane),
@@ -3370,12 +3351,16 @@ class WorkspaceView {
     this.promptSwitches = [];
     this.promptSwitchList = h("div", { class: "stack tight" });
     this.promptSwitchBox = h("div", { class: "stack tight", hidden: true },
-      h("div", { class: "muted small" }, "From the global settings. Turn one off to leave it out of this workspace."),
+      h("div", { class: "muted" }, "Global"),
       this.promptSwitchList);
+    this.ownPromptsLabel = h("div", { class: "muted", style: "margin-top:8px", hidden: true }, "Workspace");
     this.detailsBox = h("div", { class: "stack tight" });
     this.detailsSection = section("How it runs", this.detailsBox);
     this.detailsSection.hidden = true;
     this.errorsBox = h("div", { class: "stack tight" });
+    // The section shows only while there is an error to list, or why the list could not be read.
+    this.errorsSection = section("Errors", this.errorsError.element, this.errorsBox);
+    this.errorsSection.hidden = true;
     this.showErrors([]);
     this.resourcesBox = h("div", { class: "stack tight" });
     this.resourcesSection = section("Resources", this.resourcesBox);
@@ -3390,8 +3375,7 @@ class WorkspaceView {
         h("div", { class: "muted", style: "margin-top:8px" }, "Capability"), this.capabilitySelect,
         h("div", { class: "muted", style: "margin-top:8px" }, "Effort"), this.effortSelect),
       section("Access",
-        switchRow("isSandboxed", "Sandbox"),
-        h("div", { class: "muted small" }, sandboxNote),
+        switchRow("isSandboxed", "Sandbox", sandboxTip),
         switchRow("isWebAllowed", "Use the web"),
         switchRow("isImageGenerationAllowed", "Generate images"),
         switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task.")),
@@ -3401,13 +3385,12 @@ class WorkspaceView {
         h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, this.statusBox, h("button", { class: "flat icon", title: "Use the status interval of the global settings", onclick: () => { this.statusBox.value = ""; this.settingsEdits++; } }, icon("close")))),
       section("Saved prompts",
         this.promptSwitchBox,
-        h("div", { class: "muted", style: "margin-top:8px" }, "This workspace's own"),
+        this.ownPromptsLabel,
         this.ownPrompts.element)
     ];
     this.sessionFilesBox = h("textarea", { rows: 3, placeholder: ".env" });
     this.setupScriptBox = h("input", { type: "text", placeholder: "Scripts/setup.cs" });
     const sessionSection = section("Side sessions",
-      h("div", { class: "muted small" }, "Files ignored by git are not copied into a new session."),
       h("div", { class: "muted", style: "margin-top:8px" }, "Files to copy into new sessions (one path per line)"), this.sessionFilesBox,
       h("div", { class: "muted", style: "margin-top:8px" }, "Setup script run in new sessions"), this.setupScriptBox);
     sessionSection.hidden = !!this.sideInfo;
@@ -3427,7 +3410,7 @@ class WorkspaceView {
         ...lockedSections,
         this.resourcesSection,
         this.detailsSection,
-        section("Errors", this.errorsError.element, this.errorsBox),
+        this.errorsSection,
         this.settingsError.element,
         workspaceSection));
 
@@ -3499,15 +3482,16 @@ class WorkspaceView {
 
     if (result.ok) {
       this.showErrors(result.value);
+    } else {
+      this.errorsSection.hidden = false;
     }
   }
 
   showErrors(errors) {
-    this.errorsBox.replaceChildren(...(errors.length === 0
-      ? [h("div", { class: "muted small" }, "No errors in the last 30 days.")]
-      : errors.map(entry => h("div", { style: "margin-bottom:8px" },
-        h("div", { class: "muted", style: "font-size:11px", title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time)),
-        h("div", { class: "small", style: "white-space:pre-wrap;overflow-wrap:anywhere;user-select:text" }, entry.message)))));
+    this.errorsBox.replaceChildren(...errors.map(entry => h("div", { style: "margin-bottom:8px" },
+      h("div", { class: "muted", style: "font-size:11px", title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time)),
+      h("div", { class: "small", style: "white-space:pre-wrap;overflow-wrap:anywhere;user-select:text" }, entry.message))));
+    this.errorsSection.hidden = errors.length === 0 && this.errorsError.element.hidden;
   }
 
   async syncSettings() {
@@ -3556,6 +3540,7 @@ class WorkspaceView {
     });
     this.promptSwitchList.replaceChildren(...this.promptSwitches.map(item => item.element));
     this.promptSwitchBox.hidden = prompts.length === 0;
+    this.ownPromptsLabel.hidden = prompts.length === 0;
   }
 
   editedSettings() {
@@ -3985,15 +3970,9 @@ class WorkspaceView {
     return `Paused automatically: the ${pause.window} usage window is at ${percent(pause.percentUsed)}%, at or past the maximum of ${percent(pause.maxPercent)}%. The AI resumes once it is below the maximum; the server checks again at ${new Date(pause.nextCheckAt).toLocaleTimeString([], { timeStyle: "short" })}.`;
   }
 
-  // What the pause indicator says besides why the workspace is paused: what going on anyway does, or why that is not possible.
-  limitPauseChoice() {
-    if (!this.limitPause) {
-      return "";
-    }
-
-    return this.canContinueLimitPause()
-      ? "Continue Anyway goes on now and ignores your limit until the workspace has nothing left to do, queued inputs and loop runs included, or the usage window resets. It still pauses at 100%."
-      : "None of that usage window is left, so the AI cannot go on until it resets.";
+  // Why the paused workspace cannot be let go on, which the pause indicator says besides why it is paused.
+  limitPauseNote() {
+    return this.limitPause === null || this.canContinueLimitPause() ? "" : "None of that usage window is left, so the AI cannot go on until it resets.";
   }
 
   // The workspace can be let go on while some of the window is left.
@@ -4014,11 +3993,7 @@ class WorkspaceView {
     if (!result.ok) {
       errors.set(this.chatError.message);
       this.settleNotify(waited);
-      return;
     }
-
-    this.chatNotice.textContent = "The work goes on past your usage limit until it is done. It pauses again at 100%.";
-    this.chatNotice.hidden = false;
   }
 
   setLimitPause(pause) {
@@ -4178,7 +4153,7 @@ class WorkspaceView {
     // Kept apart for each choice of when.
     const commits = { Now: "Keep", Next: custom && this.loadedAutoCommit === false ? "Keep" : "Commit", Repeat: "Keep" };
     const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[when.value] = value; });
-    const joinsCommit = note("This joins the running work, which already commits when it is done.");
+    const joinsCommit = note("The running work still commits.");
     const doneField = field("When Done", done.element, joinsCommit);
 
     const repeating = loopFields(field, windows);
@@ -4190,14 +4165,13 @@ class WorkspaceView {
     // Decided as the dialog opens and left alone after that: unfinished work of a busy AI is best left behind.
     const working = home.busy.has(main.id) || !!home.opened.get(main.id)?.working;
     const starting = segments([["Commit", "Current Commit"], ["Files", "Current Files"]], working ? "Commit" : "Files");
-    const startingField = field("Starting files", starting.element, note("Current Files includes changes that are not committed, new files too."));
+    const startingField = field("Starting files", starting.element);
     const expected = h("textarea", { rows: 2, placeholder: "Expected result and how to check it" });
     const capability = h("select", {}, capabilities.map(value => h("option", { value }, value)));
     capability.value = "Balanced";
     let chosenAfterwards = null;
     const afterwards = segments([["Bring", "Bring Into Main"], ["Keep", "Keep Separate"]], "Keep", value => { chosenAfterwards = value; });
-    const remoteNote = note("Instructions must be complete on their own: the other server does not see this conversation.");
-    const remoteFields = h("div", { class: "stack tight" }, remoteNote, field("Expected Result (optional)", expected), field("Capability", capability));
+    const remoteFields = h("div", { class: "stack tight" }, field("Expected Result (optional)", expected), field("Capability", capability));
     const newBox = h("div", { class: "stack tight" },
       h("div", { class: "stack tight" }, nameLabel, name),
       field("Run On", runOn),
@@ -4577,7 +4551,6 @@ class WorkspaceView {
     this.scriptState.textContent = label;
     this.scriptState.className = `state ${tone}`;
     this.scriptStop.hidden = !selected || !this.scriptActive(selected);
-    this.scriptEmpty.hidden = !!displayed;
     this.scriptOutput.hidden = !displayed;
     this.scriptInputBar.hidden = !displayed || displayed.state !== "Running" || displayed.isTask;
     this.showScriptOutput();
@@ -5531,13 +5504,10 @@ class WorkspaceView {
     this.savedPanel.replaceChildren(...[
       h("div", { class: "head" }, h("h3", { class: "serif" }, "Stored Inputs"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),
       h("div", { class: "list" },
-        h("div", { class: "stored-hint" }, "Select an input to put it in the message box."),
-        this.storedHeading("Queued", this.queuedInputs().length, "queued"),
-        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, "Stopped. What is queued waits until you resume."), h("button", { class: "primary", disabled: !!this.delegation(), onclick: () => this.resumeAutomation() }, "Resume")) : null,
-        queue.length === 0 ? h("div", { class: "stored-none" }, "Nothing is queued.") : null,
+        queue.length > 0 ? this.storedHeading("Queued", this.queuedInputs().length, "queued") : null,
+        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, "Stopped"), h("button", { class: "primary", disabled: !!this.delegation(), onclick: () => this.resumeAutomation() }, "Resume")) : null,
         h("div", { class: "stored-queue" }, ...queue),
-        this.storedHeading("Drafts", drafts.length, "drafts"),
-        drafts.length === 0 ? h("div", { class: "stored-none" }, "No drafts.") : null,
+        drafts.length > 0 ? this.storedHeading("Drafts", drafts.length, "drafts") : null,
         h("div", { class: "stored-drafts" }, ...drafts.map(entry => this.storedCard(entry)))),
       deleting ? h("div", { class: "confirm" },
         h("div", { class: "card" },
@@ -6009,7 +5979,7 @@ class WorkspaceView {
 
   renderPromptMenu(problem) {
     const prompts = this.knownPrompts;
-    this.promptStatus.textContent = problem ?? (prompts === null ? "Reading..." : prompts.length === 0 ? "No saved prompts. Add them in the workspace settings or the global settings." : "");
+    this.promptStatus.textContent = problem ?? (prompts === null ? "Reading..." : "");
     this.promptStatus.className = problem ? "error" : "muted";
     this.promptStatus.hidden = this.promptStatus.textContent === "";
     this.promptItems.replaceChildren(...(prompts ?? []).map(saved => {
@@ -6307,10 +6277,7 @@ class WorkspaceView {
   }
 
   async cancelLimitPause() {
-    if ((await attempt(() => this.connection.cancelLimitPause(this.info.id), this.chatError)).ok) {
-      this.chatNotice.textContent = "The automatic resume was cancelled, so nothing goes on by itself. Send a message to start work again.";
-      this.chatNotice.hidden = false;
-    }
+    await attempt(() => this.connection.cancelLimitPause(this.info.id), this.chatError);
   }
 
   syncNodes(old, entries) {
@@ -6571,7 +6538,6 @@ class WorkspaceView {
     this.diffState = null;
     this.previewKind.textContent = "";
     this.previewKind.hidden = true;
-    this.previewNote.hidden = true;
     this.previewDiff.hidden = true;
     this.previewCode.hidden = markdown || picture;
     this.previewMarkdown.hidden = !markdown;
@@ -6586,7 +6552,6 @@ class WorkspaceView {
     this.tokens = markdown || picture ? [] : highlightSyntax(content.path, content.text);
     this.gutter.textContent = markdown || picture ? "" : Array.from({ length: content.text.split("\n").length }, (_, i) => i + 1).join("\n");
     this.previewPane.hidden = false;
-    this.placeholder.hidden = true;
 
     if (picture) {
       this.imageViewer.show(content);
@@ -6618,7 +6583,6 @@ class WorkspaceView {
     this.previewDiff.hidden = true;
     this.setFind(false);
     this.previewPane.hidden = true;
-    this.placeholder.hidden = false;
     this.renderTree();
   }
 
@@ -7131,7 +7095,6 @@ class WorkspaceView {
     this.searchPane.hidden = !open;
     this.searchInput.value = "";
     this.searchList.replaceChildren();
-    this.searchEmpty.hidden = true;
     this.applyChangesMode();
 
     if (open) {
@@ -7147,7 +7110,6 @@ class WorkspaceView {
 
     if (content && text.length === 0) {
       this.searchList.replaceChildren();
-      this.searchEmpty.hidden = true;
       return;
     }
 
@@ -7159,7 +7121,6 @@ class WorkspaceView {
       const result = await attempt(() => this.connection.searchFiles(this.info.id, text, content, this.showHidden), this.filesError);
 
       if (result.ok && token === this.searchToken) {
-        this.searchEmpty.hidden = result.value.length > 0;
         this.searchList.replaceChildren(...result.value.map(hit => {
           const name = hit.path.slice(hit.path.lastIndexOf("/") + 1);
           const folder = hit.path.includes("/") ? hit.path.slice(0, hit.path.lastIndexOf("/")) : "";
@@ -7321,7 +7282,6 @@ class WorkspaceView {
     this.previewTitle.textContent = commit === sessionStartCommit ? `${path} (changes since session start)` : commit ? `${path} (${commit.slice(0, 7)})` : `${path} (changes)`;
     this.previewKind.textContent = "Diff";
     this.previewKind.hidden = false;
-    this.previewNote.hidden = false;
     this.previewCode.hidden = true;
     this.previewMarkdown.hidden = true;
     this.findToggle.hidden = true;
@@ -7333,7 +7293,7 @@ class WorkspaceView {
     this.setNumbered(false);
     this.wrapButton.hidden = false;
     const marker = { Added: "+ ", Removed: "- " };
-    const lines = diff.isBinary ? [h("div", { class: "diff-note" }, "Binary file.")] : diff.lines.length === 0 ? [h("div", { class: "diff-note" }, "No changes.")] : diff.lines.map(line => h("div", { class: `dl${line.kind === "Added" ? " added" : line.kind === "Removed" ? " removed" : ""}` },
+    const lines = diff.isBinary ? [h("div", { class: "diff-note" }, "Binary file.")] : diff.lines.map(line => h("div", { class: `dl${line.kind === "Added" ? " added" : line.kind === "Removed" ? " removed" : ""}` },
       h("span", { class: "n" }, line.oldNumber ?? ""),
       h("span", { class: "n" }, line.newNumber ?? ""),
       h("span", { class: "mk" }, marker[line.kind] ?? "  "),
@@ -7346,7 +7306,6 @@ class WorkspaceView {
     this.previewDiff.replaceChildren(...lines);
     this.previewDiff.hidden = false;
     this.previewPane.hidden = false;
-    this.placeholder.hidden = true;
     this.reveal(this.openPath() !== opened);
   }
 
@@ -7464,7 +7423,9 @@ class WorkspaceView {
     const nodes = activity.entries.map(entry => this.activityElement(entry));
 
     if (nodes.length === 0) {
-      nodes.push(h("div", { class: "muted small", style: "padding:8px" }, activity.loading ? "Loading..." : activity.loaded ? "No activity yet." : ""));
+      if (activity.loading) {
+        nodes.push(h("div", { class: "muted small", style: "padding:8px" }, "Loading..."));
+      }
     } else if (activity.older) {
       nodes.push(h("button", { class: "block load-more", style: "margin-top:8px", disabled: activity.loading, onclick: () => this.loadActivity(false) }, "Load More"));
     }
@@ -7579,7 +7540,6 @@ class WorkspaceView {
         expanded = h("div", { class: "commit-changes" },
           entry?.loading ? h("div", { class: "muted small" }, "Loading changes…") : null,
           entry?.error ? h("div", { class: "error small" }, entry.error) : null,
-          done && entry.list.length === 0 ? h("div", { class: "muted small" }, "No changes") : null,
           done ? this.changeRows(this.changeTree(entry.list, commit.hash), 0, `${commit.hash}:`, this.history.collapsed, node => this.openDiff(node.path, commit.hash), () => this.renderHistory()) : null);
       }
 
@@ -7587,7 +7547,6 @@ class WorkspaceView {
     });
 
     this.historyList.replaceChildren(
-      ...(this.history.loaded && this.history.commits.length === 0 ? [h("div", { class: "muted", style: "padding:4px 8px" }, "No commits yet.")] : []),
       ...items,
       ...(this.history.hasMore ? [h("button", { class: "block", style: "margin-top:8px", onclick: () => this.loadHistory(false) }, "Load Older Commits")] : []));
   }
@@ -8017,7 +7976,6 @@ class Home {
     this.usageService = null;
     this.usageTimer = null;
     this.empty = h("div", { class: "empty" },
-      h("h2", { class: "serif" }, "No workspace selected"),
       this.error.element);
     this.content.append(this.empty);
 
@@ -8698,8 +8656,7 @@ class Home {
     };
     this.usageCard.replaceChildren(
       h("h3", { class: "serif" }, `${services[this.usageService ?? "ClaudeCode"].label} usage limits`),
-      ...windows.map(section),
-      ...(windows.length ? [] : [h("div", { class: "muted" }, "The service reports no usage limits.")]));
+      ...windows.map(section));
   }
 
   // The editor of the loop that runs, which its icon opens.
@@ -8727,7 +8684,6 @@ class Home {
       field("Prompt", prompt),
       fields.element,
       doneField,
-      h("div", { class: "note" }, "Changes apply from the next run on; one under way goes on as it is. A new length of time counts from when you save, and a number of runs includes those made."),
       this.dialogError.element,
       save,
       // Its own Enter, like that of a button that cancels.
@@ -8804,7 +8760,7 @@ class Home {
     const asked = {
       view,
       text: h("div", { class: "muted" }),
-      choice: h("div", { class: "muted small" }),
+      note: h("div", { class: "muted small" }),
       anyway: h("button", {
         class: "primary block continue-anyway", onclick: async () => {
           asked.anyway.disabled = true;
@@ -8817,7 +8773,7 @@ class Home {
     asked.element = h("div", { class: "dialog", "data-view": view.info.id, "data-button-only": "true" },
       h("h3", { class: "serif" }, "Paused automatically"),
       asked.text,
-      asked.choice,
+      asked.note,
       view.continueError.element,
       asked.anyway,
       h("button", { class: "block", onclick: () => this.closeDialog() }, "Close"));
@@ -8828,9 +8784,10 @@ class Home {
   }
 
   renderLimitDialog() {
-    const { view, text, choice, anyway } = this.pauseDialog;
+    const { view, text, note, anyway } = this.pauseDialog;
     text.textContent = view.limitPauseText();
-    choice.textContent = view.limitPauseChoice();
+    note.textContent = view.limitPauseNote();
+    note.hidden = !note.textContent;
     anyway.hidden = !view.canContinueLimitPause();
   }
 
@@ -9224,11 +9181,6 @@ class Home {
   renderDrawer() {
     this.renderSessions();
     this.renderTopSections();
-
-    if (this.filtering && this.entries.length === 0) {
-      this.drawerList.replaceChildren(h("div", { class: "muted", style: "padding:8px" }, "No workspaces match."));
-      return;
-    }
 
     this.drawerList.replaceChildren(...this.entries.map(entry => {
       const indent = `margin-left:${entry.depth * 18}px`;
@@ -10001,9 +9953,9 @@ class CloneWorkspace {
     this.pathLabel = h("span", {}, "Computer");
     this.folders = h("div", { class: "folders" });
     this.urlBox = h("input", { type: "text", placeholder: "Repository URL", autocapitalize: "off", spellcheck: false, oninput: () => this.update() });
-    this.folderBox = h("input", { type: "text", placeholder: "Folder name (optional, defaults to the repository name)", autocapitalize: "off", spellcheck: false });
+    this.folderBox = h("input", { type: "text", placeholder: "Folder name (optional)", autocapitalize: "off", spellcheck: false });
     this.nameBox = h("input", { type: "text", placeholder: "New folder name", onkeydown: event => { if (event.key === "Enter") { this.createFolder(); } } });
-    this.progress = h("div", { class: "muted", hidden: true }, "Cloning, this can take a while…");
+    this.progress = h("div", { class: "muted", hidden: true }, "Cloning…");
     this.startButton = h("button", { class: "primary block", disabled: true, onclick: () => this.start() }, "Clone into This Folder");
     this.element = h("div", { class: "newws" },
       h("header", {}, h("h1", { class: "serif" }, "Clone workspace"), h("button", { class: "flat", onclick: () => this.app.showHome(this.home) }, "Cancel")),
@@ -10204,8 +10156,7 @@ class AiEnvironmentScreen {
           this.field("Default provider for new workspaces", this.defaultSelect),
           this.field("Capability", this.newCapability),
           this.field("Effort", this.newEffort),
-          newSwitch("isSandboxed", "Sandbox"),
-          h("div", { class: "muted small" }, sandboxNote),
+          newSwitch("isSandboxed", "Sandbox", sandboxTip),
           newSwitch("isWebAllowed", "Use the web"),
           newSwitch("isImageGenerationAllowed", "Generate images"),
           newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
@@ -10214,7 +10165,6 @@ class AiEnvironmentScreen {
         section("Status",
           this.field("Status interval (minutes)", this.statusMinutes)),
         section("Saved prompts",
-          h("div", { class: "muted small" }, "Every workspace offers these, unless its settings turn one off."),
           this.promptEditor.element),
         section("Claude Code",
           this.field("Command", this.claudeCommand),
@@ -10553,7 +10503,7 @@ class SwarmSettings {
     this.serverName = this.input();
     this.fingerprint = h("div", { class: "muted small selectable" });
     this.accept = this.toggle("Accept delegated work", () => this.setAccept(this.accept.box.checked));
-    this.delegatedFolder = this.input();
+    this.delegatedFolder = this.input("Data folder");
     this.maxTasks = h("input", { type: "number", min: "1", max: "100", step: "1" });
     this.driveFolder = this.input("/media/you/drive");
     this.codeText = h("div", { class: "swarm-code selectable" });
@@ -10566,19 +10516,16 @@ class SwarmSettings {
     this.pairButton = this.actionButton("Pair Server", "primary block", () => this.pair(), () => this.pairReady());
     this.pairButton.disabled = true;
     this.pairings = h("div", { class: "stack tight" });
-    this.noPeers = h("div", { class: "muted", hidden: true }, "No paired servers.");
     this.peers = h("div", { class: "stack tight" });
-    this.noTasks = h("div", { class: "muted", hidden: true }, "No delegated tasks.");
     this.tasks = h("div", { class: "swarm-tasks" });
     this.element = h("div", { class: "stack tight" },
       this.heading("This server"),
       this.field("Server name", this.serverName),
       this.fingerprint,
       this.accept.element,
-      this.field("Folder for delegated workspaces (empty uses the data folder)", this.delegatedFolder),
+      this.field("Folder for delegated workspaces", this.delegatedFolder),
       this.field("Maximum tasks per delegated job", this.maxTasks),
       this.heading("Pair a server"),
-      h("div", { class: "muted" }, "Over a network, make a code on one server and enter it on the other. For an air gapped server, write an invitation to the drive. Compare the fingerprints."),
       this.actionButton("Create Pairing Code", "block", () => this.act(() => this.connection.swarm("CreatePairingCode"))),
       this.codeBox,
       h("h3", { class: "serif" }, "Pair with Code"),
@@ -10587,15 +10534,12 @@ class SwarmSettings {
       this.pairButton,
       this.actionButton("Write Drive Invitation", "block", () => this.act(() => this.connection.swarm("WriteDriveInvitation"))),
       this.pairings,
-      this.heading("Paired servers"),
-      this.noPeers,
+      (this.peersHeading = this.heading("Paired servers")),
       this.peers,
       this.heading("Drive"),
-      h("div", { class: "muted" }, "Folder of the drive on the machine of the server. Plug in and mount the drive there, not on this device."),
-      this.driveFolder,
+      this.field("Folder on the server", this.driveFolder),
       this.actionButton("Sync Drive", "primary block", () => this.act(() => this.connection.swarm("SyncDrive"))),
-      this.heading("Delegated tasks"),
-      this.noTasks,
+      (this.tasksHeading = this.heading("Delegated tasks")),
       this.tasks);
     this.detailTitle = h("h2", { class: "serif" });
     this.detailStatus = h("div", { class: "muted small" });
@@ -10739,7 +10683,7 @@ class SwarmSettings {
     const code = status.pairingCode;
     this.codeBox.hidden = !code;
     this.codeText.textContent = code?.code ?? "";
-    this.codeHint.textContent = code ? `On the other server, enter this server's address and this code under Pair with Code before ${new Date(code.expiresAt).toLocaleTimeString([], { timeStyle: "short" })}. It works once.` : "";
+    this.codeHint.textContent = code ? `Expires ${new Date(code.expiresAt).toLocaleTimeString([], { timeStyle: "short" })}` : "";
     this.pairingCards = new Map((status.drivePairings ?? []).map(pairing => {
       const key = JSON.stringify(pairing);
       return [key, this.pairingCards.get(key) ?? this.pairingCard(pairing)];
@@ -10766,9 +10710,9 @@ class SwarmSettings {
     }
 
     arrange(this.peers, peers.map(peer => this.peerCards.get(peer.id).element));
-    this.noPeers.hidden = peers.length > 0;
+    this.peersHeading.hidden = peers.length === 0;
     const tasks = status.tasks ?? [];
-    this.noTasks.hidden = tasks.length > 0;
+    this.tasksHeading.hidden = tasks.length === 0;
     this.tasks.replaceChildren(...tasks.map(task => h("button", { onclick: () => this.openTask(task.id) },
       h("div", {}, `${task.isIncoming ? "\u2190" : "\u2192"} ${task.title}`),
       h("div", { class: "muted small" }, taskLine(task)))));
@@ -10777,7 +10721,7 @@ class SwarmSettings {
   pairingCard(pairing) {
     return h("div", { class: "swarm-pairing" },
       h("div", {}, pairing.kind === "Invitation" ? `${pairing.name} invites this server to pair` : `${pairing.name} accepted your invitation`),
-      h("div", { class: "muted small selectable" }, `Pair only if its fingerprint is ${pairing.fingerprint}.`),
+      h("div", { class: "muted small selectable" }, `Fingerprint ${pairing.fingerprint}`),
       this.actionButton("Pair Server", "primary block", () => this.act(() => this.connection.swarm("ConfirmDrivePairing", { peerId: pairing.id }))));
   }
 
@@ -10797,18 +10741,17 @@ class SwarmSettings {
     card.send = this.toggle("Send work to this server", () => change({ sendWork: card.send.box.checked }));
     card.accept = this.toggle("Accept work from this server", () => change({ acceptWork: card.accept.box.checked }));
     card.mode = h("select", { onchange: () => change({ mode: card.mode.value }) }, h("option", { value: "GitRemote" }, "Git remote"), h("option", { value: "Direct" }, "Direct"), h("option", { value: "AirGapped" }, "Air gapped"));
-    card.modeText = h("div", { class: "muted small" });
     card.address = this.input("host:port");
     card.address.value = peer.address ?? "";
-    card.addressBox = this.field("Address to connect to (empty waits for it to connect here)", card.address);
-    card.isSandboxed = this.toggle("Sandbox", () => permission("isSandboxed"));
+    card.addressBox = this.field("Address to connect to", card.address);
+    card.isSandboxed = this.toggle("Sandbox", () => permission("isSandboxed"), sandboxTip);
     card.isWebAllowed = this.toggle("Use the web", () => permission("isWebAllowed"));
     card.isImageGenerationAllowed = this.toggle("Generate images", () => permission("isImageGenerationAllowed"));
     card.element = h("details", { class: "section swarm-peer", open: true }, card.name, h("div", { class: "stack tight" },
       card.state, card.problem, card.models, card.print, card.send.element, card.accept.element,
-      this.field("Delivery mode", card.mode), card.modeText, card.addressBox,
-      h("h3", { class: "serif" }, "What its tasks may do here"),
-      card.isSandboxed.element, h("div", { class: "muted small" }, sandboxNote), card.isWebAllowed.element, card.isImageGenerationAllowed.element,
+      this.field("Delivery mode", card.mode), card.addressBox,
+      h("h3", { class: "serif" }, "Permissions"),
+      card.isSandboxed.element, card.isWebAllowed.element, card.isImageGenerationAllowed.element,
       h("button", { class: "danger block", onclick: () => this.askRevoke(card.peer) }, "Revoke Server")));
     card.element.open = true;
     card.update = next => {
@@ -10828,12 +10771,13 @@ class SwarmSettings {
       card.state.textContent = parts.join(" - ");
       card.problem.textContent = next.problem ?? "";
       card.problem.hidden = !next.problem;
-      card.models.textContent = (next.capabilities ?? []).length === 0 ? "No models known yet." : next.capabilities.map(item => `${item.capability}: ${item.model}`).join(", ");
+      card.models.textContent = (next.capabilities ?? []).map(item => `${item.capability}: ${item.model}`).join(", ");
+      card.models.hidden = !card.models.textContent;
       card.print.textContent = `Fingerprint ${next.fingerprint}`;
       card.send.box.checked = next.sendWork === true;
       card.accept.box.checked = next.acceptWork === true;
       card.mode.value = next.mode;
-      card.modeText.textContent = { GitRemote: "Code travels through the project's origin remote, which both must reach; tasks and results go over the connection.", Direct: "Code, tasks and results go over the connection.", AirGapped: "Everything is carried on a drive with Sync Drive; nothing goes over a network." }[next.mode];
+      card.mode.title = { GitRemote: "Code travels through the project's origin remote, which both must reach; tasks and results go over the connection.", Direct: "Code, tasks and results go over the connection.", AirGapped: "Everything is carried on a drive with Sync Drive; nothing goes over a network." }[next.mode];
       card.addressBox.hidden = next.mode === "AirGapped";
 
       if (!editing) {
@@ -11025,7 +10969,6 @@ class ConnectScreen {
     this.element = h("div", { class: "connect" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Auto Remote"),
-        h("div", { class: "muted sub" }, "Connect to your AI server"),
         h("div", { class: "muted" }, "Host"), this.host,
         h("div", { class: "muted" }, "Port"), this.port,
         h("div", { class: "muted" }, "Access key"), this.key,
