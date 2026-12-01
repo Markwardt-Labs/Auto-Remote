@@ -2047,6 +2047,67 @@ public sealed class ViewTests(HeadlessFixture fixture)
     // The list may pop up in a window of its own.
     private Window WindowOf(Control control) => TopLevel.GetTopLevel(control) as Window ?? throw new InvalidOperationException($"It is in {TopLevel.GetTopLevel(control)?.GetType().Name ?? "nothing"}.");
 
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_caretBounds")]
+    private static extern ref Avalonia.Rect CaretBounds(Avalonia.Controls.Presenters.TextPresenter presenter);
+
+    [Theory]
+    [InlineData(360, ClientLayout.Tabs)]
+    [InlineData(1280, ClientLayout.Panels)]
+    public async Task HomeView_SetsTheLinesEnterStartsInTheMessageBoxApartButNotThoseOfWrapping(int width, ClientLayout layout)
+    {
+        Repository();
+        string wrapping = string.Join(' ', Enumerable.Repeat("wrapping", 40));
+
+        await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, layout);
+            TextBox box = screen.Named<TextBox>("ChatInput");
+            box.Focus();
+            screen.Model.Active!.Chat.Input = $"one\n{wrapping}\nthree\nlast";
+            screen.Settle();
+            SpacedTextPresenter presenter = box.GetVisualDescendants().OfType<SpacedTextPresenter>().Single();
+            IReadOnlyList<Avalonia.Media.TextFormatting.TextLine> lines = presenter.TextLayout.TextLines;
+            double plain = lines[^1].Height;
+            int[] apart = [0, lines.Count - 3, lines.Count - 2];
+
+            Assert.True(lines.Count > 5, $"only {lines.Count} lines, so nothing wrapped");
+            Assert.All(Enumerable.Range(0, lines.Count), index => Assert.Equal(apart.Contains(index) ? plain + 6 : plain, lines[index].Height, 3));
+            Assert.Equal(lines.Sum(line => line.Height), presenter.Bounds.Height, 1.0);
+
+            // The caret is as high on every line, and starts where its line does.
+            double top = 0;
+
+            for (int index = 0; index < lines.Count; index++)
+            {
+                box.CaretIndex = lines[index].FirstTextSourceIndex;
+                screen.Settle();
+                Assert.Equal(top, CaretBounds(presenter).Y, 3);
+                Assert.Equal(plain, CaretBounds(presenter).Height, 3);
+                top += lines[index].Height;
+            }
+
+            // The arrow keys go one line at a time over the space, both ways.
+            box.CaretIndex = 0;
+
+            foreach (Avalonia.Input.Key key in new[] { Avalonia.Input.Key.Down, Avalonia.Input.Key.Up })
+            {
+                int[] visited = [.. Enumerable.Range(1, lines.Count - 1).Select(_ =>
+                {
+                    screen.Window.KeyPress(key, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.None, null);
+                    screen.Settle();
+                    return box.CaretIndex;
+                })];
+                IEnumerable<int> starts = lines.Select(line => line.FirstTextSourceIndex);
+                Assert.Equal(key == Avalonia.Input.Key.Down ? starts.Skip(1) : starts.Reverse().Skip(1), visited);
+            }
+
+            // A press lands on the line it is made on, also below the space.
+            Avalonia.Media.TextHitTestResult hit = presenter.TextLayout.HitTestPoint(new Avalonia.Point(1, lines[0].Height + 2));
+            Assert.Equal(lines[1].FirstTextSourceIndex, hit.TextPosition);
+            return true;
+        });
+    }
+
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]

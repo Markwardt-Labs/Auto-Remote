@@ -19,6 +19,7 @@ global using Avalonia.Markup.Xaml;
 global using Markwardt.AutoRemote;
 global using System.Reflection;
 global using Avalonia.Controls.Documents;
+global using Avalonia.Controls.Presenters;
 global using Avalonia.Layout;
 global using Avalonia.Media;
 global using Markdig;

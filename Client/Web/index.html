@@ -217,7 +217,11 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .prompt-switch { min-width: 0; }
 .prompt-switch label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer .box { display: flex; flex-wrap: wrap; align-content: center; justify-content: flex-end; align-items: center; gap: 6px; padding: 4px 0 4px 8px; box-sizing: border-box; height: 120px; min-height: 60px; }
-.composer textarea, .composer textarea:focus, .composer textarea:hover { flex: 1 1 100px; min-width: 100px; background: transparent; border: 0; border-radius: 0; padding: 0; min-height: 0; max-height: 100%; height: auto; resize: none; outline: none; align-self: center; }
+/* The message box: a line for each that Enter starts, set a little apart from the one before, which the lines of wrapping are not. */
+.composer .line-box { flex: 1 1 100px; min-width: 100px; position: relative; min-height: 1lh; max-height: 100%; overflow-y: auto; align-self: center; white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: text; user-select: text; }
+.line-box div + div, .line-box.bare-first > div:first-of-type { margin-top: 6px; }
+.line-box.blank::before { content: attr(data-placeholder); position: absolute; top: 0; left: 0; right: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); pointer-events: none; }
+.line-box[aria-disabled=true] { opacity: .5; cursor: default; }
 .composer .box button { align-self: center; user-select: none; -webkit-touch-callout: none; }
 .composer .box button.act.toggled { background: var(--selection); border: 2px solid var(--accent); }
 .composer .work-row { display: flex; margin: 0 0 6px 8px; }
@@ -2890,6 +2894,153 @@ class PromptListEditor {
   }
 }
 
+// The text a line box holds: each block is a line, and the last line break of a block only holds its line open.
+function lineBoxText(box) {
+  const lines = [];
+  let line = "";
+  let open = false;
+  const end = () => {
+    lines.push(line);
+    line = "";
+    open = false;
+  };
+  const read = parent => {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        line += node.data;
+        open ||= node.data !== "";
+      } else if (node.nodeName === "BR") {
+        if (node.nextSibling === null) {
+          open = true;
+        } else {
+          end();
+        }
+      } else if (node.nodeName === "DIV" || node.nodeName === "P") {
+        if (open) {
+          end();
+        }
+
+        const before = lines.length;
+        read(node);
+
+        if (open || lines.length === before) {
+          end();
+        }
+      } else {
+        read(node);
+      }
+    }
+  };
+  read(box);
+
+  if (open) {
+    end();
+  }
+
+  return lines.join("\n");
+}
+
+// The message box. A textarea cannot set the lines Enter starts apart from those of wrapping, so this is an editable element with a block for each line, which is read and written as a textarea is.
+function lineBox(placeholder) {
+  const box = h("div", { class: "line-box", contentEditable: "true" });
+  box.setAttribute("role", "textbox");
+  box.setAttribute("aria-multiline", "true");
+  // The first line has no block of its own while it was typed into an empty box.
+  const mark = () => {
+    box.classList.toggle("blank", lineBoxText(box) === "");
+    box.classList.toggle("bare-first", box.firstChild !== null && box.firstChild.nodeName !== "DIV");
+  };
+  const caretToEnd = () => {
+    const last = box.lastChild?.nodeName === "DIV" ? box.lastChild : box;
+    // A caret after the line break that holds a line open would stand on a line of its own.
+    getSelection().collapse(last, last.childNodes.length - (last.lastChild?.nodeName === "BR" ? 1 : 0));
+    box.scrollTop = box.scrollHeight;
+  };
+
+  Object.defineProperties(box, {
+    value: {
+      get: () => lineBoxText(box),
+      set: text => {
+        box.replaceChildren(...(text === "" ? [] : text.replace(/\r\n?/g, "\n").split("\n").map(line => h("div", {}, line === "" ? h("br") : line))));
+        mark();
+
+        if (document.activeElement === box) {
+          caretToEnd();
+        }
+      }
+    },
+    placeholder: {
+      get: () => box.getAttribute("data-placeholder"),
+      set: text => {
+        box.setAttribute("data-placeholder", text);
+        box.setAttribute("aria-label", text);
+      }
+    },
+    disabled: {
+      get: () => box.getAttribute("contenteditable") === "false",
+      set: off => {
+        box.contentEditable = off ? "false" : "true";
+        box.setAttribute("aria-disabled", String(off));
+
+        if (off && document.activeElement === box) {
+          box.blur();
+        }
+      }
+    }
+  });
+
+  // As a textarea does, it keeps a caret it still has and otherwise takes the keyboard at the end of the text.
+  box.focus = options => {
+    const selection = getSelection();
+    const kept = selection.rangeCount > 0 && box.contains(selection.anchorNode);
+    HTMLElement.prototype.focus.call(box, options);
+
+    if (!kept) {
+      caretToEnd();
+    }
+  };
+
+  box.addEventListener("input", mark);
+  box.addEventListener("beforeinput", event => {
+    if (event.inputType === "insertLineBreak") {
+      event.preventDefault();
+      document.execCommand("insertParagraph");
+    } else if (event.inputType.startsWith("format")) {
+      event.preventDefault();
+    }
+  });
+  // Only text is pasted, without its looks. Files are left to whoever attaches them.
+  box.addEventListener("paste", event => {
+    if ((event.clipboardData?.files.length ?? 0) > 0) {
+      return;
+    }
+
+    event.preventDefault();
+    const text = event.clipboardData?.getData("text/plain").replace(/\r\n?/g, "\n");
+
+    if (text) {
+      document.execCommand("insertText", false, text);
+    }
+  });
+  // What is dropped may bring its looks, or be a file, which would become part of the box.
+  box.addEventListener("drop", event => {
+    if (event.dataTransfer.files.length > 0) {
+      event.preventDefault();
+      return;
+    }
+
+    setTimeout(() => {
+      if (box.querySelector(":not(div, br)")) {
+        box.value = box.value;
+        box.dispatchEvent(new Event("input"));
+      }
+    });
+  });
+  box.placeholder = placeholder;
+  box.value = "";
+  return box;
+}
+
 class WorkspaceView {
   constructor(connection, info, home) {
     this.connection = connection;
@@ -2975,7 +3126,9 @@ class WorkspaceView {
     this.anchorContent = 0;
     new ResizeObserver(() => this.keepAnchor()).observe(this.list);
     this.restoreHeight = null;
-    this.input = h("textarea", { rows: 1, placeholder: "Enter query...", oninput: () => this.inputChanged(), onkeydown: event => this.keyed(event) });
+    this.input = lineBox("Enter query...");
+    this.input.addEventListener("input", () => this.inputChanged());
+    this.input.addEventListener("keydown", event => this.keyed(event));
     this.sendButton = h("button", { class: "primary act", title: "Send. Right-click or hold for Send Options", hidden: true, onclick: () => this.submit() }, "↑");
     this.promptsButton = h("button", { class: "primary act prompts", title: "Saved Prompts", onclick: () => this.togglePromptMenu() }, icon("savedPrompts"));
     this.promptItems = h("div", { class: "items" });
@@ -9178,7 +9331,7 @@ class Home {
         event.preventDefault();
         start.click();
       }
-    } else if (event.key === "Enter" && !this.dialogHost.firstChild?.getAttribute("data-button-only") && !["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(event.target.tagName)) {
+    } else if (event.key === "Enter" && !this.dialogHost.firstChild?.getAttribute("data-button-only") && !["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(event.target.tagName) && !event.target.isContentEditable) {
       const submit = this.dialogHost.querySelector("button.primary");
 
       if (submit) {

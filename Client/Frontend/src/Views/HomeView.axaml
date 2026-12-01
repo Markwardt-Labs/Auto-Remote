@@ -415,7 +415,7 @@
                   <Path Classes="lineIcon" Data="{StaticResource MicIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
               </StackPanel>
-              <TextBox Name="ChatInput" Classes="bare" Text="{Binding Input}" PlaceholderText="{Binding Placeholder}" IsEnabled="{Binding TakesTyping}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" />
+              <TextBox Name="ChatInput" Classes="bare spacedLines" Text="{Binding Input}" PlaceholderText="{Binding Placeholder}" IsEnabled="{Binding TakesTyping}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" />
               <WrapPanel Name="ChatButtons" Classes="messageButtons" Margin="4,0,-2,0" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <local:TouchButton Name="StoredInputsButton" Classes="action" Command="{Binding ToggleStoredInputsCommand}" ToolTip.Tip="{Binding StoredInputsTip}" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
