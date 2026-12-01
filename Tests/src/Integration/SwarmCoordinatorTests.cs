@@ -41,21 +41,10 @@ public sealed class SwarmCoordinatorTests : IAsyncLifetime
         }));
     }
 
-    // What the coordinator sends goes on after a test ends, so the folder may be written to once more while it is removed.
-    public async Task DisposeAsync()
+    public Task DisposeAsync()
     {
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                temp.Dispose();
-                return;
-            }
-            catch (IOException) when (attempt < 50)
-            {
-                await Task.Delay(20);
-            }
-        }
+        temp.Dispose();
+        return Task.CompletedTask;
     }
 
     private string Peer => worker.Public.Id;

@@ -1,6 +1,6 @@
 namespace Markwardt.AutoRemote.Tests.Unit;
 
-public sealed class FinishedWorkTests : IDisposable
+public sealed class FinishedWorkTests : IAsyncLifetime
 {
     public FinishedWorkTests()
     {
@@ -53,17 +53,29 @@ public sealed class FinishedWorkTests : IDisposable
 
     private readonly List<RemoteEvent> told = [];
 
+    private readonly List<FinishedWork> opened = [];
+
     private IReadOnlyList<WorkspaceInfo> known = [];
 
-    public void Dispose()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
-        stopping.Cancel();
+        await stopping.CancelAsync();
+
+        // What was kept is written in the background, so the folder is only removed once that is done.
+        foreach (FinishedWork finished in opened)
+        {
+            await finished.Flush();
+        }
+
         temp.Dispose();
     }
 
     private async Task<FinishedWork> Open()
     {
         FinishedWork finished = new(workspaces.Object, agenda.Object, activity, loops.Object, guard.Object, events, null, TimeSpan.FromMilliseconds(10));
+        opened.Add(finished);
         await finished.Open(temp.Path, stopping.Token);
         return finished;
     }
@@ -269,6 +281,7 @@ public sealed class FinishedWorkTests : IDisposable
 
         using CancellationTokenSource again = new();
         FinishedWork second = new(workspaces.Object, agenda.Object, new WorkspaceActivity(events), loops.Object, guard.Object, new EventHub(), null, TimeSpan.FromMilliseconds(10));
+        opened.Add(second);
         agendas[late.Id] = new Agenda { Items = [new AgendaItem { Kind = AgendaKind.Retry, Title = "taken up again" }] };
         await second.Open(temp.Path, again.Token);
         await Looked();

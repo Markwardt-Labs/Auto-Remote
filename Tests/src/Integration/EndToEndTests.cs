@@ -23,6 +23,8 @@ public sealed class EndToEndTests : IAsyncLifetime
 
     private PrompterHost hostOf = null!;
 
+    private Func<Task> flushOf = null!;
+
     private IServerConnection connection = null!;
 
     private readonly List<RemoteEvent> received = [];
@@ -76,9 +78,16 @@ public sealed class EndToEndTests : IAsyncLifetime
         SideSessions sideSessions = new(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, hub, Mock.Of<ILog>(), () => followUps);
         ActivityLog journal = new(hub, Mock.Of<ILog>());
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, hub, Mock.Of<ILog>(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), () => followUps, journal);
-        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, new AutomationStore(Mock.Of<ILog>()), new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen);
+        AutomationStore automation = new(Mock.Of<ILog>());
+        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen);
         AgendaService agenda = new(workspaces, followUps, savedInputs, loops, queue, guard, activity, hub, id => integrations.Pending(id), TimeSpan.FromMilliseconds(50));
         FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, hub, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));
+        flushOf = async () =>
+        {
+            await automation.Flush();
+            await journal.Flush();
+            await finishedWork.Flush();
+        };
         RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork);
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, hub, Mock.Of<ILog>());
@@ -229,8 +238,10 @@ public sealed class EndToEndTests : IAsyncLifetime
         ending?.Invoke();
         await running;
         await promptsOf.Close();
+        // As the server itself does when it stops.
+        await flushOf();
         await hostOf.DisposeAsync();
-        // What the server writes as it goes is on its way to the disk.
+        // Other things the server writes as it goes may still be on their way to the disk.
         await Task.Delay(100);
         stopping.Dispose();
     }

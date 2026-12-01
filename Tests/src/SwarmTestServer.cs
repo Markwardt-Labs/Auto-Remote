@@ -13,6 +13,8 @@ internal sealed class SwarmTestServer : IAsyncDisposable
 
     private PrompterHost host = null!;
 
+    private Func<System.Threading.Tasks.Task> flush = null!;
+
     public required string Data { get; init; }
 
     public FakePrompter Prompter { get; private set; } = null!;
@@ -100,6 +102,8 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         await stopping.CancelAsync();
         await running;
         await prompts.Close();
+        // As the server itself does when it stops.
+        await flush();
         await host.DisposeAsync();
         await System.Threading.Tasks.Task.Delay(100);
         stopping.Dispose();
@@ -178,10 +182,17 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         SwarmLink link = new(book, courier, exchange, dialer, Mock.Of<ILog>()) { BusyInterval = TimeSpan.FromMilliseconds(40), QuietInterval = TimeSpan.FromMilliseconds(80) };
         SwarmService swarm = new(book, courier, worker, Coordinator, bringIns, new SwarmDrive(book, exchange), link, dialer, workspaces, store, Mock.Of<ILog>());
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, Queue, activity, loops, scripts, guard, snapshots, events, Mock.Of<ILog>(), swarm, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100), () => followUps, journal, bringIns.Finish);
-        followUps = new FollowUps(workspaces, savedInputs, prompts, Queue, activity, versioning, git, loops, guard, events, journal, new AutomationStore(Mock.Of<ILog>()), new FailureKinds([TimeSpan.FromMilliseconds(200)]), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, swarm.IsDelegated);
+        AutomationStore automation = new(Mock.Of<ILog>());
+        followUps = new FollowUps(workspaces, savedInputs, prompts, Queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, swarm.IsDelegated);
         FollowUps = followUps;
         AgendaService agenda = new(workspaces, followUps, savedInputs, loops, Queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], TimeSpan.FromMilliseconds(50));
         FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, events, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));
+        flush = async () =>
+        {
+            await automation.Flush();
+            await journal.Flush();
+            await finishedWork.Flush();
+        };
         RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, swarm, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork);
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, link);
