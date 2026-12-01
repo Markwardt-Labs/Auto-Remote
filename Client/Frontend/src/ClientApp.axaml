@@ -89,7 +89,7 @@
     <Style Selector="Button">
       <Setter Property="CornerRadius" Value="4" />
       <Setter Property="Padding" Value="12,8" />
-      <Setter Property="Background" Value="{DynamicResource Hover}" />
+      <Setter Property="Background" Value="{DynamicResource Control}" />
       <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="Foreground" Value="{DynamicResource Text}" />
@@ -268,6 +268,10 @@
     </Style>
     <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <!-- What is on or chosen keeps showing it while hovered. -->
+    <Style Selector="ToggleButton.icon:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Selection}" />
     </Style>
     <!-- A button that stays on, as the auto commit button does. -->
     <Style Selector="Button.action.toggled /template/ ContentPresenter#PART_ContentPresenter, Button.icon.toggled /template/ ContentPresenter#PART_ContentPresenter">
@@ -449,7 +453,7 @@
       <Setter Property="CornerRadius" Value="3" />
       <Setter Property="Padding" Value="5,1" />
       <Setter Property="Margin" Value="0,0,4,2" />
-      <Setter Property="Background" Value="{DynamicResource Hover}" />
+      <Setter Property="Background" Value="{DynamicResource Control}" />
     </Style>
     <Style Selector="Border.ref.branch"><Setter Property="Background" Value="{DynamicResource Selection}" /></Style>
     <Style Selector="Border.ref.current"><Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /></Style>
@@ -468,6 +472,9 @@
       <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Button.session.on">
+      <Setter Property="Background" Value="{DynamicResource Selection}" />
+    </Style>
+    <Style Selector="Button.session.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
     </Style>
     <Style Selector="TreeViewItem">
@@ -559,7 +566,8 @@
       <SolidColorBrush x:Key="Surface" Color="#252526" />
       <SolidColorBrush x:Key="Elevated" Color="#2D2D2D" />
       <SolidColorBrush x:Key="Border" Color="#3C3C3C" />
-      <SolidColorBrush x:Key="Hover" Color="#2A2D2E" />
+      <SolidColorBrush x:Key="Control" Color="#2A2D2E" />
+      <SolidColorBrush x:Key="Hover" Color="#43474C" />
       <SolidColorBrush x:Key="Selection" Color="#094771" />
       <SolidColorBrush x:Key="Text" Color="#CCCCCC" />
       <SolidColorBrush x:Key="Muted" Color="#969696" />

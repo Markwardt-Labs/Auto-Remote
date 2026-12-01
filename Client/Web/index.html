@@ -12,7 +12,8 @@
   --surface: #252526;
   --elevated: #2D2D2D;
   --border: #3C3C3C;
-  --hover: #2A2D2E;
+  --control: #2A2D2E;
+  --hover: #43474C;
   --selection: #094771;
   --text: #CCCCCC;
   --muted: #969696;
@@ -55,7 +56,7 @@ body { background: var(--background); color: var(--text); font: 15px/1.4 system-
 .small { font-size: 12px; }
 
 button, input, textarea, select { font: inherit; color: inherit; }
-button { background: var(--hover); border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; cursor: pointer; }
+button { background: var(--control); border: 1px solid var(--border); border-radius: 4px; padding: 8px 12px; cursor: pointer; }
 button:hover:not(:disabled) { background: var(--selection); }
 button:disabled { opacity: .5; cursor: default; }
 button.flat { background: transparent; border: 0; }
@@ -122,7 +123,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .tabs { display: flex; flex: none; }
 .tabs button { flex: 1; background: var(--elevated); border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 7px 12px; font-size: 12px; }
 .tabs button:hover:not(:disabled) { background: var(--hover); }
-.tabs button.on { color: var(--text); border-bottom-color: var(--accent); background: var(--background); }
+.tabs button.on, .tabs button.on:hover:not(:disabled) { color: var(--text); border-bottom-color: var(--accent); background: var(--background); }
 .script-pick { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--elevated); border-bottom: 1px solid var(--border); }
 .script-pick select { flex: 1; min-height: 32px; padding: 4px 8px; }
 .script-children { display: flex; gap: 2px; padding: 4px 6px; background: var(--elevated); border-bottom: 1px solid var(--border); overflow-x: auto; }
@@ -204,6 +205,7 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 /* The editor of a list of saved prompts in settings. */
 .prompt-row { border: 1px solid var(--border); border-radius: 4px; }
 .prompt-row > button.head { display: flex; width: 100%; align-items: center; gap: 8px; text-align: left; background: transparent; border: 0; padding: 6px 10px; }
+.prompt-row > button.head:hover:not(:disabled) { background: var(--hover); }
 .prompt-row .titles { flex: 1; min-width: 0; }
 .prompt-row .titles > span, .prompt-switch .prompt-summary { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prompt-row .prompt-title { font-weight: 600; }
@@ -244,7 +246,7 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .tree .slot { flex: none; width: 12px; height: 12px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .icon { overflow: visible; }
 button.icon { padding: 4px; min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
-button.icon.on { background: var(--selection); }
+button.icon.on, button.icon.on:hover:not(:disabled) { background: var(--selection); }
 button.icon.recording { color: var(--danger); }
 .searchpane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 0 8px 6px; overflow: hidden; }
 .searchpane label { display: flex; align-items: center; gap: 6px; }
@@ -382,7 +384,7 @@ button.icon.recording { color: var(--danger); }
 .ref { font-size: 10.5px; border: 1px solid transparent; border-radius: 3px; padding: 1px 5px; margin: 0 4px 0 0; background: var(--selection); }
 .ref.current { background: var(--accent); border-color: var(--accent) !important; color: #fff; }
 .ref.tag { background: #4B3F1F; }
-.ref.remote { background: var(--hover); }
+.ref.remote { background: var(--control); }
 .ref .remote-part { margin-left: 4px; opacity: .65; }
 .ref.session { background: transparent; border: 1px dashed; display: inline-flex; align-items: center; gap: 4px; }
 .topbar .title button.sessions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; padding: 2px 8px; background: transparent; border: 0; font: inherit; }
@@ -398,7 +400,7 @@ button.icon.recording { color: var(--danger); }
 .session-row { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
 .session-row button.pick { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 5px 8px; }
 .session-row button.pick:hover:not(:disabled) { background: var(--hover); }
-.session-row button.pick.on { background: var(--selection); }
+.session-row button.pick.on, .session-row button.pick.on:hover:not(:disabled) { background: var(--selection); }
 /* The icon has a column of its own, so a name and its status start at the same place. */
 .session-row button.pick .entry { display: flex; align-items: flex-start; gap: 6px; }
 .session-row button.pick .entry > svg { flex: none; margin-top: 3px; }

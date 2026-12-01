@@ -2284,6 +2284,65 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
+    public async Task HomeView_WhatTheMouseIsOverStandsOutFromEveryBackgroundAndWhatIsOnKeepsShowingSo()
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
+        connection.Setup(x => x.GetSavedInputs(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([Kept("kept")]);
+
+        (double weakest, string[] shown) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 1280, ClientLayout.Panels);
+            Avalonia.Media.Color Of(string resource) => ((Avalonia.Media.ISolidColorBrush)Avalonia.Application.Current!.FindResource(resource)!).Color;
+            double Light(Avalonia.Media.Color color)
+            {
+                double Part(byte value) => value <= 10 ? value / 255.0 / 12.92 : Math.Pow(((value / 255.0) + 0.055) / 1.055, 2.4);
+                return (0.2126 * Part(color.R)) + (0.7152 * Part(color.G)) + (0.0722 * Part(color.B));
+            }
+
+            double weakest = new[] { "Background", "Surface", "Elevated" }.Min(back => (Light(Of("Hover")) + 0.05) / (Light(Of(back)) + 0.05));
+
+            // Which of the colors a button shows while the mouse is over it.
+            string Over(Button button)
+            {
+                Window over = WindowOf(button);
+                over.MouseMove(Center(over, button));
+                screen.Settle();
+                Avalonia.Media.Color color = ((Avalonia.Media.ISolidColorBrush)button.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First(presenter => presenter.Name == "PART_ContentPresenter").Background!).Color;
+                Assert.True(button.IsPointerOver);
+                return new[] { "Hover", "Selection", "Background" }.FirstOrDefault(name => Of(name) == color) ?? color.ToString();
+            }
+
+            List<string> shown = [$"saved prompt {Over(OpenPrompts(screen)[0])}"];
+            ((Flyout)screen.Named<TouchButton>("SavedPromptsButton").Flyout!).Hide();
+            screen.Settle();
+            TouchButton Tab(string text) => screen.Window.GetVisualDescendants().OfType<TouchButton>().Single(button => button.IsEffectivelyVisible && button.Classes.Contains("tab") && Equals(button.Content, text));
+            shown.Add($"tab {Over(Tab("Script"))}");
+            shown.Add($"selected tab {Over(Tab("Chat"))}");
+            Avalonia.Controls.Primitives.ToggleButton hidden = screen.Window.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ToggleButton>().Single(button => Equals(ToolTip.GetTip(button), "See hidden files"));
+            hidden.IsChecked = false;
+            screen.Settle();
+            shown.Add($"toggle {Over(hidden)}");
+            hidden.IsChecked = true;
+            screen.Settle();
+            shown.Add($"toggle that is on {Over(hidden)}");
+            screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
+            Wait(() => screen.Window.GetVisualDescendants().OfType<TouchButton>().Any(button => button.Name == "LoadStoredInputButton" && button.IsEffectivelyVisible), 5000);
+            screen.Settle();
+            shown.Add($"stored input {Over(screen.Named<TouchButton>("LoadStoredInputButton"))}");
+            screen.Model.Active.Chat.ToggleStoredInputsCommand.Execute(null);
+            screen.Model.Sessions.IsOpen = true;
+            screen.Settle();
+            shown.Add($"selected session {Over(screen.Window.GetVisualDescendants().OfType<TouchButton>().First(button => button.IsEffectivelyVisible && button.Classes.Contains("session") && button.Classes.Contains("on")))}");
+            return (weakest, shown.ToArray());
+        });
+
+        // The faintest highlight there was could not be told from what it lay on: 1 is no difference at all.
+        Assert.True(weakest >= 1.4, $"The hover highlight has a contrast of only {weakest:0.00}.");
+        Assert.Equal(["saved prompt Hover", "tab Hover", "selected tab Background", "toggle Hover", "toggle that is on Selection", "stored input Hover", "selected session Selection"], shown);
+    }
+
+    [Fact]
     public async Task HomeView_StartsALoopFromSendOptionsAndShowsItInTheHeaderWithAButtonToCancelIt()
     {
         WorkspaceInfo workspace = Repository();
