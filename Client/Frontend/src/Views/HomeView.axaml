@@ -443,7 +443,6 @@
                     <Flyout Placement="TopEdgeAlignedRight">
                       <StackPanel Name="SavedPromptsList" Width="280" Spacing="4">
                         <TextBlock Text="Saved Prompts" FontWeight="SemiBold" />
-                        <TextBlock Text="Right-click or hold one for Send Options" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                         <TextBlock Name="PromptsLoading" Text="Reading..." Classes="muted" IsVisible="{Binding IsLoading}" />
                         <TextBlock Name="PromptsError" Text="{Binding Error}" Classes="error" TextWrapping="Wrap" IsVisible="{Binding HasError}" />
                         <TextBlock Name="PromptsNone" Text="No saved prompts. Add them in the workspace settings or the global settings." Classes="muted" TextWrapping="Wrap" IsVisible="{Binding HasNone}" />
@@ -454,10 +453,7 @@
                                 <local:TouchButton Classes="flat savedPrompt" Padding="8,6" Margin="0,1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                                    Command="{Binding $parent[ItemsControl].DataContext.ChooseCommand}" CommandParameter="{Binding}"
                                                    OptionsCommand="{Binding $parent[ItemsControl].DataContext.OptionsCommand}" OptionsParameter="{Binding}">
-                                  <StackPanel Spacing="2">
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding Prompt}" Classes="muted" FontSize="11" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                                  </StackPanel>
+                                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                 </local:TouchButton>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>

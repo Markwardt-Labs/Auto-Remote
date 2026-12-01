@@ -2057,7 +2057,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         List<string> sent = [];
         connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => sent.Add(text)).Returns(Task.CompletedTask);
 
-        (bool looks, bool closedFirst, string[] listed, string[] problems, string area, bool closedAfter, bool escaped, bool gone) = await fixture.Run(() =>
+        (bool looks, bool closedFirst, string[] listed, string[] words, string[] problems, string area, bool closedAfter, bool escaped, bool gone) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
@@ -2067,6 +2067,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             TouchButton[] items = OpenPrompts(screen);
             string[] listed = [.. items.Select(item => item.GetVisualDescendants().OfType<TextBlock>().First().Text!)];
             Control content = (Control)((Flyout)button.Flyout!).Content!;
+            string[] words = [.. content.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text!)];
             string[] problems = screen.Misplaced(content);
             // It stays within the window, also on the narrowest.
             Window popup = WindowOf(content);
@@ -2085,12 +2086,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             screen.Model.Active!.Chat.Input = "check the parser";
             screen.Settle();
-            return (looks, closedFirst, listed, problems, area, closedAfter, escaped, !button.IsEffectivelyVisible);
+            return (looks, closedFirst, listed, words, problems, area, closedAfter, escaped, !button.IsEffectivelyVisible);
         });
 
         Assert.True(looks);
         Assert.True(closedFirst);
         Assert.Equal(offered.Select(prompt => prompt.Name), listed);
+        Assert.Equal(["Saved Prompts", .. offered.Select(prompt => prompt.Name)], words);
         Assert.Empty(problems);
         Assert.Equal("within", area);
         Assert.Equal(["review it"], sent);
