@@ -356,6 +356,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | Property | Type | Meaning |
 | --- | --- | --- |
 | `prompt` | string | The prompt every run sends. |
+| `parts` | array of prompt part, optional | What `prompt` is made of, in order. The server keeps it only if the parts' non-empty `text`, joined with a blank line between, is `prompt` (both without surrounding white space), and leaves it out when it is one part of the user's own. Absent means `prompt` is the user's own as a whole. |
 | `intervalSeconds` | number | Seconds from the start of one run to the start of the next; 0 runs again as soon as the last run is done. At most 86400. |
 | `condition` | string | `Forever`, `UntilTime`, `ForDuration`, `Runs` or `UntilWindow`. |
 | `until` | string, optional | ISO 8601 time the loop ends, within 24 days, for `UntilTime`. |
@@ -364,6 +365,14 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `window` | string, optional | The name of the usage window to watch, one `GetUsage` returns, for `UntilWindow`. |
 | `percent` | number, optional | The share of the window's limit, 1 to 100, at which the loop ends, for `UntilWindow`. |
 | `autoCommit` | bool | Whether each run is committed; `false` when omitted. |
+
+**prompt part** (items of `parts` of loop settings)
+
+| Property | Type | Meaning |
+| --- | --- | --- |
+| `savedPromptId` | GUID, optional | The saved prompt the part is; absent for a prompt of the user's own. |
+| `name` | string, optional | What the saved prompt was listed as when it was taken; absent for a prompt of the user's own. |
+| `text` | string | The part's text, as it was taken. |
 
 **loop** (`GetLoop`, and `loop` of `LoopChanged`)
 

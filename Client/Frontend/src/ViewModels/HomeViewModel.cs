@@ -468,6 +468,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                     before.Blur();
                     // What is open about the workspace that goes is closed with it.
                     before.PromptCombiner.IsOpen = false;
+                    before.PromptEditor.IsOpen = false;
                     before.SendOptions.IsOpen = false;
                     before.LoopEditor.IsOpen = false;
                 }

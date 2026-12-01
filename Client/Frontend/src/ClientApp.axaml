@@ -97,6 +97,10 @@
     <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
     </Style>
+    <!-- A name that stands for a part of a prompt, which is there to be read rather than pressed. -->
+    <Style Selector="Button.promptLabel:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Hover}" />
+    </Style>
     <Style Selector="Button.primary">
       <Setter Property="Background" Value="{DynamicResource Accent}" />
       <Setter Property="Foreground" Value="White" />

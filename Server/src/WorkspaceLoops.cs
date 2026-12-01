@@ -148,7 +148,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             throw new RequestException(activity.Describe(id));
         }
 
-        LoopRun run = new(settings with { Prompt = prompt }, workspace.Service, now, deadline);
+        LoopRun run = new(Taken(settings, prompt), workspace.Service, now, deadline);
 
         lock (telling)
         {
@@ -198,7 +198,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 throw new RequestException("The loop has ended.");
             }
 
-            run.Change(settings with { Prompt = prompt }, deadline);
+            run.Change(Taken(settings, prompt), deadline);
             Announce(id, run);
         }
 
@@ -249,6 +249,9 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         return settings.IntervalSeconds is < 0 or > 86400 ? throw new RequestException("The interval must be between 0 seconds and 24 hours.") : prompt;
     }
+
+    // What the loop runs with: of the parts a client said the prompt is made of, only ones that make it are kept.
+    private LoopSettings Taken(LoopSettings settings, string prompt) => settings with { Prompt = prompt, Parts = PromptPart.Kept(prompt, settings.Parts) };
 
     // Checks the way the loop is to end, and tells when that is for the ways that end it at a time.
     private async Task<DateTimeOffset?> Condition(AiService service, LoopSettings settings, DateTimeOffset now, CancellationToken cancellation)

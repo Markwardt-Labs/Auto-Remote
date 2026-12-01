@@ -96,7 +96,7 @@ public sealed class PromptCombinerViewModelTests
 
         await Continue(view);
 
-        Assert.Equal((false, "Ship + Docs + Custom", true), (combiner.IsOpen, view.SendOptions.SubmissionTitle, view.SendOptions.IsNow));
+        Assert.Equal((false, "Ship + Docs + Custom", true), (combiner.IsOpen, string.Join(" + ", view.SendOptions.PromptLabels.Select(label => label.Title)), view.SendOptions.IsNow));
         Assert.Empty(sent);
 
         view.SendOptions.ConfirmCommand.Execute(null);
@@ -116,7 +116,7 @@ public sealed class PromptCombinerViewModelTests
 
         await Continue(view);
 
-        Assert.Equal("Docs", view.SendOptions.SubmissionTitle);
+        Assert.Equal("Docs", string.Join(" + ", view.SendOptions.PromptLabels.Select(label => label.Title)));
         Assert.Empty(sent);
     }
 

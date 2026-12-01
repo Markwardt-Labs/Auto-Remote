@@ -149,7 +149,7 @@ public sealed class PromptPickerViewModelTests
         view.PromptPicker.ChooseCommand.Execute(docs);
         await Until(() => view.SendOptions.IsOpen);
 
-        Assert.Equal(("Docs", false, true), (view.SendOptions.SubmissionTitle, view.SendOptions.IsNow, view.SendOptions.IsNext));
+        Assert.Equal(("Docs", false, true), (string.Join(" + ", view.SendOptions.PromptLabels.Select(label => label.Title)), view.SendOptions.IsNow, view.SendOptions.IsNext));
         Assert.Empty(sent);
         Assert.True(view.ShowPromptsButton);
     }
@@ -164,7 +164,7 @@ public sealed class PromptPickerViewModelTests
         view.PromptPicker.OptionsCommand.Execute(ship);
         await Until(() => view.SendOptions.IsOpen);
 
-        Assert.Equal(("Ship", true, 1), (view.SendOptions.SubmissionTitle, view.SendOptions.IsNow, picked));
+        Assert.Equal(("Ship", true, 1), (string.Join(" + ", view.SendOptions.PromptLabels.Select(label => label.Title)), view.SendOptions.IsNow, picked));
         Assert.Empty(sent);
     }
 

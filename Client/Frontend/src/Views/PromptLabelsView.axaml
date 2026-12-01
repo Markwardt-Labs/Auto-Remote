@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.PromptLabelsView"
+             x:CompileBindings="False">
+  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+    <ItemsControl ItemsSource="{Binding PromptLabels}">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <WrapPanel />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <!-- A tap opens the tooltip too, since a finger cannot hover. -->
+          <local:TouchButton Name="PromptLabel" Classes="promptLabel" Margin="0,0,6,4" Padding="8,3" Click="OnLabelClick" Loaded="OnLabelLoaded" ToolTip.ServiceEnabled="{Binding HasText}">
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+            <ToolTip.Tip>
+              <TextBlock Name="PromptTip" Text="{Binding Text}" TextWrapping="Wrap" />
+            </ToolTip.Tip>
+          </local:TouchButton>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <local:TouchButton Name="EditPromptButton" Grid.Column="1" Content="Edit" Command="{Binding EditPromptCommand}" FontSize="12" Padding="10,5" VerticalAlignment="Top" />
+  </Grid>
+</UserControl>

@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The listing that asking the saved prompts button for its options opens: any number of the saved prompts, and one of the user's own, are chosen and combined into a single prompt, in the order they are listed, for which Send Options then opens. What was chosen and typed stays until the combination was taken, so leaving this or Send Options loses none of it.
+/// A listing from which any number of the saved prompts, and one of the user's own, are chosen to make a prompt of, in the order they are listed. It serves in two ways. Asking the saved prompts button for its options opens it to combine prompts, for which Send Options then opens; what was chosen and typed for that stays until the combination was taken, so leaving this or Send Options loses none of it. Editing what a prompt is made of, as Send Options and the editor of a loop do, opens it on those parts, which stay as they are while the editing is left.
 /// </summary>
 internal sealed class PromptCombinerViewModel : ViewModelBase
 {
@@ -10,8 +10,8 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
     /// </summary>
     /// <param name="picker">Reads the prompts the workspace offers.</param>
     /// <param name="isOffered">Tells whether prompts can be combined in the workspace.</param>
-    /// <param name="options">Opens Send Options for the combined prompt, with what to run once it was taken.</param>
-    public PromptCombinerViewModel(PromptPickerViewModel picker, Func<bool> isOffered, Func<SavedPrompt, Action, Task> options)
+    /// <param name="options">Opens Send Options for the parts of a combined prompt, for a listing that combines prompts.</param>
+    public PromptCombinerViewModel(PromptPickerViewModel picker, Func<bool> isOffered, Func<IReadOnlyList<PromptPart>, Task>? options = null)
     {
         Picker = picker;
         this.options = options;
@@ -24,12 +24,19 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
         });
     }
 
-    private readonly Func<SavedPrompt, Action, Task> options;
-
-    private readonly string customName = "Custom";
+    private readonly Func<IReadOnlyList<PromptPart>, Task>? options;
 
     // Kept apart from the rows, which are made anew when the prompts changed and are gone while they cannot be read.
     private readonly HashSet<Guid> selected = [];
+
+    // The saved prompts of the prompt that is edited, which are listed as it has them, also one that is no longer offered.
+    private readonly List<SavedPrompt> held = [];
+
+    // Takes the parts of the prompt that is edited, or null while prompts are combined.
+    private Action<IReadOnlyList<PromptPart>>? apply;
+
+    // Whether a prompt of the user's own counts without any text, as one does that stands for attached files too.
+    private bool keepsBlankCustom;
 
     private bool isOpen;
 
@@ -48,6 +55,16 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
     public ObservableCollection<CombinedPromptRowViewModel> Rows { get; } = [];
 
     /// <summary>
+    /// Gets what the listing is headed by.
+    /// </summary>
+    public string Title => apply is null ? "Combine Prompts" : "Edit Prompt";
+
+    /// <summary>
+    /// Gets what the button that goes ahead says.
+    /// </summary>
+    public string ConfirmText => apply is null ? "Continue" : "Done";
+
+    /// <summary>
     /// Gets or sets a value indicating whether the listing is showing.
     /// </summary>
     public bool IsOpen
@@ -57,7 +74,7 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether a prompt of the user's own is one of those combined, after the saved ones.
+    /// Gets or sets a value indicating whether a prompt of the user's own is one of those chosen, after the saved ones.
     /// </summary>
     public bool IsCustomSelected
     {
@@ -92,7 +109,7 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
     public AsyncCommand OpenCommand { get; }
 
     /// <summary>
-    /// Gets the command that closes the listing and opens Send Options for the combined prompt, once something is chosen.
+    /// Gets the command that closes the listing and takes what is chosen, once something is.
     /// </summary>
     public AsyncCommand ConfirmCommand { get; }
 
@@ -102,10 +119,81 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
     public AsyncCommand CancelCommand { get; }
 
     /// <summary>
-    /// Opens the listing, which shows the prompts read before while they are read again.
+    /// Opens the listing to combine prompts, which shows the prompts read before while they are read again.
     /// </summary>
     /// <returns>A task that completes once the prompts are read.</returns>
-    public async Task Open()
+    public Task Open() => Show();
+
+    /// <summary>
+    /// Opens the listing on what a prompt is made of, so parts can be added and removed. A saved prompt that is already a part keeps the text it has there, also when it was changed or deleted since.
+    /// </summary>
+    /// <param name="parts">The parts of the prompt, which are chosen.</param>
+    /// <param name="custom">What the box for a prompt of the user's own holds, also while it is not one of the parts.</param>
+    /// <param name="keepsBlank">Whether a prompt of the user's own counts without any text.</param>
+    /// <param name="edited">Takes the parts once they are confirmed.</param>
+    /// <returns>A task that completes once the prompts are read.</returns>
+    public Task Edit(IReadOnlyList<PromptPart> parts, string custom, bool keepsBlank, Action<IReadOnlyList<PromptPart>> edited)
+    {
+        apply = edited;
+        keepsBlankCustom = keepsBlank;
+        held.Clear();
+        held.AddRange(parts.Where(part => !part.IsCustom).Select(part => new SavedPrompt { Id = part.SavedPromptId!.Value, Name = part.Title, Prompt = part.Text }));
+        Choose(parts);
+        CustomPrompt = custom;
+        // The rows hold what was chosen for what was listed before.
+        Rows.Clear();
+        Raise(nameof(Title));
+        Raise(nameof(ConfirmText));
+        return Show();
+    }
+
+    /// <summary>
+    /// Takes the parts the combination came to be made of where it was edited, so it is offered like that again.
+    /// </summary>
+    /// <param name="parts">The parts.</param>
+    public void Keep(IReadOnlyList<PromptPart> parts)
+    {
+        Choose(parts);
+
+        if (parts.FirstOrDefault(part => part.IsCustom) is { } own)
+        {
+            CustomPrompt = own.Text;
+        }
+    }
+
+    /// <summary>
+    /// Takes note that a combination was taken, which is then not offered again, unless something else was chosen meanwhile.
+    /// </summary>
+    /// <param name="taken">The parts that were taken.</param>
+    public void Forget(IReadOnlyList<PromptPart> taken)
+    {
+        // A saved prompt is the same one whatever its text; one of the user's own is its text.
+        IEnumerable<(Guid?, string)> Chosen(IReadOnlyList<PromptPart> parts) => parts.Select(part => (part.SavedPromptId, part.IsCustom ? part.Text : string.Empty));
+
+        if (Combine() is not { } chosen || !Chosen(chosen).SequenceEqual(Chosen(taken)))
+        {
+            return;
+        }
+
+        Choose([]);
+        CustomPrompt = string.Empty;
+    }
+
+    private void Choose(IReadOnlyList<PromptPart> parts)
+    {
+        selected.Clear();
+        selected.UnionWith(parts.Select(part => part.SavedPromptId).OfType<Guid>());
+        IsCustomSelected = parts.Any(part => part.IsCustom);
+
+        foreach (CombinedPromptRowViewModel row in Rows)
+        {
+            row.IsSelected = parts.Any(part => part.SavedPromptId == row.Source.Id);
+        }
+
+        ConfirmCommand.Refresh();
+    }
+
+    private async Task Show()
     {
         ShowRows();
         IsOpen = true;
@@ -115,20 +203,26 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
 
     private void ShowRows()
     {
-        if (!Rows.Select(row => row.Source).SequenceEqual(Picker.Prompts))
+        List<SavedPrompt> listed =
+        [
+            .. Picker.Prompts.Select(offered => held.FirstOrDefault(prompt => prompt.Id == offered.Id) ?? offered),
+            .. held.Where(prompt => Picker.Prompts.All(offered => offered.Id != prompt.Id))
+        ];
+
+        if (!Rows.Select(row => row.Source).SequenceEqual(listed))
         {
             Rows.Clear();
 
-            foreach (SavedPrompt prompt in Picker.Prompts)
+            foreach (SavedPrompt prompt in listed)
             {
-                Rows.Add(new CombinedPromptRowViewModel(prompt, selected.Contains(prompt.Id), Choose));
+                Rows.Add(new CombinedPromptRowViewModel(prompt, selected.Contains(prompt.Id), Chosen));
             }
         }
 
         ConfirmCommand.Refresh();
     }
 
-    private void Choose(CombinedPromptRowViewModel row)
+    private void Chosen(CombinedPromptRowViewModel row)
     {
         if (row.IsSelected)
         {
@@ -142,45 +236,34 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
         ConfirmCommand.Refresh();
     }
 
-    // The chosen prompts as one, or null while nothing is chosen. It has no identifier, since it is not one that is saved.
-    private SavedPrompt? Combine()
+    // The parts that are chosen, or null while nothing is.
+    private IReadOnlyList<PromptPart>? Combine()
     {
-        List<(string Name, string Text)> parts = [.. Rows.Where(row => row.IsSelected).Select(row => (row.Name, row.Source.Prompt))];
+        List<PromptPart> parts = [.. Rows.Where(row => row.IsSelected).Select(row => PromptPart.From(row.Source))];
 
-        if (isCustomSelected && !string.IsNullOrWhiteSpace(customPrompt))
+        if (isCustomSelected && (keepsBlankCustom || !string.IsNullOrWhiteSpace(customPrompt)))
         {
-            parts.Add((customName, customPrompt.Trim()));
+            parts.Add(new PromptPart { Text = customPrompt.Trim() });
         }
 
-        return parts.Count == 0 ? null : new SavedPrompt { Id = Guid.Empty, Name = string.Join(" + ", parts.Select(part => part.Name)), Prompt = string.Join("\n\n", parts.Select(part => part.Text)) };
+        return parts.Count == 0 ? null : parts;
     }
 
     private Task Confirm()
     {
-        if (!isOpen || Combine() is not { } combined)
+        if (!isOpen || Combine() is not { } chosen)
         {
             return Task.CompletedTask;
         }
 
         IsOpen = false;
-        return options(combined, () => Forget(combined));
-    }
 
-    // What was taken is not offered again, unless something else was chosen meanwhile.
-    private void Forget(SavedPrompt taken)
-    {
-        if (Combine()?.Prompt != taken.Prompt)
+        if (apply is { } edited)
         {
-            return;
+            edited(chosen);
+            return Task.CompletedTask;
         }
 
-        foreach (CombinedPromptRowViewModel row in Rows)
-        {
-            row.IsSelected = false;
-        }
-
-        selected.Clear();
-        IsCustomSelected = false;
-        CustomPrompt = string.Empty;
+        return options?.Invoke(chosen) ?? Task.CompletedTask;
     }
 }

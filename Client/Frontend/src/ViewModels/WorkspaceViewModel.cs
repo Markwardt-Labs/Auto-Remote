@@ -27,8 +27,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Settings = new SettingsViewModel(connection, workspace);
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
-        SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping);
-        LoopEditor = new LoopEditorViewModel(connection, workspace, Git, () => ActiveLoop, () => LoopNext);
+        PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, OpenSaved);
+        PromptEditor = new PromptCombinerViewModel(PromptPicker, () => delegation is null);
+        PromptCombiner = new PromptCombinerViewModel(PromptPicker, () => delegation is null, OpenCombined);
+        SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping, PromptEditor);
+        LoopEditor = new LoopEditorViewModel(connection, workspace, Git, () => ActiveLoop, () => LoopNext, PromptEditor);
         EditLoopCommand = new AsyncCommand(_ => LoopEditor.Open(), () => delegation is null, false);
         // The editor says what the loop does, which moves on with it and with the time.
         PropertyChanged += (_, args) =>
@@ -44,9 +47,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         };
         SendOptions.SessionMade += made => SessionMade?.Invoke(made);
         SendOptions.Delegated += tasks => Delegated?.Invoke(tasks);
-        OpenSendOptionsCommand = new AsyncCommand(parameter => SendOptions.Open(parameter as SavedPrompt), () => delegation is null, false);
-        PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, prompt => SendOptions.Open(prompt));
-        PromptCombiner = new PromptCombinerViewModel(PromptPicker, () => delegation is null, (prompt, sent) => SendOptions.Open(prompt, sent));
+        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), () => delegation is null, false);
         SubmitCommand = new AsyncCommand(_ => Submit(), () => delegation is null && Chat.HasContent && (Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
@@ -393,6 +394,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets the listing that asking the saved prompts button for its options opens, which combines prompts.
     /// </summary>
     public PromptCombinerViewModel PromptCombiner { get; }
+
+    /// <summary>
+    /// Gets the listing that edits what a prompt is made of, which Send Options and the editor of a loop open over themselves.
+    /// </summary>
+    public PromptCombinerViewModel PromptEditor { get; }
 
     /// <summary>
     /// Gets the command that opens Send Options.
@@ -801,6 +807,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         {
             SendOptions.IsOpen = false;
             PromptCombiner.IsOpen = false;
+            PromptEditor.IsOpen = false;
         }
 
         Raise(nameof(StopTip));
@@ -883,7 +890,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     }
 
     // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
-    private Task SubmitSaved(SavedPrompt prompt) => delegation is not null ? Task.CompletedTask : Chat.BlockReason is not null ? SendOptions.Open(prompt) : Chat.SendPrompt(prompt.Prompt, false);
+    private Task SubmitSaved(SavedPrompt prompt) => delegation is not null ? Task.CompletedTask : Chat.BlockReason is not null ? OpenSaved(prompt) : Chat.SendPrompt(prompt.Prompt, false);
+
+    private Task OpenSaved(SavedPrompt prompt) => SendOptions.Open([PromptPart.From(prompt)]);
+
+    private Task OpenCombined(IReadOnlyList<PromptPart> parts) => SendOptions.Open(parts, PromptCombiner.Forget, PromptCombiner.Keep);
 
     private Task Submit()
     {

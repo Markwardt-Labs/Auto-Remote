@@ -526,6 +526,8 @@ details.section > .stack { padding: 4px 0 12px; }
 .res-process > span:last-child { flex: none; }
 .drawer .actions { display: flex; flex-direction: column; gap: 8px; }
 .dialog-wrap { position: absolute; inset: 0; background: var(--scrim); z-index: 20; display: flex; align-items: center; justify-content: center; padding: 24px; }
+/* What is opened over a dialog. */
+.dialog-wrap.over { z-index: 21; }
 .dialog { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
 .dialog > * { flex: none; }
 .segments { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -535,7 +537,15 @@ details.section > .stack { padding: 4px 0 12px; }
 .dialog .note { font-size: 12px; color: var(--muted); }
 .dialog .unavailable { white-space: pre-line; }
 .dialog:focus { outline: none; }
-.submission { font-weight: 600; overflow-wrap: anywhere; }
+/* The parts of a prompt by name with the button that edits them. Each shows its whole text in a tooltip of its own, since that of the browser cuts a long one off. */
+.prompt-parts { display: flex; align-items: flex-start; gap: 6px; }
+.prompt-labels { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.part { display: inline-flex; max-width: 100%; }
+.part > button.part-name { max-width: 240px; padding: 3px 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.part > button.part-name:hover:not(:disabled) { background: var(--hover); }
+.part-tip { display: none; position: fixed; z-index: 30; box-sizing: border-box; overflow: auto; padding: 8px 10px; background: var(--elevated); border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 4px 12px #0008; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.part:hover .part-tip, .part:focus-within .part-tip { display: block; }
+.prompt-parts > button.edit-prompt { flex: none; padding: 5px 10px; font-size: 12px; }
 /* The prompts the dialog that combines them lists to choose from. */
 .combine-list label.check span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .combine-list input[type=checkbox] { flex: none; }
@@ -662,6 +672,65 @@ function messageStamp(time) {
 }
 
 const pausePrompt = "pause current work";
+
+// What a prompt is made of: saved prompts as they were taken, and the user's own, which has only a text.
+const partFrom = saved => ({ savedPromptId: saved.id, name: saved.name, text: saved.prompt });
+const isCustom = part => !part.savedPromptId;
+const partTitle = part => isCustom(part) ? "Custom" : part.name ?? "";
+const joinParts = parts => parts.map(part => part.text).filter(text => text.length > 0).join("\n\n");
+// Parts that do not make the prompt say nothing about it, and it then counts as the user's own as a whole.
+const partsOf = (prompt, parts) => parts?.length > 0 && parts.every(part => typeof part?.text === "string") && joinParts(parts).trim() === prompt.trim() ? parts : [{ text: prompt }];
+// Which parts are kept with a prompt: nothing needs to be about one that is the user's own as a whole.
+const keptParts = (prompt, parts) => {
+  const made = partsOf(prompt, parts);
+  return made.length === 1 && isCustom(made[0]) ? undefined : made;
+};
+const partLabels = parts => parts.map(part => ({ title: partTitle(part), text: part.text }));
+
+// A name that stands for a part of a prompt, whose whole text shows while it is hovered or has the focus, which a tap gives it.
+function promptLabel({ title, text }) {
+  const tip = text ? h("span", { class: "part-tip" }, text) : null;
+  // Enter is the name's own, so that it never goes ahead with what is behind it.
+  const name = h("button", { type: "button", class: "part-name", "data-dismiss": "true", onclick: () => name.focus() }, title);
+  const label = h("span", { class: "part" }, name, tip);
+  // Below the name or above it, wherever there is more room, within the window and touching the name, so the pointer can move into it.
+  const place = () => {
+    if (!tip) {
+      return;
+    }
+
+    const at = name.getBoundingClientRect();
+    const width = Math.min(360, window.innerWidth - 16);
+    const below = window.innerHeight - at.bottom - 8;
+    const above = at.top - 8;
+    const downwards = below >= 200 || below >= above;
+    tip.style.maxWidth = `${width}px`;
+    tip.style.left = `${Math.max(Math.min(at.left, window.innerWidth - width - 8), 8)}px`;
+    tip.style.top = downwards ? `${at.bottom}px` : "auto";
+    tip.style.bottom = downwards ? "auto" : `${window.innerHeight - at.top}px`;
+    tip.style.maxHeight = `${downwards ? below : above}px`;
+  };
+  label.addEventListener("mouseenter", place);
+  label.addEventListener("focusin", place);
+  return label;
+}
+
+// The parts of a prompt by name with the button that edits them.
+function promptLabels(edit) {
+  const list = h("div", { class: "prompt-labels" });
+  const button = h("button", { type: "button", class: "edit-prompt", "data-dismiss": "true", onclick: edit }, "Edit");
+  let shown = "";
+  const show = labels => {
+    const next = JSON.stringify(labels);
+
+    // Labels made anew would close a tooltip that is being read.
+    if (next !== shown) {
+      shown = next;
+      list.replaceChildren(...labels.map(promptLabel));
+    }
+  };
+  return { element: h("div", { class: "prompt-parts" }, list, button), button, show };
+}
 const resumePrompt = "resume unfinished work";
 const services = {
   ClaudeCode: { label: "Claude Code", takesKey: true },
@@ -4096,7 +4165,7 @@ class WorkspaceView {
   }
 
   // The choices of when and where something is sent and what happens afterwards.
-  async openSendOptions({ saved = null, sent = null } = {}) {
+  async openSendOptions({ parts = null, sent = null, edited = null } = {}) {
     if (this.openingOptions || this.delegation()) {
       return;
     }
@@ -4117,15 +4186,15 @@ class WorkspaceView {
       const swarm = await read(() => this.connection.swarm("GetSwarm"));
 
       if (this.home.active === this) {
-        this.showSendOptions({ saved, sent, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
+        this.showSendOptions({ parts, sent, edited, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
       }
     } finally {
       this.openingOptions = false;
     }
   }
 
-  // Shows what is submitted (a saved or combined prompt, or what is in the message box) and when and where it goes.
-  showSendOptions({ saved, sent, windows, peers }) {
+  // Shows what is submitted (the parts of a saved or combined prompt, or what is in the message box) and when and where it goes.
+  showSendOptions({ parts: given, sent, edited, windows, peers }) {
     const home = this.home;
     const main = home.workspaces.find(workspace => workspace.id === home.mainOf(this.info.id));
 
@@ -4134,20 +4203,35 @@ class WorkspaceView {
     }
 
     const repo = this.gitStatus.isRepo === true;
-    const custom = saved === null;
-    const prompt = saved?.prompt ?? "";
-    const typed = () => this.input.value.trim();
-    // What a new session or a delegated task is given.
-    const given = () => custom ? this.input.value : prompt;
+    const ofBox = given === null;
+    // Where it was opened for the message box, a prompt of the user's own among the parts is what the box holds.
+    let parts = given ?? [{ text: "" }];
+    const current = () => ofBox ? parts.map(part => isCustom(part) ? { ...part, text: this.input.value.trim() } : part) : parts;
+    const usesBox = () => ofBox && parts.some(isCustom);
+    const submitted = () => joinParts(current());
+    // Makes the prompt out of what the box holds as it is taken, with the parts as they are now.
+    const composer = () => {
+      const now = parts;
+      return typed => joinParts(now.map(part => isCustom(part) ? { ...part, text: typed } : part));
+    };
+    // What to run once what is submitted now was taken.
+    const taken = () => {
+      const now = current();
+      return () => sent?.(now);
+    };
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const note = text => h("div", { class: "note" }, text);
     const canSendNow = () => this.takesAiInput();
-    // Attached files can only go to this chat, now or next.
-    const hasFiles = () => custom && this.attachments.length > 0;
+    // Attached files can only go to this chat, now or next, and only with what is in the message box.
+    const hasFiles = () => usesBox() && this.attachments.length > 0;
     const canRepeat = () => this.loop === null && !hasFiles() && (canSendNow() || this.autoCommitState === "Committing");
     let update = () => {};
 
-    const submitted = h("div", { class: "submission" }, saved?.name ?? "Custom");
+    const labels = () => current().map(part => ({
+      title: partTitle(part),
+      text: isCustom(part) && ofBox ? [part.text, ...this.attachments.map(attachment => `Attached file: ${attachment.name}`)].filter(Boolean).join("\n") : part.text
+    }));
+    const made = promptLabels(() => edit());
     const when = segments([["Now", "Now"], ["Next", "Next"], ["Repeat", "Repeat"]], canSendNow() ? "Now" : "Next", value => {
       // Where this chat takes nothing at once, Now is about a new session.
       where.set(value === "Now" && !canSendNow() ? "New" : value === "Now" ? where.value : "Chat");
@@ -4159,7 +4243,7 @@ class WorkspaceView {
     const whereField = field("Where", where.element, unavailable);
 
     // Kept apart for each choice of when.
-    const commits = { Now: "Keep", Next: custom && this.loadedAutoCommit === false ? "Keep" : "Commit", Repeat: "Keep" };
+    const commits = { Now: "Keep", Next: ofBox && this.loadedAutoCommit === false ? "Keep" : "Commit", Repeat: "Keep" };
     const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[when.value] = value; });
     const joinsCommit = note("The running work still commits.");
     const doneField = field("When Done", done.element, joinsCommit);
@@ -4225,7 +4309,8 @@ class WorkspaceView {
       // A new session is brought in when it is done, unless the user says otherwise.
       afterwards.set(chosenAfterwards ?? "Bring");
       confirm.textContent = { Send: "Send", Queue: "Queue", Loop: "Start Loop", Session: "Start Session", Delegate: "Delegate Task" }[chosen];
-      const nothing = custom ? !this.hasContent() : !prompt;
+      made.show(labels());
+      const nothing = !files && !submitted();
       confirm.disabled = running || nothing || (chosen === "Send" && !now) || (chosen === "Loop" && !canRepeat()) || ((chosen === "Session" || chosen === "Delegate") && files);
     };
     const fail = message => {
@@ -4241,9 +4326,44 @@ class WorkspaceView {
       }
     };
 
+    const apply = chosen => {
+      parts = chosen;
+      edited?.(chosen);
+      home.dialogError.set(null);
+      const own = chosen.find(isCustom);
+
+      // What is typed here for the message box is typed into it.
+      if (ofBox && own && own.text !== this.input.value.trim()) {
+        this.input.value = own.text;
+        this.inputChanged();
+      }
+
+      // Attached files, which come and go with the message box, rule some choices out.
+      if (when.value === "Repeat" && !canRepeat() || when.value === "Now" && !canSendNow() && hasFiles()) {
+        when.set(canSendNow() ? "Now" : "Next");
+      }
+
+      where.set(when.value === "Now" && (where.value === "New" && !hasFiles() || !canSendNow()) ? "New" : "Chat");
+      update();
+    };
+    const edit = () => {
+      const now = current();
+      // The box of a prompt that came from the message box holds what that does, also while it is left out.
+      const custom = ofBox ? this.input.value.trim() : now.find(isCustom)?.text ?? "";
+      this.editPrompt(now, custom, ofBox && this.attachments.length > 0, chosen => {
+        if (home.dialogHost.firstChild === element) {
+          apply(chosen);
+        }
+      });
+    };
+
     const startLoop = async () => {
-      const used = this.input.value;
-      const text = custom ? used.trim() : prompt;
+      const box = this.input.value;
+      const fromBox = usesBox();
+      const done = taken();
+      // A prompt of the user's own that holds nothing is no part of what is sent.
+      const sending = current().filter(part => part.text.length > 0);
+      const text = submitted();
 
       if (!text) {
         return fail("There is nothing for the loop to send.");
@@ -4255,17 +4375,17 @@ class WorkspaceView {
         return fail(built.error);
       }
 
-      const loop = { ...built.loop, autoCommit: repo && commits.Repeat === "Commit" };
+      const loop = { ...built.loop, parts: keptParts(built.loop.prompt, sending), autoCommit: repo && commits.Repeat === "Commit" };
 
       home.dialogError.set(null);
       await this.connection.startLoop(this.info.id, loop);
       this.chatNotice.hidden = true;
 
-      if (custom) {
-        this.clearSent(used);
+      if (fromBox) {
+        this.clearSent(box);
       }
 
-      sent?.();
+      done();
       close();
     };
 
@@ -4276,7 +4396,10 @@ class WorkspaceView {
         return fail("Enter a name.");
       }
 
-      const used = given();
+      const box = this.input.value;
+      const fromBox = usesBox();
+      const done = taken();
+      const text = submitted();
       const start = starting.value;
       const bringIn = afterwards.value === "Bring";
       // Browsers ask only while the user is clicking.
@@ -4288,35 +4411,38 @@ class WorkspaceView {
         return fail("The workspace's settings could not be saved.");
       }
 
-      const made = await this.connection.createSideSession(main.id, called, start, used.trim(), bringIn);
+      const session = await this.connection.createSideSession(main.id, called, start, text, bringIn);
 
-      if (custom) {
-        this.clearSent(used);
+      if (fromBox) {
+        this.clearSent(box);
       }
 
-      sent?.();
+      done();
       close();
-      home.awaitSession(made, true);
+      home.awaitSession(session, true);
     };
 
     const delegate = async () => {
       const title = name.value.trim();
-      const used = given();
+      const box = this.input.value;
+      const fromBox = usesBox();
+      const done = taken();
+      const text = submitted();
 
       if (!title) {
         return fail("Enter a title.");
       }
 
       requestNotifications();
-      const task = { title, instructions: used.trim(), expectedResult: expected.value.trim(), capability: capability.value, peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
+      const task = { title, instructions: text, expectedResult: expected.value.trim(), capability: capability.value, peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
       const before = new Set(home.swarmTasks.map(item => item.id));
       const status = await this.connection.swarm("DelegateTask", { workspaceId: this.info.id, task });
 
-      if (custom) {
-        this.clearSent(used);
+      if (fromBox) {
+        this.clearSent(box);
       }
 
-      sent?.();
+      done();
       close();
       this.chatNotice.textContent = "The task was delegated.";
       this.chatNotice.hidden = false;
@@ -4334,12 +4460,12 @@ class WorkspaceView {
 
         const commit = repo && commits.Now === "Commit";
         close();
-        return custom ? this.send(commit) : this.deliver(prompt, [], false, null, commit, sent);
+        return usesBox() ? this.send(commit, composer()) : this.deliver(submitted(), [], null, null, commit, taken());
       }
 
       if (chosen === "Queue") {
         close();
-        return custom ? this.queueInput(repo ? commits.Next === "Commit" : undefined) : this.queuePrompt(prompt, commits.Next === "Commit", sent);
+        return usesBox() ? this.queueInput(repo ? commits.Next === "Commit" : undefined, composer()) : this.queuePrompt(submitted(), commits.Next === "Commit", taken());
       }
 
       if (chosen === "Loop" && !canRepeat()) {
@@ -4360,7 +4486,7 @@ class WorkspaceView {
     });
 
     const focused = document.activeElement === this.input;
-    home.dialog("Send Options", null, submitted, whenField, whereField, doneField, repeatBox, newBox, confirm);
+    home.dialog("Send Options", null, made.element, whenField, whereField, doneField, repeatBox, newBox, confirm);
     element = home.dialogHost.firstChild;
     element.dataset.view = this.info.id;
     // Enter starts what is chosen and Escape cancels it.
@@ -5616,12 +5742,15 @@ class WorkspaceView {
   }
 
   // Queuing gives the workspace work like sending does, only that the server sends it when the work before it is over.
-  async queueInput(commits = undefined) {
-    if (this.delegation() || (this.input.value.trim().length === 0 && this.attachments.length === 0)) {
+  // What is typed is queued as it is, or as a part of the prompt that is made out of it.
+  async queueInput(commits = undefined, compose = null) {
+    const text = this.input.value.trim();
+    const written = compose ? compose(text) : text;
+
+    if (this.delegation() || (written.length === 0 && this.attachments.length === 0)) {
       return;
     }
 
-    const text = this.input.value.trim();
     const sending = this.attachments;
     const loaded = this.loadedAutoCommit;
     this.input.value = "";
@@ -5642,7 +5771,7 @@ class WorkspaceView {
         paths.push(attachment.serverPath ?? await this.connection.uploadAttachment(this.info.id, attachment.name, await this.encode(attachment.file)));
       }
 
-      await this.connection.queueInput(this.info.id, this.written(text, paths), commits ?? loaded ?? true);
+      await this.connection.queueInput(this.info.id, this.written(written, paths), commits ?? loaded ?? true);
     }, this.chatError);
 
     if (!result.ok) {
@@ -5931,11 +6060,12 @@ class WorkspaceView {
     }
   }
 
-  async send(commit = false) {
+  async send(commit = false, compose = null) {
     const text = this.input.value.trim();
+    const written = compose ? compose(text) : text;
     const sending = this.attachments;
 
-    if ((!text && sending.length === 0) || !this.takesAiInput()) {
+    if ((!written && sending.length === 0) || !this.takesAiInput()) {
       return;
     }
 
@@ -5947,7 +6077,7 @@ class WorkspaceView {
     this.renderAttachments();
     this.renderLoaded();
 
-    if (!await this.deliver(text, sending, true, loaded, commit)) {
+    if (!await this.deliver(written, sending, text, loaded, commit)) {
       this.giveBack(text, sending);
       this.restoreLoaded(loaded);
     }
@@ -6003,7 +6133,7 @@ class WorkspaceView {
       const item = h("button", { class: "prompt-item", onclick: () => this.choosePrompt(saved) }, h("span", { class: "prompt-title" }, saved.name));
       offerOnHold(item, () => {
         this.closePromptMenu();
-        this.openSendOptions({ saved });
+        this.openSendOptions({ parts: [partFrom(saved)] });
       });
       return item;
     }));
@@ -6020,40 +6150,51 @@ class WorkspaceView {
     this.promptMenu.style.maxHeight = `${Math.max(button.top - 12, 120)}px`;
   }
 
-  // The chosen prompts as one, in the order they are listed with the user's own last, or null while nothing is chosen.
-  combinedPrompt() {
-    const chosen = this.combination;
-    const parts = (this.knownPrompts ?? []).filter(saved => chosen.ids.has(saved.id)).map(saved => ({ name: saved.name, prompt: saved.prompt }));
-
-    if (chosen.custom && chosen.text.trim()) {
-      parts.push({ name: "Custom", prompt: chosen.text.trim() });
-    }
-
-    return parts.length === 0 ? null : { name: parts.map(part => part.name).join(" + "), prompt: parts.map(part => part.prompt).join("\n\n") };
+  // The prompts a listing offers: those of the workspace, with those a prompt that is edited holds as it has them, also one no longer offered.
+  listedPrompts(held) {
+    const offered = this.knownPrompts ?? [];
+    return [...offered.map(saved => held.find(kept => kept.id === saved.id) ?? saved), ...held.filter(kept => offered.every(saved => saved.id !== kept.id))];
   }
 
-  // What was taken is not offered again, unless something else was chosen meanwhile.
+  // The parts that are chosen, in the order they are listed with the user's own last, or null while nothing is.
+  chosenParts(chosen, held = [], keepsBlank = false) {
+    const parts = this.listedPrompts(held).filter(saved => chosen.ids.has(saved.id)).map(partFrom);
+
+    if (chosen.custom && (keepsBlank || chosen.text.trim())) {
+      parts.push({ text: chosen.text.trim() });
+    }
+
+    return parts.length === 0 ? null : parts;
+  }
+
+  // A combination that was taken is not offered again, unless something else was chosen meanwhile.
   forgetCombination(taken) {
-    if (this.combinedPrompt()?.prompt === taken.prompt) {
+    // A saved prompt is the same one whatever its text; one of the user's own is its text.
+    const told = parts => JSON.stringify(parts.map(part => [part.savedPromptId ?? null, isCustom(part) ? part.text : ""]));
+    const chosen = this.chosenParts(this.combination);
+
+    if (chosen && told(chosen) === told(taken)) {
       this.combination = { ids: new Set(), custom: false, text: "" };
     }
   }
 
-  // What asking the saved prompts button for its options opens: any number of prompts are chosen and combined, for which Send Options then opens.
-  openCombinePrompts() {
-    if (this.delegation()) {
-      return;
-    }
+  // The parts a combination came to be made of where it was edited, so it is offered like that again.
+  keepCombination(parts) {
+    this.combination = {
+      ids: new Set(parts.filter(part => !isCustom(part)).map(part => part.savedPromptId)),
+      custom: parts.some(isCustom),
+      text: parts.find(isCustom)?.text ?? this.combination.text
+    };
+  }
 
-    this.closePromptMenu();
-    const home = this.home;
-    const chosen = this.combination;
+  // The listing from which the parts of a prompt are chosen: the saved prompts and one of the user's own.
+  promptListing({ title, confirmText, chosen, held = [], keepsBlank = false, host, close, confirmed }) {
     const status = h("div", {});
     const list = h("div", { class: "stack tight" });
-    const confirm = h("button", { class: "primary block" }, "Continue");
+    const confirm = h("button", { class: "primary block" }, confirmText);
     const update = () => {
       text.hidden = !chosen.custom;
-      confirm.disabled = this.combinedPrompt() === null;
+      confirm.disabled = this.chosenParts(chosen, held, keepsBlank) === null;
     };
     const option = (name, checked, choose) => {
       const box = h("input", { type: "checkbox", checked, onchange: () => { choose(box.checked); update(); } });
@@ -6073,7 +6214,7 @@ class WorkspaceView {
       status.textContent = problem ?? (this.knownPrompts === null ? "Reading..." : "");
       status.className = problem ? "error" : "muted";
       status.hidden = status.textContent === "";
-      list.replaceChildren(...(this.knownPrompts ?? []).map(saved => option(saved.name, chosen.ids.has(saved.id), checked => {
+      list.replaceChildren(...this.listedPrompts(held).map(saved => option(saved.name, chosen.ids.has(saved.id), checked => {
         if (checked) {
           chosen.ids.add(saved.id);
         } else {
@@ -6082,27 +6223,73 @@ class WorkspaceView {
       })));
       update();
     };
-
-    home.dialog("Combine Prompts", null, status, h("div", { class: "stack tight combine-list" }, list, custom, text), confirm);
-    const element = home.dialogHost.firstChild;
-    element.setAttribute("data-view", this.info.id);
+    const element = h("div", { class: "dialog prompt-listing", "data-view": this.info.id },
+      h("h3", { class: "serif" }, title),
+      status,
+      h("div", { class: "stack tight combine-list" }, list, custom, text),
+      confirm,
+      h("button", { class: "block", onclick: close }, "Cancel"));
     // Enter goes ahead and Escape leaves.
     element.startsOnEnter = confirm;
     confirm.addEventListener("click", () => {
-      const combined = this.combinedPrompt();
+      const parts = this.chosenParts(chosen, held, keepsBlank);
 
-      if (combined) {
-        home.closeDialog();
-        this.openSendOptions({ saved: combined, sent: () => this.forgetCombination(combined) });
+      if (parts) {
+        close();
+        confirmed(parts);
       }
     });
-    element.tabIndex = -1;
-    element.focus();
-    this.readPrompts(problem => {
-      if (home.dialogHost.firstChild === element) {
-        render(problem);
-      }
+    return {
+      element,
+      read: () => this.readPrompts(problem => {
+        if (host.firstChild === element) {
+          render(problem);
+        }
+      })
+    };
+  }
+
+  // What asking the saved prompts button for its options opens: any number of prompts are chosen and combined, for which Send Options then opens.
+  openCombinePrompts() {
+    if (this.delegation()) {
+      return;
+    }
+
+    this.closePromptMenu();
+    const home = this.home;
+    const listing = this.promptListing({
+      title: "Combine Prompts",
+      confirmText: "Continue",
+      chosen: this.combination,
+      host: home.dialogHost,
+      close: () => home.closeDialog(),
+      confirmed: parts => this.openSendOptions({ parts, sent: taken => this.forgetCombination(taken), edited: kept => this.keepCombination(kept) })
     });
+    home.dialogError.set(null);
+    home.dialogHost.replaceChildren(listing.element);
+    home.dialogHost.hidden = false;
+    listing.element.tabIndex = -1;
+    listing.element.focus();
+    listing.read();
+  }
+
+  // The same listing over a dialog, on the parts of the prompt it holds, so parts can be added and removed. A saved prompt that is already a part keeps the text it has there.
+  editPrompt(parts, custom, keepsBlank, edited) {
+    const home = this.home;
+    const held = parts.filter(part => !isCustom(part)).map(part => ({ id: part.savedPromptId, name: partTitle(part), prompt: part.text }));
+    const listing = this.promptListing({
+      title: "Edit Prompt",
+      confirmText: "Done",
+      chosen: { ids: new Set(held.map(saved => saved.id)), custom: parts.some(isCustom), text: custom },
+      held,
+      keepsBlank,
+      host: home.overHost,
+      close: () => home.closeOver(),
+      confirmed: edited
+    });
+    listing.element.restoreFocus = home.dialogHost.firstChild;
+    home.openOver(listing.element);
+    listing.read();
   }
 
   // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
@@ -6114,7 +6301,7 @@ class WorkspaceView {
     }
 
     if (!this.takesAiInput()) {
-      return this.openSendOptions({ saved });
+      return this.openSendOptions({ parts: [partFrom(saved)] });
     }
 
     await this.deliver(saved.prompt, []);
@@ -6129,7 +6316,8 @@ class WorkspaceView {
   }
 
   // What is to run once the server has the prompt also does when that takes going past a usage limit.
-  async deliver(text, sending, fromBox = false, loaded = null, commit = false, sent = null) {
+  // What was taken from the message box to make the prompt, or null when it was not made from it, goes back there if need be.
+  async deliver(text, sending, typed = null, loaded = null, commit = false, sent = null) {
     this.chatNotice.hidden = true;
     const waited = this.notifyWhenReady;
     this.notifyWhenReady = true;
@@ -6157,7 +6345,7 @@ class WorkspaceView {
           throw exception;
         }
 
-        refused = { pause: exception.overLimit, prompt, typed: fromBox ? text : "", attachments: sending, loaded, commit, sent };
+        refused = { pause: exception.overLimit, prompt, typed: typed ?? "", attachments: sending, loaded, commit, sent };
       }
     }, this.chatError);
 
@@ -8110,9 +8298,11 @@ class Home {
         h("button", { class: "block", onclick: () => this.app.changeServer() }, "Change Server")));
     this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
     this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
+    this.overHost = h("div", { class: "dialog-wrap over", hidden: true });
+    new MutationObserver(() => this.closeOver()).observe(this.dialogHost, { childList: true });
     this.dialogKeyListener = event => this.dialogKey(event);
     document.addEventListener("keydown", this.dialogKeyListener);
-    this.element = h("div", { class: "home" }, this.topbar, this.content, this.usageWrap, this.sessionsWrap, this.taskView.element, this.scrim, this.drawer, this.dialogHost);
+    this.element = h("div", { class: "home" }, this.topbar, this.content, this.usageWrap, this.sessionsWrap, this.taskView.element, this.scrim, this.drawer, this.dialogHost, this.overHost);
     this.drawerOpen = false;
   }
 
@@ -8782,7 +8972,15 @@ class Home {
     const repo = view.gitStatus.isRepo === true;
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const status = h("div", { class: "muted small loop-status" });
-    const prompt = h("textarea", { rows: 4, class: "loop-prompt", value: edited.settings.prompt });
+    let parts = partsOf(edited.settings.prompt, edited.settings.parts);
+    const made = promptLabels(() => view.editPrompt(parts, parts.find(isCustom)?.text ?? "", false, chosen => {
+      if (this.dialogHost.firstChild === element) {
+        parts = chosen;
+        this.dialogError.set(null);
+        made.show(partLabels(parts));
+      }
+    }));
+    made.show(partLabels(parts));
     const fields = loopFields(field, [], edited.settings);
     const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], edited.settings.autoCommit ? "Commit" : "Keep");
     done.set(done.value);
@@ -8792,7 +8990,7 @@ class Home {
     const element = h("div", { class: "dialog loop-editor", "data-view": view.info.id },
       h("h3", { class: "serif" }, "Loop"),
       status,
-      field("Prompt", prompt),
+      field("Prompt", made.element),
       fields.element,
       doneField,
       this.dialogError.element,
@@ -8806,9 +9004,10 @@ class Home {
       const runs = loop?.runs ?? 0;
       status.textContent = ended ? "This loop has ended, so there is nothing left to change." : `${runs} run${runs === 1 ? "" : "s"} so far. ${view.loopNext()}`;
       save.disabled = ended || saving;
+      made.button.disabled = ended;
     };
     save.addEventListener("click", async () => {
-      const text = prompt.value.trim();
+      const text = joinParts(parts).trim();
       const built = text ? fields.build(text) : { error: "There is nothing for the loop to send." };
 
       if (built.error) {
@@ -8822,7 +9021,7 @@ class Home {
       try {
         this.dialogError.set(null);
         // Where nothing is committed there is no choice, and what the loop has stays.
-        await view.connection.updateLoop(view.info.id, { ...built.loop, autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true }, edited.startedAt);
+        await view.connection.updateLoop(view.info.id, { ...built.loop, parts: keptParts(text, parts), autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true }, edited.startedAt);
 
         if (this.dialogHost.firstChild === element) {
           this.closeDialog();
@@ -8849,6 +9048,8 @@ class Home {
     render();
     this.dialogError.set(null);
     element.startsOnEnter = save;
+    // It takes the focus back from what is opened over it.
+    element.tabIndex = -1;
     this.dialogHost.replaceChildren(element);
     this.dialogHost.hidden = false;
 
@@ -9386,15 +9587,23 @@ class Home {
       return;
     }
 
-    if (this.dialogHost.hidden || event.defaultPrevented || event.isComposing) {
+    if (this.dialogHost.hidden && this.overHost.hidden || event.defaultPrevented || event.isComposing) {
       return;
     }
 
-    const start = this.dialogHost.firstChild?.startsOnEnter;
+    // The keys are about what is on top.
+    const over = !this.overHost.hidden;
+    const host = over ? this.overHost : this.dialogHost;
+    const start = host.firstChild?.startsOnEnter;
 
     if (event.key === "Escape") {
       event.preventDefault();
-      this.closeDialog();
+
+      if (over) {
+        this.closeOver();
+      } else {
+        this.closeDialog();
+      }
     } else if (event.key === "Enter" && start) {
       // Cancel keeps its own Enter. Shift+Enter starts a new line where there are lines, as Enter does on a touch screen, whose keyboard has no other way to.
       const lines = event.target.tagName === "TEXTAREA" && matchMedia("(pointer: coarse)").matches;
@@ -9403,8 +9612,8 @@ class Home {
         event.preventDefault();
         start.click();
       }
-    } else if (event.key === "Enter" && !this.dialogHost.firstChild?.getAttribute("data-button-only") && !["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(event.target.tagName) && !event.target.isContentEditable) {
-      const submit = this.dialogHost.querySelector("button.primary");
+    } else if (event.key === "Enter" && !host.firstChild?.getAttribute("data-button-only") && !["INPUT", "TEXTAREA", "BUTTON", "SELECT"].includes(event.target.tagName) && !event.target.isContentEditable) {
+      const submit = host.querySelector("button.primary");
 
       if (submit) {
         event.preventDefault();
@@ -9413,7 +9622,30 @@ class Home {
     }
   }
 
+  // Opens something over the dialog that is shown, which stays as it is under it.
+  openOver(element) {
+    this.overHost.replaceChildren(element);
+    this.overHost.hidden = false;
+    element.tabIndex = -1;
+    element.focus();
+  }
+
+  closeOver() {
+    if (this.overHost.hidden) {
+      return;
+    }
+
+    const under = this.overHost.firstChild?.restoreFocus;
+    this.overHost.hidden = true;
+    this.overHost.replaceChildren();
+
+    if (under?.isConnected) {
+      under.focus();
+    }
+  }
+
   closeDialog() {
+    this.closeOver();
     const restore = this.dialogHost.firstChild?.restoreFocus;
     this.dialogHost.hidden = true;
     this.dialogHost.replaceChildren();

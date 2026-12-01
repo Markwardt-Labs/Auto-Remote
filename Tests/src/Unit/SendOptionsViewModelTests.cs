@@ -61,7 +61,7 @@ public sealed class SendOptionsViewModelTests
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" do it ");
 
         Assert.Equal((true, true, true, true, "Send"), (options.IsOpen, options.IsNow, options.IsThisChat, options.KeepsChanges, options.ConfirmText));
-        Assert.Equal("Custom", options.SubmissionTitle);
+        Assert.Equal("Custom", string.Join(" + ", options.PromptLabels.Select(label => label.Title)));
         Assert.Equal((true, false, false, false), (options.ShowCommitChoice, options.ShowLoop, options.IsNewSession, options.HasUnavailableNote));
 
         Confirm(options);
@@ -378,12 +378,11 @@ public sealed class SendOptionsViewModelTests
 
         async Task Open()
         {
-            view.OpenSendOptionsCommand.Execute(saved);
-            await Task.Delay(20);
+            await options.Open([PromptPart.From(saved)]);
         }
 
         await Open();
-        Assert.Equal((true, true, name), (options.IsOpen, options.IsNow, options.SubmissionTitle));
+        Assert.Equal((true, true, name), (options.IsOpen, options.IsNow, string.Join(" + ", options.PromptLabels.Select(label => label.Title))));
         Confirm(options);
         await Open();
         options.CommitsAfter = true;
@@ -404,6 +403,8 @@ public sealed class SendOptionsViewModelTests
         connection.Verify(x => x.PromptWithCommit(workspace.Id, prompt, false, It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.QueueInput(workspace.Id, prompt, true, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal((prompt, false), (Assert.Single(loops).Prompt, loops[0].AutoCommit));
+        // The loop keeps what its prompt is made of.
+        Assert.Equal([PromptPart.From(saved)], loops[0].Parts!);
         connection.Verify(x => x.CreateSideSession(workspace.Id, "second", SideSessionStart.Files, prompt, true, It.IsAny<CancellationToken>()), Times.Once);
     }
 

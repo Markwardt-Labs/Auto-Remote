@@ -19,8 +19,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         this.workspaceId = workspaceId;
         this.drafts = drafts;
         SendCommand = new AsyncCommand(_ => Send(false), () => blockReason is null && HasContent);
-        PauseCommand = new AsyncCommand(_ => Deliver(PausePrompt, [], false), () => blockReason is null && !HasContent);
-        ResumeCommand = new AsyncCommand(_ => Deliver(ResumePrompt, [], false), () => blockReason is null && !HasContent);
+        PauseCommand = new AsyncCommand(_ => Deliver(PausePrompt, [], null), () => blockReason is null && !HasContent);
+        ResumeCommand = new AsyncCommand(_ => Deliver(ResumePrompt, [], null), () => blockReason is null && !HasContent);
         ConfirmOverLimitCommand = new AsyncCommand(_ => ConfirmOverLimit());
         CancelOverLimitCommand = new AsyncCommand(_ =>
         {
@@ -1831,9 +1831,10 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Queues what is typed and attached.
     /// </summary>
     /// <param name="commit">Whether the changes are committed after its work.</param>
+    /// <param name="compose">Makes the prompt that is queued out of what is typed, where it is only a part of it.</param>
     /// <returns>A task that completes once it is queued, or has come back to the message box with the failure shown.</returns>
     // Queuing gives the workspace work like sending does, only that the server sends it when the work before it is over.
-    public async Task QueueTyped(bool commit)
+    public async Task QueueTyped(bool commit, Func<string, string>? compose = null)
     {
         string text = input.Trim();
         List<ChatAttachment> sending = [.. Attachments];
@@ -1853,7 +1854,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
                 paths.Add(attachment.ServerPath ?? await connection.UploadAttachment(workspaceId, attachment.Name, attachment.Data, CancellationToken.None));
             }
 
-            await connection.QueueInput(workspaceId, Written(text, paths), commit, CancellationToken.None);
+            await connection.QueueInput(workspaceId, Written(compose?.Invoke(text) ?? text, paths), commit, CancellationToken.None);
         }))
         {
             PromptFailed?.Invoke();
@@ -1891,14 +1892,15 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// <param name="commit">Whether the changes are committed after its work.</param>
     /// <param name="sent">Run once the server has it, also when that takes going past a usage limit, if anything is to be.</param>
     /// <returns>A task that completes once the server has it, the failure is shown, or it asks whether to go past a usage limit.</returns>
-    public Task SendPrompt(string text, bool commit, Action? sent = null) => Deliver(text, [], false, null, commit, sent);
+    public Task SendPrompt(string text, bool commit, Action? sent = null) => Deliver(text, [], null, null, commit, sent);
 
     /// <summary>
     /// Sends what is typed and attached to the AI at once, as <see cref="SendCommand" /> does, with a choice of what happens when its work is done.
     /// </summary>
     /// <param name="commit">Whether the changes are committed after its work.</param>
+    /// <param name="compose">Makes the prompt that is sent out of what is typed, where it is only a part of it.</param>
     /// <returns>A task that completes once the server has it, or it has come back to the message box with the failure shown.</returns>
-    public Task SendTyped(bool commit) => Send(commit);
+    public Task SendTyped(bool commit, Func<string, string>? compose = null) => Send(commit, compose);
 
     // A loaded input keeps what it was loaded with for as long as any of it is in the box.
     private void ForgetEmptied()
@@ -1926,7 +1928,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private async Task Send(bool commit)
+    private async Task Send(bool commit, Func<string, string>? compose = null)
     {
         string text = input.Trim();
         List<ChatAttachment> sending = [.. Attachments];
@@ -1934,7 +1936,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         Input = string.Empty;
         Attachments.Clear();
 
-        if (!await Deliver(text, sending, true, loaded, commit))
+        if (!await Deliver(compose?.Invoke(text) ?? text, sending, text, loaded, commit))
         {
             PutBack(text, sending);
             Restore(loaded);
@@ -1961,7 +1963,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         ResumeCommand.Refresh();
     }
 
-    private async Task<bool> Deliver(string text, List<ChatAttachment> sending, bool typed, bool? loaded = null, bool commit = false, Action? taken = null)
+    // What was taken from the message box to make the prompt, or null when it was not made from it, goes back there if need be.
+    private async Task<bool> Deliver(string text, List<ChatAttachment> sending, string? typed, bool? loaded = null, bool commit = false, Action? taken = null)
     {
         Notice = null;
         PromptStarted?.Invoke();
@@ -1990,7 +1993,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             }
             catch (RemoteException exception) when (exception.OverLimit is { } pause)
             {
-                refused = new OverLimitAsk(pause, prompt, typed ? text : null, typed ? sending : [], loaded, commit, taken);
+                refused = new OverLimitAsk(pause, prompt, typed, typed is null ? [] : sending, loaded, commit, taken);
             }
         });
 

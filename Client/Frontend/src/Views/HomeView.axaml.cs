@@ -110,6 +110,25 @@ public sealed partial class HomeView : UserControl
             };
         }
 
+        if (this.FindControl<Grid>("PromptEditorPanel") is { } promptEditor && this.FindControl<Border>("PromptEditorCard") is { } promptEditorCard)
+        {
+            // It takes the keyboard from what it is opened over, which gets it back, so that Enter and Escape are about what is on top.
+            promptEditor.PropertyChanged += (_, args) =>
+            {
+                if (args.Property != Visual.IsVisibleProperty)
+                {
+                    return;
+                }
+
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    Border? under = promptEditor.IsVisible ? promptEditorCard
+                        : new[] { "SendOptionsCard", "LoopEditorCard" }.Select(name => this.FindControl<Border>(name)).FirstOrDefault(card => card is { IsEffectivelyVisible: true });
+                    under?.Focus();
+                }, Avalonia.Threading.DispatcherPriority.Background);
+            };
+        }
+
         if (this.FindControl<Grid>("LoopEditorPanel") is { } loopEditor && this.FindControl<Border>("LoopEditorCard") is { } loopCard)
         {
             // It takes the keyboard as Send Options does, but not its prompt, which would raise the keyboard of a phone before anything is to be typed.
@@ -523,13 +542,14 @@ public sealed partial class HomeView : UserControl
         return submit is not null;
     }
 
-    // Enter goes ahead with what Send Options, the listing that combines prompts or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
+    // Enter goes ahead with what a listing of prompts, Send Options or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
     private bool SubmissionKey(HomeViewModel home, Avalonia.Input.KeyEventArgs args)
     {
         (ICommand confirm, ICommand cancel, string card, string leaving)? shown = home.Active switch
         {
+            { PromptEditor: { IsOpen: true } edited } => (edited.ConfirmCommand, edited.CancelCommand, "PromptEditorCard", "PromptListingCancel"),
             { SendOptions: { IsOpen: true } options } => (options.ConfirmCommand, options.CancelCommand, "SendOptionsCard", "SendOptionsCancel"),
-            { PromptCombiner: { IsOpen: true } combined } => (combined.ConfirmCommand, combined.CancelCommand, "CombinePromptsCard", "CombinePromptsCancel"),
+            { PromptCombiner: { IsOpen: true } combined } => (combined.ConfirmCommand, combined.CancelCommand, "CombinePromptsCard", "PromptListingCancel"),
             { LoopEditor: { IsOpen: true } editor } => (editor.SaveCommand, editor.CloseCommand, "LoopEditorCard", "LoopEditorClose"),
             _ => null
         };
@@ -545,7 +565,8 @@ public sealed partial class HomeView : UserControl
             return true;
         }
 
-        if (args.Key != Avalonia.Input.Key.Enter || args.Source is Control control && control.Name == panel.leaving || !home.IsDesktop && args.Source is TextBox { AcceptsReturn: true })
+        // The buttons that name and edit the parts of a prompt keep Enter too, which is never to go ahead with what they are about.
+        if (args.Key != Avalonia.Input.Key.Enter || args.Source is Control control && (control.Name == panel.leaving || control.Name is "PromptLabel" or "EditPromptButton") || !home.IsDesktop && args.Source is TextBox { AcceptsReturn: true })
         {
             return false;
         }
@@ -1250,12 +1271,11 @@ public sealed partial class HomeView : UserControl
         }
     }
 
-    // Choosing a prompt of one's own is the start of typing it.
-    private void OnCombineCustomClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    private void ClosePromptEditor(object? sender, Avalonia.Input.PointerPressedEventArgs args)
     {
-        if (sender is CheckBox { IsChecked: true } && this.FindControl<TextBox>("CombineCustomPrompt") is { } box)
+        if (DataContext is HomeViewModel { Active: { } active })
         {
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => box.Focus(), Avalonia.Threading.DispatcherPriority.Background);
+            active.PromptEditor.IsOpen = false;
         }
     }
 

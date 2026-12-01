@@ -655,6 +655,39 @@ public sealed class WorkspaceLoopsTests : IDisposable
     }
 
     [Fact]
+    public async Task TheLoopKeepsWhatItsPromptIsMadeOfAlsoAcrossARestartButOnlyPartsThatMakeIt()
+    {
+        using TempFolder data = new();
+        using CancellationTokenSource server = new();
+        WorkspaceLoops loops = Create();
+        await loops.Open(data.Path, server.Token);
+        PromptPart[] parts = [new PromptPart { SavedPromptId = Guid.NewGuid(), Name = "Ship", Text = "ship it" }, new PromptPart { Text = "test it" }];
+
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "  ship it\n\ntest it ", Parts = parts, IntervalSeconds = 3600 }, CancellationToken.None);
+
+        Assert.Equal(parts, loops.Get(workspace.Id)!.Settings.Parts!);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+        await server.CancelAsync();
+        await Task.Delay(100);
+        using CancellationTokenSource again = new();
+        WorkspaceLoops restarted = Create();
+        await restarted.Open(data.Path, again.Token);
+        Assert.Equal(parts, restarted.Get(workspace.Id)!.Settings.Parts!);
+
+        await restarted.Update(workspace.Id, new LoopSettings { Prompt = "ship it", Parts = [parts[0]], IntervalSeconds = 3600 }, null, CancellationToken.None);
+        Assert.Equal([parts[0]], restarted.Get(workspace.Id)!.Settings.Parts!);
+
+        // Parts that say something else than the prompt would name what is not sent.
+        await restarted.Update(workspace.Id, new LoopSettings { Prompt = "delete it", Parts = [parts[0]], IntervalSeconds = 3600 }, null, CancellationToken.None);
+        Assert.Null(restarted.Get(workspace.Id)!.Settings.Parts);
+
+        await restarted.Update(workspace.Id, new LoopSettings { Prompt = "typed", Parts = [new PromptPart { Text = "typed" }], IntervalSeconds = 3600 }, null, CancellationToken.None);
+        Assert.Null(restarted.Get(workspace.Id)!.Settings.Parts);
+        await restarted.Cancel(workspace.Id);
+        await again.CancelAsync();
+    }
+
+    [Fact]
     public async Task ALoopSurvivesARestartAndGoesOnWhereItWas()
     {
         using TempFolder data = new();

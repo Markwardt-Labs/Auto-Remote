@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.PromptListingView"
+             x:CompileBindings="False">
+  <DockPanel>
+    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,8,*" Margin="0,8,0,0">
+      <local:TouchButton Name="PromptListingCancel" Grid.Column="0" Content="Cancel" Command="{Binding CancelCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+      <local:TouchButton Name="PromptListingConfirm" Grid.Column="2" Content="{Binding ConfirmText}" Command="{Binding ConfirmCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+    </Grid>
+    <TextBlock Name="PromptListingTitle" DockPanel.Dock="Top" Text="{Binding Title}" Classes="serif" FontSize="16" Margin="0,0,0,4" />
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Margin="0,0,14,0">
+        <TextBlock Name="PromptListingLoading" Text="Reading..." Classes="muted" IsVisible="{Binding Picker.IsLoading, FallbackValue=False}" />
+        <TextBlock Name="PromptListingError" Text="{Binding Picker.Error}" Classes="error" TextWrapping="Wrap" IsVisible="{Binding Picker.HasError, FallbackValue=False}" />
+        <ItemsControl ItemsSource="{Binding Rows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <CheckBox Name="ListedPrompt" IsChecked="{Binding IsSelected, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                <TextBlock Text="{Binding Name}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+              </CheckBox>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <CheckBox Name="ListedCustom" IsChecked="{Binding IsCustomSelected, Mode=TwoWay}" Click="OnCustomClick">
+          <TextBlock Text="Custom" />
+        </CheckBox>
+        <TextBox Name="ListedCustomPrompt" Text="{Binding CustomPrompt}" PlaceholderText="Prompt" IsVisible="{Binding IsCustomSelected, FallbackValue=False}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" Margin="0,4,0,0" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

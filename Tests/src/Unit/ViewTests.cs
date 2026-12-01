@@ -2232,8 +2232,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Border card = screen.Named<Border>("CombinePromptsCard");
             string[] problems = screen.Misplaced(card);
 
-            TouchButton confirm = screen.Named<TouchButton>("CombinePromptsConfirm");
-            TextBox own = screen.Named<TextBox>("CombineCustomPrompt");
+            TouchButton confirm = Within<TouchButton>(screen, "CombinePromptsPanel", "PromptListingConfirm");
+            TextBox own = Within<TextBox>(screen, "CombinePromptsPanel", "ListedCustomPrompt");
             bool disabled = !confirm.IsEffectivelyEnabled && !own.IsEffectivelyVisible;
             Click(window, Choices()[0]);
             Click(window, Choices()[1]);
@@ -2248,8 +2248,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Click(window, confirm);
             Wait(() => options.IsOpen && options.ConfirmCommand.CanExecute(null), 10000);
             screen.Settle();
-            TextBlock title = screen.Named<TextBlock>("SubmissionTitle");
-            bool[] continued = [!panel.IsVisible, title.Text == $"{offered[0].Name} + {offered[1].Name} + Custom", options.IsNow, sent.Count == 0];
+            bool[] continued = [!panel.IsVisible, MadeOf(screen, "SendOptionsPanel") == $"{offered[0].Name} + {offered[1].Name} + Custom", options.IsNow, sent.Count == 0];
             string[] titleProblems = screen.Misplaced(screen.Named<Border>("SendOptionsCard"));
 
             window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
@@ -2342,6 +2341,97 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(["saved prompt Hover", "tab Hover", "selected tab Background", "toggle Hover", "toggle that is on Selection", "stored input Hover", "selected session Selection"], shown);
     }
 
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task SendOptions_NamesThePartsOfItsPromptEachWithAllOfItInATooltipAndEditsThemInAListingOverIt(int width)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
+
+        (string[] named, string[] tips, bool[] hovered, bool[] tapped, string[] problems, bool[] editing, string edited, bool[] gone) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            Window window = screen.Window;
+            SendOptionsViewModel options = screen.Model.Active!.SendOptions;
+            _ = options.Open([.. offered.Select(PromptPart.From), new PromptPart { Text = "and test it" }]);
+            Wait(() => options.ConfirmCommand.CanExecute(null), 5000);
+            screen.Settle();
+            TouchButton[] labels = PromptLabels(screen, "SendOptionsPanel");
+            string[] named = [.. labels.Select(label => label.GetVisualDescendants().OfType<TextBlock>().First().Text!)];
+            // What a tooltip says is there once it is open.
+            string[] tips = [.. labels.Select(label =>
+            {
+                ToolTip.SetIsOpen(label, true);
+                screen.Settle();
+                string said = ((TextBlock)ToolTip.GetTip(label)!).Text!;
+                ToolTip.SetIsOpen(label, false);
+                screen.Settle();
+                return said;
+            })];
+            string[] problems = screen.Misplaced(screen.Named<Border>("SendOptionsCard"));
+
+            ToolTip.SetShowDelay(labels[1], 0);
+            bool closedFirst = !ToolTip.GetIsOpen(labels[1]);
+            window.MouseMove(Center(window, labels[1]));
+            Wait(() => ToolTip.GetIsOpen(labels[1]), 5000);
+            screen.Settle();
+            TextBlock tip = (TextBlock)ToolTip.GetTip(labels[1])!;
+            // The whole of a long prompt shows, wrapped rather than cut short.
+            bool[] hovered = [closedFirst, ToolTip.GetIsOpen(labels[1]), tip.IsEffectivelyVisible, tip.TextWrapping == Avalonia.Media.TextWrapping.Wrap, tip.Bounds.Height > 30];
+            window.MouseMove(new Avalonia.Point(2, 2));
+            screen.Settle();
+            ToolTip.SetIsOpen(labels[1], false);
+
+            // A finger cannot hover, so a tap opens it too.
+            ToolTip.SetShowDelay(labels[2], 60000);
+            Avalonia.Input.Pointer finger = Finger();
+            Press(labels[2], window, finger);
+            Lift(labels[2], window, finger);
+            screen.Settle();
+            bool opened = ToolTip.GetIsOpen(labels[2]);
+            // The next press anywhere closes it, which a finger has no other way to do.
+            Click(window, screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<TextBlock>().First(block => block.Text == "When"));
+            screen.Settle();
+            bool[] tapped = [opened, !ToolTip.GetIsOpen(labels[2]), options.IsOpen];
+
+            // Enter on the button that edits does what it says, and sends nothing.
+            Within<TouchButton>(screen, "SendOptionsPanel", "EditPromptButton").Focus();
+            screen.Settle();
+            window.KeyPress(Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
+            window.KeyRelease(Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
+            Grid listing = screen.Named<Grid>("PromptEditorPanel");
+            CheckBox[] Choices() => [.. listing.GetVisualDescendants().OfType<CheckBox>().Where(box => box.IsEffectivelyVisible)];
+            Wait(() => Choices().Length == offered.Length + 1, 5000);
+            screen.Settle();
+            bool[] editing = [listing.IsVisible, options.IsOpen, Choices().All(box => box.IsChecked == true), screen.Misplaced(screen.Named<Border>("PromptEditorCard")).Length == 0];
+            // The click lands in the listing, which lies over Send Options.
+            Click(window, Choices()[0]);
+            Click(window, Within<TouchButton>(screen, "PromptEditorPanel", "PromptListingConfirm"));
+            screen.Settle();
+            string edited = MadeOf(screen, "SendOptionsPanel");
+
+            TouchButton last = PromptLabels(screen, "SendOptionsPanel")[0];
+            Click(window, last);
+            screen.Settle();
+            bool shown = ToolTip.GetIsOpen(last);
+            options.CancelCommand.Execute(null);
+            screen.Settle();
+            bool[] gone = [shown, !listing.IsVisible, !ToolTip.GetIsOpen(last)];
+
+            return (named, tips, hovered, tapped, problems, editing, edited, gone);
+        });
+
+        Assert.Equal([.. offered.Select(prompt => prompt.Name), "Custom"], named);
+        Assert.Equal([.. offered.Select(prompt => prompt.Prompt), "and test it"], tips);
+        Assert.Equal([true, true, true, true, true], hovered);
+        Assert.Equal([true, true, true], tapped);
+        Assert.Empty(problems);
+        Assert.Equal([true, true, true, true], editing);
+        Assert.Equal($"{offered[1].Name} + Custom", edited);
+        Assert.Equal([true, true, true], gone);
+    }
+
     [Fact]
     public async Task HomeView_StartsALoopFromSendOptionsAndShowsItInTheHeaderWithAButtonToCancelIt()
     {
@@ -2362,7 +2452,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             RightClick(WindowOf(review), review);
             screen.Settle();
             SendOptionsViewModel panel = model.Active!.SendOptions;
-            bool opened = panel.IsOpen && panel.IsNow && screen.Named<TextBlock>("SubmissionTitle").Text == "Review" && !PanelShows(screen, "review it");
+            bool opened = panel.IsOpen && panel.IsNow && MadeOf(screen, "SendOptionsPanel") == "Review" && !PanelShows(screen, "review it");
             panel.IsRepeat = true;
             screen.Settle();
             Grid shown = screen.Named<Grid>("SendOptionsPanel");
@@ -2480,7 +2570,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             Wait(() => panel.ConfirmCommand.CanExecute(null), 10000);
             screen.Settle();
-            return (panel.IsOpen, panel.IsNow, screen.Named<TextBlock>("SubmissionTitle").Text!, panel.ConfirmCommand.CanExecute(null), PanelShows(screen, submitted), screen.Model.Active.Chat.Input);
+            return (panel.IsOpen, panel.IsNow, MadeOf(screen, "SendOptionsPanel"), panel.ConfirmCommand.CanExecute(null), PanelShows(screen, submitted), screen.Model.Active.Chat.Input);
         });
 
         Assert.Equal((true, true, kind, true, false, typed), (open, now, shownKind, ready, showsContent, input));
@@ -2871,6 +2961,14 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     // Whether a text is written anywhere on the Send Options panel.
+    // What the labels of a panel say its prompt is made of.
+    private static TouchButton[] PromptLabels(Screen screen, string panel) => [.. screen.Named<Grid>(panel).GetVisualDescendants().OfType<TouchButton>().Where(button => button.Name == "PromptLabel" && button.IsEffectivelyVisible)];
+
+    private static string MadeOf(Screen screen, string panel) => string.Join(" + ", PromptLabels(screen, panel).Select(label => label.GetVisualDescendants().OfType<TextBlock>().First().Text));
+
+    // Something in a panel that others have too.
+    private static T Within<T>(Screen screen, string panel, string name) where T : Control => screen.Named<Grid>(panel).GetVisualDescendants().OfType<T>().Single(found => found.Name == name);
+
     private static bool PanelShows(Screen screen, string text) => screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<Control>().Any(item => item.IsEffectivelyVisible && (item is TextBlock block && block.Text?.Contains(text, StringComparison.Ordinal) == true || item is TextBox box && box.Text?.Contains(text, StringComparison.Ordinal) == true));
 
     private static Avalonia.Input.Pointer Finger() => new(Avalonia.Input.Pointer.GetNextFreeId(), Avalonia.Input.PointerType.Touch, true);
@@ -4463,7 +4561,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] shown =
             [
                 $"{panel.IsEffectivelyVisible}",
-                screen.Named<TextBox>("LoopEditorPrompt").Text!,
+                MadeOf(screen, "LoopEditorPanel"),
                 screen.Named<TextBlock>("LoopEditorStatus").Text!,
                 // What was chosen stays chosen once the usage windows were read.
                 $"{(boxes[0].SelectedItem as LoopConditionChoice)?.Condition} {boxes[1].SelectedItem} of {boxes[1].ItemCount}",
@@ -4472,7 +4570,12 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 $"{screen.Named<Button>("LoopEditorClose").Content} {screen.Named<Button>("LoopEditorSave").Content}"
             ];
             string[] problems = screen.Misplaced(screen.Named<Border>("LoopEditorCard"));
-            screen.Named<TextBox>("LoopEditorPrompt").Text = "check the tests";
+            Click(screen.Window, Within<TouchButton>(screen, "LoopEditorPanel", "EditPromptButton"));
+            screen.Settle();
+            Within<TextBox>(screen, "PromptEditorPanel", "ListedCustomPrompt").Text = "check the tests";
+            screen.Settle();
+            Click(screen.Window, Within<TouchButton>(screen, "PromptEditorPanel", "PromptListingConfirm"));
+            screen.Settle();
             Seen<RadioButton>()[1].IsChecked = true;
             screen.Settle();
             Click(screen.Window, screen.Named<Button>("LoopEditorSave"));
@@ -4490,7 +4593,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.Equal([false, false, false], closed);
         Assert.Equal("True", shown[0]);
-        Assert.Equal(running.Prompt, shown[1]);
+        Assert.Equal("Custom", shown[1]);
         Assert.StartsWith("2 runs so far. The next prompt is sent in", shown[2]);
         Assert.Equal("UntilWindow Week of 2", shown[3]);
         Assert.Equal("10 80", shown[4]);
@@ -4506,9 +4609,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [InlineData("escape", true, "closed")]
     [InlineData("enter", true, "saved")]
     [InlineData("enter on close", true, "closed")]
-    [InlineData("shift in prompt", true, "line")]
-    [InlineData("enter in prompt", true, "saved")]
-    [InlineData("enter in prompt", false, "line")]
     [InlineData("beside", true, "open")]
     public async Task LoopEditor_EnterSavesAndEscapeClosesAsInSendOptions(string how, bool computer, string happens)
     {
@@ -4520,14 +4620,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             using Screen screen = new(connection.Object, 900, computer ? ClientLayout.Panels : ClientLayout.Tabs);
             screen.Model.Active!.EditLoopCommand.Execute(null);
             screen.Settle();
-            TextBox box = screen.Named<TextBox>("LoopEditorPrompt");
 
-            if (how.EndsWith("in prompt", StringComparison.Ordinal))
-            {
-                box.Focus();
-                box.CaretIndex = 1;
-            }
-            else if (how == "enter on close")
+            if (how == "enter on close")
             {
                 screen.Named<Button>("LoopEditorClose").Focus();
             }
@@ -4547,10 +4641,81 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             screen.Settle();
             bool wasSaved = connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.UpdateLoop));
-            return wasSaved ? "saved" : !screen.Model.Active.LoopEditor.IsOpen ? "closed" : box.Text!.Contains('\n') ? "line" : "open";
+            return wasSaved ? "saved" : !screen.Model.Active.LoopEditor.IsOpen ? "closed" : "open";
         });
 
         Assert.Equal(happens, result);
+    }
+
+    [Theory]
+    [InlineData("escape", true, "left")]
+    [InlineData("enter", true, "done")]
+    [InlineData("shift in prompt", true, "line")]
+    [InlineData("enter in prompt", true, "done")]
+    [InlineData("enter in prompt", false, "line")]
+    [InlineData("beside", true, "left")]
+    public async Task PromptEditor_TakesTheKeysOverTheLoopEditorWhichGetsThemBack(string how, bool computer, string happens)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetLoop(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new LoopInfo { Settings = new LoopSettings { Prompt = "x" }, StartedAt = DateTimeOffset.UtcNow });
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
+
+        (bool opened, string result, bool stayed, bool closed, bool unsaved) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 900, computer ? ClientLayout.Panels : ClientLayout.Tabs);
+            Window window = screen.Window;
+            screen.Model.Active!.EditLoopCommand.Execute(null);
+            screen.Settle();
+            Click(window, Within<TouchButton>(screen, "LoopEditorPanel", "EditPromptButton"));
+            Grid listing = screen.Named<Grid>("PromptEditorPanel");
+            Wait(() => listing.GetVisualDescendants().OfType<CheckBox>().Count(box => box.IsEffectivelyVisible) == offered.Length + 1, 5000);
+            screen.Settle();
+            TextBox box = Within<TextBox>(screen, "PromptEditorPanel", "ListedCustomPrompt");
+            // It opens on what the loop sends.
+            bool opened = listing.IsVisible && box.IsEffectivelyVisible && box.Text == "x" && Within<TextBlock>(screen, "PromptEditorPanel", "PromptListingTitle").Text == "Edit Prompt" && Equals(Within<TouchButton>(screen, "PromptEditorPanel", "PromptListingConfirm").Content, "Done");
+
+            if (how.EndsWith("in prompt", StringComparison.Ordinal))
+            {
+                box.Focus();
+                box.CaretIndex = 1;
+                screen.Settle();
+            }
+
+            void Press(Avalonia.Input.Key key, Avalonia.Input.RawInputModifiers modifiers = Avalonia.Input.RawInputModifiers.None)
+            {
+                window.KeyPress(key, modifiers, key == Avalonia.Input.Key.Escape ? Avalonia.Input.PhysicalKey.Escape : Avalonia.Input.PhysicalKey.Enter, null);
+                screen.Settle();
+            }
+
+            if (how == "beside")
+            {
+                window.MouseDown(new Avalonia.Point(3, 3), Avalonia.Input.MouseButton.Left);
+                window.MouseUp(new Avalonia.Point(3, 3), Avalonia.Input.MouseButton.Left);
+                screen.Settle();
+            }
+            else
+            {
+                Press(how == "escape" ? Avalonia.Input.Key.Escape : Avalonia.Input.Key.Enter, how.StartsWith("shift", StringComparison.Ordinal) ? Avalonia.Input.RawInputModifiers.Shift : Avalonia.Input.RawInputModifiers.None);
+            }
+
+            string result = listing.IsVisible ? box.Text!.Contains('\n') ? "line" : "open" : screen.Model.Active.PromptEditor.IsOpen ? "hidden" : how is "escape" or "beside" ? "left" : "done";
+            bool stayed = screen.Model.Active.LoopEditor.IsOpen;
+
+            if (listing.IsVisible)
+            {
+                return (opened, result, stayed, true, true);
+            }
+
+            // The keys are about the loop editor again.
+            Press(Avalonia.Input.Key.Escape);
+            return (opened, result, stayed, !screen.Model.Active.LoopEditor.IsOpen, connection.Invocations.All(call => call.Method.Name != nameof(IServerConnection.UpdateLoop)));
+        });
+
+        Assert.True(opened);
+        Assert.Equal(happens, result);
+        Assert.True(stayed);
+        Assert.True(closed, "Escape did not reach the loop editor again.");
+        Assert.True(unsaved);
     }
 
     [Fact]

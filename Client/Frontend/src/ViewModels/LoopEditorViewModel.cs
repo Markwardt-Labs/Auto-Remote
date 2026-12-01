@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The editor of the loop that runs in a workspace: its prompt, how often it is sent, when it ends by itself and whether each run is committed, which are changed from its next run on.
+/// The editor of the loop that runs in a workspace: what its prompt is made of, how often it is sent, when it ends by itself and whether each run is committed, which are changed from its next run on.
 /// </summary>
 internal sealed class LoopEditorViewModel : ViewModelBase
 {
@@ -13,14 +13,17 @@ internal sealed class LoopEditorViewModel : ViewModelBase
     /// <param name="git">Its git state, since what is about commits only shows for a repository.</param>
     /// <param name="running">Tells which loop runs in the workspace, or <see langword="null" />.</param>
     /// <param name="next">Tells in words when the loop sends its next prompt.</param>
-    public LoopEditorViewModel(IServerConnection connection, WorkspaceInfo workspace, GitViewModel git, Func<LoopInfo?> running, Func<string> next)
+    /// <param name="editor">The listing that edits what the prompt is made of.</param>
+    public LoopEditorViewModel(IServerConnection connection, WorkspaceInfo workspace, GitViewModel git, Func<LoopInfo?> running, Func<string> next, PromptCombinerViewModel editor)
     {
         this.connection = connection;
         this.workspace = workspace;
         this.git = git;
         this.running = running;
         this.next = next;
+        this.editor = editor;
         Loop = new LoopViewModel(connection, workspace);
+        EditPromptCommand = new AsyncCommand(_ => EditPrompt(), () => isOpen && !HasEnded, false);
         SaveCommand = new AsyncCommand(_ => Save(), () => isOpen && !HasEnded);
         CloseCommand = new AsyncCommand(_ =>
         {
@@ -46,6 +49,8 @@ internal sealed class LoopEditorViewModel : ViewModelBase
 
     private readonly Func<string> next;
 
+    private readonly PromptCombinerViewModel editor;
+
     // Counts the times the editor was opened, so what a slow request ends with is not taken for the one on screen by then.
     private int turn;
 
@@ -54,7 +59,8 @@ internal sealed class LoopEditorViewModel : ViewModelBase
     // The loop that is edited, as it was when the editor opened.
     private LoopInfo? edited;
 
-    private string prompt = string.Empty;
+    // What the prompt every run sends is made of.
+    private IReadOnlyList<PromptPart> parts = [];
 
     private bool commits;
 
@@ -74,18 +80,26 @@ internal sealed class LoopEditorViewModel : ViewModelBase
             if (Set(ref isOpen, value))
             {
                 SaveCommand.Refresh();
+                EditPromptCommand.Refresh();
+
+                // What edits the prompt goes with the panel.
+                if (!value)
+                {
+                    editor.IsOpen = false;
+                }
             }
         }
     }
 
     /// <summary>
-    /// Gets or sets the prompt every run sends.
+    /// Gets what names the parts of the prompt every run sends, in order: the saved prompts, and "Custom" for a prompt of the user's own.
     /// </summary>
-    public string Prompt
-    {
-        get => prompt;
-        set => Set(ref prompt, value);
-    }
+    public IReadOnlyList<PromptLabel> PromptLabels => [.. parts.Select(part => new PromptLabel { Title = part.Title, Text = part.Text })];
+
+    /// <summary>
+    /// Gets the command that opens the listing on the parts of the prompt, to add and remove them.
+    /// </summary>
+    public AsyncCommand EditPromptCommand { get; }
 
     /// <summary>
     /// Gets a value indicating whether it can be chosen whether each run is committed, which a git repository offers.
@@ -144,7 +158,8 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         turn++;
         edited = loop;
         Error = null;
-        Prompt = loop.Settings.Prompt;
+        editor.IsOpen = false;
+        Show(PromptPart.Of(loop.Settings.Prompt, loop.Settings.Parts));
         commits = loop.Settings.AutoCommit;
         Raise(nameof(CommitsAfter));
         Raise(nameof(KeepsChanges));
@@ -161,12 +176,32 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         Raise(nameof(HasEnded));
         Raise(nameof(Status));
         SaveCommand.Refresh();
+        EditPromptCommand.Refresh();
     }
 
     /// <summary>
     /// Takes note that what is said about the next run changed, as it does while time passes.
     /// </summary>
     public void Tick() => Raise(nameof(Status));
+
+    private void Show(IReadOnlyList<PromptPart> shown)
+    {
+        parts = shown;
+        Raise(nameof(PromptLabels));
+    }
+
+    private Task EditPrompt()
+    {
+        int mine = turn;
+        return editor.Edit(parts, parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty, false, edited =>
+        {
+            if (mine == turn && isOpen)
+            {
+                Error = null;
+                Show(edited);
+            }
+        });
+    }
 
     private void SetCommits(bool value, bool selected)
     {
@@ -190,7 +225,8 @@ internal sealed class LoopEditorViewModel : ViewModelBase
 
         try
         {
-            settings = Loop.Build(DateTimeOffset.Now, prompt.Trim());
+            string prompt = PromptPart.Join(parts).Trim();
+            settings = Loop.Build(DateTimeOffset.Now, prompt) with { Parts = PromptPart.Kept(prompt, parts) };
         }
         catch (InvalidOperationException exception)
         {

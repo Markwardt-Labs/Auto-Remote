@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Send Options panel of a workspace: what is submitted (what is in the message box, or a saved prompt or a combination of prompts, as what it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
+/// The Send Options panel of a workspace: what is submitted (what is in the message box, or a saved prompt or a combination of prompts, as what it is opened from says, with parts that can then be added and removed), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
 /// </summary>
 internal sealed class SendOptionsViewModel : ViewModelBase
 {
@@ -13,13 +13,15 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <param name="chat">Its chat, whose message box holds what is sent.</param>
     /// <param name="git">Its git state, since what is about commits only shows for a repository.</param>
     /// <param name="isLooping">Tells whether a loop runs in the workspace, which rules out starting another.</param>
-    public SendOptionsViewModel(IServerConnection connection, WorkspaceInfo workspace, ChatViewModel chat, GitViewModel git, Func<bool> isLooping)
+    /// <param name="editor">The listing that edits what is submitted.</param>
+    public SendOptionsViewModel(IServerConnection connection, WorkspaceInfo workspace, ChatViewModel chat, GitViewModel git, Func<bool> isLooping, PromptCombinerViewModel editor)
     {
         this.connection = connection;
         this.workspace = workspace;
         this.chat = chat;
         this.git = git;
         this.isLooping = isLooping;
+        this.editor = editor;
         Loop = new LoopViewModel(connection, workspace);
         Targets.Add(local);
         target = local;
@@ -30,10 +32,25 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             IsOpen = false;
             return Task.CompletedTask;
         });
+        EditPromptCommand = new AsyncCommand(_ => EditPrompt(), null, false);
+        // The panel follows what the message box holds while it is open; what is typed otherwise is none of its concern.
+        chat.Attachments.CollectionChanged += (_, _) =>
+        {
+            if (isOpen)
+            {
+                ShowLabels();
+            }
+        };
         chat.SendCommand.CanExecuteChanged += (_, _) => ConfirmCommand.Refresh();
         chat.QueueCommand.CanExecuteChanged += (_, _) => ConfirmCommand.Refresh();
         chat.PropertyChanged += (_, args) =>
         {
+            if (args.PropertyName == nameof(ChatViewModel.Input) && isOpen)
+            {
+                ShowLabels();
+                ConfirmCommand.Refresh();
+            }
+
             if (args.PropertyName is nameof(ChatViewModel.HasContent) or nameof(ChatViewModel.HasAttachments) or nameof(ChatViewModel.BlockReason) or nameof(ChatViewModel.IsAiWorking) or nameof(ChatViewModel.IsAutoCommitOn) or nameof(ChatViewModel.IsCommitting))
             {
                 RaiseModes();
@@ -58,6 +75,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private readonly Func<bool> isLooping;
 
+    private readonly PromptCombinerViewModel editor;
+
     private readonly RunTarget local = new() { Name = "This Server", IsLocal = true };
 
     // Counts the times the panel was opened, so what a slow request ends with is not taken for the one on screen by then.
@@ -65,11 +84,17 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool isOpen;
 
-    // The saved or combined prompt that is submitted, or null for what is in the message box.
-    private SavedPrompt? saved;
+    // What the submission is made of. Where the panel was opened for the message box, a prompt of the user's own among these is what the box holds, whatever text it has here.
+    private IReadOnlyList<PromptPart> chosen = [new PromptPart { Text = string.Empty }];
 
-    // Told once that prompt was taken.
-    private Action? taken;
+    private bool isOfBox = true;
+
+    private IReadOnlyList<PromptLabel> labels = [];
+
+    // Told once what is submitted was taken, and when its parts were edited.
+    private Action<IReadOnlyList<PromptPart>>? taken;
+
+    private Action<IReadOnlyList<PromptPart>>? changed;
 
     private SendWhen when;
 
@@ -124,13 +149,25 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public bool IsOpen
     {
         get => isOpen;
-        set => Set(ref isOpen, value);
+        set
+        {
+            // What edits the submission goes with the panel.
+            if (Set(ref isOpen, value) && !value)
+            {
+                editor.IsOpen = false;
+            }
+        }
     }
 
     /// <summary>
-    /// Gets what is submitted, which cannot be changed, since it follows from what the panel is opened from: the name of a saved prompt, the names of combined ones, or "Custom" for what is in the message box.
+    /// Gets what names the parts of what is submitted, in order: the saved prompts, and "Custom" for a prompt of the user's own, such as what is in the message box.
     /// </summary>
-    public string SubmissionTitle => saved?.Name ?? "Custom";
+    public IReadOnlyList<PromptLabel> PromptLabels => labels;
+
+    /// <summary>
+    /// Gets the command that opens the listing on the parts of what is submitted, to add and remove them.
+    /// </summary>
+    public AsyncCommand EditPromptCommand { get; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the work is given to the AI at once. Setting it to <see langword="false" /> changes nothing: another choice is made by setting that one.
@@ -430,11 +467,15 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool CanSendNow => chat.BlockReason is null;
 
-    // The text that is submitted: what is typed, or the saved prompt.
-    private string SubmittedText => saved?.Prompt ?? chat.Input.Trim();
+    // The parts as they are submitted, with what the message box holds now.
+    private IReadOnlyList<PromptPart> Parts => isOfBox ? [.. chosen.Select(part => part.IsCustom ? part with { Text = chat.Input.Trim() } : part)] : chosen;
 
-    // Attached files can only go to this chat, now or next, and only with what is typed.
-    private bool HasFiles => saved is null && chat.HasAttachments;
+    private bool UsesBox => isOfBox && chosen.Any(part => part.IsCustom);
+
+    private string SubmittedText => PromptPart.Join(Parts);
+
+    // Attached files can only go to this chat, now or next, and only with what is in the message box.
+    private bool HasFiles => UsesBox && chat.HasAttachments;
 
     /// <summary>
     /// Takes note that a loop started or ended.
@@ -444,19 +485,24 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <summary>
     /// Opens the panel on sending to this chat now, or next while the chat takes nothing at once.
     /// </summary>
-    /// <param name="prompt">The saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
-    /// <param name="sent">Run once the prompt was sent, queued, made a loop or given to a new session, if anything is to be.</param>
+    /// <param name="parts">The parts of the saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
+    /// <param name="sent">Run with the parts once what they make was sent, queued, made a loop or given to a new session, if anything is to be.</param>
+    /// <param name="edited">Run with the parts when they were edited, if anything is to be.</param>
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
-    public async Task Open(SavedPrompt? prompt = null, Action? sent = null)
+    public async Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null)
     {
         int mine = ++turn;
         Error = null;
-        saved = prompt;
+        editor.IsOpen = false;
+        isOfBox = parts is null;
+        chosen = parts ?? [new PromptPart { Text = string.Empty }];
         taken = sent;
+        changed = edited;
+        ShowLabels();
         when = CanSendNow ? SendWhen.Now : SendWhen.Next;
         isNewSession = false;
         commitsNow = false;
-        commitsQueued = prompt is not null || (chat.LoadedAutoCommit ?? true);
+        commitsQueued = parts is not null || (chat.LoadedAutoCommit ?? true);
         commitsRuns = false;
         bringInChoice = null;
         Name = string.Empty;
@@ -570,7 +616,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         foreach (string property in (string[])
         [
-            nameof(SubmissionTitle),
             nameof(IsNow), nameof(IsNext), nameof(IsRepeat), nameof(CanChooseNow), nameof(CanRepeat), nameof(IsThisChat), nameof(IsNewSession), nameof(CanChooseThisChat), nameof(CanChooseNewSession),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop),
             nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText)
@@ -579,13 +624,14 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             Raise(property);
         }
 
+        ShowLabels();
         RaiseBringIn();
         ConfirmCommand.Refresh();
     }
 
     private bool CanConfirm()
     {
-        if (saved is null && !chat.HasContent)
+        if (!HasFiles && SubmittedText.Length == 0)
         {
             return false;
         }
@@ -597,9 +643,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
         return when switch
         {
-            SendWhen.Next => saved is not null || chat.QueueCommand.CanExecute(null),
+            SendWhen.Next => !UsesBox || !chat.HasContent || chat.QueueCommand.CanExecute(null),
             SendWhen.Repeat => CanRepeat,
-            _ => saved is null ? chat.SendCommand.CanExecute(null) : CanSendNow
+            _ => UsesBox && chat.HasContent ? chat.SendCommand.CanExecute(null) : CanSendNow
         };
     }
 
@@ -620,25 +666,113 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         {
             await StartLoop();
         }
-        else if (when == SendWhen.Next)
-        {
-            bool commit = commitsQueued;
-            IsOpen = false;
-            await (saved is null ? chat.QueueTyped(commit) : chat.QueuePrompt(saved.Prompt, commit, taken));
-        }
         else
         {
-            bool commit = git.IsRepo && commitsNow;
+            bool queues = when == SendWhen.Next;
+            bool commit = queues ? commitsQueued : git.IsRepo && commitsNow;
             IsOpen = false;
-            await (saved is null ? chat.SendTyped(commit) : chat.SendPrompt(saved.Prompt, commit, taken));
+
+            if (UsesBox)
+            {
+                Func<string, string> compose = Composer();
+                await (queues ? chat.QueueTyped(commit, compose) : chat.SendTyped(commit, compose));
+                return;
+            }
+
+            string text = SubmittedText;
+            Action? sent = Taken();
+            await (queues ? chat.QueuePrompt(text, commit, sent) : chat.SendPrompt(text, commit, sent));
+        }
+    }
+
+    // Makes the prompt out of what the message box holds as it is taken, with the parts as they are now.
+    private Func<string, string> Composer()
+    {
+        IReadOnlyList<PromptPart> parts = chosen;
+        return typed => PromptPart.Join(parts.Select(part => part.IsCustom ? part with { Text = typed } : part));
+    }
+
+    // What to run once what is submitted now was taken, which the panel may be about something else by then.
+    private Action? Taken()
+    {
+        if (taken is not { } sent)
+        {
+            return null;
+        }
+
+        IReadOnlyList<PromptPart> parts = Parts;
+        return () => sent(parts);
+    }
+
+    private Task EditPrompt()
+    {
+        if (!isOpen)
+        {
+            return Task.CompletedTask;
+        }
+
+        int mine = turn;
+        IReadOnlyList<PromptPart> parts = Parts;
+        // The box of a prompt that came from the message box holds what that does, also while it is left out.
+        string custom = isOfBox ? chat.Input.Trim() : parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty;
+        return editor.Edit(parts, custom, isOfBox && chat.HasAttachments, edited =>
+        {
+            if (mine == turn && isOpen)
+            {
+                Apply(edited);
+            }
+        });
+    }
+
+    private void Apply(IReadOnlyList<PromptPart> parts)
+    {
+        // What is typed here for the message box is typed into it.
+        if (isOfBox && parts.FirstOrDefault(part => part.IsCustom) is { } own && own.Text != chat.Input.Trim())
+        {
+            chat.Input = own.Text;
+        }
+
+        chosen = parts;
+        Error = null;
+        changed?.Invoke(parts);
+
+        // Attached files, which come and go with the message box, rule some choices out.
+        if (when == SendWhen.Repeat && !CanRepeat || when == SendWhen.Now && !CanSendNow && !CanChooseNow)
+        {
+            when = CanSendNow ? SendWhen.Now : SendWhen.Next;
+        }
+
+        isNewSession = when == SendWhen.Now && (isNewSession && !HasFiles || !CanSendNow);
+        ShowLabels();
+        RaiseModes();
+    }
+
+    private void ShowLabels()
+    {
+        IReadOnlyList<PromptLabel> shown =
+        [
+            .. Parts.Select(part => new PromptLabel
+            {
+                Title = part.Title,
+                Text = part.IsCustom && isOfBox ? string.Join('\n', new[] { part.Text }.Where(text => text.Length > 0).Concat(chat.Attachments.Select(attachment => $"Attached file: {attachment.Name}"))) : part.Text
+            })
+        ];
+
+        // Labels made anew would close a tooltip that is being read.
+        if (!shown.SequenceEqual(labels))
+        {
+            labels = shown;
+            Raise(nameof(PromptLabels));
         }
     }
 
     private async Task StartLoop()
     {
         string typed = chat.Input;
-        bool sendsTyped = saved is null;
-        Action? sent = taken;
+        bool sendsTyped = UsesBox;
+        Action? sent = Taken();
+        // A prompt of the user's own that holds nothing is no part of what is sent.
+        List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
         LoopSettings settings;
 
         try
@@ -651,7 +785,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             return;
         }
 
-        settings = settings with { AutoCommit = commitsRuns && git.IsRepo };
+        settings = settings with { AutoCommit = commitsRuns && git.IsRepo, Parts = PromptPart.Kept(settings.Prompt, parts) };
         await Request(async () => await connection.StartLoop(workspace.Id, settings, CancellationToken.None), () =>
         {
             chat.Notice = null;
@@ -668,8 +802,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     private async Task StartSession()
     {
         string given = name.Trim();
-        bool fromBox = saved is null;
-        Action? sent = taken;
+        bool fromBox = UsesBox;
+        Action? sent = Taken();
         string typed = chat.Input;
         string task = SubmittedText;
 

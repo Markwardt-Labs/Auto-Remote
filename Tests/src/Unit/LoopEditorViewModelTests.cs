@@ -7,8 +7,10 @@ public sealed class LoopEditorViewModelTests
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => new GitStatus { IsRepo = repo, Branch = "main" });
         connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         git = new GitViewModel(connection.Object, workspace.Id);
-        editor = new LoopEditorViewModel(connection.Object, workspace, git, () => running, () => next);
+        listing = new PromptCombinerViewModel(new PromptPickerViewModel(connection.Object, workspace.Id, _ => Task.CompletedTask, _ => Task.CompletedTask), () => true);
+        editor = new LoopEditorViewModel(connection.Object, workspace, git, () => running, () => next, listing);
         running = Loop(new LoopSettings { Prompt = "check it", IntervalSeconds = 600, Condition = LoopCondition.Runs, Runs = 8, AutoCommit = true });
     }
 
@@ -19,6 +21,8 @@ public sealed class LoopEditorViewModelTests
     private readonly GitViewModel git;
 
     private readonly LoopEditorViewModel editor;
+
+    private readonly PromptCombinerViewModel listing;
 
     private LoopInfo? running;
 
@@ -34,6 +38,16 @@ public sealed class LoopEditorViewModelTests
         await editor.Open();
     }
 
+    // What the editor says the prompt is made of.
+    private string Made() => string.Join(" + ", editor.PromptLabels.Select(label => $"{label.Title}: {label.Text}"));
+
+    private void Type(string prompt)
+    {
+        editor.EditPromptCommand.Execute(null);
+        listing.CustomPrompt = prompt;
+        listing.ConfirmCommand.Execute(null);
+    }
+
     private void Sent(Times times) => connection.Verify(x => x.UpdateLoop(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), times);
 
     [Fact]
@@ -41,7 +55,7 @@ public sealed class LoopEditorViewModelTests
     {
         await Opened();
 
-        Assert.Equal((true, "check it", true, false, true), (editor.IsOpen, editor.Prompt, editor.CommitsAfter, editor.KeepsChanges, editor.ShowCommitChoice));
+        Assert.Equal((true, "Custom: check it", true, false, true), (editor.IsOpen, Made(), editor.CommitsAfter, editor.KeepsChanges, editor.ShowCommitChoice));
         Assert.Equal((10m, LoopCondition.Runs, 8m), (editor.Loop.IntervalMinutes, editor.Loop.SelectedCondition.Condition, editor.Loop.Runs));
         Assert.Equal("2 runs so far. The next prompt is due now.", editor.Status);
         Assert.Equal((false, true), (editor.HasEnded, editor.SaveCommand.CanExecute(null)));
@@ -61,7 +75,7 @@ public sealed class LoopEditorViewModelTests
     public async Task Save_ChangesTheLoopToWhatTheEditorHoldsAndCloses()
     {
         await Opened();
-        editor.Prompt = "  check it again  ";
+        Type("  check it again  ");
         editor.Loop.IntervalMinutes = 2;
         editor.Loop.Runs = 20;
         editor.KeepsChanges = true;
@@ -107,12 +121,11 @@ public sealed class LoopEditorViewModelTests
     }
 
     [Theory]
-    [InlineData("   ", 8, "There is nothing for the loop to send.")]
-    [InlineData("go", 0, "The loop needs at least one run.")]
-    public async Task Save_SaysWhatIsMissingAndStaysOpen(string prompt, int runs, string error)
+    [InlineData(0, "The loop needs at least one run.")]
+    [InlineData(null, "The loop needs at least one run.")]
+    public async Task Save_SaysWhatIsMissingAndStaysOpen(int? runs, string error)
     {
         await Opened();
-        editor.Prompt = prompt;
         editor.Loop.Runs = runs;
 
         editor.SaveCommand.Execute(null);
@@ -126,22 +139,22 @@ public sealed class LoopEditorViewModelTests
     {
         connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The loop has made 2 runs already."));
         await Opened();
-        editor.Prompt = "typed";
+        Type("typed");
 
         editor.SaveCommand.Execute(null);
 
-        Assert.Equal((true, "typed", "The loop has made 2 runs already."), (editor.IsOpen, editor.Prompt, editor.Error));
+        Assert.Equal((true, "Custom: typed", "The loop has made 2 runs already."), (editor.IsOpen, Made(), editor.Error));
 
         await editor.Open();
 
-        Assert.Equal(("check it", (string?)null), (editor.Prompt, editor.Error));
+        Assert.Equal(("Custom: check it", (string?)null), (Made(), editor.Error));
     }
 
     [Fact]
     public async Task Close_ChangesNothing()
     {
         await Opened();
-        editor.Prompt = "typed";
+        Type("typed");
 
         editor.CloseCommand.Execute(null);
 
@@ -154,7 +167,7 @@ public sealed class LoopEditorViewModelTests
     public async Task Follow_KeepsWhatIsBeingEditedWhileTheLoopGoesOn()
     {
         await Opened();
-        editor.Prompt = "typed";
+        Type("typed");
         editor.Loop.IntervalMinutes = 3;
         List<string?> changed = [];
         editor.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
@@ -163,7 +176,7 @@ public sealed class LoopEditorViewModelTests
         next = "The next prompt is sent in 9 min.";
         editor.Follow();
 
-        Assert.Equal(("typed", 3m, false), (editor.Prompt, editor.Loop.IntervalMinutes, editor.HasEnded));
+        Assert.Equal(("Custom: typed", 3m, false), (Made(), editor.Loop.IntervalMinutes, editor.HasEnded));
         Assert.Equal("3 runs so far. The next prompt is sent in 9 min.", editor.Status);
         Assert.Contains(nameof(LoopEditorViewModel.Status), changed);
     }
@@ -174,13 +187,14 @@ public sealed class LoopEditorViewModelTests
     public async Task ALoopThatEnded_OrGaveWayToAnotherCanNoLongerBeSaved(bool another)
     {
         await Opened();
-        editor.Prompt = "typed";
+        Type("typed");
 
         running = another ? running! with { StartedAt = running.StartedAt.AddMinutes(1) } : null;
         editor.Follow();
         editor.SaveCommand.Execute(null);
 
-        Assert.Equal((true, true, false, "typed"), (editor.IsOpen, editor.HasEnded, editor.SaveCommand.CanExecute(null), editor.Prompt));
+        Assert.Equal((true, true, false, "Custom: typed"), (editor.IsOpen, editor.HasEnded, editor.SaveCommand.CanExecute(null), Made()));
+        Assert.False(editor.EditPromptCommand.CanExecute(null));
         Assert.Equal("This loop has ended, so there is nothing left to change.", editor.Status);
         Sent(Times.Never());
     }
