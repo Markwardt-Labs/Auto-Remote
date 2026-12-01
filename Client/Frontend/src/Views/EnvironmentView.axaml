@@ -165,6 +165,10 @@
           </StackPanel>
         </Expander>
 
+        <Expander Classes="section" Header="Swarm" IsExpanded="False">
+          <local:SwarmView DataContext="{Binding Swarm}" />
+        </Expander>
+
         <ContentControl Content="{Binding Update}" IsVisible="{Binding HasUpdate}">
           <ContentControl.ContentTemplate>
             <DataTemplate>
@@ -185,6 +189,8 @@
     <StackPanel Grid.Row="2" Spacing="8">
       <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
       <TextBlock Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Classes="muted" />
+      <TextBlock Text="{Binding Swarm.Error}" IsVisible="{Binding Swarm.HasError}" Classes="error" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Swarm.Outcome}" IsVisible="{Binding Swarm.HasOutcome}" Classes="muted" TextWrapping="Wrap" />
     </StackPanel>
   </Grid>
   <Border IsVisible="{Binding IsServiceDialogOpen}" Background="{DynamicResource Scrim}">
@@ -199,6 +205,7 @@
       </StackPanel>
     </Border>
   </Border>
+  <local:SwarmOverlayView DataContext="{Binding Swarm}" />
   <local:UpdateDialogView DataContext="{Binding Update}" IsVisible="{Binding IsOpen, FallbackValue=False}" />
   </Grid>
 </UserControl>

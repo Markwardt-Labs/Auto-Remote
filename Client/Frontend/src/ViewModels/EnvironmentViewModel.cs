@@ -1,9 +1,9 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The environment settings of the server's AI: the default provider for new workspaces, where the tools are and the keys they sign in with, the models the local provider runs for each capability and the image generation service. The server keeps them and applies them to every workspace; API keys are only ever written, the server says whether one is set.
+/// The environment settings of the server's AI: the default provider for new workspaces, where the tools are and the keys they sign in with, the models the local provider runs for each capability, the image generation service and the swarm. The server keeps them and applies them to every workspace; API keys are only ever written, the server says whether one is set.
 /// </summary>
-internal sealed class EnvironmentViewModel : ViewModelBase
+internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="EnvironmentViewModel" /> class.
@@ -15,12 +15,13 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         this.connection = connection;
         Update = update;
         Resources = new ResourcesViewModel(connection) { IsOnScreen = false };
+        Swarm = new SwarmViewModel(connection);
         selectedDefault = Services[0];
         selectedImage = ImageKinds[0];
         selectedWorkMode = WorkModes[0];
         CloseCommand = new AsyncCommand(async _ =>
         {
-            if (await Apply())
+            if (await Leave())
             {
                 Closed?.Invoke();
             }
@@ -122,6 +123,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     /// Gets what the workspaces take of the server's computer.
     /// </summary>
     public ResourcesViewModel Resources { get; }
+
+    /// <summary>
+    /// Gets the swarm section: this server in the swarm, the paired servers and the delegated tasks.
+    /// </summary>
+    public SwarmViewModel Swarm { get; }
 
     /// <summary>
     /// Gets the providers to choose the default from.
@@ -683,10 +689,21 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Reads the environment from the server.
+    /// Reads the environment and the swarm from the server, and starts following the swarm.
     /// </summary>
-    /// <returns>A task that completes once the read has finished.</returns>
-    public async Task Load()
+    /// <returns>A task that completes once both reads have finished.</returns>
+    public Task Load() => Task.WhenAll(Read(), Swarm.Load());
+
+    /// <summary>
+    /// Sends the edits still pending, as is done before the screen gives way to another.
+    /// </summary>
+    /// <returns><see langword="true" /> if there were none or the server took them; <see langword="false" /> when the screen should stay to show why not.</returns>
+    public async Task<bool> Leave() => await Apply() && await Swarm.Leave();
+
+    /// <inheritdoc />
+    public void Dispose() => Swarm.Dispose();
+
+    private async Task Read()
     {
         AiEnvironment? read = null;
 
@@ -695,12 +712,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
             Show(read);
         }
     }
-
-    /// <summary>
-    /// Sends the edits still pending, as is done before the screen gives way to another.
-    /// </summary>
-    /// <returns><see langword="true" /> if there were none or the server took them; <see langword="false" /> when the screen should stay to show why not.</returns>
-    public Task<bool> Leave() => Apply();
 
     private double Percent(decimal? percent) => percent is { } value ? (double)Math.Clamp(Math.Round(value, 1), 1, 100) : 95;
 

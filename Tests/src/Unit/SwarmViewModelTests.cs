@@ -111,11 +111,9 @@ public sealed class SwarmViewModelTests
     }
 
     [Fact]
-    public async Task TypedFoldersAndAddressesAreSentBeforeTheNextActionAndWhenTheScreenCloses()
+    public async Task TypedFoldersAndAddressesAreSentBeforeTheNextActionAndWhenTheSettingsAreLeft()
     {
         SwarmViewModel model = await Loaded();
-        bool closed = false;
-        model.Closed += () => closed = true;
         model.DriveFolder = "/media/usb";
         model.MaxTasks = 500;
 
@@ -126,24 +124,20 @@ public sealed class SwarmViewModelTests
         calls.Clear();
         model.Peers[0].Address = " box:4000 ";
 
-        model.CloseCommand.Execute(null);
+        Assert.True(await model.Leave());
 
         Assert.Equal(["peer False False Direct box:4000 False"], calls);
-        Assert.True(closed);
     }
 
     [Fact]
-    public async Task ARefusedChangeKeepsTheScreenOpenAndSaysWhy()
+    public async Task ARefusedChangeKeepsTheSettingsOpenAndSaysWhy()
     {
         SwarmViewModel model = await Loaded();
-        bool closed = false;
-        model.Closed += () => closed = true;
         connection.Setup(x => x.SetSwarm(It.IsAny<SwarmServer>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The server needs a name."));
         model.ServerName = " ";
 
-        model.CloseCommand.Execute(null);
+        Assert.False(await model.Leave());
 
-        Assert.False(closed);
         Assert.Equal("The server needs a name.", model.Error);
     }
 

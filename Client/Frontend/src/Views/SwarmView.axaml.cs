@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The swarm screen.
+/// The swarm section of the global settings.
 /// </summary>
 public sealed partial class SwarmView : UserControl
 {

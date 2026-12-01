@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.SwarmOverlayView"
+             x:CompileBindings="False">
+  <Grid>
+    <Border Name="SwarmTaskDetail" Background="{DynamicResource Background}" IsVisible="{Binding HasDetail}">
+      <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="16">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <StackPanel Grid.Column="0" Spacing="2">
+            <TextBlock Text="{Binding DetailTitle}" Classes="serif" FontSize="20" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding DetailStatus}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
+          <local:TouchButton Grid.Column="1" Content="Back to Settings" Command="{Binding BackCommand}" Classes="flat" VerticalAlignment="Top" />
+        </Grid>
+        <ScrollViewer Grid.Row="1">
+          <StackPanel Spacing="10" Margin="0,4,0,8">
+            <local:SwarmTaskBodyView DataContext="{Binding Detail}" />
+          </StackPanel>
+        </ScrollViewer>
+        <WrapPanel Grid.Row="2" Orientation="Horizontal">
+          <local:TouchButton Content="{Binding BringInText}" Command="{Binding BringInTaskCommand}" IsVisible="{Binding CanBringInTask}" Classes="primary" Margin="0,4,8,0" />
+          <local:TouchButton Content="Retry Task" Command="{Binding RetryTaskCommand}" IsVisible="{Binding CanRetryTask}" Margin="0,4,8,0" />
+          <local:TouchButton Content="Cancel Task" Command="{Binding CancelTaskCommand}" IsVisible="{Binding CanCancelTask}" Classes="danger" Margin="0,4,8,0" />
+          <local:TouchButton Content="Discard Task" Command="{Binding DiscardTaskCommand}" IsVisible="{Binding CanDiscardTask}" Margin="0,4,8,0" />
+        </WrapPanel>
+        <StackPanel Grid.Row="3" Spacing="4" Margin="0,6,0,0">
+          <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding Outcome}" IsVisible="{Binding HasOutcome}" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border IsVisible="{Binding IsConfirmingRevoke}" Background="{DynamicResource Scrim}">
+      <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="24" MaxWidth="420" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <TextBlock Text="Revoke this server?" Classes="serif" FontSize="20" />
+          <TextBlock Text="{Binding RevokeText}" Classes="muted" TextWrapping="Wrap" />
+          <local:TouchButton Content="Revoke Server" Command="{Binding ConfirmRevokeCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <local:TouchButton Content="Cancel" Command="{Binding CancelRevokeCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </Border>
+  </Grid>
+</UserControl>

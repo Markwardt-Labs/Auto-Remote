@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// Everything the swarm screen shows.
+/// Everything the swarm settings show.
 /// </summary>
 public sealed record SwarmStatus
 {

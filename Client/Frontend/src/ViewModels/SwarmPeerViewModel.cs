@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// A paired server on the swarm screen. Switches and the delivery mode are sent as soon as they change; the address is sent when the screen closes or before the next action.
+/// A paired server in the swarm settings. Switches and the delivery mode are sent as soon as they change; the address is sent when the settings are closed or before the next swarm action.
 /// </summary>
 internal sealed class SwarmPeerViewModel : ViewModelBase
 {

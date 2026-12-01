@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// A task delegated from the workspace on screen, opened from its session list: what it asks, its report and its conversation, followed live and read only, with what can be done with it.
+/// A task delegated from the workspace on screen, opened from its session list or the workspace list: what it asks, its report and its conversation, followed live and read only, with what can be done with it.
 /// </summary>
 internal sealed class RemoteTaskViewModel : ViewModelBase, IDisposable
 {

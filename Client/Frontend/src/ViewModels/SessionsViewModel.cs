@@ -52,7 +52,7 @@ internal sealed class SessionsViewModel : ViewModelBase
 
             return Task.CompletedTask;
         });
-        OpenTaskCommand = new AsyncCommand(parameter => parameter is SwarmTaskViewModel row ? OpenTask(row.Task) : Task.CompletedTask, null, false);
+        OpenTaskCommand = new AsyncCommand(parameter => parameter is SwarmTaskViewModel row ? Open(row.Task) : Task.CompletedTask, null, false);
         RenameCommand = new AsyncCommand(entry => Begin(SessionDialog.Rename, entry as SessionEntry));
         DeleteCommand = new AsyncCommand(entry => Begin(SessionDialog.Delete, entry as SessionEntry));
         IntegrateCommand = new AsyncCommand(entry => Begin(SessionDialog.Integrate, entry as SessionEntry));
@@ -386,6 +386,29 @@ internal sealed class SessionsViewModel : ViewModelBase
         OpenedTask = null;
     }
 
+    /// <summary>
+    /// Opens a task delegated from the workspace on screen, in place of one that is open.
+    /// </summary>
+    /// <param name="chosen">The task.</param>
+    /// <returns>A task that completes once everything about it is read.</returns>
+    public async Task Open(SwarmTaskInfo chosen)
+    {
+        CloseTask();
+        IsOpen = false;
+        string? destination = rows.FirstOrDefault(row => row.Id == chosen.WorkspaceId && row.IsSide)?.Name;
+        RemoteTaskViewModel opening = new(connection, chosen, destination);
+        opening.Closed += () =>
+        {
+            if (OpenedTask == opening)
+            {
+                OpenedTask = null;
+            }
+        };
+        opening.Continued += made => Made?.Invoke(made);
+        OpenedTask = opening;
+        await opening.Load();
+    }
+
     private void Build()
     {
         List<SessionEntry> wanted = [.. rows.Select(row => row with { IsExpanded = row.Id == expanded && row.HasActions })];
@@ -428,24 +451,6 @@ internal sealed class SessionsViewModel : ViewModelBase
         {
             remoteTask.Take(current);
         }
-    }
-
-    private async Task OpenTask(SwarmTaskInfo chosen)
-    {
-        CloseTask();
-        IsOpen = false;
-        string? destination = rows.FirstOrDefault(row => row.Id == chosen.WorkspaceId && row.IsSide)?.Name;
-        RemoteTaskViewModel opening = new(connection, chosen, destination);
-        opening.Closed += () =>
-        {
-            if (OpenedTask == opening)
-            {
-                OpenedTask = null;
-            }
-        };
-        opening.Continued += made => Made?.Invoke(made);
-        OpenedTask = opening;
-        await opening.Load();
     }
 
     private Task Begin(SessionDialog kind, SessionEntry? entry)

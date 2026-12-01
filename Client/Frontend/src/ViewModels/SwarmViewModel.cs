@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The swarm screen: the settings of this server in the swarm, pairing with other servers, the paired servers with what each may do, syncing the drive and following the delegated tasks.
+/// The swarm section of the global settings: the settings of this server in the swarm, pairing with other servers, the paired servers with what each may do, syncing the drive and following the delegated tasks.
 /// </summary>
 internal sealed class SwarmViewModel : ViewModelBase, IDisposable
 {
@@ -9,18 +9,9 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     /// Initializes a new instance of the <see cref="SwarmViewModel" /> class.
     /// </summary>
     /// <param name="connection">The server connection.</param>
-    /// <param name="initialTask">A task to open right away, or <see langword="null" />.</param>
-    public SwarmViewModel(IServerConnection connection, Guid? initialTask = null)
+    public SwarmViewModel(IServerConnection connection)
     {
         this.connection = connection;
-        this.initialTask = initialTask;
-        CloseCommand = new AsyncCommand(async _ =>
-        {
-            if (await Apply())
-            {
-                Closed?.Invoke();
-            }
-        });
         CreateCodeCommand = new AsyncCommand(_ => Act(() => connection.CreatePairingCode(CancellationToken.None)));
         PairCommand = new AsyncCommand(async _ =>
         {
@@ -65,8 +56,6 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
 
     private readonly IServerConnection connection;
 
-    private readonly Guid? initialTask;
-
     // The names of the side sessions, which a task delegated from one is brought into.
     private readonly Dictionary<Guid, string> sideNames = [];
 
@@ -105,11 +94,6 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     private bool reading;
 
     private bool readAgain;
-
-    /// <summary>
-    /// Raised when the screen should give way to the one before it.
-    /// </summary>
-    public event Action? Closed;
 
     /// <summary>
     /// Gets or sets the name paired servers see.
@@ -348,11 +332,6 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     public bool CanDiscardTask => detail?.Task.CanDiscard == true;
 
     /// <summary>
-    /// Gets the command that sends pending edits and closes the screen.
-    /// </summary>
-    public AsyncCommand CloseCommand { get; }
-
-    /// <summary>
     /// Gets the command that makes a pairing code.
     /// </summary>
     public AsyncCommand CreateCodeCommand { get; }
@@ -447,11 +426,6 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
                 missed = false;
                 _ = Refresh();
             }
-
-            if (initialTask is { } task)
-            {
-                await Open(task);
-            }
         }
     }
 
@@ -467,7 +441,7 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Sends the edits still pending, as is done before the screen gives way to another.
+    /// Sends the edits still pending, as is done before the settings give way to another screen.
     /// </summary>
     /// <returns><see langword="true" /> if there were none or the server took them; <see langword="false" /> when the screen should stay to show why not.</returns>
     public Task<bool> Leave() => Apply();
@@ -655,7 +629,7 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // What changed while the connection was gone was not told, and a screen that could not be read gets another try.
+    // What changed while the connection was gone was not told, and settings that could not be read get another try.
     private void Resync()
     {
         if (!loaded)

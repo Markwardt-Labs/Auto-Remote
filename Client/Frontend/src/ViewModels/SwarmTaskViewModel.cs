@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// A delegated task as the list of the swarm screen shows it.
+/// A delegated task as the list of the swarm settings shows it.
 /// </summary>
 /// <param name="Task">The delegated task.</param>
 internal sealed record SwarmTaskViewModel(SwarmTaskInfo Task)

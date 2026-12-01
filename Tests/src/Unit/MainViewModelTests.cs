@@ -20,6 +20,7 @@ public sealed class MainViewModelTests : IDisposable
         info.SetupGet(x => x.Version).Returns("1.0.0");
         connection.SetupGet(x => x.ServerVersion).Returns("1.0.0");
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
+        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer() });
         model = new MainViewModel(info.Object, factory.Object, store.Object);
     }
 

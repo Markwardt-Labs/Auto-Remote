@@ -158,19 +158,14 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
         if (home is { } shown && connection is not null && update is not { IsUpdating: true })
         {
             // Leaving a settings screen this way sends its edits as closing it would, and it stays when they are refused.
-            if (current is EnvironmentViewModel environment && !await environment.Leave())
+            if (current is EnvironmentViewModel environment)
             {
-                return;
-            }
-
-            if (current is SwarmViewModel swarm)
-            {
-                if (!await swarm.Leave())
+                if (!await environment.Leave())
                 {
                     return;
                 }
 
-                swarm.Dispose();
+                environment.Dispose();
             }
 
             Current = shown;
@@ -412,21 +407,14 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
             Current = moving;
             await moving.Open();
         };
-        opening.SwarmRequested += async task =>
-        {
-            SwarmViewModel swarm = new(opened, task);
-            swarm.Closed += () =>
-            {
-                swarm.Dispose();
-                Current = opening;
-            };
-            Current = swarm;
-            await swarm.Load();
-        };
         opening.EnvironmentRequested += async () =>
         {
             EnvironmentViewModel configuring = new(opened, update);
-            configuring.Closed += () => Current = opening;
+            configuring.Closed += () =>
+            {
+                configuring.Dispose();
+                Current = opening;
+            };
             Current = configuring;
             await configuring.Load();
         };

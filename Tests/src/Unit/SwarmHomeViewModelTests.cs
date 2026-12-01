@@ -36,12 +36,12 @@ public sealed class SwarmHomeViewModelTests
     private void Working(bool working) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = app.Id, Working = working });
 
     [Fact]
-    public async Task UnfinishedDelegatedTasksShowUnderTheirWorkspaceAndOpenOnTheSwarmScreen()
+    public async Task UnfinishedDelegatedTasksShowUnderTheirWorkspaceAndOpenOverIt()
     {
         tasks = [Task(SwarmTaskState.Running), Task(SwarmTaskState.Done)];
         HomeViewModel home = await Started();
-        List<Guid?> requested = [];
-        home.SwarmRequested += requested.Add;
+        home.Selected = remote;
+        home.IsDrawerOpen = true;
 
         DrawerEntry entry = Assert.Single(home.Entries, entry => entry.IsTask);
         Assert.Equal(("↳ fix tests", "Running - on box", 1), (entry.Text, entry.Detail, entry.Depth));
@@ -49,15 +49,15 @@ public sealed class SwarmHomeViewModelTests
 
         home.SelectedEntry = entry;
 
-        Assert.Equal([tasks[0].Id], requested);
+        Assert.Equal(tasks[0].Id, home.Sessions.OpenedTask?.Id);
         Assert.Equal(app.Id, home.Selected?.Id);
+        Assert.False(home.IsDrawerOpen);
+        Assert.NotSame(entry, home.SelectedEntry);
 
         tasks = [tasks[0] with { State = SwarmTaskState.Cancelled }];
         Changed();
 
         Assert.DoesNotContain(home.Entries, row => row.IsTask);
-        home.SwarmCommand.Execute(null);
-        Assert.Equal([tasks[0].Id, null], requested);
     }
 
     [Fact]

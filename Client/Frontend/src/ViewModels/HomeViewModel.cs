@@ -75,11 +75,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             CloneWorkspaceRequested?.Invoke();
             return Task.CompletedTask;
         });
-        SwarmCommand = new AsyncCommand(_ =>
-        {
-            SwarmRequested?.Invoke(null);
-            return Task.CompletedTask;
-        });
         EnvironmentCommand = new AsyncCommand(_ =>
         {
             EnvironmentRequested?.Invoke();
@@ -258,11 +253,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Raised when the user opens the environment settings of the server's AI.
     /// </summary>
     public event Action? EnvironmentRequested;
-
-    /// <summary>
-    /// Raised when the swarm screen should show, with a delegated task to open or <see langword="null" />.
-    /// </summary>
-    public event Action<Guid?>? SwarmRequested;
 
     /// <summary>
     /// Raised with the selected workspace when the user asks to move it to another folder.
@@ -752,11 +742,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets the command that opens the environment settings of the server's AI.
     /// </summary>
     public AsyncCommand EnvironmentCommand { get; }
-
-    /// <summary>
-    /// Gets the command that shows the swarm screen.
-    /// </summary>
-    public AsyncCommand SwarmCommand { get; }
 
     /// <summary>
     /// Gets the command that asks to change server.
@@ -1940,6 +1925,23 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
     }
 
+    // The task opens over the workspace it is listed under, whose session list holds it too.
+    private void ShowDelegated(SwarmTaskInfo task)
+    {
+        if (task.WorkspaceId is not { } owner)
+        {
+            return;
+        }
+
+        if (selected?.Id != MainOf(owner) && workspaces.FirstOrDefault(workspace => workspace.Id == MainOf(owner)) is { } main)
+        {
+            Selected = main;
+        }
+
+        IsDrawerOpen = false;
+        _ = Sessions.Open(task);
+    }
+
     private Task ShowTopRow(DrawerEntry? entry)
     {
         if (entry?.Workspace is { } workspace)
@@ -2004,9 +2006,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
         else if (entry.DelegatedTask is { } task)
         {
-            // The task opens on the swarm screen, and the list keeps the focused workspace selected.
             ShowFocusedAsSelected();
-            SwarmRequested?.Invoke(task.Id);
+            ShowDelegated(task);
         }
         else if (entry.Workspace is { } workspace)
         {

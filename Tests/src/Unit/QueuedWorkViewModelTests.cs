@@ -167,6 +167,8 @@ public sealed class QueuedWorkViewModelTests
             saved.Add(given);
             return given;
         });
+        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer() });
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
         EnvironmentViewModel model = new(connection.Object);
         await model.Load();
 

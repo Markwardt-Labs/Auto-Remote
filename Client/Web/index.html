@@ -155,6 +155,9 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .swarm-detail-view[hidden] { display: none; }
 .swarm-detail-view header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .swarm-detail { display: flex; flex-direction: column; gap: 8px; }
+.swarm-heading { font-size: 18px; margin-top: 12px; }
+.swarm-heading:first-child { margin-top: 0; }
+details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .swarm-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .swarm-work { opacity: 0.6; font-size: 12px; }
 .swarm-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
@@ -7885,7 +7888,6 @@ class Home {
         h("button", { class: "block", onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
         h("button", { class: "block", onclick: () => this.app.showCloneWorkspace(this.connection, this) }, "Clone Workspace"),
         h("button", { class: "block", onclick: () => this.beginNewGroup() }, "New Group"),
-        h("button", { class: "block", onclick: () => this.app.showSwarm(this.connection, this, null) }, "Swarm"),
         h("button", { class: "block", onclick: () => this.app.changeServer() }, "Change Server")));
     this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
     this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
@@ -8911,6 +8913,23 @@ class Home {
     this.lookAtFocused();
   }
 
+  // The task opens over the workspace it is listed under, whose session list holds it too.
+  openDelegated(task) {
+    const main = this.mainOf(task.workspaceId);
+
+    if (this.selected?.id !== main) {
+      const workspace = this.workspaces.find(item => item.id === main);
+
+      if (workspace) {
+        this.select(workspace);
+      }
+    }
+
+    this.setDrawer(false);
+    this.toggleSessions(false);
+    this.taskView.open(task.id);
+  }
+
   select(workspace) {
     if (this.selected?.id !== workspace?.id) {
       this.active?.applySettings();
@@ -9077,7 +9096,7 @@ class Home {
       }
 
       if (entry.task) {
-        return h("div", { class: "row", style: indent, onclick: () => this.app.showSwarm(this.connection, this, entry.task.id) },
+        return h("div", { class: "row", style: indent, onclick: () => this.openDelegated(entry.task) },
           h("div", { class: "name" }, `\u21B3 ${entry.task.title}`, h("small", {}, taskLine(entry.task))));
       }
 
@@ -9926,8 +9945,16 @@ class AiEnvironmentScreen {
     this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.resourcesSection.open, () => this.resources.render(this.resourcesBox, null));
     this.resourcesSection.addEventListener("toggle", () => this.resources.sync());
     this.resources.render(this.resourcesBox, null);
+    this.swarm = new SwarmSettings(connection, home, shown => {
+      this.header.hidden = shown;
+      this.sections.hidden = shown;
+    });
     this.build();
     this.load();
+  }
+
+  dispose() {
+    this.swarm.dispose();
   }
 
   text(placeholder = "", password = false) {
@@ -9958,6 +9985,7 @@ class AiEnvironmentScreen {
   // A screen that could not be read gets another try.
   reconnected(connection) {
     this.connection = connection;
+    this.swarm.reconnected(connection);
 
     if (this.baseline === null) {
       this.load();
@@ -10018,55 +10046,60 @@ class AiEnvironmentScreen {
       this.field("Stable Diffusion server address", this.imageServer),
       h("button", { class: "block", onclick: () => this.refreshImage() }, "Refresh Checkpoints"),
       ...this.imageRows.map(row => row.element));
+    this.header = h("header", {}, h("h1", { class: "serif" }, "AI environment"), h("button", { class: "flat", onclick: () => this.close() }, "Close"));
+    this.sections = h("div", { class: "settings", style: "flex:1;min-height:0;overflow-y:auto" },
+      h("div", { class: "stack tight", style: "padding:8px 0 12px" },
+        this.resourcesSection,
+        section("New workspaces",
+          this.field("Default provider for new workspaces", this.defaultSelect),
+          this.field("Capability", this.newCapability),
+          this.field("Effort", this.newEffort),
+          newSwitch("isSandboxed", "Sandbox"),
+          h("div", { class: "muted small" }, sandboxNote),
+          newSwitch("isWebAllowed", "Use the web"),
+          newSwitch("isImageGenerationAllowed", "Generate images"),
+          newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
+          newSwitch("showWork", "Show the work of the AI in the chat"),
+          this.field("Instructions", this.newInstructions)),
+        section("Status",
+          this.field("Status interval (minutes)", this.statusMinutes)),
+        section("Saved prompts",
+          h("div", { class: "muted small" }, "Every workspace offers these, unless its settings turn one off."),
+          this.promptEditor.element),
+        section("Claude Code",
+          this.field("Command", this.claudeCommand),
+          this.field("Configuration folder (optional)", this.claudeFolder),
+          this.claudeKey.element,
+          this.field("Max usage window limit (%)", this.claudeMax)),
+        section("OpenAI Codex",
+          this.field("Command", this.codexCommand),
+          this.field("Configuration folder (optional)", this.codexFolder),
+          this.codexKey.element,
+          this.field("Max usage window limit (%)", this.codexMax)),
+        section("Local models",
+          this.field("When busy", this.workMode),
+          (this.delegatedBox = this.field("Delegated tasks at once", this.delegatedLimit)),
+          this.field("OpenCode command", this.localCommand),
+          this.field("Model server address", this.localServer),
+          this.field("Ollama command", this.ollamaCommand),
+          h("label", { class: "check", title: "Auto Remote starts Ollama itself when the model server is on this machine and is not running. With this on it starts it with a quantized (q4_0) key and value cache and flash attention, so the same memory holds a much larger context. It always starts it with no limit on how long a model load may stall." }, this.localOptimize, "Optimize context"),
+          this.localNote,
+          h("button", { class: "block", onclick: () => this.refreshLocal() }, "Refresh Models"),
+          ...this.localRows.map(row => row.element)),
+        section("Image generation",
+          this.imageSelect,
+          this.openAiBox,
+          this.imageBox,
+          this.localNames,
+          this.imageNames),
+        section("Swarm", this.swarm.element)));
     this.element = h("div", { class: "newws" },
-      h("header", {}, h("h1", { class: "serif" }, "AI environment"), h("button", { class: "flat", onclick: () => this.close() }, "Close")),
-      h("div", { class: "settings", style: "flex:1;min-height:0;overflow-y:auto" },
-        h("div", { class: "stack tight", style: "padding:8px 0 12px" },
-          this.resourcesSection,
-          section("New workspaces",
-            this.field("Default provider for new workspaces", this.defaultSelect),
-            this.field("Capability", this.newCapability),
-            this.field("Effort", this.newEffort),
-            newSwitch("isSandboxed", "Sandbox"),
-            h("div", { class: "muted small" }, sandboxNote),
-            newSwitch("isWebAllowed", "Use the web"),
-            newSwitch("isImageGenerationAllowed", "Generate images"),
-            newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
-            newSwitch("showWork", "Show the work of the AI in the chat"),
-            this.field("Instructions", this.newInstructions)),
-          section("Status",
-            this.field("Status interval (minutes)", this.statusMinutes)),
-          section("Saved prompts",
-            h("div", { class: "muted small" }, "Every workspace offers these, unless its settings turn one off."),
-            this.promptEditor.element),
-          section("Claude Code",
-            this.field("Command", this.claudeCommand),
-            this.field("Configuration folder (optional)", this.claudeFolder),
-            this.claudeKey.element,
-            this.field("Max usage window limit (%)", this.claudeMax)),
-          section("OpenAI Codex",
-            this.field("Command", this.codexCommand),
-            this.field("Configuration folder (optional)", this.codexFolder),
-            this.codexKey.element,
-            this.field("Max usage window limit (%)", this.codexMax)),
-          section("Local models",
-            this.field("When busy", this.workMode),
-            (this.delegatedBox = this.field("Delegated tasks at once", this.delegatedLimit)),
-            this.field("OpenCode command", this.localCommand),
-            this.field("Model server address", this.localServer),
-            this.field("Ollama command", this.ollamaCommand),
-            h("label", { class: "check", title: "Auto Remote starts Ollama itself when the model server is on this machine and is not running. With this on it starts it with a quantized (q4_0) key and value cache and flash attention, so the same memory holds a much larger context. It always starts it with no limit on how long a model load may stall." }, this.localOptimize, "Optimize context"),
-            this.localNote,
-            h("button", { class: "block", onclick: () => this.refreshLocal() }, "Refresh Models"),
-            ...this.localRows.map(row => row.element)),
-          section("Image generation",
-            this.imageSelect,
-            this.openAiBox,
-            this.imageBox,
-            this.localNames,
-            this.imageNames))),
-      h("div", { class: "foot" }, this.error.element, this.notice),
-      this.serviceDialog);
+      this.header,
+      this.sections,
+      this.swarm.detailView,
+      h("div", { class: "foot" }, this.error.element, this.notice, this.swarm.error.element, this.swarm.outcome),
+      this.serviceDialog,
+      this.swarm.revokeDialog);
   }
 
   askService() {
@@ -10234,7 +10267,12 @@ class AiEnvironmentScreen {
     }
   }
 
+  // The settings stay open while the server refuses either part.
   async apply() {
+    return await this.applyEnvironment() && await this.swarm.apply();
+  }
+
+  async applyEnvironment() {
     this.notice.hidden = true;
 
     // A change of the system service that was not confirmed is not part of the edits.
@@ -10298,12 +10336,12 @@ function arrange(container, elements) {
   });
 }
 
-class SwarmScreen {
-  constructor(app, connection, home, taskId) {
-    this.app = app;
+// The swarm section of the global settings. An opened task shows in place of the settings, which onDetail hides and brings back.
+class SwarmSettings {
+  constructor(connection, home, onDetail) {
     this.connection = connection;
     this.home = home;
-    this.initialTask = taskId;
+    this.onDetail = onDetail;
     this.error = new ErrorLine();
     this.outcome = h("div", { class: "muted small", hidden: true });
     this.status = null;
@@ -10357,10 +10395,8 @@ class SwarmScreen {
     return button;
   }
 
-  openSection(name, ...children) {
-    const element = section(name, ...children);
-    element.open = true;
-    return element;
+  heading(text) {
+    return h("h3", { class: "serif swarm-heading" }, text);
   }
 
   build() {
@@ -10384,30 +10420,33 @@ class SwarmScreen {
     this.peers = h("div", { class: "stack tight" });
     this.noTasks = h("div", { class: "muted", hidden: true }, "No delegated tasks.");
     this.tasks = h("div", { class: "swarm-tasks" });
-    this.lists = h("div", { class: "settings", style: "flex:1;min-height:0;overflow-y:auto" },
-      h("div", { class: "stack tight", style: "padding:8px 0 12px" },
-        this.openSection("This server",
-          this.field("Server name", this.serverName),
-          this.fingerprint,
-          this.accept.element,
-          this.field("Folder for delegated workspaces (empty uses the data folder)", this.delegatedFolder),
-          this.field("Maximum tasks per delegated job", this.maxTasks)),
-        section("Pair a server",
-          h("div", { class: "muted" }, "Over a network, make a code on one server and enter it on the other. For an air gapped server, write an invitation to the drive. Compare the fingerprints."),
-          this.actionButton("Create Pairing Code", "block", () => this.act(() => this.connection.swarm("CreatePairingCode"))),
-          this.codeBox,
-          h("h3", { class: "serif" }, "Pair with Code"),
-          this.pairAddress,
-          this.pairCode,
-          this.pairButton,
-          this.actionButton("Write Drive Invitation", "block", () => this.act(() => this.connection.swarm("WriteDriveInvitation")))),
-        this.pairings,
-        this.openSection("Paired servers", this.noPeers, this.peers),
-        section("Drive",
-          h("div", { class: "muted" }, "Folder of the drive on the machine of the server. Plug in and mount the drive there, not on this device."),
-          this.driveFolder,
-          this.actionButton("Sync Drive", "primary block", () => this.act(() => this.connection.swarm("SyncDrive")))),
-        this.openSection("Delegated tasks", this.noTasks, this.tasks)));
+    this.element = h("div", { class: "stack tight" },
+      this.heading("This server"),
+      this.field("Server name", this.serverName),
+      this.fingerprint,
+      this.accept.element,
+      this.field("Folder for delegated workspaces (empty uses the data folder)", this.delegatedFolder),
+      this.field("Maximum tasks per delegated job", this.maxTasks),
+      this.heading("Pair a server"),
+      h("div", { class: "muted" }, "Over a network, make a code on one server and enter it on the other. For an air gapped server, write an invitation to the drive. Compare the fingerprints."),
+      this.actionButton("Create Pairing Code", "block", () => this.act(() => this.connection.swarm("CreatePairingCode"))),
+      this.codeBox,
+      h("h3", { class: "serif" }, "Pair with Code"),
+      this.pairAddress,
+      this.pairCode,
+      this.pairButton,
+      this.actionButton("Write Drive Invitation", "block", () => this.act(() => this.connection.swarm("WriteDriveInvitation"))),
+      this.pairings,
+      this.heading("Paired servers"),
+      this.noPeers,
+      this.peers,
+      this.heading("Drive"),
+      h("div", { class: "muted" }, "Folder of the drive on the machine of the server. Plug in and mount the drive there, not on this device."),
+      this.driveFolder,
+      this.actionButton("Sync Drive", "primary block", () => this.act(() => this.connection.swarm("SyncDrive"))),
+      this.heading("Delegated tasks"),
+      this.noTasks,
+      this.tasks);
     this.detailTitle = h("h2", { class: "serif" });
     this.detailStatus = h("div", { class: "muted small" });
     this.detailBody = h("div", { class: "settings swarm-detail", style: "flex:1;min-height:0;overflow-y:auto" });
@@ -10417,7 +10456,7 @@ class SwarmScreen {
     this.cancelTaskButton = this.actionButton("Cancel Task", "danger", () => this.onTask("CancelSwarmTask"));
     this.discardButton = this.actionButton("Discard Task", "", () => this.onTask("DiscardSwarmTask", () => this.showDetail(null)));
     this.detailView = h("div", { class: "swarm-detail-view", hidden: true },
-      h("header", {}, h("div", {}, this.detailTitle, this.detailStatus), h("button", { class: "flat", onclick: () => this.showDetail(null) }, "Back to Swarm")),
+      h("header", {}, h("div", {}, this.detailTitle, this.detailStatus), h("button", { class: "flat", onclick: () => this.showDetail(null) }, "Back to Settings")),
       this.detailBody,
       this.detailActions);
     this.revokeText = h("div", { class: "muted" });
@@ -10427,13 +10466,6 @@ class SwarmScreen {
         this.revokeText,
         this.actionButton("Revoke Server", "danger block", () => this.confirmRevoke()),
         h("button", { class: "block", onclick: () => { this.revokeDialog.hidden = true; } }, "Cancel")));
-    this.listHeader = h("header", {}, h("h1", { class: "serif" }, "Swarm"), h("button", { class: "flat", onclick: () => this.close() }, "Close"));
-    this.element = h("div", { class: "newws" },
-      this.listHeader,
-      this.lists,
-      this.detailView,
-      h("div", { class: "foot" }, this.error.element, this.outcome),
-      this.revokeDialog);
   }
 
   server() {
@@ -10472,10 +10504,6 @@ class SwarmScreen {
     if (this.missed) {
       this.missed = false;
       this.refresh();
-    }
-
-    if (this.initialTask) {
-      await this.openTask(this.initialTask);
     }
   }
 
@@ -10692,8 +10720,7 @@ class SwarmScreen {
     const scroll = this.detail?.task.id === detail?.task.id ? this.detailBody.scrollTop : 0;
     this.detail = detail;
     this.detailView.hidden = !detail;
-    this.lists.hidden = !!detail;
-    this.listHeader.hidden = !!detail;
+    this.onDetail(!!detail);
 
     if (!detail) {
       return;
@@ -10799,7 +10826,7 @@ class SwarmScreen {
     }
   }
 
-  // What changed while the connection was gone was not told, and a screen that could not be read gets another try.
+  // What changed while the connection was gone was not told, and settings that could not be read get another try.
   reconnected(connection) {
     this.dispose();
     this.connection = connection;
@@ -10819,13 +10846,6 @@ class SwarmScreen {
 
   dispose() {
     this.connection.listeners.delete(this.listener);
-  }
-
-  async close() {
-    if (await this.apply()) {
-      this.dispose();
-      this.app.showHome(this.home);
-    }
   }
 }
 
@@ -10905,7 +10925,6 @@ class App {
     this.root = root;
     this.connection = null;
     this.home = null;
-    this.swarm = null;
     this.screen = null;
     let hiddenAt = 0;
 
@@ -10928,6 +10947,11 @@ class App {
     const previous = this.screen;
     this.screen = screen;
     this.root.replaceChildren(element);
+
+    if (previous !== screen) {
+      previous?.dispose?.();
+    }
+
     previous?.resources?.sync();
     this.home?.resources.sync();
     this.home?.lookAtFocused();
@@ -11036,11 +11060,6 @@ class App {
     this.show(screen.element, screen);
   }
 
-  showSwarm(connection, home, taskId) {
-    this.swarm = new SwarmScreen(this, connection, home, taskId);
-    this.show(this.swarm.element, this.swarm);
-  }
-
   // A notification can be clicked while another screen shows, which then gives way to the main one.
   async showWorkspace(home, workspaceId) {
     if (this.home !== home) {
@@ -11063,7 +11082,6 @@ class App {
     const covered = this.root.firstChild !== home.element;
 
     if (covered) {
-      this.swarm?.dispose();
       this.show(home.element);
     }
 

@@ -19,7 +19,7 @@ internal interface ISwarmService
     Task Open(ServerConfig config, CancellationToken cancellation);
 
     /// <summary>
-    /// Reads everything the swarm screen shows.
+    /// Reads everything the swarm settings show.
     /// </summary>
     /// <param name="report">What the last action did, to carry along.</param>
     /// <param name="cancellation">Cancels the read.</param>

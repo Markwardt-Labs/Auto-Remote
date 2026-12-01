@@ -3,7 +3,16 @@ namespace Markwardt.AutoRemote.Tests.Unit;
 [Collection("Headless")]
 public sealed class ViewTests(HeadlessFixture fixture)
 {
-    private readonly Mock<IServerConnection> connection = new();
+    private readonly Mock<IServerConnection> connection = AnsweringServer();
+
+    // The global settings read the swarm with the environment; a test that needs more of either sets it up itself.
+    private static Mock<IServerConnection> AnsweringServer()
+    {
+        Mock<IServerConnection> server = new();
+        server.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer() });
+        server.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
+        return server;
+    }
 
     private readonly string markdownSample = """
         # Title
@@ -154,7 +163,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(390)]
     [InlineData(1000)]
-    public async Task SwarmView_ShowsThePeerItsSwitchesAndAnOpenedTaskWithItsActions(int width)
+    public async Task EnvironmentView_HasASwarmSectionWithThePeerItsSwitchesAndAnOpenedTaskWithItsActions(int width)
     {
         SwarmTaskInfo task = new() { Id = Guid.NewGuid(), Title = "fix", State = SwarmTaskState.Done, PeerName = "there", Branch = "swarm/x" };
         connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "here", Fingerprint = "AAAA-BBBB" }, Peers = [new SwarmPeer { Id = "peer", Name = "there", Fingerprint = "CCCC-DDDD", Mode = SwarmMode.Direct }], Tasks = [task] });
@@ -163,14 +172,18 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         (string[] switches, bool revoke, string[] actions, bool report) = await fixture.Run(() =>
         {
-            SwarmViewModel model = new(connection.Object);
+            using EnvironmentViewModel environment = new(connection.Object);
+            SwarmViewModel model = environment.Swarm;
             model.Load().GetAwaiter().GetResult();
-            Window window = new() { Width = width, Height = 2400, Content = new SwarmView { DataContext = model } };
+            Window window = new() { Width = width, Height = 4800, Content = new EnvironmentView { DataContext = environment } };
             window.Show();
-            Expand(window);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Expander section = window.GetVisualDescendants().OfType<Expander>().Single(expander => Equals(expander.Header, "Swarm"));
+            section.IsExpanded = true;
             Expand(window);
             window.UpdateLayout();
-            string[] switches = [.. window.GetVisualDescendants().OfType<ToggleSwitch>().Where(toggle => toggle.IsEffectivelyVisible).Select(toggle => toggle.Content?.ToString() ?? string.Empty)];
+            SwarmView shown = window.GetVisualDescendants().OfType<SwarmView>().Single();
+            string[] switches = [.. shown.GetVisualDescendants().OfType<ToggleSwitch>().Where(toggle => toggle.IsEffectivelyVisible).Select(toggle => toggle.Content?.ToString() ?? string.Empty)];
             bool revoke = window.GetVisualDescendants().OfType<Button>().Any(button => button.IsEffectivelyVisible && Equals(button.Content, "Revoke Server"));
             model.OpenTaskCommand.Execute(model.Tasks[0]);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -178,7 +191,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] actions = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Content?.ToString() ?? string.Empty).Where(content => content.EndsWith("Task", StringComparison.Ordinal) || content.StartsWith("Bring Into", StringComparison.Ordinal))];
             bool report = window.GetVisualDescendants().OfType<SelectableTextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "done it");
             window.Close();
-            model.Dispose();
             return (switches, revoke, actions, report);
         });
 
@@ -1107,7 +1119,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             int refreshWithLocal = Refresh();
             int rowBoxes = window.GetVisualDescendants().OfType<ComboBox>().Count(box => box.IsEditable && box.IsEffectivelyVisible);
             int clearBoxes = window.GetVisualDescendants().OfType<CheckBox>().Count(box => box.IsEffectivelyVisible && Equals(box.Content, "A key is set, remove it"));
-            int switchesAndDefaults = window.GetVisualDescendants().OfType<ToggleSwitch>().Count(item => item.IsEffectivelyVisible);
+            int switchesAndDefaults = window.GetVisualDescendants().OfType<ToggleSwitch>().Count(item => item.IsEffectivelyVisible && !item.GetVisualAncestors().OfType<SwarmView>().Any());
             bool defaultsShown = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == "New workspaces") && window.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.PlaceholderText == "Standing instructions for the AI...");
             window.Close();
             return (refreshButtons, refreshWithLocal, rowBoxes, clearBoxes, switchesAndDefaults, defaultsShown);
@@ -3233,7 +3245,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_SidebarHasTheGearAtTheTopFourMatchingTitleCaseButtonsBelowNoAddButtonsAndNoWorkspaceMoveButtons()
+    public async Task HomeView_SidebarHasTheGearAtTheTopOnlyFourMatchingTitleCaseButtonsBelowNoAddButtonsAndNoWorkspaceMoveButtons()
     {
         WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "Work" };
         WorkspaceInfo inGroup = new() { Id = Guid.NewGuid(), Folder = "/work/a", GroupId = group.Id };
@@ -3254,6 +3266,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             List<Button> buttons = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible)];
             Button gear = buttons.Single(button => ToolTip.GetTip(button)?.ToString() == "AI environment settings");
             Avalonia.Point gearAt = Avalonia.VisualExtensions.TranslatePoint(gear, new Avalonia.Point(0, 0), window)!.Value;
+            Assert.DoesNotContain(buttons, button => button.Content?.ToString() == "Swarm");
             bool gearAtTop = gearAt.Y < 60 && gearAt.X > 200 && gearAt.X < 340;
             bool gearPlain = gear.Classes.Contains("flat") && !gear.Classes.Contains("primary");
             Button[] bottom = [.. new[] { "New Workspace", "Clone Workspace", "New Group", "Change Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
@@ -4814,7 +4827,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Errors", "Workspace"], workspaceSections);
         Assert.All(workspaceOpen, open => Assert.False(open));
-        Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation"], globalSections);
+        Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation", "Swarm"], globalSections);
         Assert.All(globalOpen, open => Assert.False(open));
         Assert.InRange(workspaceWidth, 600, 640);
         Assert.InRange(globalWidth, 600, 640);
