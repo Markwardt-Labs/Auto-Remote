@@ -126,11 +126,11 @@ public sealed class QueuedLoopTests
         await Until(() => submitted == 1);
 
         // A change of when it ends leaves the waiting run in its place.
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "again", IntervalSeconds = 60, Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "again", IntervalSeconds = 60, Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None);
         await Task.Delay(100);
         Assert.Equal(1, submitted);
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = prompt, AutoCommit = commits, Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = prompt, AutoCommit = commits, Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None);
 
         await Until(() => submitted == 2);
         second.SetResult(true);
@@ -156,7 +156,7 @@ public sealed class QueuedLoopTests
         await Until(() => submitted == 2 && loops.IsRunning(workspace.Id));
         Assert.Equal(1, loops.Get(workspace.Id)!.Runs);
 
-        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "again", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None));
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "again", Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None));
 
         Assert.StartsWith("The loop has made 1 run already.", refused.Message);
         await loops.Cancel(workspace.Id);

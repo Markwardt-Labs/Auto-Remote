@@ -4296,7 +4296,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetLoop(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(loop);
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Session", PercentUsed = 1, WindowMinutes = 300 }, new UsagePeriod { Name = "Week", PercentUsed = 1, WindowMinutes = 10080 }] });
         LoopSettings? saved = null;
-        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Callback((Guid _, LoopSettings settings, CancellationToken _) => saved = settings).Returns(Task.CompletedTask);
+        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Callback((Guid _, LoopSettings settings, DateTimeOffset _, CancellationToken _) => saved = settings).Returns(Task.CompletedTask);
 
         (bool[] closed, string[] shown, string[] problems, bool[] ended) = await fixture.Run(() =>
         {

@@ -960,17 +960,19 @@ internal interface IServerConnection : IAsyncDisposable
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="loop">The prompt, the interval and the condition as they are to be.</param>
+    /// <param name="startedAt">When the loop that is meant started, so a loop that took its place is not changed.</param>
     /// <param name="cancellation">Cancels the wait.</param>
-    /// <exception cref="RemoteException">The server refused, for example because no loop runs.</exception>
-    Task UpdateLoop(Guid id, LoopSettings loop, CancellationToken cancellation);
+    /// <exception cref="RemoteException">The server refused, for example because the loop ended.</exception>
+    Task UpdateLoop(Guid id, LoopSettings loop, DateTimeOffset startedAt, CancellationToken cancellation);
 
     /// <summary>
     /// Cancels the loop of a workspace without stopping the run in progress.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
+    /// <param name="startedAt">When the loop that is shown started, so a loop that took its place is left running, or <see langword="null" /> for whichever runs. The server tells what runs afterwards either way.</param>
     /// <param name="cancellation">Cancels the wait.</param>
     /// <exception cref="RemoteException">The server refused.</exception>
-    Task CancelLoop(Guid id, CancellationToken cancellation);
+    Task CancelLoop(Guid id, DateTimeOffset? startedAt, CancellationToken cancellation);
 
     /// <summary>
     /// Reads the loop that runs in a workspace.
@@ -1603,10 +1605,10 @@ internal sealed class ServerConnection : IServerConnection
     public async Task StartLoop(Guid id, LoopSettings loop, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.StartLoop, WorkspaceId = id, Loop = loop }, cancellation);
 
     /// <inheritdoc />
-    public async Task UpdateLoop(Guid id, LoopSettings loop, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.UpdateLoop, WorkspaceId = id, Loop = loop }, cancellation);
+    public async Task UpdateLoop(Guid id, LoopSettings loop, DateTimeOffset startedAt, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.UpdateLoop, WorkspaceId = id, Loop = loop, LoopStartedAt = startedAt }, cancellation);
 
     /// <inheritdoc />
-    public async Task CancelLoop(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.CancelLoop, WorkspaceId = id }, cancellation);
+    public async Task CancelLoop(Guid id, DateTimeOffset? startedAt, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.CancelLoop, WorkspaceId = id, LoopStartedAt = startedAt }, cancellation);
 
     /// <inheritdoc />
     public async Task<LoopInfo?> GetLoop(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetLoop, WorkspaceId = id }, cancellation)).Loop;

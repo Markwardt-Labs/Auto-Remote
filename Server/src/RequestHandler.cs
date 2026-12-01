@@ -217,10 +217,10 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.UpdateLoop:
                 // It only changes what the loop does from its next run on, so it is taken whatever the workspace does.
-                await loops.Update(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), cancellation);
+                await loops.Update(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), request.LoopStartedAt, cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CancelLoop:
-                await loops.Cancel(RequireWorkspace(request));
+                await loops.CancelShown(RequireWorkspace(request), request.LoopStartedAt);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GetLoop:
                 return new RemoteResponse { Id = 0, Loop = loops.Get(RequireWorkspace(request)) };

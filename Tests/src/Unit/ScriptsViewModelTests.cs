@@ -609,7 +609,7 @@ public sealed class ScriptsViewModelTests
         model.CancelLoopCommand.Execute(null);
         await Task.Delay(100);
 
-        connection.Verify(x => x.CancelLoop(workspace.Id, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.CancelLoop(workspace.Id, It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.StopWorkspace(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

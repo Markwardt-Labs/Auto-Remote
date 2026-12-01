@@ -616,7 +616,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         // A loop set to commit has each of its runs committed.
         await Sent(workspace.Id, "gate held loop", 3);
         Assert.Equal(["Add gated-held", "first"], await Commits(workspace.Id));
-        await connection.CancelLoop(workspace.Id, CancellationToken.None);
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
         Gate("gate held loop").Release();
         await Idle(workspace.Id);
     }
@@ -629,7 +629,13 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Sent(workspace.Id, "gate first way");
         LoopInfo before = (await Loop(workspace.Id))!;
 
-        await connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "gate second way", Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        // A loop that is not the one that runs, such as one that took the place of the one a client shows, is neither changed nor cancelled.
+        RemoteException other = await Assert.ThrowsAsync<RemoteException>(() => connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "x" }, before.StartedAt.AddTicks(-1), CancellationToken.None));
+        Assert.Equal("The loop has ended.", other.Message);
+        await connection.CancelLoop(workspace.Id, before.StartedAt.AddTicks(-1), CancellationToken.None);
+
+        // When it started names the loop exactly also after the way over the wire.
+        await connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "gate second way", Condition = LoopCondition.Runs, Runs = 2 }, before.StartedAt, CancellationToken.None);
 
         LoopInfo after = (await Loop(workspace.Id))!;
         Assert.Equal(("gate second way", 2, before.StartedAt, 1), (after.Settings.Prompt, after.Settings.Runs, after.StartedAt, after.Runs));
@@ -639,8 +645,13 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Received(items => items.Any(item => item.Kind == RemoteEventKind.LoopChanged && item.Loop is null && item.Text == "The loop made all its runs."));
         await Idle(workspace.Id);
         Assert.Equal(1, await SaidTimes(workspace.Id, "gate first way"));
-        RemoteException refused = await Assert.ThrowsAsync<RemoteException>(() => connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "x" }, CancellationToken.None));
+        RemoteException refused = await Assert.ThrowsAsync<RemoteException>(() => connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "x" }, before.StartedAt, CancellationToken.None));
         Assert.Equal("No loop runs in this workspace.", refused.Message);
+
+        // Cancelling where no loop runs has the client told so, whatever it showed.
+        int heard = (await Received(_ => true)).Count(item => item.Kind == RemoteEventKind.LoopChanged && item.Loop is null);
+        await connection.CancelLoop(workspace.Id, before.StartedAt, CancellationToken.None);
+        await Received(item => item.Count(told => told.Kind == RemoteEventKind.LoopChanged && told.Loop is null) > heard);
     }
 
     [Fact]
@@ -691,7 +702,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Idle(workspace.Id);
         Assert.NotNull(await Loop(workspace.Id));
         Assert.Equal(1, await SaidTimes(workspace.Id, "gate restored"));
-        await connection.CancelLoop(workspace.Id, CancellationToken.None);
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
     }
 
     [Fact]
@@ -892,7 +903,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(["Add gated-second", "Add gated-first", "Add gated-run", "first"], await Commits(workspace.Id));
 
         // One queued between two runs does not wait for the loop's turn to come round.
-        await connection.CancelLoop(workspace.Id, CancellationToken.None);
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
         Gate("gate looped").Release();
         await Idle(workspace.Id);
         await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate resting", IntervalSeconds = 600 }, CancellationToken.None);
@@ -910,7 +921,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Idle(workspace.Id);
         Assert.Equal("Add gated-between", (await Commits(workspace.Id))[0]);
         Assert.NotNull(await Loop(workspace.Id));
-        await connection.CancelLoop(workspace.Id, CancellationToken.None);
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
     }
 
     [Fact]

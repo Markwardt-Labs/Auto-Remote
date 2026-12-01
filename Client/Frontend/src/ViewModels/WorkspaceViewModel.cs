@@ -998,13 +998,13 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private async Task ReadLoop()
     {
-        int heard = loopHeard;
+        int heard = ++loopHeard;
 
         try
         {
             LoopInfo? read = await connection.GetLoop(Workspace.Id, CancellationToken.None);
 
-            // A loop told of while it was read is newer than what was read.
+            // A loop told of while it was read is newer than what was read, and so is what a later read finds, whichever answer comes first.
             if (heard == loopHeard)
             {
                 ActiveLoop = read;
@@ -1017,7 +1017,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private async Task CancelLoop()
     {
-        if (!await Attempt(() => connection.CancelLoop(Workspace.Id, CancellationToken.None)) && Error is { } message)
+        if (!await Attempt(() => connection.CancelLoop(Workspace.Id, activeLoop?.StartedAt, CancellationToken.None)) && Error is { } message)
         {
             Chat.Show(message);
         }

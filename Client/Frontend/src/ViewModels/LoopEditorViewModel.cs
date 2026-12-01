@@ -201,7 +201,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         // Where nothing is committed there is no choice, and what the loop has stays.
         settings = settings with { AutoCommit = git.IsRepo ? commits : loop.Settings.AutoCommit };
         int mine = turn;
-        bool saved = await Attempt(() => connection.UpdateLoop(workspace.Id, settings, CancellationToken.None));
+        bool saved = await Attempt(() => connection.UpdateLoop(workspace.Id, settings, loop.StartedAt, CancellationToken.None));
 
         if (saved && mine == turn)
         {

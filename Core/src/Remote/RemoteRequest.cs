@@ -41,6 +41,11 @@ public sealed record RemoteRequest
     public LoopSettings? Loop { get; init; }
 
     /// <summary>
+    /// Gets when the loop that <see cref="RemoteCommand.UpdateLoop" /> or <see cref="RemoteCommand.CancelLoop" /> means started (<see cref="LoopInfo.StartedAt" />), so a loop that took its place meanwhile is left as it is, or <see langword="null" /> for whichever runs.
+    /// </summary>
+    public DateTimeOffset? LoopStartedAt { get; init; }
+
+    /// <summary>
     /// Gets the provider of the workspace for <see cref="RemoteCommand.CreateWorkspace" /> and <see cref="RemoteCommand.CloneWorkspace" />, or <see langword="null" /> for the default of the environment; and the provider whose usage <see cref="RemoteCommand.GetUsage" /> reads.
     /// </summary>
     public AiService? Service { get; init; }

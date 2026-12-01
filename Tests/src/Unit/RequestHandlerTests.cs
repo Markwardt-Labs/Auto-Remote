@@ -461,17 +461,18 @@ public sealed class RequestHandlerTests
         }
 
         LoopSettings changed = new() { Prompt = "new" };
+        DateTimeOffset shown = DateTimeOffset.UtcNow;
 
-        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id, Loop = changed }, owner, CancellationToken.None);
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id, Loop = changed, LoopStartedAt = shown }, owner, CancellationToken.None);
 
         Assert.Null(response.Error);
-        loops.Verify(x => x.Update(workspace.Id, changed, It.IsAny<CancellationToken>()), Times.Once);
+        loops.Verify(x => x.Update(workspace.Id, changed, shown, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task Handle_UpdateLoop_NeedsALoopAndSaysWhyItWasRefused()
     {
-        loops.Setup(x => x.Update(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("No loop runs in this workspace."));
+        loops.Setup(x => x.Update(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("No loop runs in this workspace."));
 
         RemoteResponse bare = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
         RemoteResponse refused = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.UpdateLoop, WorkspaceId = workspace.Id, Loop = new LoopSettings { Prompt = "x" } }, owner, CancellationToken.None);
@@ -604,11 +605,11 @@ public sealed class RequestHandlerTests
         loops.Setup(x => x.Get(workspace.Id)).Returns(info);
 
         RemoteResponse read = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GetLoop, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
-        RemoteResponse cancelled = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.CancelLoop, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        RemoteResponse cancelled = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.CancelLoop, WorkspaceId = workspace.Id, LoopStartedAt = info.StartedAt }, owner, CancellationToken.None);
 
         Assert.Equal(info, read.Loop);
         Assert.Null(cancelled.Error);
-        loops.Verify(x => x.Cancel(workspace.Id), Times.Once);
+        loops.Verify(x => x.CancelShown(workspace.Id, info.StartedAt), Times.Once);
     }
 
     [Fact]

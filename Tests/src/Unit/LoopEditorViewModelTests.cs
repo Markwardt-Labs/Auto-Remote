@@ -34,7 +34,7 @@ public sealed class LoopEditorViewModelTests
         await editor.Open();
     }
 
-    private void Sent(Times times) => connection.Verify(x => x.UpdateLoop(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>()), times);
+    private void Sent(Times times) => connection.Verify(x => x.UpdateLoop(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), times);
 
     [Fact]
     public async Task Open_ShowsWhatTheLoopRunsWithAndWhatItIsDoing()
@@ -68,7 +68,8 @@ public sealed class LoopEditorViewModelTests
 
         editor.SaveCommand.Execute(null);
 
-        connection.Verify(x => x.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "check it again", IntervalSeconds = 120, Condition = LoopCondition.Runs, Runs = 20 }, It.IsAny<CancellationToken>()), Times.Once);
+        // The loop that was edited is named, so one that takes its place is not changed.
+        connection.Verify(x => x.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "check it again", IntervalSeconds = 120, Condition = LoopCondition.Runs, Runs = 20 }, new DateTimeOffset(2026, 11, 3, 15, 0, 0, TimeSpan.Zero), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal((false, (string?)null), (editor.IsOpen, editor.Error));
     }
 
@@ -102,7 +103,7 @@ public sealed class LoopEditorViewModelTests
 
         editor.SaveCommand.Execute(null);
 
-        connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(settings => settings.AutoCommit == commits), It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(settings => settings.AutoCommit == commits), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -123,7 +124,7 @@ public sealed class LoopEditorViewModelTests
     [Fact]
     public async Task Save_ThatTheServerRefusesKeepsWhatWasTypedAndSaysWhy()
     {
-        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The loop has made 2 runs already."));
+        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The loop has made 2 runs already."));
         await Opened();
         editor.Prompt = "typed";
 
@@ -188,7 +189,7 @@ public sealed class LoopEditorViewModelTests
     public async Task Save_ThatEndsAfterTheEditorWasOpenedAgainLeavesItOpen()
     {
         TaskCompletionSource answer = new();
-        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Returns(answer.Task);
+        connection.Setup(x => x.UpdateLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).Returns(answer.Task);
         await Opened();
         editor.SaveCommand.Execute(null);
         editor.CloseCommand.Execute(null);

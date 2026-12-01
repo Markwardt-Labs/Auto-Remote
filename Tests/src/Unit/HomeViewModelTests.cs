@@ -404,6 +404,62 @@ public sealed class HomeViewModelTests
         Assert.Equal([("a", true, true), ("b", false, false)], model.Entries.Select(entry => (entry.Workspace!.Name, entry.IsLooping, entry.IsQueued)).Order());
     }
 
+    [Fact]
+    public async Task ALoopHeardOfWhileAListWasOnItsWay_StillWinsWhenAnotherListWasAskedForMeanwhile()
+    {
+        await model.Start(focusFirst: false);
+        TaskCompletionSource<WorkspaceCatalog> earlier = new();
+        TaskCompletionSource<WorkspaceCatalog> later = new();
+        connection.SetupSequence(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).Returns(earlier.Task).Returns(later.Task);
+        Task first1 = model.Start(focusFirst: false);
+
+        // The loop ends after the first list was made, and a second is asked for before the first arrives.
+        Looping(first, false);
+        Task second1 = model.Start(focusFirst: false);
+        earlier.SetResult(Catalog([], first, second) with { Looping = [first.Id] });
+        await first1;
+
+        Assert.DoesNotContain(model.Entries, entry => entry.IsLooping);
+
+        later.SetResult(Catalog([], first, second));
+        await second1;
+
+        Assert.DoesNotContain(model.Entries, entry => entry.IsLooping);
+    }
+
+    [Fact]
+    public async Task ALoopReadThatArrivesAfterALaterOne_IsNotTaken()
+    {
+        TaskCompletionSource<LoopInfo?> earlier = new();
+        connection.SetupSequence(x => x.GetLoop(first.Id, It.IsAny<CancellationToken>())).Returns(earlier.Task).ReturnsAsync((LoopInfo?)null);
+        await model.Start();
+
+        // A new connection reads it again, and that answer, that no loop runs any more, comes first.
+        connection.Raise(x => x.Reconnected += null);
+        await Task.Delay(50);
+        earlier.SetResult(new LoopInfo { Settings = new LoopSettings { Prompt = "stale" }, StartedAt = DateTimeOffset.UnixEpoch });
+        await Task.Delay(50);
+
+        Assert.False(model.Active!.IsLooping);
+    }
+
+    [Fact]
+    public async Task CancellingALoop_NamesTheOneThatIsShown()
+    {
+        await model.Start();
+        DateTimeOffset startedAt = DateTimeOffset.UtcNow;
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = first.Id, Loop = new LoopInfo { Settings = new LoopSettings { Prompt = "go" }, StartedAt = startedAt } });
+
+        model.Active!.CancelLoopCommand.Execute(null);
+
+        connection.Verify(x => x.CancelLoop(first.Id, startedAt, It.IsAny<CancellationToken>()), Times.Once);
+
+        // What is shown goes only by what the server tells.
+        Assert.True(model.Active.IsLooping);
+        Looping(first, false);
+        Assert.Equal((false, false), (model.Active.IsLooping, model.Active.ShowCancelLoopButton));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

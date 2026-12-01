@@ -27,9 +27,10 @@ internal interface IWorkspaceLoops
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="settings">The prompt, the interval and the condition as they are to be.</param>
+    /// <param name="startedAt">When the loop that is meant started, so that one that took its place is left as it is, or <see langword="null" /> for whichever runs.</param>
     /// <param name="cancellation">Cancels the change.</param>
-    /// <exception cref="RequestException">The settings are not valid, no loop runs or it ended meanwhile, it made the number of runs already, or the service reports no such usage window.</exception>
-    Task Update(Guid id, LoopSettings settings, CancellationToken cancellation);
+    /// <exception cref="RequestException">The settings are not valid, no loop runs or the one meant ended, it made the number of runs already, or the service reports no such usage window.</exception>
+    Task Update(Guid id, LoopSettings settings, DateTimeOffset? startedAt, CancellationToken cancellation);
 
     /// <summary>
     /// Cancels a workspace's loop at once without stopping the run in progress, which finishes. Does nothing when no loop runs.
@@ -37,6 +38,14 @@ internal interface IWorkspaceLoops
     /// <param name="id">The workspace identifier.</param>
     /// <returns>A task that completes once the loop no longer counts as running.</returns>
     Task Cancel(Guid id);
+
+    /// <summary>
+    /// Cancels the loop a client shows, as <see cref="Cancel" /> does. A loop that took its place is left running. Every client is told what runs afterwards even when nothing was cancelled, so one that shows a loop that is not there stops doing so.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="startedAt">When the loop that is meant started, or <see langword="null" /> for whichever runs.</param>
+    /// <returns>A task that completes once the loop no longer counts as running.</returns>
+    Task CancelShown(Guid id, DateTimeOffset? startedAt);
 
     /// <summary>
     /// Reads the loop that runs in a workspace.
@@ -57,6 +66,9 @@ internal interface IWorkspaceLoops
 internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, TimeSpan? limitInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null) : IWorkspaceLoops
 {
     private readonly ConcurrentDictionary<Guid, LoopRun> loops = new();
+
+    // Held while a loop is added, changed, removed or told of, so clients are told in the order in which that happens: never that a loop runs after they were told it is gone, nor what it was before after what it is.
+    private readonly Lock telling = new();
 
     private readonly TimeSpan poll = pollInterval ?? TimeSpan.FromMilliseconds(250);
 
@@ -138,25 +150,34 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         LoopRun run = new(settings with { Prompt = prompt }, workspace.Service, now, deadline);
 
-        if (!loops.TryAdd(id, run))
+        lock (telling)
         {
-            throw new RequestException("A loop already runs in this workspace.");
+            if (!loops.TryAdd(id, run))
+            {
+                throw new RequestException("A loop already runs in this workspace.");
+            }
+
+            prompts.Hold(id, true);
+            Announce(id, run);
         }
 
-        prompts.Hold(id, true);
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
         await Keep();
         _ = Run(id, run);
     }
 
     /// <inheritdoc />
-    public async Task Update(Guid id, LoopSettings settings, CancellationToken cancellation)
+    public async Task Update(Guid id, LoopSettings settings, DateTimeOffset? startedAt, CancellationToken cancellation)
     {
         string prompt = Prompt(settings);
 
         if (!loops.TryGetValue(id, out LoopRun? run))
         {
             throw new RequestException("No loop runs in this workspace.");
+        }
+
+        if (startedAt is { } meant && run.StartedAt != meant)
+        {
+            throw new RequestException("The loop has ended.");
         }
 
         bool endsAsBefore = EndsAlike(run.Settings, settings);
@@ -169,14 +190,18 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             throw new RequestException($"The loop has made {made} run{(made == 1 ? string.Empty : "s")} already. Choose more than that, or cancel the loop.");
         }
 
-        // It may have ended while the windows were read.
-        if (run.Over)
+        lock (telling)
         {
-            throw new RequestException("The loop has ended.");
+            // It may have ended while the windows were read.
+            if (run.Over)
+            {
+                throw new RequestException("The loop has ended.");
+            }
+
+            run.Change(settings with { Prompt = prompt }, deadline);
+            Announce(id, run);
         }
 
-        run.Change(settings with { Prompt = prompt }, deadline);
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
         await Keep();
     }
 
@@ -186,6 +211,28 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         if (loops.TryGetValue(id, out LoopRun? run))
         {
             End(id, run, null);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task CancelShown(Guid id, DateTimeOffset? startedAt)
+    {
+        lock (telling)
+        {
+            if (!loops.TryGetValue(id, out LoopRun? run))
+            {
+                events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id });
+            }
+            else if (startedAt is { } meant && run.StartedAt != meant)
+            {
+                Announce(id, run);
+            }
+            else
+            {
+                End(id, run, null);
+            }
         }
 
         return Task.CompletedTask;
@@ -305,6 +352,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     continue;
                 }
 
+                if (run.Over)
+                {
+                    return;
+                }
+
                 // What failed or could not run before the loop was changed says nothing about what it sends now.
                 if (revision != run.Revision)
                 {
@@ -328,6 +380,13 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     continue;
                 }
 
+                // It may have been cancelled while it was said to send.
+                if (run.Over)
+                {
+                    followed?.NotSent(id, step.Id);
+                    return;
+                }
+
                 WorkTicket? ticket = null;
                 bool yielded = false;
                 bool began = true;
@@ -344,6 +403,17 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     }
 
                     followed?.Sent(id, step.Id);
+
+                    // Cancelled while the run was on its way. One that came to wait in the line was not there yet to be taken out of it, and would be sent later.
+                    if (run.Over)
+                    {
+                        if (ticket is { Queued: true })
+                        {
+                            await queue!.CancelLoop(id);
+                        }
+
+                        return;
+                    }
 
                     if (ticket is { Queued: true })
                     {
@@ -387,6 +457,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 {
                     followed?.NotSent(id, step.Id);
 
+                    if (run.Over)
+                    {
+                        return;
+                    }
+
                     if (activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id))
                     {
                         // The loop does not end over a run that could not start: it tries again later.
@@ -424,7 +499,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 run.Schedule(started + TimeSpan.FromSeconds(run.Settings.IntervalSeconds));
                 Interlocked.Increment(ref run.Runs);
                 run.Counted = true;
-                events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
+                Announce(id, run);
                 await Keep();
                 int gone = 0;
 
@@ -510,10 +585,18 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
 
         run.Running = running;
+        Announce(id, run);
+    }
 
-        if (!run.Over)
+    // Tells every client what the loop is now, unless it has ended, of which they were told already.
+    private void Announce(Guid id, LoopRun run)
+    {
+        lock (telling)
         {
-            events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
+            if (!run.Over)
+            {
+                events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
+            }
         }
     }
 
@@ -529,10 +612,10 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             following?.Invoke()?.Tell(id, $"A run of the loop could not be made: {why}");
         }
 
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
+        Announce(id, run);
         string? reason = await Wait(run, () => DateTimeOffset.UtcNow >= next || run.Revision != revision);
         run.Await(null);
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
+        Announce(id, run);
         return reason;
     }
 
@@ -609,16 +692,19 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     private void End(Guid id, LoopRun run, string? reason)
     {
-        if (!loops.TryRemove(new KeyValuePair<Guid, LoopRun>(id, run)))
+        lock (telling)
         {
-            return;
-        }
+            if (!loops.TryRemove(new KeyValuePair<Guid, LoopRun>(id, run)))
+            {
+                return;
+            }
 
-        run.Over = true;
-        _ = Keep();
-        _ = queue?.CancelLoop(id);
-        prompts.Hold(id, false);
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Text = reason });
+            run.Over = true;
+            _ = Keep();
+            _ = queue?.CancelLoop(id);
+            prompts.Hold(id, false);
+            events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Text = reason });
+        }
     }
 
     private sealed class LoopRun(LoopSettings initial, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)
@@ -644,6 +730,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         public LoopSettings Settings => settings;
 
         public AiService Service { get; } = service;
+
+        public DateTimeOffset StartedAt { get; } = startedAt;
 
         public DateTimeOffset? Deadline { get; private set; } = deadline;
 
@@ -693,7 +781,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         {
             lock (this)
             {
-                return new() { Settings = Settings, StartedAt = startedAt, Deadline = Deadline, Runs = Volatile.Read(ref Runs), NextRunAt = nextRunAt };
+                return new() { Settings = Settings, StartedAt = StartedAt, Deadline = Deadline, Runs = Volatile.Read(ref Runs), NextRunAt = nextRunAt };
             }
         }
 
@@ -701,7 +789,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         {
             lock (this)
             {
-                return new() { Settings = Settings, StartedAt = startedAt, Runs = Volatile.Read(ref Runs), NextRunAt = nextRunAt, LimitCheckAt = limitCheckAt, IsRunning = Running };
+                return new() { Settings = Settings, StartedAt = StartedAt, Runs = Volatile.Read(ref Runs), NextRunAt = nextRunAt, LimitCheckAt = limitCheckAt, IsRunning = Running };
             }
         }
     }

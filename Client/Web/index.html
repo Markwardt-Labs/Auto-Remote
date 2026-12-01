@@ -1929,8 +1929,8 @@ class Connection {
   getUsage(service) { return this.request("GetUsage", { service }).then(r => r.usage); }
   getResources() { return this.request("GetResources", {}).then(r => r.resources); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
-  updateLoop(workspaceId, loop) { return this.request("UpdateLoop", { workspaceId, loop }); }
-  cancelLoop(workspaceId) { return this.request("CancelLoop", { workspaceId }); }
+  updateLoop(workspaceId, loop, loopStartedAt) { return this.request("UpdateLoop", { workspaceId, loop, loopStartedAt }); }
+  cancelLoop(workspaceId, loopStartedAt) { return this.request("CancelLoop", { workspaceId, loopStartedAt }); }
   getLoop(workspaceId) { return this.request("GetLoop", { workspaceId }).then(r => r.loop ?? null); }
   getWorkspaceSettings(workspaceId) { return this.request("GetWorkspaceSettings", { workspaceId }).then(r => r.settings); }
   setWorkspaceSettings(workspaceId, settings) { return this.request("SetWorkspaceSettings", { workspaceId, settings }).then(r => r.settings); }
@@ -3946,12 +3946,12 @@ class WorkspaceView {
   }
 
   async loadLoop() {
-    const heard = this.loopHeard;
+    const heard = ++this.loopHeard;
 
     try {
       const loop = await this.connection.getLoop(this.info.id);
 
-      // A loop told of while it was read is newer than what was read.
+      // A loop told of while it was read is newer than what was read, and so is what a later read finds, whichever answer comes first.
       if (heard === this.loopHeard) {
         this.showLoop(loop);
       }
@@ -4084,7 +4084,7 @@ class WorkspaceView {
   }
 
   async cancelLoop() {
-    await attempt(() => this.connection.cancelLoop(this.info.id), this.chatError);
+    await attempt(() => this.connection.cancelLoop(this.info.id, this.loop?.startedAt), this.chatError);
   }
 
   // The choices of when and where something is sent and what happens afterwards.
@@ -7874,6 +7874,8 @@ class Home {
     this.busy = new Set();
     this.busyHeard = new Map();
     this.loopingHeard = new Map();
+    // How many reads of the workspace list are under way.
+    this.listing = 0;
     this.queuedHeard = new Map();
     // The workspaces that finished and that no client has had on screen since, with when each did.
     this.finished = new Map();
@@ -8711,7 +8713,7 @@ class Home {
       try {
         this.dialogError.set(null);
         // Where nothing is committed there is no choice, and what the loop has stays.
-        await view.connection.updateLoop(view.info.id, { ...built.loop, autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true });
+        await view.connection.updateLoop(view.info.id, { ...built.loop, autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true }, edited.startedAt);
 
         if (this.dialogHost.firstChild === element) {
           this.closeDialog();
@@ -8871,13 +8873,22 @@ class Home {
     this.updateNotify(view);
   }
 
-  // States change often, so one heard while the list was on its way may be newer than what the list says.
-  listWorkspaces() {
-    this.busyHeard.clear();
-    this.loopingHeard.clear();
-    this.queuedHeard.clear();
-    this.finishedHeard.clear();
-    return this.connection.listWorkspaces();
+  // States change often, so one heard while the list was on its way may be newer than what the list says. What was heard is only forgotten when no other list is on its way, which may yet need it.
+  async listWorkspaces() {
+    if (this.listing === 0) {
+      this.busyHeard.clear();
+      this.loopingHeard.clear();
+      this.queuedHeard.clear();
+      this.finishedHeard.clear();
+    }
+
+    this.listing++;
+
+    try {
+      return await this.connection.listWorkspaces();
+    } finally {
+      this.listing--;
+    }
   }
 
   finish(id, at) {

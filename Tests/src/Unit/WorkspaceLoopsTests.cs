@@ -724,7 +724,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await Until(() => loops.Get(workspace.Id) is { Runs: 1 } && prompter.Sessions.Count == 1 && Session.Prompts.Count == 1);
         DateTimeOffset started = loops.Get(workspace.Id)!.StartedAt;
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "  second  ", Condition = LoopCondition.Runs, Runs = 3 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "  second  ", Condition = LoopCondition.Runs, Runs = 3 }, null, CancellationToken.None);
 
         LoopInfo info = loops.Get(workspace.Id)!;
         Assert.Equal(("second", 3, 1, true, started), (info.Settings.Prompt, info.Settings.Runs, info.Runs, info.IsRunning, info.StartedAt));
@@ -747,12 +747,12 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
         DateTimeOffset due = loops.Get(workspace.Id)!.NextRunAt!.Value;
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 1800, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 1800, Condition = LoopCondition.Runs, Runs = 2 }, null, CancellationToken.None);
         Assert.Equal(due.AddSeconds(-1800), loops.Get(workspace.Id)!.NextRunAt);
         await Task.Delay(100);
         Assert.Single(Sent());
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 0, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 0, Condition = LoopCondition.Runs, Runs = 2 }, null, CancellationToken.None);
 
         await Until(() => loops.Get(workspace.Id) is null);
         Assert.Equal(2, Sent().Count());
@@ -765,7 +765,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 1 }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, null, CancellationToken.None);
         await Task.Delay(1400);
 
         Assert.Single(Sent());
@@ -787,20 +787,20 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await Task.Delay(50);
 
         // What another way of ending went by says nothing about this one.
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.ForDuration, DurationSeconds = 600, Runs = 9 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.ForDuration, DurationSeconds = 600, Runs = 9 }, null, CancellationToken.None);
 
         Assert.Equal(first, Deadline());
         DateTimeOffset before = DateTimeOffset.UtcNow;
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.ForDuration, DurationSeconds = 1200 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.ForDuration, DurationSeconds = 1200 }, null, CancellationToken.None);
 
         Assert.InRange(Deadline()!.Value, before.AddSeconds(1200), DateTimeOffset.UtcNow.AddSeconds(1200));
         DateTimeOffset chosen = DateTimeOffset.UtcNow.AddHours(2);
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.UntilTime, Until = chosen }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.UntilTime, Until = chosen }, null, CancellationToken.None);
         Assert.Equal(chosen, Deadline());
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.Forever }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "other", Condition = LoopCondition.Forever }, null, CancellationToken.None);
         Assert.Null(Deadline());
 
         // Once the server stops nothing more is written, so the folder can go.
@@ -816,7 +816,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.ForDuration, DurationSeconds = 600 }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.ForDuration, DurationSeconds = 1 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.ForDuration, DurationSeconds = 1 }, null, CancellationToken.None);
 
         await Until(() => loops.Get(workspace.Id) is null);
         Assert.Equal("The loop ran for the time it was given.", Ended());
@@ -836,7 +836,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
         LoopSettings before = loops.Get(workspace.Id)!.Settings;
 
-        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = prompt, IntervalSeconds = interval, Condition = condition, Runs = runs }, CancellationToken.None));
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = prompt, IntervalSeconds = interval, Condition = condition, Runs = runs }, null, CancellationToken.None));
 
         Assert.Equal(message, refused.Message);
         Assert.Equal(before, loops.Get(workspace.Id)!.Settings);
@@ -850,8 +850,8 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
 
-        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None));
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None));
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.Runs, Runs = 2 }, null, CancellationToken.None);
 
         Assert.Equal("The loop has made 1 run already. Choose more than that, or cancel the loop.", refused.Message);
         Assert.Equal(2, loops.Get(workspace.Id)!.Settings.Runs);
@@ -866,7 +866,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go" }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: true } && prompter.Sessions.Count == 1);
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None);
         release.SetResult();
 
         await Until(() => loops.Get(workspace.Id) is null);
@@ -878,11 +878,11 @@ public sealed class WorkspaceLoopsTests : IDisposable
     public async Task Update_RefusesWithoutALoopAlsoForOneThatEndedWhileTheWindowsWereRead()
     {
         WorkspaceLoops loops = Create();
-        RequestException none = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go" }, CancellationToken.None));
+        RequestException none = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go" }, null, CancellationToken.None));
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
         TaskCompletionSource<UsageStatus> reading = new();
         usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(reading.Task);
-        Task changing = loops.Update(workspace.Id, new LoopSettings { Prompt = "new", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 50 }, CancellationToken.None);
+        Task changing = loops.Update(workspace.Id, new LoopSettings { Prompt = "new", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 50 }, null, CancellationToken.None);
 
         await loops.Cancel(workspace.Id);
         reading.SetResult(Status(10));
@@ -901,7 +901,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id)?.LimitCheckAt is not null);
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "try this", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "try this", Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None);
 
         await Until(() => loops.Get(workspace.Id) is null);
         Assert.Equal(["go", "try this"], Sent());
@@ -917,7 +917,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, Condition = LoopCondition.Runs, Runs = 2, AutoCommit = !commits }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
 
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 2, AutoCommit = commits }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 2, AutoCommit = commits }, null, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is null);
 
         Assert.Equal([commits ? null : (bool?)true, expected], asked.Select(step => step.Commit));
@@ -932,7 +932,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await loops.Open(data.Path, server.Token);
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "changed", IntervalSeconds = 1800, Condition = LoopCondition.Runs, Runs = 5 }, CancellationToken.None);
+        await loops.Update(workspace.Id, new LoopSettings { Prompt = "changed", IntervalSeconds = 1800, Condition = LoopCondition.Runs, Runs = 5 }, null, CancellationToken.None);
         LoopInfo changed = loops.Get(workspace.Id)!;
         await server.CancelAsync();
         await Task.Delay(100);

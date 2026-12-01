@@ -57,7 +57,7 @@ public sealed class LoopScenarios
 
         await server.Connection.StartLoop(workspace.Id, Forever("Run the shell command `sleep 8` and then reply with just FINISHED."), CancellationToken.None);
         await server.Until(() => server.Connection.GetWorkspaceState(workspace.Id, CancellationToken.None).Result == WorkspaceState.Working, 90, "the first run to start");
-        await server.Connection.CancelLoop(workspace.Id, CancellationToken.None);
+        await server.Connection.CancelLoop(workspace.Id, null, CancellationToken.None);
 
         Assert.Null(await server.Connection.GetLoop(workspace.Id, CancellationToken.None));
         await server.Until(() => server.Replies(workspace, mark).Contains("FINISHED", StringComparison.Ordinal), 180, "the run to finish");

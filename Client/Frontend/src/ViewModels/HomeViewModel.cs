@@ -176,6 +176,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private readonly Dictionary<Guid, bool> waitingHeard = [];
 
+    // How many reads of the workspace list are under way.
+    private int listing;
+
     // The workspaces that finished and that no client has had on screen since, with when each did.
     private readonly Dictionary<Guid, DateTimeOffset> finished = [];
 
@@ -1502,14 +1505,27 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     // Puts a workspace into a set of them or takes it out, and says whether that changed the set.
     private bool Mark(HashSet<Guid> set, Guid id, bool isIn) => isIn ? set.Add(id) : set.Remove(id);
 
-    // States change often, so one heard while the list was on its way may be newer than what the list says.
-    private Task<WorkspaceCatalog> List()
+    // States change often, so one heard while the list was on its way may be newer than what the list says. What was heard is only forgotten when no other list is on its way, which may yet need it.
+    private async Task<WorkspaceCatalog> List()
     {
-        busyHeard.Clear();
-        loopingHeard.Clear();
-        waitingHeard.Clear();
-        finishedHeard.Clear();
-        return connection.ListWorkspaces(CancellationToken.None);
+        if (listing == 0)
+        {
+            busyHeard.Clear();
+            loopingHeard.Clear();
+            waitingHeard.Clear();
+            finishedHeard.Clear();
+        }
+
+        listing++;
+
+        try
+        {
+            return await connection.ListWorkspaces(CancellationToken.None);
+        }
+        finally
+        {
+            listing--;
+        }
     }
 
     private WorkspaceViewModel Open(WorkspaceInfo workspace)
