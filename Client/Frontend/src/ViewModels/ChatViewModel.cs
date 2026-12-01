@@ -1867,13 +1867,18 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// </summary>
     /// <param name="text">The prompt.</param>
     /// <param name="commit">Whether the changes are committed after its work.</param>
+    /// <param name="sent">Run once the server has it, if anything is to be.</param>
     /// <returns>A task that completes once it is queued, or the failure is shown.</returns>
-    public async Task QueuePrompt(string text, bool commit)
+    public async Task QueuePrompt(string text, bool commit, Action? sent = null)
     {
         Notice = null;
         PromptStarted?.Invoke();
 
-        if (!await Attempt(() => connection.QueueInput(workspaceId, text, commit, CancellationToken.None)))
+        if (await Attempt(() => connection.QueueInput(workspaceId, text, commit, CancellationToken.None)))
+        {
+            sent?.Invoke();
+        }
+        else
         {
             PromptFailed?.Invoke();
         }
@@ -1884,8 +1889,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// </summary>
     /// <param name="text">The prompt.</param>
     /// <param name="commit">Whether the changes are committed after its work.</param>
-    /// <returns>A task that completes once the server has it, or the failure is shown.</returns>
-    public Task SendPrompt(string text, bool commit) => Deliver(text, [], false, null, commit);
+    /// <param name="sent">Run once the server has it, also when that takes going past a usage limit, if anything is to be.</param>
+    /// <returns>A task that completes once the server has it, the failure is shown, or it asks whether to go past a usage limit.</returns>
+    public Task SendPrompt(string text, bool commit, Action? sent = null) => Deliver(text, [], false, null, commit, sent);
 
     /// <summary>
     /// Sends what is typed and attached to the AI at once, as <see cref="SendCommand" /> does, with a choice of what happens when its work is done.
@@ -1955,7 +1961,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         ResumeCommand.Refresh();
     }
 
-    private async Task<bool> Deliver(string text, List<ChatAttachment> sending, bool typed, bool? loaded = null, bool commit = false)
+    private async Task<bool> Deliver(string text, List<ChatAttachment> sending, bool typed, bool? loaded = null, bool commit = false, Action? taken = null)
     {
         Notice = null;
         PromptStarted?.Invoke();
@@ -1984,7 +1990,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             }
             catch (RemoteException exception) when (exception.OverLimit is { } pause)
             {
-                refused = new OverLimitAsk(pause, prompt, typed ? text : null, typed ? sending : [], loaded, commit);
+                refused = new OverLimitAsk(pause, prompt, typed ? text : null, typed ? sending : [], loaded, commit, taken);
             }
         });
 
@@ -2002,7 +2008,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             return false;
         }
 
-        if (!sent)
+        if (sent)
+        {
+            taken?.Invoke();
+        }
+        else
         {
             PromptFailed?.Invoke();
         }
@@ -2132,7 +2142,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         PromptStarted?.Invoke();
         ChatMessage echo = Echo(ask.Prompt);
 
-        if (!await Attempt(() => ask.Commit ? connection.PromptWithCommit(workspaceId, ask.Prompt, true, CancellationToken.None) : connection.PromptOverLimit(workspaceId, ask.Prompt, CancellationToken.None)))
+        if (await Attempt(() => ask.Commit ? connection.PromptWithCommit(workspaceId, ask.Prompt, true, CancellationToken.None) : connection.PromptOverLimit(workspaceId, ask.Prompt, CancellationToken.None)))
+        {
+            ask.Sent?.Invoke();
+        }
+        else
         {
             Withdraw(echo);
             PutBack(cleared ? ask.Typed! : string.Empty, taken);
@@ -2212,5 +2226,5 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private Task CancelLimitPause() => Attempt(() => connection.CancelLimitPause(workspaceId, CancellationToken.None));
 
-    private sealed record OverLimitAsk(LimitPause Pause, string Prompt, string? Typed, IReadOnlyList<ChatAttachment> Attached, bool? Loaded, bool Commit);
+    private sealed record OverLimitAsk(LimitPause Pause, string Prompt, string? Typed, IReadOnlyList<ChatAttachment> Attached, bool? Loaded, bool Commit, Action? Sent);
 }

@@ -431,7 +431,7 @@
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource LoopCancelIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
-                <local:TouchButton Name="SavedPromptsButton" Classes="primary" DataContext="{Binding $parent[local:HomeView].DataContext.Active.PromptPicker}" Command="{Binding LoadCommand}" ToolTip.Tip="Saved Prompts" ToolTip.Placement="Top"
+                <local:TouchButton Name="SavedPromptsButton" Classes="primary" DataContext="{Binding $parent[local:HomeView].DataContext.Active.PromptPicker}" Command="{Binding LoadCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.PromptCombiner.OpenCommand}" ToolTip.Tip="Saved Prompts. Right-click or hold to combine several" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowPromptsButton, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
@@ -1054,6 +1054,38 @@
       </Border>
     </Grid>
 
+    <Grid Name="CombinePromptsPanel" IsVisible="{Binding Active.PromptCombiner.IsOpen, FallbackValue=False}">
+      <Border Background="{DynamicResource Scrim}" PointerPressed="CloseCombinePrompts" />
+      <Border Name="CombinePromptsCard" Focusable="True" FocusAdorner="{x:Null}" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="16" MaxWidth="380" MaxHeight="640" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="8">
+        <DockPanel DataContext="{Binding Active.PromptCombiner}">
+          <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,8,*" Margin="0,8,0,0">
+            <local:TouchButton Name="CombinePromptsCancel" Grid.Column="0" Content="Cancel" Command="{Binding CancelCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Name="CombinePromptsConfirm" Grid.Column="2" Content="Continue" Command="{Binding ConfirmCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          </Grid>
+          <TextBlock DockPanel.Dock="Top" Text="Combine Prompts" Classes="serif" FontSize="16" Margin="0,0,0,4" />
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,14,0">
+              <TextBlock Name="CombinePromptsLoading" Text="Reading..." Classes="muted" IsVisible="{Binding Picker.IsLoading, FallbackValue=False}" />
+              <TextBlock Name="CombinePromptsError" Text="{Binding Picker.Error}" Classes="error" TextWrapping="Wrap" IsVisible="{Binding Picker.HasError, FallbackValue=False}" />
+              <ItemsControl ItemsSource="{Binding Rows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <CheckBox Name="CombinedPrompt" IsChecked="{Binding IsSelected, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                      <TextBlock Text="{Binding Name}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    </CheckBox>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <CheckBox Name="CombineCustom" IsChecked="{Binding IsCustomSelected, Mode=TwoWay}" Click="OnCombineCustomClick">
+                <TextBlock Text="Custom" />
+              </CheckBox>
+              <TextBox Name="CombineCustomPrompt" Text="{Binding CustomPrompt}" PlaceholderText="Prompt" IsVisible="{Binding IsCustomSelected, FallbackValue=False}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="60" MaxHeight="160" Margin="0,4,0,0" />
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+
     <Grid Name="SendOptionsPanel" IsVisible="{Binding Active.SendOptions.IsOpen, FallbackValue=False}">
       <Border Background="{DynamicResource Scrim}" PointerPressed="CloseSendOptions" />
       <Border Name="SendOptionsCard" Focusable="True" FocusAdorner="{x:Null}" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="16" MaxWidth="380" MaxHeight="640" HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="8">
@@ -1068,7 +1100,7 @@
           <TextBlock DockPanel.Dock="Top" Text="Send Options" Classes="serif" FontSize="16" Margin="0,0,0,4" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Spacing="8" Margin="0,0,14,0">
-            <TextBlock Name="SubmissionTitle" Text="{Binding SubmissionTitle}" FontWeight="SemiBold" />
+            <TextBlock Name="SubmissionTitle" Text="{Binding SubmissionTitle}" FontWeight="SemiBold" TextWrapping="Wrap" />
             <StackPanel Spacing="8">
               <TextBlock Text="When" Classes="muted" Margin="0,6,0,0" />
               <WrapPanel>

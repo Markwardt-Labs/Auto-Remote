@@ -2119,7 +2119,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
-            bool looks = button.IsEffectivelyVisible && button.Classes.Contains("primary") && !button.Classes.Contains("icon") && button.Width == 34 && button.Height == 34 && Equals(ToolTip.GetTip(button), "Saved Prompts") && button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any();
+            bool looks = button.IsEffectivelyVisible && button.Classes.Contains("primary") && !button.Classes.Contains("icon") && button.Width == 34 && button.Height == 34 && Equals(ToolTip.GetTip(button), "Saved Prompts. Right-click or hold to combine several") && button.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any();
             bool closedFirst = !PromptsAreOpen(screen);
 
             TouchButton[] items = OpenPrompts(screen);
@@ -2187,6 +2187,100 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.Equal(said, shown);
+    }
+
+    [Theory]
+    [InlineData(360, true)]
+    [InlineData(1280, false)]
+    public async Task HomeView_ARightClickOrAHeldFingerOnTheSavedPromptsButtonCombinesPromptsAndThenOpensSendOptions(int width, bool touch)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(offered);
+        List<string> sent = [];
+        connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => sent.Add(text)).Returns(Task.CompletedTask);
+
+        (bool[] opened, string[] listed, string[] problems, bool[] choosing, bool[] continued, string[] titleProblems, bool[] kept, bool[] keys) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            Window window = screen.Window;
+            TouchButton button = screen.Named<TouchButton>("SavedPromptsButton");
+            PromptCombinerViewModel combiner = screen.Model.Active!.PromptCombiner;
+            SendOptionsViewModel options = screen.Model.Active.SendOptions;
+            Grid panel = screen.Named<Grid>("CombinePromptsPanel");
+            bool closedFirst = !panel.IsVisible;
+
+            if (touch)
+            {
+                button.HoldDelay = TimeSpan.FromMilliseconds(30);
+                Avalonia.Input.Pointer pointer = Finger();
+                Press(button, window, pointer);
+                Wait(() => combiner.IsOpen, 10000);
+                screen.Settle();
+                Lift(button, window, pointer);
+            }
+            else
+            {
+                RightClick(window, button);
+            }
+
+            CheckBox[] Choices() => [.. panel.GetVisualDescendants().OfType<CheckBox>().Where(box => box.IsEffectivelyVisible)];
+            Wait(() => Choices().Length == offered.Length + 1, 5000);
+            screen.Settle();
+            // Neither the click's list nor anything chosen comes with it.
+            bool[] opened = [closedFirst, panel.IsVisible, !PromptsAreOpen(screen), !options.IsOpen, Choices().All(box => box.IsChecked == false)];
+            string[] listed = [.. Choices().Select(box => box.GetVisualDescendants().OfType<TextBlock>().First().Text!)];
+            Border card = screen.Named<Border>("CombinePromptsCard");
+            string[] problems = screen.Misplaced(card);
+
+            TouchButton confirm = screen.Named<TouchButton>("CombinePromptsConfirm");
+            TextBox own = screen.Named<TextBox>("CombineCustomPrompt");
+            bool disabled = !confirm.IsEffectivelyEnabled && !own.IsEffectivelyVisible;
+            Click(window, Choices()[0]);
+            Click(window, Choices()[1]);
+            bool enabled = confirm.IsEffectivelyEnabled;
+            Click(window, Choices()[2]);
+            screen.Settle();
+            bool typing = own.IsEffectivelyVisible && own.IsFocused;
+            window.KeyTextInput("and test it");
+            screen.Settle();
+            bool[] choosing = [disabled, enabled, typing, combiner.CustomPrompt == "and test it", screen.Misplaced(card).Length == 0];
+
+            Click(window, confirm);
+            Wait(() => options.IsOpen && options.ConfirmCommand.CanExecute(null), 10000);
+            screen.Settle();
+            TextBlock title = screen.Named<TextBlock>("SubmissionTitle");
+            bool[] continued = [!panel.IsVisible, title.Text == $"{offered[0].Name} + {offered[1].Name} + Custom", options.IsNow, sent.Count == 0];
+            string[] titleProblems = screen.Misplaced(screen.Named<Border>("SendOptionsCard"));
+
+            window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+            screen.Settle();
+            bool left = !options.IsOpen;
+            combiner.OpenCommand.Execute(null);
+            Wait(() => Choices().Length == offered.Length + 1, 5000);
+            screen.Settle();
+            bool[] kept = [left, Choices().All(box => box.IsChecked == true), own.Text == "and test it"];
+
+            window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+            screen.Settle();
+            bool escaped = !panel.IsVisible && !options.IsOpen;
+            combiner.OpenCommand.Execute(null);
+            screen.Settle();
+            window.KeyPress(Avalonia.Input.Key.Enter, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
+            Wait(() => options.IsOpen, 10000);
+            screen.Settle();
+            bool[] keys = [escaped, !panel.IsVisible, sent.Count == 0];
+
+            return (opened, listed, problems, choosing, continued, titleProblems, kept, keys);
+        });
+
+        Assert.Equal([true, true, true, true, true], opened);
+        Assert.Equal([.. offered.Select(prompt => prompt.Name), "Custom"], listed);
+        Assert.Empty(problems);
+        Assert.Equal([true, true, true, true, true], choosing);
+        Assert.Equal([true, true, true, true], continued);
+        Assert.Empty(titleProblems);
+        Assert.Equal([true, true, true], kept);
+        Assert.Equal([true, true, true], keys);
     }
 
     [Fact]

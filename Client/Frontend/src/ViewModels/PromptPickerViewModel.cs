@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The list the saved prompts button of the message box pops up: the saved prompts the workspace offers, read anew each time it opens, so what was changed in the settings by any client is there. Choosing one submits it as the send button submits what is typed, and asking for its options opens Send Options for it.
+/// The list the saved prompts button of the message box pops up: the saved prompts the workspace offers, read anew each time it opens, so what was changed in the settings by any client is there. Choosing one submits it as the send button submits what is typed, and asking for its options opens Send Options for it. The listing that combines prompts reads them through it too.
 /// </summary>
 internal sealed class PromptPickerViewModel : ViewModelBase
 {

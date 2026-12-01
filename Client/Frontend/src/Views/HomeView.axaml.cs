@@ -97,6 +97,19 @@ public sealed partial class HomeView : UserControl
             };
         }
 
+        if (this.FindControl<Grid>("CombinePromptsPanel") is { } combiner && this.FindControl<Border>("CombinePromptsCard") is { } combinerCard)
+        {
+            // It takes the keyboard as Send Options does, in place of the list of saved prompts if that is open.
+            combiner.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == Visual.IsVisibleProperty && combiner.IsVisible)
+                {
+                    this.FindControl<TouchButton>("SavedPromptsButton")?.Flyout?.Hide();
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => combinerCard.Focus(), Avalonia.Threading.DispatcherPriority.Background);
+                }
+            };
+        }
+
         if (this.FindControl<Grid>("LoopEditorPanel") is { } loopEditor && this.FindControl<Border>("LoopEditorCard") is { } loopCard)
         {
             // It takes the keyboard as Send Options does, but not its prompt, which would raise the keyboard of a phone before anything is to be typed.
@@ -510,12 +523,13 @@ public sealed partial class HomeView : UserControl
         return submit is not null;
     }
 
-    // Enter goes ahead with what Send Options or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
+    // Enter goes ahead with what Send Options, the listing that combines prompts or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
     private bool SubmissionKey(HomeViewModel home, Avalonia.Input.KeyEventArgs args)
     {
         (ICommand confirm, ICommand cancel, string card, string leaving)? shown = home.Active switch
         {
             { SendOptions: { IsOpen: true } options } => (options.ConfirmCommand, options.CancelCommand, "SendOptionsCard", "SendOptionsCancel"),
+            { PromptCombiner: { IsOpen: true } combined } => (combined.ConfirmCommand, combined.CancelCommand, "CombinePromptsCard", "CombinePromptsCancel"),
             { LoopEditor: { IsOpen: true } editor } => (editor.SaveCommand, editor.CloseCommand, "LoopEditorCard", "LoopEditorClose"),
             _ => null
         };
@@ -1225,6 +1239,23 @@ public sealed partial class HomeView : UserControl
             }
 
             Avalonia.Threading.Dispatcher.UIThread.Post(scroller.ScrollToEnd, Avalonia.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    private void CloseCombinePrompts(object? sender, Avalonia.Input.PointerPressedEventArgs args)
+    {
+        if (DataContext is HomeViewModel { Active: { } active })
+        {
+            active.PromptCombiner.IsOpen = false;
+        }
+    }
+
+    // Choosing a prompt of one's own is the start of typing it.
+    private void OnCombineCustomClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if (sender is CheckBox { IsChecked: true } && this.FindControl<TextBox>("CombineCustomPrompt") is { } box)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => box.Focus(), Avalonia.Threading.DispatcherPriority.Background);
         }
     }
 

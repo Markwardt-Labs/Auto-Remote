@@ -46,6 +46,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         SendOptions.Delegated += tasks => Delegated?.Invoke(tasks);
         OpenSendOptionsCommand = new AsyncCommand(parameter => SendOptions.Open(parameter as SavedPrompt), () => delegation is null, false);
         PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, prompt => SendOptions.Open(prompt));
+        PromptCombiner = new PromptCombinerViewModel(PromptPicker, () => delegation is null, (prompt, sent) => SendOptions.Open(prompt, sent));
         SubmitCommand = new AsyncCommand(_ => Submit(), () => delegation is null && Chat.HasContent && (Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
@@ -387,6 +388,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets the list of saved prompts the message box pops up.
     /// </summary>
     public PromptPickerViewModel PromptPicker { get; }
+
+    /// <summary>
+    /// Gets the listing that asking the saved prompts button for its options opens, which combines prompts.
+    /// </summary>
+    public PromptCombinerViewModel PromptCombiner { get; }
 
     /// <summary>
     /// Gets the command that opens Send Options.
@@ -786,6 +792,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Files.RunsScripts = delegation is null;
         Settings.IsLocked = delegation is not null;
         OpenSendOptionsCommand.Refresh();
+        PromptCombiner.OpenCommand.Refresh();
         EditLoopCommand.Refresh();
         SubmitCommand.Refresh();
         RunInNewSessionCommand.Refresh();
@@ -793,6 +800,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         if (delegation is not null)
         {
             SendOptions.IsOpen = false;
+            PromptCombiner.IsOpen = false;
         }
 
         Raise(nameof(StopTip));

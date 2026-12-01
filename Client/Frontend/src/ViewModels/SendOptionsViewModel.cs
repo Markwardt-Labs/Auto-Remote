@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Send Options panel of a workspace: what is submitted (what is in the message box, or a saved prompt, as what it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
+/// The Send Options panel of a workspace: what is submitted (what is in the message box, or a saved prompt or a combination of prompts, as what it is opened from says), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
 /// </summary>
 internal sealed class SendOptionsViewModel : ViewModelBase
 {
@@ -65,8 +65,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool isOpen;
 
-    // The saved prompt that is submitted, or null for what is in the message box.
+    // The saved or combined prompt that is submitted, or null for what is in the message box.
     private SavedPrompt? saved;
+
+    // Told once that prompt was taken.
+    private Action? taken;
 
     private SendWhen when;
 
@@ -125,7 +128,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets what is submitted, which cannot be changed, since it follows from what the panel is opened from: the name of a saved prompt, or "Custom" for what is in the message box.
+    /// Gets what is submitted, which cannot be changed, since it follows from what the panel is opened from: the name of a saved prompt, the names of combined ones, or "Custom" for what is in the message box.
     /// </summary>
     public string SubmissionTitle => saved?.Name ?? "Custom";
 
@@ -441,13 +444,15 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <summary>
     /// Opens the panel on sending to this chat now, or next while the chat takes nothing at once.
     /// </summary>
-    /// <param name="prompt">The saved prompt it submits, or <see langword="null" /> for what is in the message box.</param>
+    /// <param name="prompt">The saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
+    /// <param name="sent">Run once the prompt was sent, queued, made a loop or given to a new session, if anything is to be.</param>
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
-    public async Task Open(SavedPrompt? prompt = null)
+    public async Task Open(SavedPrompt? prompt = null, Action? sent = null)
     {
         int mine = ++turn;
         Error = null;
         saved = prompt;
+        taken = sent;
         when = CanSendNow ? SendWhen.Now : SendWhen.Next;
         isNewSession = false;
         commitsNow = false;
@@ -619,13 +624,13 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         {
             bool commit = commitsQueued;
             IsOpen = false;
-            await (saved is null ? chat.QueueTyped(commit) : chat.QueuePrompt(saved.Prompt, commit));
+            await (saved is null ? chat.QueueTyped(commit) : chat.QueuePrompt(saved.Prompt, commit, taken));
         }
         else
         {
             bool commit = git.IsRepo && commitsNow;
             IsOpen = false;
-            await (saved is null ? chat.SendTyped(commit) : chat.SendPrompt(saved.Prompt, commit));
+            await (saved is null ? chat.SendTyped(commit) : chat.SendPrompt(saved.Prompt, commit, taken));
         }
     }
 
@@ -633,6 +638,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         string typed = chat.Input;
         bool sendsTyped = saved is null;
+        Action? sent = taken;
         LoopSettings settings;
 
         try
@@ -654,6 +660,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             {
                 Take(typed);
             }
+
+            sent?.Invoke();
         });
     }
 
@@ -661,6 +669,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         string given = name.Trim();
         bool fromBox = saved is null;
+        Action? sent = taken;
         string typed = chat.Input;
         string task = SubmittedText;
 
@@ -688,6 +697,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
                     Take(typed);
                 }
 
+                sent?.Invoke();
                 chat.Notice = "The task was delegated.";
                 Delegated?.Invoke(added);
             });
@@ -712,6 +722,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
                 Take(typed);
             }
 
+            sent?.Invoke();
             SessionMade?.Invoke(session!);
         });
     }
