@@ -29,6 +29,35 @@ public sealed class GitServiceTests
         Assert.Equal(0, process.ExitCode);
     }
 
+    private string Output(string folder, params string[] arguments)
+    {
+        ProcessStartInfo start = new("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+
+        foreach (string argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using Process process = Process.Start(start)!;
+        string output = process.StandardOutput.ReadToEnd();
+        process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+        return output.Trim();
+    }
+
+    private void Hook(TempFolder temp, string script)
+    {
+        string path = temp.Combine(".git/hooks/pre-commit");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, $"#!/bin/sh\n{script}\n");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     private void Write(TempFolder temp, string name, string text)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(temp.Combine(name))!);
@@ -110,13 +139,98 @@ public sealed class GitServiceTests
     }
 
     [Fact]
-    public async Task Commit_RefusesWhenThereIsNothingToCommit()
+    public async Task Commit_MakesNoCommitWhenThereIsNothingToCommit()
     {
         using TempFolder temp = await Repo();
+        // Written anew with what it held already.
+        Write(temp, "a.txt", "one\ntwo\nthree\n");
+        string before = Output(temp.Path, "rev-parse", "HEAD");
 
-        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => git.Commit(temp.Path, "again", CancellationToken.None));
+        Assert.False(await git.HasChangesToCommit(temp.Path, CancellationToken.None));
+        Assert.False(await git.Commit(temp.Path, "again", CancellationToken.None));
 
-        Assert.Contains("nothing to commit", exception.Message);
+        Assert.Equal(before, Output(temp.Path, "rev-parse", "HEAD"));
+    }
+
+    [Fact]
+    public async Task Commit_MakesNoCommitInARepositoryWithoutCommitsOrFiles()
+    {
+        using TempFolder temp = new();
+        await git.SetRemote(temp.Path, "/nonexistent/app.git", CancellationToken.None);
+
+        Assert.False(await git.Commit(temp.Path, "nothing", CancellationToken.None));
+
+        Assert.Equal("0", Output(temp.Path, "rev-list", "--all", "--count"));
+    }
+
+    // Git looks for something to commit before it runs the hook, and then commits what the hook leaves, also when that is nothing.
+    [Theory]
+    [InlineData("printf 'one\\ntwo\\nthree\\n' > a.txt\ngit add a.txt", "")]
+    [InlineData("git reset -q", "M a.txt")]
+    public async Task Commit_TakesBackTheEmptyCommitGitMakesWhenAPreCommitHookTakesTheChangesBack(string hook, string left)
+    {
+        using TempFolder temp = await Repo();
+        Hook(temp, hook);
+        Write(temp, "a.txt", "one\ntwo\nthree   \n");
+        string before = Output(temp.Path, "rev-parse", "HEAD");
+
+        Assert.True(await git.HasChangesToCommit(temp.Path, CancellationToken.None));
+        Assert.False(await git.Commit(temp.Path, "spaces", CancellationToken.None));
+
+        Assert.Equal((before, "1"), (Output(temp.Path, "rev-parse", "HEAD"), Output(temp.Path, "rev-list", "--all", "--count")));
+        // The branch is still checked out, and what the hook left in the files is left there.
+        Assert.NotEmpty(Output(temp.Path, "symbolic-ref", "--short", "HEAD"));
+        Assert.Equal(left, Output(temp.Path, "status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task Commit_TakesBackAnEmptyFirstCommit()
+    {
+        using TempFolder temp = new();
+        await git.SetRemote(temp.Path, "/nonexistent/app.git", CancellationToken.None);
+        Hook(temp, "git rm -q -r --cached .");
+        Write(temp, "a.txt", "one");
+
+        Assert.False(await git.Commit(temp.Path, "first", CancellationToken.None));
+
+        Assert.Equal("0", Output(temp.Path, "rev-list", "--all", "--count"));
+        Assert.Equal("?? a.txt", Output(temp.Path, "status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task Commit_KeepsACommitOfWhatAPreCommitHookChanged()
+    {
+        using TempFolder temp = await Repo();
+        Hook(temp, "echo formatted > a.txt\ngit add a.txt");
+        Write(temp, "a.txt", "unformatted");
+
+        Assert.True(await git.Commit(temp.Path, "second", CancellationToken.None));
+
+        Assert.Equal(("second", "formatted"), (Output(temp.Path, "log", "-1", "--format=%s"), Output(temp.Path, "show", "HEAD:a.txt")));
+    }
+
+    [Fact]
+    public async Task Commit_TakesNothingOfWhatIsOnlyInsideASubmoduleButTakesItsNewCommit()
+    {
+        using TempFolder library = await Repo();
+        using TempFolder temp = await Repo();
+        Run(temp.Path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library.Path, "lib");
+        // Set so, git would not tell of the submodule at all.
+        Run(temp.Path, "config", "diff.ignoreSubmodules", "all");
+        Run(temp.Path, "add", "-A");
+        Run(temp.Path, "commit", "-q", "-m", "library");
+        Write(temp, "lib/a.txt", "changed inside");
+        Write(temp, "lib/new.txt", "new inside");
+
+        Assert.False(await git.HasChangesToCommit(temp.Path, CancellationToken.None));
+        Assert.False(await git.Commit(temp.Path, "inside", CancellationToken.None));
+        Assert.Equal("library", Output(temp.Path, "log", "-1", "--format=%s"));
+
+        Run(temp.Combine("lib"), "add", "-A");
+        Run(temp.Combine("lib"), "commit", "-q", "-m", "inside");
+
+        Assert.True(await git.Commit(temp.Path, "newer library", CancellationToken.None));
+        Assert.Equal("newer library", Output(temp.Path, "log", "-1", "--format=%s"));
     }
 
     [Fact]

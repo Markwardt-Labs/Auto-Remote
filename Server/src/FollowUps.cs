@@ -1505,7 +1505,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             WorkspaceInfo workspace = await workspaces.Get(id, stopping);
             GitStatus status = await git.Status(workspace.Folder, stopping);
 
-            if (status is { IsRepo: true, HasChanges: true })
+            // Work that leaves nothing a commit would take gets none, and the AI is not asked to describe it.
+            if (status is { IsRepo: true, HasChanges: true } && await git.HasChangesToCommit(workspace.Folder, stopping))
             {
                 if (!status.HasIdentity)
                 {
@@ -1519,7 +1520,13 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     // A stop that came before there was an action to cancel is honored here.
                     RequireNotStopped(id);
                     string message = await versioning.CommitMessage(workspace, token);
-                    await git.Commit(workspace.Folder, message, token);
+
+                    // The changes may be gone by now, also by what a hook of the repository does with them.
+                    if (!await git.Commit(workspace.Folder, message, token))
+                    {
+                        return;
+                    }
+
                     subject = message;
                     pushed = await git.IsPushed(workspace.Folder, token);
                     // Last, since a commit that is stopped or fails before here is undone.

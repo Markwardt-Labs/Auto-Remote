@@ -24,7 +24,9 @@ What the AI is sent for new work may get an addition the chat does not show: wha
 
 ## Commits
 
-A commit is the one the Auto Commit action makes: the AI writes the message, then everything uncommitted is committed and pushed when there is an `origin`. It takes all uncommitted changes, whoever made them. Nothing is done outside a git repository or when there is nothing to commit. A commit or push that fails is flagged and told to the next turn.
+A commit is the one the Auto Commit action makes: the AI writes the message, then everything uncommitted is committed and pushed when there is an `origin`. It takes all uncommitted changes, whoever made them. Nothing is done outside a git repository or when there is nothing to commit, and that is no failure.
+
+No commit without changes is ever left behind. Before it asks for a message, the server leaves out what a commit cannot take, which is the files only inside a submodule that otherwise shows the workspace as changed. Git itself decides whether there is something to commit before it runs the pre-commit hook, so a hook that takes the changes back, such as a formatter undoing edits that were only formatting, would leave an empty commit. After every commit the server therefore compares it with the one before, and takes back one that changes nothing before anything is pushed; a merge is kept, since it records the merge whatever its files. A commit or push that fails is flagged and told to the next turn.
 
 The chat notes every commit made this way with its message, since the chat is where the user follows what happened. The note is the last step of the git action, because an action that is stopped or fails before it ends is undone, commit included: a note therefore only ever names a commit that stays, and it is in the chat while the workspace is still taken, ahead of any new work. A failed push does not undo a commit. The version menu's Auto Commit commits with an ordinary `GitCommit`, so it says with `autoCommit` that its commit is to be noted.
 

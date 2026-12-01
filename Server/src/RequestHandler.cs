@@ -752,7 +752,12 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         async (folder, token) =>
         {
             string message = Require(request.Text, "message").Trim() is { Length: > 0 } given ? given : throw new RequestException("Enter a commit message.");
-            await git.Commit(folder, message, token);
+
+            if (!await git.Commit(folder, message, token))
+            {
+                throw new RequestException("There is nothing to commit.");
+            }
+
 
             if (request.AutoCommit == true)
             {

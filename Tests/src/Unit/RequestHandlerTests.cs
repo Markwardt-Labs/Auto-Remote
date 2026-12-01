@@ -72,6 +72,7 @@ public sealed class RequestHandlerTests
 
     public RequestHandlerTests()
     {
+        git.Setup(x => x.Commit(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         activity = new WorkspaceActivity(events.Object);
         queue.Setup(x => x.Submit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<WorkSource>(), It.IsAny<CancellationToken>())).Returns(async (Guid id, string text, WorkSource _, CancellationToken cancellation) =>
         {
@@ -819,13 +820,24 @@ public sealed class RequestHandlerTests
     [InlineData(true, true, 0)]
     public async Task Handle_GitCommit_NotesOnlyAnAutoCommitThatWasMadeInTheChat(bool? autoCommit, bool fails, int noted)
     {
-        git.Setup(x => x.Commit(workspace.Folder, "message", It.IsAny<CancellationToken>())).Returns(() => fails ? Task.FromException(new RequestException("There is nothing to commit.")) : Task.CompletedTask);
+        git.Setup(x => x.Commit(workspace.Folder, "message", It.IsAny<CancellationToken>())).Returns(() => fails ? Task.FromException<bool>(new RequestException("A hook refused it.")) : Task.FromResult(true));
 
         RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GitCommit, WorkspaceId = workspace.Id, Text = " message ", AutoCommit = autoCommit }, owner, CancellationToken.None);
 
         Assert.Equal(fails, response.Error is not null);
         prompts.Verify(x => x.NoteCommit(workspace.Id, "message"), Times.Exactly(noted));
         prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Exactly(noted));
+    }
+
+    [Fact]
+    public async Task Handle_GitCommit_SaysWhenThereIsNothingToCommitAndNotesNone()
+    {
+        git.Setup(x => x.Commit(workspace.Folder, "message", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GitCommit, WorkspaceId = workspace.Id, Text = "message", AutoCommit = true }, owner, CancellationToken.None);
+
+        Assert.Equal("There is nothing to commit.", response.Error);
+        prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]

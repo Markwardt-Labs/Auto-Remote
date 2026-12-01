@@ -39,7 +39,8 @@ public sealed class FollowUpsTests : IAsyncLifetime
             return Task.CompletedTask;
         });
         git.Setup(x => x.Status(workspace.Folder, It.IsAny<CancellationToken>())).ReturnsAsync(() => status);
-        git.Setup(x => x.Commit(workspace.Folder, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback(() => Log("committed")).Returns(Task.CompletedTask);
+        git.Setup(x => x.HasChangesToCommit(workspace.Folder, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        git.Setup(x => x.Commit(workspace.Folder, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback(() => Log("committed")).ReturnsAsync(true);
         git.Setup(x => x.IsPushed(workspace.Folder, It.IsAny<CancellationToken>())).ReturnsAsync(() => pushed);
         versioning.Setup(x => x.PerformClaimed(workspace, It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>())).Returns(async (WorkspaceInfo _, Func<CancellationToken, Task> action, CancellationToken cancellation) =>
         {
@@ -689,6 +690,46 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Until(() => Failed("Auto commit failed: A hook refused it."));
         await Until(() => activity.Get(workspace.Id) == WorkspaceState.Ready);
         prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+    }
+
+    // A submodule that only holds files of its own that are not committed shows as changed, which a commit takes nothing of.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WorkThatLeavesNothingACommitWouldTake_GetsNoCommitAndTheAiIsNotAskedForAMessage(bool showsAsChanged)
+    {
+        await Open();
+        status = status with { HasChanges = showsAsChanged, HasIdentity = false };
+        git.Setup(x => x.HasChangesToCommit(workspace.Folder, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
+
+        End();
+
+        await Until(() => followUps.Get(workspace.Id) == AutoCommitState.Off && activity.Get(workspace.Id) == WorkspaceState.Ready);
+        versioning.Verify(x => x.CommitMessage(It.IsAny<WorkspaceInfo>(), It.IsAny<CancellationToken>()), Times.Never);
+        git.Verify(x => x.Commit(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+        Assert.DoesNotContain(published, item => item.Kind == RemoteEventKind.Failed);
+    }
+
+    // A hook of the repository can take the changes back, so that the commit finds nothing after all.
+    [Fact]
+    public async Task ACommitThatFindsNothingAfterAll_IsNotNotedNorTakenForAFailureAndWhatWaitsGoesOn()
+    {
+        await Open();
+        git.Setup(x => x.Commit(workspace.Folder, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        await Queue("first");
+        await Queue("second");
+        await Until(() => Sent().Count == 1);
+
+        End();
+
+        await Until(() => Sent().Count == 2);
+        git.Verify(x => x.Commit(workspace.Folder, "Add the thing", It.IsAny<CancellationToken>()), Times.Once);
+        git.Verify(x => x.IsPushed(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        prompts.Verify(x => x.NoteCommit(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+        Assert.DoesNotContain(published, item => item.Kind == RemoteEventKind.Failed);
     }
 
     private bool Failed(string error)

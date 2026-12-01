@@ -337,6 +337,47 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(["My own commit", "Add the second file", "Add gated-one", "first"], await Commits(workspace.Id));
     }
 
+    // With the hook, the work leaves a change that is gone by the time git has run it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AutoCommit_MakesNoCommitForWorkThatLeavesNoChange(bool undoneByHook)
+    {
+        (WorkspaceInfo workspace, string folder) = await Repository(undoneByHook ? "formatted-away" : "unchanged");
+        string file = Path.Combine(folder, "first.txt");
+
+        if (undoneByHook)
+        {
+            string hook = Path.Combine(folder, ".git", "hooks", "pre-commit");
+            Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+            File.WriteAllText(hook, "#!/bin/sh\nprintf 'first\\n' > first.txt\ngit add first.txt\n");
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        await connection.Prompt(workspace.Id, "gate idle", CancellationToken.None);
+        await Working(workspace.Id);
+        await connection.SetAutoCommit(workspace.Id, true, CancellationToken.None);
+        File.WriteAllText(file, undoneByHook ? "first   \n" : "first\n");
+
+        Gate("gate idle").Release();
+        await Idle(workspace.Id);
+
+        Assert.Equal(["first"], await Commits(workspace.Id));
+        Assert.Equal("first\n", File.ReadAllText(file));
+        Assert.DoesNotContain((await connection.GetHistory(workspace.Id, null, 100, null, CancellationToken.None)).Messages, message => message.IsCommit);
+        ActivityEntry done = Assert.Single((await connection.GetActivity(workspace.Id, null, 10, CancellationToken.None)).Entries);
+        Assert.Equal((ActivityOutcome.Done, null, null, false), (done.Outcome, done.Commit, done.CommitError, done.NeedsAttention));
+
+        lock (received)
+        {
+            Assert.DoesNotContain(received, item => item.Kind == RemoteEventKind.Failed);
+        }
+    }
+
     [Fact]
     public async Task QueuedInputs_RunInOrderAndQueuingToCommitDuringASentMessageCommitsItFirstSoEachGetsACommitOfItsOwn()
     {

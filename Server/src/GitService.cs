@@ -71,13 +71,22 @@ internal interface IGitService
     Task<bool?> IsPushed(string folder, CancellationToken cancellation);
 
     /// <summary>
-    /// Stages every change and commits it, then pushes the branch when there is a remote, unless it is a side session's; a failing push is ignored.
+    /// Checks whether the working tree holds anything a commit would take. What is only inside a submodule is not, since a commit takes a submodule's commit and not its files.
+    /// </summary>
+    /// <param name="folder">The repository folder.</param>
+    /// <param name="cancellation">Cancels the check.</param>
+    /// <returns><see langword="true" /> if there is.</returns>
+    Task<bool> HasChangesToCommit(string folder, CancellationToken cancellation);
+
+    /// <summary>
+    /// Stages every change and commits it, then pushes the branch when there is a remote, unless it is a side session's; a failing push is ignored. A commit without any change is never left behind.
     /// </summary>
     /// <param name="folder">The workspace folder.</param>
     /// <param name="message">The commit message.</param>
     /// <param name="cancellation">Cancels the call.</param>
-    /// <exception cref="RequestException">The folder is not a repository, there is nothing to commit, or git refused.</exception>
-    Task Commit(string folder, string message, CancellationToken cancellation);
+    /// <returns><see langword="true" /> once committed; <see langword="false" /> when there is nothing to commit, so no commit was made and nothing was pushed.</returns>
+    /// <exception cref="RequestException">The folder is not a repository or git refused.</exception>
+    Task<bool> Commit(string folder, string message, CancellationToken cancellation);
 
     /// <summary>
     /// Discards every change that is not committed, new files included.
@@ -365,23 +374,38 @@ internal sealed class GitService : IGitService
             : await Optional(folder, ["rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{branch}"], cancellation) is { } remote && remote == await Optional(folder, ["rev-parse", "HEAD"], cancellation);
 
     /// <inheritdoc />
-    public async Task Commit(string folder, string message, CancellationToken cancellation)
+    public async Task<bool> HasChangesToCommit(string folder, CancellationToken cancellation)
+        => Check(await Run(folder, ["status", "--porcelain", "--ignore-submodules=dirty"], cancellation)).Output.Trim().Length > 0;
+
+    /// <inheritdoc />
+    public async Task<bool> Commit(string folder, string message, CancellationToken cancellation)
     {
         await RequireRepo(folder, cancellation);
         Check(await Run(folder, ["add", "-A"], cancellation));
 
-        if ((await Run(folder, ["diff", "--cached", "--quiet"], cancellation)).ExitCode == 0 && await HasCommits(folder, cancellation))
+        // A submodule whose commit changed counts, whatever git is set to show of submodules.
+        if ((await Run(folder, ["diff", "--cached", "--quiet", "--ignore-submodules=dirty"], cancellation)).ExitCode == 0)
         {
-            throw new RequestException("There is nothing to commit.");
+            return false;
         }
 
+        string? before = await Optional(folder, ["rev-parse", "--verify", "--quiet", "HEAD"], cancellation);
         Check(await Run(folder, ["commit", "-m", message], cancellation));
+
+        // Git looks for something to commit before it runs the pre-commit hook, so a hook that takes the changes back, as a formatter that undoes them does, leaves a commit without any.
+        if (await EmptyCommit(folder, before, CancellationToken.None) is { } empty)
+        {
+            Check(await Run(folder, before is null ? ["update-ref", "-d", "HEAD", empty] : ["update-ref", "-m", "Auto Remote: took back a commit without changes", "HEAD", before, empty], CancellationToken.None));
+            return false;
+        }
 
         // A side session's branch is only ever here: its work reaches others through the main workspace.
         if (await Optional(folder, ["remote", "get-url", "origin"], cancellation) is not null && await Optional(folder, ["symbolic-ref", "--short", "-q", "HEAD"], cancellation) is { } branch && !branch.StartsWith("auto-remote/session/", StringComparison.Ordinal))
         {
             await Run(folder, ["push", "origin", branch], cancellation);
         }
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -751,6 +775,16 @@ internal sealed class GitService : IGitService
     }
 
     private async Task<bool> HasCommits(string folder, CancellationToken cancellation) => (await Run(folder, ["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)).ExitCode == 0;
+
+    // The head, when it is a commit made on top of what was the head that changes nothing, or a first commit without a file. A merge records that it happened, whatever its files.
+    private async Task<string?> EmptyCommit(string folder, string? before, CancellationToken cancellation)
+    {
+        string[] head = Check(await Run(folder, ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@"], cancellation)).Output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        bool empty = before is null
+            ? head.Length == 2 && Check(await Run(folder, ["ls-tree", "HEAD"], cancellation)).Output.Trim().Length == 0
+            : head.Length == 3 && head[2] == before && head[1] == Check(await Run(folder, ["rev-parse", $"{before}^{{tree}}"], cancellation)).Output.Trim();
+        return empty ? head[0] : null;
+    }
 
     private async Task<string?> Parent(string folder, string commit, CancellationToken cancellation)
     {
