@@ -413,7 +413,7 @@ internal sealed class SwarmWorker : ISwarmWorker
     {
         AiEnvironment environment = host.Get();
         (string name, bool accepts, int waiting, SwarmPermissions permissions) = await book.Read(document => (document.Server.Name, document.Server.AcceptDelegatedWork && document.Peers.FirstOrDefault(peer => peer.Identity.Id == peerId)?.AcceptWork == true, document.Incoming.Count(task => task.State == SwarmTaskState.Queued && task.WorkspaceId is null), document.Peers.FirstOrDefault(peer => peer.Identity.Id == peerId)?.Permissions ?? new SwarmPermissions()));
-        List<SwarmCapability> capabilities = [.. Enum.GetValues<AiCapability>().Select(capability => (Capability: capability, Model: Model(environment, capability))).Where(item => item.Model is not null).Select(item => new SwarmCapability { Capability = item.Capability, Model = item.Model!, Context = Context(environment, item.Capability) })];
+        List<SwarmCapability> capabilities = [.. Enum.GetValues<AiCapability>().Select(capability => (Capability: capability, Model: Model(environment, capability))).Where(item => item.Model is not null).Select(item => new SwarmCapability { Capability = item.Capability, Model = item.Model! })];
         IReadOnlyList<string> models = accepts ? await loaded(environment, CancellationToken.None) : [];
         List<AiCapability> warm = capabilities.Where(capability => models.Any(model => model == capability.Model || model.StartsWith($"{capability.Model}-liveai-ctx", StringComparison.Ordinal) || model == $"{capability.Model}:latest")).Select(capability => capability.Capability).ToList();
         return new SwarmProfileBody { Name = name, Version = SwarmProfileBody.DependencyVersion, AcceptsWork = accepts, FreeSlots = accepts ? Math.Max(0, queue.FreeDelegatedSlots - waiting) : 0, Capabilities = capabilities, LoadedCapabilities = warm, Permissions = permissions };
@@ -1166,12 +1166,4 @@ internal sealed class SwarmWorker : ISwarmWorker
 
         return string.IsNullOrWhiteSpace(model) ? null : model.Trim();
     }
-
-    private int? Context(AiEnvironment environment, AiCapability capability) => capability switch
-    {
-        AiCapability.Fast => environment.LocalContexts?.Fast,
-        AiCapability.Balanced => environment.LocalContexts?.Balanced,
-        AiCapability.Strong => environment.LocalContexts?.Strong,
-        _ => environment.LocalContexts?.Max
-    };
 }

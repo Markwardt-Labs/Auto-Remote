@@ -196,21 +196,6 @@ public sealed class ServerConnectionTests
     }
 
     [Fact]
-    public async Task ConfigureOllamaService_SendsTheChoiceAndThePasswordAndReturnsTheEnvironment()
-    {
-        List<RemoteRequest> sent = [];
-        AiEnvironment environment = new() { LocalOptimizeContext = true };
-        Mock<IMessageChannel> channel = Channel(sent, out _, request => new RemoteResponse { Id = request.Id, AiEnvironment = environment });
-        await using ServerConnection connection = new(new ClientWebSocket(), channel.Object, null, _ => throw new IOException("down"), Mock.Of<ILog>(), "box:1", _ => null);
-
-        Task<AiEnvironment> pending = connection.ConfigureOllamaService(true, "pw", CancellationToken.None);
-
-        Assert.Equal(environment, await pending);
-        RemoteRequest request = Assert.Single(sent);
-        Assert.Equal((RemoteCommand.ConfigureOllamaService, true, "pw"), (request.Command, request.Enabled, request.Password));
-    }
-
-    [Fact]
     public async Task TranscribeSavedInputAndDiscardSavedInput_SendTheRecordingAndTheEntryAndAnswerTheList()
     {
         List<RemoteRequest> sent = [];

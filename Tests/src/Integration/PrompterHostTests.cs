@@ -75,15 +75,15 @@ public sealed class PrompterHostTests : IDisposable
             CodexCommand = "codex",
             LocalCommand = "/opt/opencode",
             LocalServer = "http://gpu:8080/v1",
-            LocalModels = Names("gemma"),
-            LocalContexts = new CapabilityContexts { Fast = 4096, Max = 32768 }
+            LocalModels = Names("gemma")
         }, CancellationToken.None);
 
         PromptEnvironment applied = prompter.Environment;
         Assert.Equal(("/opt/claude", "/cfg/claude", "/opt/opencode"), (applied.ClaudeCommand, applied.ClaudeConfigFolder, applied.LocalCommand));
         Assert.Equal(new Uri("http://gpu:8080/v1"), applied.LocalSettings.Server);
         Assert.Equal("gemma", applied.LocalSettings.Models!.Balanced);
-        Assert.Equal((4096, null, 32768), (applied.LocalSettings.Contexts!.Fast, applied.LocalSettings.Contexts.Balanced, applied.LocalSettings.Contexts.Max));
+        // How large a context is, is for Ollama to be configured with on the system.
+        Assert.Null(applied.LocalSettings.Contexts);
         Assert.Equal(AiService.Local, saved.DefaultService);
 
         PrompterHost next = await Configured();
@@ -268,7 +268,6 @@ public sealed class PrompterHostTests : IDisposable
         AiEnvironment[] bad =
         [
             good with { LocalServer = "localhost:11434" },
-            good with { LocalContexts = new CapabilityContexts { Fast = 0 } },
             good with { LocalModels = new CapabilityNames { Fast = "only-one" } },
             good with { ImageGeneration = ImageGenerationKind.OpenAi },
             good with { ImageGeneration = ImageGenerationKind.Local, LocalImageModels = new CapabilityNames { Fast = "a" } },
@@ -508,19 +507,35 @@ public sealed class PrompterHostTests : IDisposable
     }
 
     [Fact]
-    public async Task Set_StoresTheOllamaSettingsKeepsTheNoteOutOfTheFileAndReportsTheNoteWhenReading()
+    public async Task Set_StoresTheOllamaCommandKeepsTheNoteOutOfTheFileAndReportsTheNoteWhenReading()
     {
         ollama.SetupGet(x => x.Note).Returns("Auto Remote started Ollama.");
         PrompterHost host = Host();
         await host.Configure(Config, CancellationToken.None);
 
-        AiEnvironment saved = await host.Set(host.Get() with { OllamaCommand = "  ", LocalOptimizeContext = true, LocalServerNote = "client note" }, CancellationToken.None);
+        AiEnvironment saved = await host.Set(host.Get() with { OllamaCommand = "  ", LocalServerNote = "client note" }, CancellationToken.None);
 
-        Assert.Equal(("ollama", true, "Auto Remote started Ollama."), (saved.OllamaCommand, saved.LocalOptimizeContext, saved.LocalServerNote));
+        Assert.Equal(("ollama", "Auto Remote started Ollama."), (saved.OllamaCommand, saved.LocalServerNote));
         JsonElement file = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json"))).RootElement;
-        Assert.True(file.GetProperty("localOptimizeContext").GetBoolean());
         Assert.Equal("ollama", file.GetProperty("ollamaCommand").GetString());
         Assert.True(!file.TryGetProperty("localServerNote", out JsonElement note) || note.ValueKind == JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task Configure_ReadsAnEnvironmentThatStillHoldsTheContextSettingsOfAnEarlierReleaseAndLeavesThemOutOfWhatItWritesNext()
+    {
+        await File.WriteAllTextAsync(Path.Combine(temp.Path, "environment.json"), """{ "version": 2, "localOptimizeContext": true, "localContexts": { "fast": 4096 }, "localServer": "http://gpu:8080/v1", "localModels": { "fast": "a", "balanced": "a", "strong": "a", "max": "a" } }""");
+        PrompterHost host = await Configured();
+
+        Assert.Equal("http://gpu:8080/v1", host.Get().LocalServer);
+        Assert.Null(prompter.Environment.LocalSettings.Contexts);
+
+        await host.Set(host.Get() with { StatusMinutes = 7 }, CancellationToken.None);
+
+        string written = await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json"));
+        Assert.DoesNotContain("localOptimizeContext", written);
+        Assert.DoesNotContain("localContexts", written);
+        Assert.Contains("http://gpu:8080/v1", written);
     }
 
     [Fact]
@@ -529,12 +544,12 @@ public sealed class PrompterHostTests : IDisposable
         PrompterHost host = Host();
         await host.Configure(Config, CancellationToken.None);
 
-        await host.Set(host.Get() with { LocalOptimizeContext = true }, CancellationToken.None);
+        await host.Set(host.Get() with { StatusMinutes = 7 }, CancellationToken.None);
         ollama.Verify(x => x.Ensure(It.IsAny<AiEnvironment>(), It.IsAny<CancellationToken>()), Times.Never);
 
         await host.Set(host.Get() with { LocalModels = new CapabilityNames { Fast = "gemma4:26b", Balanced = "gemma4:26b", Strong = "gemma4:26b", Max = "gemma4:26b" } }, CancellationToken.None);
 
-        ollama.Verify(x => x.Ensure(It.Is<AiEnvironment>(environment => environment.LocalOptimizeContext && environment.LocalModels.Fast == "gemma4:26b"), It.IsAny<CancellationToken>()), Times.Once);
+        ollama.Verify(x => x.Ensure(It.Is<AiEnvironment>(environment => environment.LocalModels.Fast == "gemma4:26b"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -704,50 +719,6 @@ public sealed class PrompterHostTests : IDisposable
         Assert.Contains("command", exception.Message);
         Assert.Equal(new CapabilityNames(), saved.LocalModels);
         Assert.Equal(new WorkspaceDefaults(), saved.NewWorkspaces);
-    }
-
-    [Fact]
-    public async Task ConfigureOllamaService_StoresTheSettingAndReportsTheServiceStateOnceTheServiceWasChanged()
-    {
-        ollama.SetupGet(x => x.ServiceControl).Returns(true);
-        ollama.SetupGet(x => x.ServiceNeedsPassword).Returns(true);
-        ollama.Setup(x => x.ConfigureService(It.IsAny<AiEnvironment>(), true, "pw", It.IsAny<CancellationToken>())).ReturnsAsync(new RootResult(RootOutcome.Done));
-        PrompterHost host = await Configured();
-
-        AiEnvironment saved = await host.ConfigureOllamaService(true, "pw", CancellationToken.None);
-
-        Assert.Equal((true, true, true), (saved.LocalOptimizeContext, saved.OllamaServiceControl, saved.OllamaServiceNeedsPassword));
-        Assert.True(host.Get().LocalOptimizeContext);
-        JsonElement file = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json"))).RootElement;
-        Assert.True(file.GetProperty("localOptimizeContext").GetBoolean());
-        Assert.False(file.TryGetProperty("ollamaServiceControl", out JsonElement control) && control.ValueKind == JsonValueKind.True);
-        Assert.DoesNotContain("pw", await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")));
-    }
-
-    [Fact]
-    public async Task ConfigureOllamaService_RefusesAWrongPasswordAndLeavesTheSettingAlone()
-    {
-        ollama.Setup(x => x.ConfigureService(It.IsAny<AiEnvironment>(), true, "bad", It.IsAny<CancellationToken>())).ReturnsAsync(new RootResult(RootOutcome.WrongPassword));
-        PrompterHost host = await Configured();
-
-        RequestException failure = await Assert.ThrowsAsync<RequestException>(() => host.ConfigureOllamaService(true, "bad", CancellationToken.None));
-
-        Assert.Equal("The password was not accepted.", failure.Message);
-        Assert.False(host.Get().LocalOptimizeContext);
-    }
-
-    [Fact]
-    public async Task ConfigureOllamaService_PassesOnWhyTheServiceCouldNotBeChanged()
-    {
-        ollama.Setup(x => x.ConfigureService(It.IsAny<AiEnvironment>(), false, null, It.IsAny<CancellationToken>())).ReturnsAsync(new RootResult(RootOutcome.NotAllowed, "This user may not use sudo on the server."));
-        ollama.Setup(x => x.ConfigureService(It.IsAny<AiEnvironment>(), true, null, It.IsAny<CancellationToken>())).ReturnsAsync(new RootResult(RootOutcome.Failed));
-        PrompterHost host = await Configured();
-
-        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => host.ConfigureOllamaService(false, null, CancellationToken.None));
-        RequestException vague = await Assert.ThrowsAsync<RequestException>(() => host.ConfigureOllamaService(true, null, CancellationToken.None));
-
-        Assert.Equal("This user may not use sudo on the server.", refused.Message);
-        Assert.Equal("Configuring the Ollama service failed.", vague.Message);
     }
 
     [Fact]

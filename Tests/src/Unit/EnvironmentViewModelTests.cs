@@ -16,7 +16,6 @@ public sealed class EnvironmentViewModelTests
         LocalCommand = "opencode",
         LocalServer = "http://localhost:11434/v1",
         LocalModels = new CapabilityNames { Fast = "small", Balanced = "mid", Strong = "big", Max = "huge" },
-        LocalContexts = new CapabilityContexts { Fast = 8192, Max = 65536 },
         ImageGeneration = ImageGenerationKind.Local,
         LocalImageServer = "http://localhost:7860",
         LocalImageModels = new CapabilityNames { Fast = "a", Balanced = "b", Strong = "c", Max = "d" },
@@ -105,7 +104,6 @@ public sealed class EnvironmentViewModelTests
         Assert.Equal(string.Empty, model.ClaudeApiKey);
         Assert.Equal(("opencode", "http://localhost:11434/v1"), (model.LocalCommand, model.LocalServer));
         Assert.Equal(["small", "mid", "big", "huge"], model.LocalRows.Select(row => row.Model));
-        Assert.Equal([8192m, null, null, 65536m], model.LocalRows.Select(row => row.Context));
         Assert.Equal(ImageGenerationKind.Local, model.SelectedImage.Value);
         Assert.True(model.UsesLocalImages);
         Assert.False(model.UsesOpenAi);
@@ -113,21 +111,20 @@ public sealed class EnvironmentViewModelTests
     }
 
     [Fact]
-    public async Task TheOllamaSettingsAreShownEditedAndSentWhileTheNoteOfTheServerIsOnlyShown()
+    public async Task TheOllamaCommandIsShownEditedAndSentWhileTheNoteOfTheServerIsOnlyShown()
     {
-        EnvironmentViewModel model = Open(Current with { OllamaCommand = "/opt/ollama", LocalOptimizeContext = true, LocalServerNote = "Ollama already runs outside Auto Remote." });
+        EnvironmentViewModel model = Open(Current with { OllamaCommand = "/opt/ollama", LocalServerNote = "Auto Remote started Ollama." });
 
         await model.Load();
 
-        Assert.Equal(("/opt/ollama", true, true, "Ollama already runs outside Auto Remote."), (model.OllamaCommand, model.LocalOptimizeContext, model.HasLocalServerNote, model.LocalServerNote));
+        Assert.Equal(("/opt/ollama", true, "Auto Remote started Ollama."), (model.OllamaCommand, model.HasLocalServerNote, model.LocalServerNote));
 
-        model.LocalOptimizeContext = false;
         model.OllamaCommand = " ollama ";
         model.CloseCommand.Execute(null);
         await Until(() => saved.Count == 1);
 
         AiEnvironment sent = Assert.Single(saved);
-        Assert.Equal(("ollama", false, null), (sent.OllamaCommand, sent.LocalOptimizeContext, sent.LocalServerNote));
+        Assert.Equal(("ollama", null), (sent.OllamaCommand, sent.LocalServerNote));
     }
 
     [Fact]
@@ -287,7 +284,6 @@ public sealed class EnvironmentViewModelTests
         model.SelectedDefault = model.Services.Single(choice => choice.Service == AiService.Local);
         model.ClaudeCommand = " /opt/claude ";
         model.LocalRows[0].Model = "tiny";
-        model.LocalRows[0].Context = 4096;
 
         model.CloseCommand.Execute(null);
         await Until(() => saved.Count == 1);
@@ -300,7 +296,6 @@ public sealed class EnvironmentViewModelTests
         Assert.Equal("/home/me/.claude-work", sent.ClaudeConfigFolder);
         Assert.Null(sent.CodexConfigFolder);
         Assert.Equal(new CapabilityNames { Fast = "tiny", Balanced = "mid", Strong = "big", Max = "huge" }, sent.LocalModels);
-        Assert.Equal(new CapabilityContexts { Fast = 4096, Max = 65536 }, sent.LocalContexts);
         await Until(() => closed);
     }
 
@@ -319,19 +314,6 @@ public sealed class EnvironmentViewModelTests
         Assert.Equal("sk-codex", saved[0].CodexApiKey);
         Assert.Equal(string.Empty, saved[0].ClaudeApiKey);
         Assert.Null(saved[0].OpenAiApiKey);
-    }
-
-    [Fact]
-    public async Task Close_SendsNoContextsWhenNoneIsSet()
-    {
-        EnvironmentViewModel model = Open(Current with { LocalContexts = null });
-        await model.Load();
-        model.ClaudeCommand = "claude2";
-
-        model.CloseCommand.Execute(null);
-        await Until(() => saved.Count == 1);
-
-        Assert.Null(saved[0].LocalContexts);
     }
 
     [Fact]
@@ -490,94 +472,5 @@ public sealed class EnvironmentViewModelTests
 
         Assert.False(model.HasError);
         Assert.Equal("claude2", saved.Single().ClaudeCommand);
-    }
-
-    [Fact]
-    public async Task SwitchingOptimizeContextWithoutAControllableServiceOpensNoDialog()
-    {
-        EnvironmentViewModel model = Open();
-        await model.Load();
-
-        model.LocalOptimizeContext = true;
-
-        Assert.False(model.IsServiceDialogOpen);
-        Assert.False(model.OllamaServiceControl);
-    }
-
-    [Fact]
-    public async Task SwitchingOptimizeContextOnAControllableServiceAsksForThePasswordTheServerNeeds()
-    {
-        EnvironmentViewModel model = Open(Current with { OllamaServiceControl = true, OllamaServiceNeedsPassword = true });
-        await model.Load();
-
-        model.LocalOptimizeContext = true;
-
-        Assert.True(model.IsServiceDialogOpen);
-        Assert.True(model.NeedsServicePassword);
-        Assert.Equal(("Optimize and Restart", "Optimize Ollama context?"), (model.ServiceConfirm, model.ServiceTitle));
-        Assert.Contains("password", model.ServiceText);
-
-        model.CancelServiceCommand.Execute(null);
-
-        Assert.False(model.IsServiceDialogOpen);
-        Assert.False(model.LocalOptimizeContext);
-        connection.Verify(x => x.ConfigureOllamaService(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task ConfirmingSendsThePasswordAppliesTheSettingAndKeepsOtherEditsUnsaved()
-    {
-        EnvironmentViewModel model = Open(Current with { OllamaServiceControl = true, OllamaServiceNeedsPassword = true });
-        await model.Load();
-        model.ClaudeCommand = "claude2";
-        model.LocalOptimizeContext = true;
-        model.ServicePassword = "hunter2";
-        connection.Setup(x => x.ConfigureOllamaService(true, "hunter2", It.IsAny<CancellationToken>())).ReturnsAsync(Current with { OllamaServiceControl = true, OllamaServiceNeedsPassword = false, LocalOptimizeContext = true, LocalServerNote = "Configured." });
-
-        model.ConfirmServiceCommand.Execute(null);
-        await Until(() => !model.IsServiceDialogOpen);
-
-        Assert.Equal(("", true, "claude2", "Configured."), (model.ServicePassword, model.LocalOptimizeContext, model.ClaudeCommand, model.LocalServerNote));
-        Assert.False(model.NeedsServicePassword);
-        Assert.Empty(saved);
-
-        model.CloseCommand.Execute(null);
-        await Until(() => closed);
-
-        Assert.Equal(("claude2", true), (saved.Single().ClaudeCommand, saved.Single().LocalOptimizeContext));
-    }
-
-    [Fact]
-    public async Task ConfirmingWithoutAPasswordNeededSendsNone()
-    {
-        EnvironmentViewModel model = Open(Current with { OllamaServiceControl = true, LocalOptimizeContext = true });
-        await model.Load();
-        model.LocalOptimizeContext = false;
-        model.ServicePassword = "stray";
-        connection.Setup(x => x.ConfigureOllamaService(false, null, It.IsAny<CancellationToken>())).ReturnsAsync(Current with { OllamaServiceControl = true });
-
-        model.ConfirmServiceCommand.Execute(null);
-        await Until(() => !model.IsServiceDialogOpen);
-
-        Assert.Equal(("Restore and Restart", false), (model.ServiceConfirm, model.LocalOptimizeContext));
-        connection.Verify(x => x.ConfigureOllamaService(false, null, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task AWrongPasswordIsShownInTheDialogWhichStaysOpenWithTheFieldCleared()
-    {
-        EnvironmentViewModel model = Open(Current with { OllamaServiceControl = true, OllamaServiceNeedsPassword = true });
-        await model.Load();
-        model.LocalOptimizeContext = true;
-        model.ServicePassword = "bad";
-        connection.Setup(x => x.ConfigureOllamaService(true, "bad", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The password was not accepted."));
-
-        model.ConfirmServiceCommand.Execute(null);
-        await Until(() => model.HasServiceError);
-
-        Assert.Equal("The password was not accepted.", model.ServiceError);
-        Assert.True(model.IsServiceDialogOpen);
-        Assert.Equal(string.Empty, model.ServicePassword);
-        Assert.False(model.HasError);
     }
 }

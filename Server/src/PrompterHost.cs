@@ -24,17 +24,7 @@ internal interface IPrompterHost : IAsyncDisposable
     Task Configure(ServerConfig config, CancellationToken cancellation);
 
     /// <summary>
-    /// Turns the optimized context of the Ollama service on or off with root rights (the drop-in with the variables is written or removed and the service restarted through <c>sudo</c>) and keeps the choice in the environment.
-    /// </summary>
-    /// <param name="enabled">Whether the optimized context is wanted.</param>
-    /// <param name="password">The sudo password of the server's user, or <see langword="null" /> when none is needed. It is used once and never kept or logged.</param>
-    /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>The environment as it now is, without the API keys.</returns>
-    /// <exception cref="RequestException">The server cannot configure the service, the password is not accepted or the change failed.</exception>
-    Task<AiEnvironment> ConfigureOllamaService(bool enabled, string? password, CancellationToken cancellation);
-
-    /// <summary>
-    /// Makes whatever a workspace of a provider runs on ready before its session is made: for the local models, the Ollama they run on (started with the environment's settings when it is not running); nothing for the other providers.
+    /// Makes whatever a workspace of a provider runs on ready before its session is made: for the local models, the Ollama they run on (started when it is not running); nothing for the other providers.
     /// </summary>
     /// <param name="service">The provider of the workspace.</param>
     /// <param name="cancellation">Cancels the wait.</param>
@@ -177,7 +167,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
         string folder = Path.Combine(config.DataFolder, "liveai");
         prompter = create(folder);
         Apply(kept);
-        await local.Refresh(kept, cancellation);
     }
 
     /// <inheritdoc />
@@ -187,29 +176,13 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
     public string? UserInstructions(string? stored) => builtIn.Visible(stored);
 
     /// <inheritdoc />
-    public async Task<AiEnvironment> ConfigureOllamaService(bool enabled, string? password, CancellationToken cancellation)
-    {
-        RootResult result = await local.ConfigureService(kept, enabled, password, cancellation);
-
-        switch (result.Outcome)
-        {
-            case RootOutcome.Done:
-                return await Set(kept with { LocalOptimizeContext = enabled }, cancellation);
-            case RootOutcome.WrongPassword:
-                throw new RequestException("The password was not accepted.");
-            default:
-                throw new RequestException(result.Message ?? "Configuring the Ollama service failed.");
-        }
-    }
-
-    /// <inheritdoc />
     public Task Prepare(AiService service, CancellationToken cancellation) => service == AiService.Local ? local.Ensure(kept, cancellation) : Task.CompletedTask;
 
     /// <inheritdoc />
     public ValueTask DisposeAsync() => local.DisposeAsync();
 
     /// <inheritdoc />
-    public AiEnvironment Get() => kept with { ClaudeApiKey = null, CodexApiKey = null, OpenAiApiKey = null, HasClaudeApiKey = !string.IsNullOrEmpty(kept.ClaudeApiKey), HasCodexApiKey = !string.IsNullOrEmpty(kept.CodexApiKey), HasOpenAiApiKey = !string.IsNullOrEmpty(kept.OpenAiApiKey), LocalServerNote = local.Note, OllamaServiceControl = local.ServiceControl, OllamaServiceNeedsPassword = local.ServiceNeedsPassword };
+    public AiEnvironment Get() => kept with { ClaudeApiKey = null, CodexApiKey = null, OpenAiApiKey = null, HasClaudeApiKey = !string.IsNullOrEmpty(kept.ClaudeApiKey), HasCodexApiKey = !string.IsNullOrEmpty(kept.CodexApiKey), HasOpenAiApiKey = !string.IsNullOrEmpty(kept.OpenAiApiKey), LocalServerNote = local.Note };
 
     /// <inheritdoc />
     public async Task<AiEnvironment> Set(AiEnvironment environment, CancellationToken cancellation)
@@ -246,8 +219,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
                 LocalServer = given.LocalServer.Trim(),
                 OllamaCommand = string.IsNullOrWhiteSpace(given.OllamaCommand) ? defaults.OllamaCommand : given.OllamaCommand.Trim(),
                 LocalServerNote = null,
-                OllamaServiceControl = false,
-                OllamaServiceNeedsPassword = false,
                 LocalImageServer = given.LocalImageServer.Trim()
             };
             Check(next);
@@ -403,11 +374,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
         Address(environment.LocalServer, "The address of the model server");
 
-        if (environment.LocalContexts is { } contexts && new[] { contexts.Fast, contexts.Balanced, contexts.Strong, contexts.Max }.Any(size => size is <= 0))
-        {
-            throw new RequestException("A context size must be more than zero.");
-        }
-
         if (Partial(environment.LocalModels))
         {
             throw new RequestException("Local models need a model for every capability, or none at all.");
@@ -436,7 +402,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
     private void Apply(AiEnvironment environment)
     {
         PromptCapabilityModels? models = Blanks(environment.LocalModels) ? null : new PromptCapabilityModels { Fast = environment.LocalModels.Fast.Trim(), Balanced = environment.LocalModels.Balanced.Trim(), Strong = environment.LocalModels.Strong.Trim(), Max = environment.LocalModels.Max.Trim() };
-        PromptCapabilityContexts? contexts = environment.LocalContexts is { } sizes ? new PromptCapabilityContexts { Fast = sizes.Fast, Balanced = sizes.Balanced, Strong = sizes.Strong, Max = sizes.Max } : null;
         PromptImageSetup? images = environment.ImageGeneration switch
         {
             ImageGenerationKind.OpenAi => new OpenAiImageSetup { ApiKey = environment.OpenAiApiKey! },
@@ -452,7 +417,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
             CodexConfigFolder = environment.CodexConfigFolder,
             CodexApiKey = environment.CodexApiKey,
             LocalCommand = environment.LocalCommand.Trim(),
-            LocalSettings = new PromptServerSettings { Server = Address(environment.LocalServer, "The address of the model server"), Models = models, Contexts = contexts },
+            LocalSettings = new PromptServerSettings { Server = Address(environment.LocalServer, "The address of the model server"), Models = models },
             ImageGeneration = images,
             Capability = Enum.Parse<PromptCapability>(environment.NewWorkspaces.Capability.ToString()),
             Effort = Enum.Parse<PromptEffort>(environment.NewWorkspaces.Effort.ToString()),
@@ -518,7 +483,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
     {
         if (file is not null)
         {
-            await stored.Write(file, JsonSerializer.SerializeToNode(environment with { HasClaudeApiKey = false, HasCodexApiKey = false, HasOpenAiApiKey = false, LocalServerNote = null, OllamaServiceControl = false, OllamaServiceNeedsPassword = false }, options)!.AsObject(), cancellation);
+            await stored.Write(file, JsonSerializer.SerializeToNode(environment with { HasClaudeApiKey = false, HasCodexApiKey = false, HasOpenAiApiKey = false, LocalServerNote = null }, options)!.AsObject(), cancellation);
         }
     }
 }

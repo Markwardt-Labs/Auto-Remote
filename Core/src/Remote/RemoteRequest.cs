@@ -111,14 +111,9 @@ public sealed record RemoteRequest
     public SideSessionStart? Start { get; init; }
 
     /// <summary>
-    /// Gets whether <see cref="RemoteCommand.ConfigureOllamaService" /> turns the optimized context on (<see langword="true" />) or off, whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> or <see cref="RemoteCommand.SetSwarmTaskBringIn" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, or whether <see cref="RemoteCommand.SetAutoCommit" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> turns auto commit on or off.
+    /// Gets whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> or <see cref="RemoteCommand.SetSwarmTaskBringIn" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, or whether <see cref="RemoteCommand.SetAutoCommit" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> turns auto commit on or off.
     /// </summary>
     public bool? Enabled { get; init; }
-
-    /// <summary>
-    /// Gets the sudo password for <see cref="RemoteCommand.ConfigureOllamaService" />, or <see langword="null" /> when the server's user needs none. It is only ever passed to <c>sudo</c> on standard input.
-    /// </summary>
-    public string? Password { get; init; }
 
     /// <summary>
     /// Gets the name the command needs, if any: of a folder, group, side session, branch, tag or attached file, or the git user name.

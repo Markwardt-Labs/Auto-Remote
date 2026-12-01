@@ -91,7 +91,7 @@ internal sealed class DelegationTools(ISwarmBook book, ISwarmCoordinator coordin
             return $"- {peer.Name} (id {peer.Identity.Id}): {delivery}. Nothing is known about it yet.";
         }
 
-        string capabilities = profile.Capabilities.Count > 0 ? string.Join(", ", profile.Capabilities.Select(capability => $"{capability.Capability} ({capability.Model}{(capability.Context is { } context ? $", {context} tokens" : string.Empty)})")) : "no models";
+        string capabilities = profile.Capabilities.Count > 0 ? string.Join(", ", profile.Capabilities.Select(capability => $"{capability.Capability} ({capability.Model})")) : "no models";
         List<string> permissions = [];
 
         if (!profile.Permissions.IsSandboxed)
