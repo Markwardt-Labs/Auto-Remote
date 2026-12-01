@@ -34,7 +34,7 @@ public sealed record PromptPart
     /// <param name="prompt">The prompt.</param>
     /// <param name="parts">The parts it was said to be made of, if any.</param>
     /// <returns>The parts, or <see langword="null" /> when none need keeping.</returns>
-    public static IReadOnlyList<PromptPart>? Kept(string prompt, IReadOnlyList<PromptPart>? parts) => Of(prompt, parts) is var made && made is [{ IsCustom: true }] ? null : made;
+    public static IReadOnlyList<PromptPart>? Kept(string prompt, IReadOnlyList<PromptPart>? parts) => Of(prompt, parts) is IReadOnlyList<PromptPart> made && made is not [{ IsCustom: true }] ? made : null;
 
     /// <summary>
     /// Gets the identifier of the saved prompt this is, or <see langword="null" /> for one of the user's own.

@@ -388,6 +388,7 @@ button.icon.recording { color: var(--danger); }
 .ref .remote-part { margin-left: 4px; opacity: .65; }
 .ref.session { background: transparent; border: 1px dashed; display: inline-flex; align-items: center; gap: 4px; }
 .topbar .title button.sessions { display: inline-flex; align-items: center; gap: 6px; min-width: 0; min-height: 0; padding: 2px 8px; background: transparent; border: 0; font: inherit; }
+.topbar .title button.sessions:hover:not(:disabled) { background: #ffffff40; }
 .topbar .title button.sessions:disabled { opacity: 1; cursor: default; background: transparent; }
 .topbar .title button.sessions .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-marker { flex: none; display: inline-flex; align-items: center; gap: 4px; font: 10.5px system-ui, sans-serif; border: 1px solid var(--accent); border-radius: 3px; padding: 1px 5px; }
@@ -517,6 +518,7 @@ details.section > .stack { padding: 4px 0 12px; }
 .drawer .row .name .ws-done { display: inline-flex; vertical-align: middle; margin-right: 6px; }
 .drawer .row.group .name { font-weight: 600; }
 .drawer .row button { padding: 4px 8px; }
+.drawer .row button.flat:hover:not(:disabled) { background: #ffffff26; }
 .res-row { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; min-width: 0; }
 .res-row.part { margin-left: 16px; }
 .res-head, .res-process { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -3024,11 +3026,16 @@ function lineBox(placeholder) {
     value: {
       get: () => lineBoxText(box),
       set: text => {
+        const selection = getSelection();
+        // Replacing what the box holds puts a caret that was in it at its start, which is no place to type into text that was put in.
+        const held = selection.rangeCount > 0 && box.contains(selection.anchorNode);
         box.replaceChildren(...(text === "" ? [] : text.replace(/\r\n?/g, "\n").split("\n").map(line => h("div", {}, line === "" ? h("br") : line))));
         mark();
 
         if (document.activeElement === box) {
           caretToEnd();
+        } else if (held) {
+          selection.removeAllRanges();
         }
       }
     },
@@ -3063,6 +3070,36 @@ function lineBox(placeholder) {
     }
   };
 
+  // The browser puts a text in line by line, an event for each, which takes minutes for a log. A long text is put in at once instead, which leaves out what undo would take back.
+  const pasteAtOnce = text => {
+    const selection = getSelection();
+    const value = lineBoxText(box);
+    const length = (container, offset) => {
+      const head = document.createRange();
+      head.setStart(box, 0);
+      head.setEnd(container, offset);
+      const holder = document.createElement("div");
+      holder.append(head.cloneContents());
+      return lineBoxText(holder).length;
+    };
+    let from = value.length;
+    let to = value.length;
+
+    if (selection.rangeCount > 0 && box.contains(selection.anchorNode) && box.contains(selection.focusNode)) {
+      const range = selection.getRangeAt(0);
+      from = length(range.startContainer, range.startOffset);
+      to = range.collapsed ? from : length(range.endContainer, range.endOffset);
+    }
+
+    box.value = value.slice(0, from) + text + value.slice(to);
+    const lines = box.value.slice(0, from + text.length).split("\n");
+    const line = box.children[lines.length - 1];
+    const target = line.firstChild?.nodeType === Node.TEXT_NODE ? line.firstChild : line;
+    selection.collapse(target, target === line ? 0 : lines[lines.length - 1].length);
+    line.scrollIntoView({ block: "nearest" });
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
   box.addEventListener("input", mark);
   box.addEventListener("beforeinput", event => {
     if (event.inputType === "insertLineBreak") {
@@ -3081,7 +3118,9 @@ function lineBox(placeholder) {
     event.preventDefault();
     const text = event.clipboardData?.getData("text/plain").replace(/\r\n?/g, "\n");
 
-    if (text) {
+    if (text && text.split("\n").length > 100) {
+      pasteAtOnce(text);
+    } else if (text) {
       document.execCommand("insertText", false, text);
     }
   });

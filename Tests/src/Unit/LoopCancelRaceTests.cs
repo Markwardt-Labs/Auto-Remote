@@ -68,6 +68,9 @@ public sealed class LoopCancelRaceTests
         Assert.Null(told.Last());
     }
 
+    // The start of a run in the line, which the line already ended with nothing when it was dropped.
+    private Task<bool> Dropped(bool dropped) => dropped ? Task.FromResult(false) : new TaskCompletionSource<bool>().Task;
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -85,6 +88,24 @@ public sealed class LoopCancelRaceTests
         Assert.Equal(1, submitted);
         // A run that came to wait in the line after the loop was cancelled is taken out of it again, or it would be sent later.
         queue.Verify(x => x.CancelLoop(workspace.Id), Times.Exactly(waits ? 2 : 1));
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task ALoopCancelledWhileItsRunIsBeingSent_LeavesNoStepWaitingForWorkThatWasTakenOutOfTheLine(bool droppedMeanwhile, int closed)
+    {
+        WorkspaceLoops loops = Create();
+        await Start(loops);
+        await Until(() => submitted == 1);
+
+        await loops.Cancel(workspace.Id);
+        // The line dropped the run while it was being added, so no event is left that would say the work is not coming.
+        sending.SetResult(new WorkTicket(true, Dropped(droppedMeanwhile)));
+        await Task.Delay(200);
+
+        StaysGone(loops);
+        following.Verify(x => x.NotSent(workspace.Id, It.IsAny<Guid>()), Times.Exactly(closed));
     }
 
     [Fact]

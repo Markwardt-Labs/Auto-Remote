@@ -519,6 +519,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
 
         SemaphoreSlim gate = Gate(id);
         await gate.WaitAsync();
+        IReadOnlyList<SavedInput> stored = [];
 
         try
         {
@@ -531,7 +532,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
 
             // A workspace removed meanwhile keeps nothing, so nothing of it is written again.
             await workspaces.Get(id, CancellationToken.None);
-            IReadOnlyList<SavedInput> stored = await Load(id, CancellationToken.None);
+            stored = await Load(id, CancellationToken.None);
 
             if (error is not null)
             {
@@ -539,16 +540,23 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
             }
             else
             {
+                IReadOnlyList<SavedInput> kept = Trim(Newest([.. stored, conversion.Entry with { Text = text, IsConverting = false }]), conversion.Entry.Id);
+                await store.SaveInputs(id, kept, CancellationToken.None);
                 running.Remove(conversion.Entry.Id);
-                stored = Trim(Newest([.. stored, conversion.Entry with { Text = text, IsConverting = false }]), conversion.Entry.Id);
-                await store.SaveInputs(id, stored, CancellationToken.None);
+                stored = kept;
             }
 
             Publish(id, Current(id, stored));
         }
-        catch (Exception exception) when (exception is RequestException or IOException)
+        catch (RequestException)
         {
             Conversions(id).Remove(conversion.Entry.Id);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // What could not be written is not left to look as if it were still being converted.
+            conversion.Entry = conversion.Entry with { IsConverting = false, Error = $"The text could not be saved: {exception.Message}" };
+            Publish(id, Current(id, stored));
         }
         finally
         {

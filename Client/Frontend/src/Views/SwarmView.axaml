@@ -93,7 +93,7 @@
       <ItemsControl ItemsSource="{Binding Tasks}">
         <ItemsControl.ItemTemplate>
           <DataTemplate>
-            <local:TouchButton Command="{Binding $parent[ItemsControl].DataContext.OpenTaskCommand}" CommandParameter="{Binding}" Background="Transparent" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" CornerRadius="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="6,10">
+            <local:TouchButton Classes="flat" Command="{Binding $parent[ItemsControl].DataContext.OpenTaskCommand}" CommandParameter="{Binding}" Background="Transparent" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" CornerRadius="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="6,10">
               <StackPanel Spacing="4">
                 <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
                 <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="12" TextWrapping="Wrap" />

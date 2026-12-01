@@ -312,6 +312,23 @@ public sealed class SavedInputsTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Transcribe_SaysSoWhenTheTextCannotBeSavedInsteadOfLeavingTheEntryConverting(bool deniedAccess)
+    {
+        speech.Setup(x => x.Transcribe(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("hello there");
+        Exception failure = deniedAccess ? new UnauthorizedAccessException("denied") : new IOException("disk full");
+        store.Setup(x => x.SaveInputs(id, It.IsAny<IReadOnlyList<SavedInput>>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+
+        IReadOnlyList<SavedInput> started = await inputs.Transcribe(id, "AQ==", CancellationToken.None);
+        await Until(() => published.Count == 2);
+
+        SavedInput failed = Assert.Single(published[^1].SavedInputs!);
+        Assert.Equal((started[0].Id, false, $"The text could not be saved: {failure.Message}"), (failed.Id, failed.IsConverting, failed.Error));
+        Assert.Empty(stored);
+    }
+
+    [Theory]
     [InlineData("   ", "Nothing was heard.")]
     public async Task Transcribe_MakesNothingHeardAFailureAndNeverSavesAnEmptyInput(string heard, string expected)
     {

@@ -41,10 +41,15 @@ public sealed class SwarmCoordinatorTests : IAsyncLifetime
         }));
     }
 
-    public Task DisposeAsync()
+    // What the coordinator is told sets off a dispatch of its own, which marks the jobs of tasks that are over as reported, and writes the file for that. The folder is removed once it has.
+    public async Task DisposeAsync()
     {
+        for (int attempt = 0; attempt < 100 && !await book.Read(document => document.Jobs.All(job => !job.IsManual || job.IsReported || !document.IsOver(job.Id))); attempt++)
+        {
+            await Task.Delay(20);
+        }
+
         temp.Dispose();
-        return Task.CompletedTask;
     }
 
     private string Peer => worker.Public.Id;

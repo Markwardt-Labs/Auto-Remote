@@ -578,6 +578,7 @@ internal sealed class WorkQueue : IWorkQueue
             {
                 entry.Text = entry.Text.Replace(text, string.Empty, StringComparison.Ordinal).Replace("\n\n\n\n", "\n\n", StringComparison.Ordinal).Trim();
                 entry.IsAbandoned |= entry.Text.Length == 0;
+                changed = true;
             }
         }
 
@@ -661,6 +662,9 @@ internal sealed class WorkQueue : IWorkQueue
             {
                 launching.Remove(entry);
             }
+
+            // What was kept while it started is not needed once it has.
+            await Save();
         }
 
         Pump();
@@ -959,7 +963,9 @@ internal sealed class WorkQueue : IWorkQueue
 
             lock (gate)
             {
-                queue = new StoredQueue { Entries = [.. Ordered().Where(entry => !entry.IsReservation).Select(entry => new StoredEntry { WorkspaceId = entry.Workspace, Text = entry.Text, Source = entry.Source, AutoCommit = committing.ContainsKey(entry.Workspace) })] };
+                // What waited and is now starting has been told to its sender as queued, so it stays kept until the AI has it: a server that stops meanwhile would otherwise lose it.
+                IEnumerable<Entry> starting = launching.Where(entry => entry.Source == WorkSource.Direct && !entry.IsAbandoned && entry.Text.Length > 0 && !entries.Contains(entry));
+                queue = new StoredQueue { Entries = [.. starting.Concat(Ordered().Where(entry => !entry.IsReservation)).Select(entry => new StoredEntry { WorkspaceId = entry.Workspace, Text = entry.Text, Source = entry.Source, AutoCommit = committing.ContainsKey(entry.Workspace) })] };
             }
 
             await stored.Write(file, JsonSerializer.SerializeToNode(queue, options)!.AsObject(), CancellationToken.None);

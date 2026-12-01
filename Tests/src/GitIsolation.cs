@@ -17,8 +17,42 @@ internal static class GitIsolation
     [SuppressMessage("Usage", "CA2255:The ModuleInitializer attribute should not be used in libraries", Justification = "It has to happen before any test of the assembly runs.")]
     internal static void Isolate()
     {
+        RemoveStale();
         File.WriteAllText(ConfigFile, "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n");
         Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", ConfigFile);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => File.Delete(ConfigFile);
+    }
+
+    // A test run that was killed leaves its file, which the next run removes, but not that of a run that is still going.
+    private static void RemoveStale()
+    {
+        foreach (string file in Directory.EnumerateFiles(Path.GetTempPath(), "autoremote-tests-*.gitconfig"))
+        {
+            string name = Path.GetFileNameWithoutExtension(file);
+
+            if (int.TryParse(name["autoremote-tests-".Length..], CultureInfo.InvariantCulture, out int process) && !Alive(process))
+            {
+                try
+                {
+                    File.Delete(file);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+
+    private static bool Alive(int process)
+    {
+        try
+        {
+            using Process found = Process.GetProcessById(process);
+            return !found.HasExited;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 }

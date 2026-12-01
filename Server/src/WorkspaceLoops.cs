@@ -413,6 +413,12 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                         if (ticket is { Queued: true })
                         {
                             await queue!.CancelLoop(id);
+
+                            // A run that was taken out of the line before it was said to be sent has nothing left to tell that its work will not come.
+                            if (ticket.Started is { IsCompletedSuccessfully: true, Result: false })
+                            {
+                                followed?.NotSent(id, step.Id);
+                            }
                         }
 
                         return;

@@ -215,8 +215,8 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `GetGitHistory` | `workspaceId`, optional `skip`, `limit` | `gitHistory` | Commits of every branch and tag, newest first; empty before the first commit. |
 | `GetGitCommitChanges` | `workspaceId`, `commit` | `gitChanges` | The paths a commit changed relative to its first parent. |
 | `GetGitDiff` | `workspaceId`, `path`, optional `commit` | `gitDiff` | The whole file with its changes marked: the commit against its first parent, or without `commit` the working tree against the head. |
-| `GitCommit` | `workspaceId`, `text`, optional `autoCommit` | none | Stages everything, commits, then pushes the branch to `origin` when there is one; a failing push is ignored. With `autoCommit` the chat gets a message with `isCommit` once the commit is made. Refused unless the workspace is Ready, when there is nothing to commit, when the AI gives no message and when the message it ends with has twelve words or more. |
-| `GenerateCommitMessage` | `workspaceId` | `commitMessage` | Asks the AI for a message of eight words or less for the pending changes (the changed paths and the diff of tracked files, cut at 30000 characters). On a local model it first waits for the local AI, and it fails when the AI has not answered 20 minutes after that. Refused unless the workspace is Ready, and when there is nothing to commit. |
+| `GitCommit` | `workspaceId`, `text`, optional `autoCommit` | none | Stages everything, commits, then pushes the branch to `origin` when there is one; a failing push is ignored. With `autoCommit` the chat gets a message with `isCommit` once the commit is made. Refused unless the workspace is Ready, for an empty `text` and when there is nothing to commit. |
+| `GenerateCommitMessage` | `workspaceId` | `commitMessage` | Asks the AI for a message of eight words or less for the pending changes (the changed paths and the diff of tracked files, cut at 30000 characters). On a local model it first waits for the local AI, and it fails when the AI has not answered 20 minutes after that. Refused unless the workspace is Ready, when there is nothing to commit, when the AI gives no message and when the message it ends with has twelve words or more. |
 | `GitReset` | `workspaceId` | none | Discards every change that is not committed, new files included. Refused unless the workspace is Ready. |
 | `GitCreateBranch` | `workspaceId`, `name` | none | Creates the branch at the head and checks it out. Refused unless the workspace is Ready, and for an invalid or taken name. |
 | `GitCreateTag` | `workspaceId`, `name` | none | Creates an annotated tag at the head; refused unless the workspace is Ready, for an invalid or taken name or before the first commit. |
@@ -378,7 +378,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `settings` | loop settings | What the loop was started with. |
+| `settings` | loop settings | What the loop runs with: what it was started with, or what `UpdateLoop` changed it to. |
 | `startedAt` | string | When the loop was started, ISO 8601 UTC. |
 | `nextRunAt` | string, optional | The earliest time the next prompt is sent (the interval after the start of the last run), absent before the first run; it waits further while the workspace is busy. |
 | `limitCheckAt` | string, optional | While the loop waits because a run could not be made or the AI could not run, the time it tries again; absent otherwise. |

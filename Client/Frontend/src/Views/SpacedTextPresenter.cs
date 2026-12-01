@@ -5,6 +5,9 @@ namespace Markwardt.AutoRemote.Client;
 /// </summary>
 public sealed class SpacedTextPresenter : TextPresenter
 {
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_caretBounds")]
+    private static extern ref Rect CaretBounds(TextPresenter presenter);
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SpacedTextPresenter" /> class.
     /// </summary>
@@ -39,9 +42,6 @@ public sealed class SpacedTextPresenter : TextPresenter
         // The height of the layout was added up before the space was.
         return size.WithHeight(size.Height + (spacing * TextLayout.TextLines.Count(line => line is SpacedTextLine)));
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_caretBounds")]
-    private static extern ref Rect CaretBounds(TextPresenter presenter);
 
     // The caret is made as high as its line, which would have it reach into the space after the line.
     private void ShortenCaret()

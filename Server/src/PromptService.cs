@@ -287,6 +287,19 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             await Task.Delay(100);
         }
+
+        // What the closed sessions last said is on its way to the chat files.
+        List<Task> writing = [];
+
+        foreach (Live live in lives.Values)
+        {
+            lock (live.Sync)
+            {
+                writing.Add(live.Writing);
+            }
+        }
+
+        await Task.WhenAny(Task.WhenAll(writing), Task.Delay(shutdownWait));
     }
 
     /// <inheritdoc />

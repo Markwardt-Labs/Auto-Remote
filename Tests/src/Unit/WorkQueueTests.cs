@@ -28,6 +28,9 @@ public sealed class WorkQueueTests : IDisposable
 
     private AiEnvironment environment = new();
 
+    // What opening the AI session of a prompt takes, which a test may hold up.
+    private Task? opening;
+
     private string? refusal;
 
     private bool halted;
@@ -66,7 +69,7 @@ public sealed class WorkQueueTests : IDisposable
         busy[id] = true;
         activity.TryEnter(id, WorkspaceState.Working);
         events.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = id, Working = true });
-        return Task.CompletedTask;
+        return opening ?? Task.CompletedTask;
     }
 
     private void Finish(Guid id)
@@ -673,6 +676,59 @@ public sealed class WorkQueueTests : IDisposable
         Assert.Empty(restarted.Waiting);
         Assert.Null(restarted.Get(third));
         Assert.Null(restarted.Get(looping));
+    }
+
+    [Fact]
+    public async Task WorkThatWaitedStaysKeptWhileItsAiSessionOpensSoAServerThatStopsThenLosesNothing()
+    {
+        Guid running = Workspace("running");
+        Guid second = Workspace("second");
+        await queue.Open(temp.Path, CancellationToken.None);
+        queue.Resume();
+        await Submit(running, "a");
+        WorkTicket waiting = await Submit(second, "b");
+        TaskCompletionSource open = new();
+        opening = open.Task;
+
+        // Its turn has come, and the session it is for is still being opened.
+        Finish(running);
+        await Until(() => Sent().Contains("b"));
+
+        WorkQueue restarted = new(workspaces.Object, prompts.Object, host.Object, new WorkspaceActivity(events), savedInputs.Object, new EventHub());
+        await restarted.Open(temp.Path, CancellationToken.None);
+        Assert.Equal("b", restarted.Get(second)?.Text);
+
+        open.SetResult();
+        Assert.True(await waiting.Started.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        // Once the AI has it, it is no longer kept, so it is not sent twice.
+        string file = Path.Combine(temp.Path, "queue.json");
+        await Until(() => !File.ReadAllText(file).Contains("\"b\"", StringComparison.Ordinal));
+        WorkQueue later = new(workspaces.Object, prompts.Object, host.Object, new WorkspaceActivity(events), savedInputs.Object, new EventHub());
+        await later.Open(temp.Path, CancellationToken.None);
+        Assert.Empty(later.Waiting);
+    }
+
+    [Fact]
+    public async Task WorkThatIsTakenBackWhileItStartsIsNoLongerKept()
+    {
+        Guid running = Workspace("running");
+        Guid second = Workspace("second");
+        await queue.Open(temp.Path, CancellationToken.None);
+        queue.Resume();
+        await Submit(running, "a");
+        await Submit(second, "b");
+        TaskCompletionSource open = new();
+        opening = open.Task;
+        Finish(running);
+        await Until(() => Sent().Contains("b"));
+
+        await queue.Withdraw(second, "b");
+
+        WorkQueue restarted = new(workspaces.Object, prompts.Object, host.Object, new WorkspaceActivity(events), savedInputs.Object, new EventHub());
+        await restarted.Open(temp.Path, CancellationToken.None);
+        Assert.Empty(restarted.Waiting);
+        open.SetResult();
     }
 
     [Fact]

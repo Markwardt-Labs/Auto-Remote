@@ -1488,6 +1488,22 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Close_WaitsForTheMessagesThatAreStillBeingWrittenToTheChat()
+    {
+        TaskCompletionSource written = new();
+        store.Setup(x => x.AppendMessage(It.IsAny<Guid>(), It.IsAny<ChatMessage>(), It.IsAny<CancellationToken>())).Returns(written.Task);
+        prompter.OnCreate = session => session.Reply("ok");
+        await service.Prompt(workspace.Id, "hello", CancellationToken.None);
+
+        Task closing = service.Close();
+        await Task.Delay(300);
+
+        Assert.False(closing.IsCompleted);
+        written.SetResult();
+        await closing.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
     public async Task Interrupt_WithoutASessionDoesNothing()
     {
         await service.Interrupt(workspace.Id);

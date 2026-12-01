@@ -2960,7 +2960,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(clicks ? 1 : 0, clicked);
     }
 
-    // Whether a text is written anywhere on the Send Options panel.
     // What the labels of a panel say its prompt is made of.
     private static TouchButton[] PromptLabels(Screen screen, string panel) => [.. screen.Named<Grid>(panel).GetVisualDescendants().OfType<TouchButton>().Where(button => button.Name == "PromptLabel" && button.IsEffectivelyVisible)];
 
@@ -2969,6 +2968,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     // Something in a panel that others have too.
     private static T Within<T>(Screen screen, string panel, string name) where T : Control => screen.Named<Grid>(panel).GetVisualDescendants().OfType<T>().Single(found => found.Name == name);
 
+    // Whether a text is written anywhere on the Send Options panel.
     private static bool PanelShows(Screen screen, string text) => screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<Control>().Any(item => item.IsEffectivelyVisible && (item is TextBlock block && block.Text?.Contains(text, StringComparison.Ordinal) == true || item is TextBox box && box.Text?.Contains(text, StringComparison.Ordinal) == true));
 
     private static Avalonia.Input.Pointer Finger() => new(Avalonia.Input.Pointer.GetNextFreeId(), Avalonia.Input.PointerType.Touch, true);

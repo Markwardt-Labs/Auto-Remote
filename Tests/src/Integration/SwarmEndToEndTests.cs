@@ -428,6 +428,33 @@ public sealed class SwarmEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AResultTakenBackWhileItWaitsAndThenWantedAgainStillReachesTheAi()
+    {
+        (WorkspaceInfo workspace, _) = await Ready();
+        List<string> confirmed = [];
+        coordinator.Ai = Bringer(confirmed);
+        coordinator.Hangs = true;
+        string other = temp.Combine("busy-too");
+        Directory.CreateDirectory(other);
+        WorkspaceInfo blocker = await coordinator.Connection.CreateWorkspace(other, AiService.Local, null, null, CancellationToken.None);
+        await coordinator.Connection.Prompt(blocker.Id, "hold the local AI", CancellationToken.None);
+        coordinator.Hangs = false;
+        await coordinator.Connection.DelegateTask(workspace.Id, Request("wait for it"), CancellationToken.None);
+        SwarmTaskInfo done = await coordinator.Found(task => task.State == SwarmTaskState.Done);
+        async Task<bool> Waits() => (await coordinator.Connection.GetAgenda(workspace.Id, CancellationToken.None)).Items.Any(item => item.Kind == AgendaKind.LocalAi);
+        await SwarmTestServer.Until(Waits);
+        await coordinator.Connection.SetSwarmTaskBringIn(done.Id, false, CancellationToken.None);
+        await SwarmTestServer.Until(async () => !await Waits());
+
+        // The turn that is made again says what the one that was taken back did, its integration included.
+        await coordinator.Connection.SetSwarmTaskBringIn(done.Id, true, CancellationToken.None);
+        await SwarmTestServer.Until(Waits);
+        await coordinator.Connection.StopWorkspace(blocker.Id, CancellationToken.None);
+
+        await SwarmTestServer.Until(() => Task.FromResult(confirmed.Count == 1), async () => string.Join(" | ", (await coordinator.Connection.GetActivity(workspace.Id, null, 20, CancellationToken.None)).Entries.Select(entry => $"{entry.Source} {entry.Outcome} {entry.Reason}")));
+    }
+
+    [Fact]
     public async Task AResultOfAStoppedWorkspaceIsUpNextWithACommitSettingAndComesInOnceItIsResumed()
     {
         (WorkspaceInfo workspace, string folder) = await Ready();
