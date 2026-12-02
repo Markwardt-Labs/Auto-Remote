@@ -332,6 +332,19 @@
                         </Panel>
                       </DataTemplate>
                     </local:ChatMessageTemplate.Commit>
+                    <local:ChatMessageTemplate.Notice>
+                      <DataTemplate>
+                        <Panel Margin="0,8">
+                          <Border Name="NoticeEntry" BorderBrush="{DynamicResource Warning}" BorderThickness="3,0,0,0" Padding="10,2">
+                            <StackPanel Spacing="2">
+                              <local:ScrollSafeTextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource Text}" />
+                              <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}"
+                                         ToolTip.Tip="{Binding Time, Converter={x:Static local:MessageConverters.FullTime}}" IsVisible="{Binding Time, Converter={x:Static local:MessageConverters.HasTime}}" />
+                            </StackPanel>
+                          </Border>
+                        </Panel>
+                      </DataTemplate>
+                    </local:ChatMessageTemplate.Notice>
                     <local:ChatMessageTemplate.Answer>
                       <DataTemplate>
                         <Panel Margin="0,8">

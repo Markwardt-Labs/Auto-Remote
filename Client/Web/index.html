@@ -179,6 +179,9 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .msg.commit .bubble { border-left: 3px solid var(--finished); padding: 2px 10px; }
 .msg.commit .label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .msg.commit .text { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.msg.notice { margin: 8px 0; }
+.msg.notice .bubble { border-left: 3px solid var(--warning); padding: 2px 10px; }
+.msg.notice .text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .msg.work .bubble { font-size: 12px; color: var(--muted); opacity: .8; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .messages .inner { max-width: 820px; margin: 0 auto; padding: 8px 0; }
 .msg { margin: 16px 0; }
@@ -5022,7 +5025,7 @@ class WorkspaceView {
   }
 
   reaches(message, wanted) {
-    return message.role === wanted.role && !message.isCommit === !wanted.isCommit && message.text === wanted.text && (!message.time || !wanted.time || message.time === wanted.time);
+    return message.role === wanted.role && !message.isCommit === !wanted.isCommit && !message.isNotice === !wanted.isNotice && message.text === wanted.text && (!message.time || !wanted.time || message.time === wanted.time);
   }
 
   // Work is left out, since it comes and goes with the setting that shows it.
@@ -5095,7 +5098,7 @@ class WorkspaceView {
     this.early = [];
     const hidden = event => event.kind === "MessageAdded" && event.message?.isWork === true && !this.showWork;
     const added = pending.filter(event => event.kind === "MessageAdded" && event.message && !hidden(event)).map(event => event.message);
-    const same = (first, second) => first.role === second.role && !first.isCommit === !second.isCommit && first.text.trim() === second.text.trim();
+    const same = (first, second) => first.role === second.role && !first.isCommit === !second.isCommit && !first.isNotice === !second.isNotice && first.text.trim() === second.text.trim();
     const stored = this.messages.filter(message => !message.pending);
     let overlap = Math.min(added.length, stored.length);
 
@@ -5321,7 +5324,7 @@ class WorkspaceView {
 
       const message = event.message;
 
-      if (this.streaming && message.role === "Assistant" && !message.isCommit && (message.isThought ? this.streaming.message.isThought === true : !message.isWork && this.streaming.message.isThought !== true)) {
+      if (this.streaming && message.role === "Assistant" && !message.isCommit && !message.isNotice && (message.isThought ? this.streaming.message.isThought === true : !message.isWork && this.streaming.message.isThought !== true)) {
         this.messages[this.messages.indexOf(this.streaming.message)] = message;
         this.streaming.element.replaceWith(this.messageElement(message));
         this.streaming = null;
@@ -5367,6 +5370,10 @@ class WorkspaceView {
 
     if (message.isCommit) {
       return h("div", { class: "msg commit" }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon("autoCommit"), "Auto Commit"), h("div", { class: "text" }, message.text), ...stamp));
+    }
+
+    if (message.isNotice) {
+      return h("div", { class: "msg notice" }, h("div", { class: "bubble" }, h("div", { class: "text" }, message.text), ...stamp));
     }
 
     if (!user) {

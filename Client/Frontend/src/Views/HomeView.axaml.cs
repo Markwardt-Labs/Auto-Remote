@@ -1183,7 +1183,7 @@ public sealed partial class HomeView : UserControl
         {
             foreach (Control child in panel.Children)
             {
-                if (child.DataContext is ChatMessage shown && shown.Role == message.Role && shown.IsCommit == message.IsCommit && shown.Text == message.Text && (shown.Time is null || message.Time is null || shown.Time == message.Time) && ContentTop(child, list) is { } content)
+                if (child.DataContext is ChatMessage shown && shown.Role == message.Role && shown.IsCommit == message.IsCommit && shown.IsNotice == message.IsNotice && shown.Text == message.Text && (shown.Time is null || message.Time is null || shown.Time == message.Time) && ContentTop(child, list) is { } content)
                 {
                     returning = null;
                     scroller.Offset = new Vector(scroller.Offset.X, Math.Max(0, content - top));

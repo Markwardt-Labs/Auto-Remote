@@ -63,12 +63,15 @@ internal interface IWorkspaceLoops
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, TimeSpan? limitInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null) : IWorkspaceLoops
+internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, TimeSpan? limitInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null) : IWorkspaceLoops
 {
     private readonly ConcurrentDictionary<Guid, LoopRun> loops = new();
 
     // Held while a loop is added, changed, removed or told of, so clients are told in the order in which that happens: never that a loop runs after they were told it is gone, nor what it was before after what it is.
     private readonly Lock telling = new();
+
+    // A loop with no interval that changed no file in this many runs in a row is stopped: it has nothing left to do, and would only spend usage on runs that find so.
+    private readonly int unchangedLimit = 3;
 
     private readonly TimeSpan poll = pollInterval ?? TimeSpan.FromMilliseconds(250);
 
@@ -320,6 +323,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         // How often in a row the AI could not run, or a run failed, which makes the loop wait longer before the next.
         int unable = 0;
         int failing = 0;
+        int unchanged = 0;
         int revision = run.Revision;
 
         try
@@ -371,6 +375,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 // Said before the prompt is sent, so nobody takes the work it starts for other work.
                 Turn(id, run, true);
                 LoopSettings sent = run.Settings;
+                string? before = sent.IntervalSeconds == 0 ? await Fingerprint(id) : null;
                 WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null };
                 TaskCompletionSource<WorkEnd> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 IFollowUps? followed = following?.Invoke();
@@ -550,6 +555,18 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     return;
                 }
 
+                unchanged = before is not null && revision == run.Revision && run.Settings.IntervalSeconds == 0 && ended.Task.IsCompleted && (await ended.Task).Outcome is ActivityOutcome.Done or ActivityOutcome.Unfinished && await Fingerprint(id) == before ? unchanged + 1 : 0;
+
+                if (unchanged >= unchangedLimit)
+                {
+                    if (End(id, run, null))
+                    {
+                        prompts.NoteNotice(id, $"The loop was automatically stopped: its last {unchanged} runs changed nothing and it has no interval.");
+                    }
+
+                    return;
+                }
+
                 Turn(id, run, false);
                 // A loop whose runs keep failing slows down, so it does not spend usage and fill the chat as fast as it can.
                 reason = failing > 0 && kinds.Delay(failing - 1) is { } pause && DateTimeOffset.UtcNow + pause > started + TimeSpan.FromSeconds(run.Settings.IntervalSeconds)
@@ -699,13 +716,15 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
     }
 
-    private void End(Guid id, LoopRun run, string? reason)
+    private async Task<string?> Fingerprint(Guid id) => snapshots is null ? null : await snapshots.Fingerprint(await workspaces.Get(id, CancellationToken.None), CancellationToken.None);
+
+    private bool End(Guid id, LoopRun run, string? reason)
     {
         lock (telling)
         {
             if (!loops.TryRemove(new KeyValuePair<Guid, LoopRun>(id, run)))
             {
-                return;
+                return false;
             }
 
             run.Over = true;
@@ -713,6 +732,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             _ = queue?.CancelLoop(id);
             prompts.Hold(id, false);
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Text = reason });
+            return true;
         }
     }
 

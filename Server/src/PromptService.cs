@@ -38,6 +38,13 @@ internal interface IPromptService
     void NoteCommit(Guid id, string message);
 
     /// <summary>
+    /// Adds a note of the server about what it did by itself, such as that it stopped a loop, to the chat of a workspace and tells the clients of it.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="text">The note.</param>
+    void NoteNotice(Guid id, string text);
+
+    /// <summary>
     /// Lists the saved prompts a workspace offers, which needs no AI session.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -370,6 +377,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     /// <inheritdoc />
     public void NoteCommit(Guid id, string message) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = message, Time = DateTimeOffset.UtcNow, IsCommit = true });
+
+    /// <inheritdoc />
+    public void NoteNotice(Guid id, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true });
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedPrompt>> OfferedPrompts(Guid id, CancellationToken cancellation)

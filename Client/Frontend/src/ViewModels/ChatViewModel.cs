@@ -1200,7 +1200,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private bool Same(ChatMessage first, ChatMessage second) => first.Role == second.Role && first.IsCommit == second.IsCommit && first.Text.Trim() == second.Text.Trim();
+    private bool Same(ChatMessage first, ChatMessage second) => first.Role == second.Role && first.IsCommit == second.IsCommit && first.IsNotice == second.IsNotice && first.Text.Trim() == second.Text.Trim();
 
     private int Weight(IEnumerable<ChatMessage> messages) => messages.Sum(message => message.Text.Length);
 
@@ -1304,7 +1304,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private bool Reaches(ChatMessage message, ChatMessage wanted) => message.Role == wanted.Role && message.IsCommit == wanted.IsCommit && message.Text == wanted.Text && (message.Time is null || wanted.Time is null || message.Time == wanted.Time);
+    private bool Reaches(ChatMessage message, ChatMessage wanted) => message.Role == wanted.Role && message.IsCommit == wanted.IsCommit && message.IsNotice == wanted.IsNotice && message.Text == wanted.Text && (message.Time is null || wanted.Time is null || message.Time == wanted.Time);
 
     private void Receive(RemoteEvent remoteEvent)
     {
@@ -1343,7 +1343,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
                     }
                 }
 
-                if (streaming is not null && message.Role == MessageRole.Assistant && !message.IsCommit && (message.IsThought ? streaming.IsThought : !message.IsWork && !streaming.IsThought))
+                if (streaming is not null && message.Role == MessageRole.Assistant && !message.IsCommit && !message.IsNotice && (message.IsThought ? streaming.IsThought : !message.IsWork && !streaming.IsThought))
                 {
                     Replace(streaming, message);
                     streaming = null;

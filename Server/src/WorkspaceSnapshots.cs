@@ -27,6 +27,14 @@ internal interface IWorkspaceSnapshots
     Task Revert(Guid id);
 
     /// <summary>
+    /// Reads a value that is the same for two moments exactly when the files of the workspace are the same: their content when the folder is the root of a git repository (files git ignores are not seen), else their names, sizes and times of change.
+    /// </summary>
+    /// <param name="workspace">The workspace.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>The value, or <see langword="null" /> when it could not be read, so nothing is known of a change.</returns>
+    Task<string?> Fingerprint(WorkspaceInfo workspace, CancellationToken cancellation);
+
+    /// <summary>
     /// Forgets the snapshot of a workspace; does nothing when there is none.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -55,6 +63,8 @@ internal sealed class WorkspaceSnapshots(IGitService git) : IWorkspaceSnapshots
     private readonly ConcurrentDictionary<Guid, string> refusals = new();
 
     private readonly int batch = 100;
+
+    private readonly int walkLimit = 20000;
 
     /// <inheritdoc />
     public bool Has(Guid id) => snapshots.ContainsKey(id);
@@ -149,6 +159,26 @@ internal sealed class WorkspaceSnapshots(IGitService git) : IWorkspaceSnapshots
     }
 
     /// <inheritdoc />
+    public async Task<string?> Fingerprint(WorkspaceInfo workspace, CancellationToken cancellation)
+    {
+        try
+        {
+            string folder = workspace.Folder;
+
+            if (await Text(folder, ["rev-parse", "--show-toplevel"], cancellation) is { Length: > 0 } top && SameFolder(top, folder))
+            {
+                return await WorkingTree(folder, cancellation) is { } tree ? $"git:{tree}" : null;
+            }
+
+            return Walk(folder, cancellation);
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
     public void Discard(Guid id)
     {
         snapshots.TryRemove(id, out _);
@@ -166,6 +196,34 @@ internal sealed class WorkspaceSnapshots(IGitService git) : IWorkspaceSnapshots
     public string? Refusal(Guid id) => refusals.GetValueOrDefault(id);
 
     private bool SameFolder(string top, string folder) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(top)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+    private string? Walk(string folder, CancellationToken cancellation)
+    {
+        string root = Path.GetFullPath(folder);
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        int count = 0;
+
+        foreach (string path in Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }).Order(StringComparer.Ordinal))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            string relative = Path.GetRelativePath(root, path);
+
+            if (relative.Split(Path.DirectorySeparatorChar).Contains(".git"))
+            {
+                continue;
+            }
+
+            if (++count > walkLimit)
+            {
+                return null;
+            }
+
+            FileInfo info = new(path);
+            hash.AppendData(Encoding.UTF8.GetBytes($"{relative}|{info.Length}|{info.LastWriteTimeUtc.Ticks}\n"));
+        }
+
+        return $"files:{Convert.ToHexString(hash.GetHashAndReset())}";
+    }
 
     private bool IsBlocked(string folder, string relative)
     {

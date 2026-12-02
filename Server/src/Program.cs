@@ -56,7 +56,7 @@ internal static class Program
         // What the agenda holds is still to run by itself, unless the work was stopped; one that cannot be asked yet is taken to hold something.
         IWindowGuard guard = new WindowGuard(workspaces, prompts, usage, host, events, null, id => followUps?.IsStopped(id) == true,
             async (id, cancel) => agenda is null || activity.Get(id) != WorkspaceState.Ready || await agenda.Get(id, cancel) is { IsStopped: false, Items.Count: > 0 });
-        IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps);
+        IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots);
         ISwarmBook swarmBook = new SwarmBook(events, new ISwarmIdentity.Factory());
         ISwarmCourier courier = new SwarmCourier(swarmBook, new SwarmSealer());
         ISwarmRepository repository = new SwarmRepository(git);

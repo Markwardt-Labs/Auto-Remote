@@ -199,4 +199,63 @@ public sealed class WorkspaceSnapshotsTests : IDisposable
 
         Assert.False(snapshots.Has(workspace.Id));
     }
+
+    [Fact]
+    public async Task Fingerprint_ChangesWithTheContentOfTheFilesAndNotWithACommitOfThem()
+    {
+        string? first = await snapshots.Fingerprint(workspace, CancellationToken.None);
+        Assert.NotNull(first);
+        Assert.Equal(first, await snapshots.Fingerprint(workspace, CancellationToken.None));
+
+        Write("a.txt", "two\n");
+        string? edited = await snapshots.Fingerprint(workspace, CancellationToken.None);
+        Assert.NotEqual(first, edited);
+
+        G("add", "-A");
+        G("commit", "-m", "two");
+        Assert.Equal(edited, await snapshots.Fingerprint(workspace, CancellationToken.None));
+
+        Write("new/c.txt", "see\n");
+        Assert.NotEqual(edited, await snapshots.Fingerprint(workspace, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Fingerprint_LeavesTheIndexOfTheWorkspaceAsItWas()
+    {
+        Write("a.txt", "two\n");
+        G("add", "a.txt");
+        Write("b.txt", "bee two\n");
+
+        await snapshots.Fingerprint(workspace, CancellationToken.None);
+
+        Assert.Equal("M  a.txt\n M b.txt", G("status", "--short"));
+    }
+
+    [Fact]
+    public async Task Fingerprint_OfAFolderThatIsNotARepositoryChangesWithItsFilesAndIgnoresAGitFolderInside()
+    {
+        string folder = temp.Combine("plain");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "x.txt"), "x");
+        WorkspaceInfo plain = new() { Id = Guid.NewGuid(), Folder = folder };
+
+        string? first = await snapshots.Fingerprint(plain, CancellationToken.None);
+        Assert.NotNull(first);
+        Assert.Equal(first, await snapshots.Fingerprint(plain, CancellationToken.None));
+
+        Directory.CreateDirectory(Path.Combine(folder, ".git"));
+        File.WriteAllText(Path.Combine(folder, ".git", "noise"), "noise");
+        Assert.Equal(first, await snapshots.Fingerprint(plain, CancellationToken.None));
+
+        File.WriteAllText(Path.Combine(folder, "x.txt"), "xy");
+        Assert.NotEqual(first, await snapshots.Fingerprint(plain, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Fingerprint_IsNothingWhenTheFolderIsGone()
+    {
+        WorkspaceInfo gone = new() { Id = Guid.NewGuid(), Folder = temp.Combine("gone") };
+
+        Assert.Null(await snapshots.Fingerprint(gone, CancellationToken.None));
+    }
 }

@@ -220,6 +220,20 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal([("first", false), ("Add the thing", true)], history.Messages.Select(message => (message.Text, message.IsCommit)));
     }
 
+    [Fact]
+    public async Task NoteNotice_AddsTheNoteToTheChatAsAServerNoteThatIsStoredWithTheHistory()
+    {
+        Use(workspace);
+        chats[workspace.Id] = [new ChatMessage { Role = MessageRole.User, Text = "first" }];
+
+        service.NoteNotice(workspace.Id, "The loop was automatically stopped");
+
+        ChatMessage published = Assert.Single(Events(RemoteEventKind.MessageAdded)).Message!;
+        Assert.Equal((MessageRole.Assistant, "The loop was automatically stopped", true, false, false), (published.Role, published.Text, published.IsNotice, published.IsCommit, published.IsWork));
+        ChatHistory history = await service.History(workspace.Id, null, null, null, CancellationToken.None);
+        Assert.Equal([("first", false), ("The loop was automatically stopped", true)], history.Messages.Select(message => (message.Text, message.IsNotice)));
+    }
+
     [Theory]
     [InlineData(false, new[] { "first", "answer one", "second", "answer two" })]
     [InlineData(true, new[] { "first", "ls", "answer one", "second", "cat", "answer two" })]

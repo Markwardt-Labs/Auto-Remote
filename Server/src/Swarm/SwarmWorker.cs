@@ -889,7 +889,7 @@ internal sealed class SwarmWorker : ISwarmWorker
             return;
         }
 
-        string? report = (await Conversation(workspace)).LastOrDefault(message => message is { Role: MessageRole.Assistant, IsWork: false, IsCommit: false })?.Text;
+        string? report = (await Conversation(workspace)).LastOrDefault(message => message is { Role: MessageRole.Assistant, IsWork: false, IsCommit: false, IsNotice: false })?.Text;
         task = await book.Read(document => document.Incoming.FirstOrDefault(entry => entry.Id == id));
         string? unfinished = task?.Unfinished is { } why ? $"The AI could not finish it: {why}" : null;
         string? failure = failures.GetValueOrDefault(id) ?? unfinished;
