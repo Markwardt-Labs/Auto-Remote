@@ -182,7 +182,8 @@
     <Style Selector="Path.usageIcon[Tag=Low]"><Setter Property="Stroke" Value="{DynamicResource PaceLow}" /></Style>
     <Style Selector="Path.usageIcon[Tag=High]"><Setter Property="Stroke" Value="{DynamicResource PaceHigh}" /></Style>
     <Style Selector="Path.usageIcon[Tag=VeryHigh]"><Setter Property="Stroke" Value="{DynamicResource PaceVeryHigh}" /></Style>
-    <Style Selector="Border.topbar.working Path.usageIcon[Tag=Low]"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>
+    <!-- The pace colors cannot be told apart on the blue of a working top bar, so the icon gets a dark ground of that blue there and keeps them. -->
+    <Style Selector="Border.topbar.working Border.usageBacking"><Setter Property="Background" Value="{DynamicResource UsageBacking}" /></Style>
     <Style Selector="TextBlock.usageText[Tag=VeryLow]"><Setter Property="Foreground" Value="{DynamicResource PaceVeryLow}" /></Style>
     <Style Selector="TextBlock.usageText[Tag=Low]"><Setter Property="Foreground" Value="{DynamicResource PaceLow}" /></Style>
     <Style Selector="TextBlock.usageText[Tag=High]"><Setter Property="Foreground" Value="{DynamicResource PaceHigh}" /></Style>
@@ -579,6 +580,7 @@
       <SolidColorBrush x:Key="AccentHover" Color="#1F8AD2" />
       <SolidColorBrush x:Key="Working" Color="#007ACC" />
       <SolidColorBrush x:Key="OnWorking" Color="White" />
+      <SolidColorBrush x:Key="UsageBacking" Color="#002F52" />
       <SolidColorBrush x:Key="Finished" Color="#2E7D32" />
       <SolidColorBrush x:Key="FinishedHover" Color="#388E3C" />
       <SolidColorBrush x:Key="Danger" Color="#C74E39" />

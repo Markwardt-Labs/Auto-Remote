@@ -83,7 +83,9 @@
           <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
             <StackPanel Orientation="Horizontal" IsVisible="{Binding HasSelection}">
               <local:TouchButton Classes="flat toolbar" ToolTip.Tip="AI usage limits" Command="{Binding ToggleUsageCommand}">
-                <Path Classes="usageIcon" Tag="{Binding Usage.IconPace}" Data="M3,13 L3,8 M8,13 L8,3 M13,13 L13,10" MaxWidth="18" MaxHeight="18" />
+                <Border Name="UsageBacking" Classes="usageBacking" Width="28" Height="28" CornerRadius="6">
+                  <Path Name="UsageIcon" Classes="usageIcon" Tag="{Binding Usage.IconPace}" Data="M3,13 L3,8 M8,13 L8,3 M13,13 L13,10" MaxWidth="18" MaxHeight="18" />
+                </Border>
               </local:TouchButton>
               <local:TouchButton Content="&#x2699;&#xFE0E;" Classes="flat toolbar" FontSize="20" ToolTip.Tip="Workspace settings" Command="{Binding Active.ToggleSettingsCommand}" />
             </StackPanel>

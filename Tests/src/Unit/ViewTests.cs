@@ -2503,6 +2503,41 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData(360, 0, "#ff6fbf73")]
+    [InlineData(360, 40, "#ff569cd6")]
+    [InlineData(1200, 40, "#ff569cd6")]
+    [InlineData(1200, 60, "#ffe0a458")]
+    [InlineData(1200, 90, "#ffe57373")]
+    public async Task HomeView_KeepsThePaceColorOfTheUsageIconOnADarkBackingWhileTheTopBarIsColoredForWork(int width, int used, string color)
+    {
+        WorkspaceInfo workspace = Repository();
+        // Half of the window has passed.
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Session", PercentUsed = used, WindowMinutes = 300, ResetsAt = DateTimeOffset.UtcNow.AddMinutes(150) }] });
+
+        (string[] idle, string[] working, bool inside, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            string Hex(Avalonia.Media.IBrush? brush) => brush is Avalonia.Media.ISolidColorBrush solid ? solid.Color.ToString() : "none";
+            string[] Colors() => [Hex(screen.Named<Avalonia.Controls.Shapes.Path>("UsageIcon").Stroke), Hex(screen.Named<Border>("UsageBacking").Background)];
+
+            string[] idle = Colors();
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
+            screen.Settle();
+
+            Border backing = screen.Named<Border>("UsageBacking");
+            Avalonia.Controls.Shapes.Path icon = screen.Named<Avalonia.Controls.Shapes.Path>("UsageIcon");
+            Avalonia.Point corner = Avalonia.VisualExtensions.TranslatePoint(icon, new Avalonia.Point(), backing)!.Value;
+            bool inside = backing.Bounds.Size == new Avalonia.Size(28, 28) && corner.X >= 0 && corner.Y >= 0 && corner.X + icon.Bounds.Width <= 28 && corner.Y + icon.Bounds.Height <= 28;
+            return (idle, Colors(), inside, screen.Misplaced((Control)backing.GetVisualAncestors().OfType<TouchButton>().First().Parent!));
+        });
+
+        Assert.Equal([color, "none"], idle);
+        Assert.Equal([color, "#ff002f52"], working);
+        Assert.True(inside);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task TextBox_AsksThePhonesKeyboardForANewLineKeyOnlyWhenItTakesSeveralLines(bool lines)
