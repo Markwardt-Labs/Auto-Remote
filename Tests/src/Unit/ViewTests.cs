@@ -790,7 +790,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     {
         Repository();
 
-        (string[] first, string[] chosen, string[] again, int switches) = await fixture.Run(() =>
+        (string[] first, string[] chosen, string[] again, int switches, string[] headings) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, 1200);
             screen.Model.Active!.Chat.Input = "go";
@@ -808,15 +808,23 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             OpenPanel();
             string[] first = Done();
+            string Heading() => screen.Named<TextBlock>("SendOptionsCommitHeading").Text!;
+            string repeating = Heading();
+            options.IsNext = true;
+            screen.Settle();
+            string[] headings = [repeating, Heading()];
+            options.IsRepeat = true;
+            screen.Settle();
             screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<RadioButton>().Single(radio => Equals(radio.Content, "Commit")).IsChecked = true;
             screen.Settle();
             string[] chosen = Done();
             int switches = screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<ToggleSwitch>().Count(item => item.IsEffectivelyVisible);
             options.CancelCommand.Execute(null);
             OpenPanel();
-            return (first, chosen, Done(), switches);
+            return (first, chosen, Done(), switches, headings);
         });
 
+        Assert.Equal(["After Each Run", "When Done"], headings);
         Assert.Equal(["Commit", "Don't Commit*"], first);
         Assert.Equal(["Commit*", "Don't Commit"], chosen);
         Assert.Equal(first, again);

@@ -674,6 +674,33 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALoopSetToCommit_SendsItsNextRunOnlyOnceTheCommitOfTheLastOneIsMade()
+    {
+        (WorkspaceInfo workspace, string folder) = await Repository("between");
+        commitGate = new SemaphoreSlim(0);
+        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate between runs", AutoCommit = true }, CancellationToken.None);
+
+        foreach ((int run, string name, string[] commits) in new (int, string, string[])[] { (1, "gated-early", ["Add gated-early", "first"]), (2, "gated-later", ["Add gated-later", "Add gated-early", "first"]) })
+        {
+            await Sent(workspace.Id, "gate between runs", run);
+            File.WriteAllText(Path.Combine(folder, $"{name}.txt"), $"{name}\n");
+            Gate("gate between runs").Release();
+            await Eventually(async () => await AutoCommit(workspace.Id) == AutoCommitState.Committing, "The commit");
+
+            // The loop has no interval, so only the commit holds the next run back.
+            await Task.Delay(750);
+            Assert.Equal(run, await SaidTimes(workspace.Id, "gate between runs"));
+            commitGate.Release();
+            await Sent(workspace.Id, "gate between runs", run + 1);
+            Assert.Equal(commits, await Commits(workspace.Id));
+        }
+
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
+        Gate("gate between runs").Release();
+        await Idle(workspace.Id);
+    }
+
+    [Fact]
     public async Task UpdateLoop_OverTheWireChangesWhatTheNextRunOfTheSameLoopSends()
     {
         (WorkspaceInfo workspace, _) = await Repository("changed");

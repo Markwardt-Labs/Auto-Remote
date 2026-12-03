@@ -1055,7 +1055,7 @@
               <local:PromptLabelsView Name="LoopEditorPrompt" />
               <local:LoopSettingsView DataContext="{Binding Loop}" />
               <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
-                <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
+                <TextBlock Name="LoopEditorCommitHeading" Text="After Each Run" Classes="muted" Margin="0,6,0,0" />
                 <WrapPanel>
                   <RadioButton GroupName="LoopDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
                   <RadioButton GroupName="LoopDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
@@ -1104,7 +1104,7 @@
               <TextBlock Name="SendOptionsUnavailable" Text="{Binding UnavailableNote}" IsVisible="{Binding HasUnavailableNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
-              <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
+              <TextBlock Name="SendOptionsCommitHeading" Text="{Binding CommitHeading}" Classes="muted" Margin="0,6,0,0" />
               <WrapPanel>
                 <RadioButton GroupName="SendDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
                 <RadioButton GroupName="SendDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />

@@ -267,6 +267,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public bool ShowCommitChoice => !isNewSession && git.IsRepo;
 
     /// <summary>
+    /// Gets the heading of the commit choice, which for a loop says that it is about every run rather than the end of the loop.
+    /// </summary>
+    public string CommitHeading => when == SendWhen.Repeat ? "After Each Run" : "When Done";
+
+    /// <summary>
     /// Gets a value indicating whether the panel says that what is sent now joins work that is committed anyway.
     /// </summary>
     public bool ShowJoinsCommit => ShowCommitChoice && when == SendWhen.Now && chat.IsAiWorking && chat.IsAutoCommitOn;
@@ -617,7 +622,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         foreach (string property in (string[])
         [
             nameof(IsNow), nameof(IsNext), nameof(IsRepeat), nameof(CanChooseNow), nameof(CanRepeat), nameof(IsThisChat), nameof(IsNewSession), nameof(CanChooseThisChat), nameof(CanChooseNewSession),
-            nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop),
+            nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop),
             nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText)
         ])
         {

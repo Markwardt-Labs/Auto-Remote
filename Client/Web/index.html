@@ -4338,6 +4338,8 @@ class WorkspaceView {
       const chosen = mode();
       const remote = chosen === "Delegate";
       doneField.hidden = !(repo && where.value === "Chat");
+      // For a loop the choice is about every run, which "When Done" would not say.
+      doneField.firstChild.textContent = when.value === "Repeat" ? "After Each Run" : "When Done";
       done.set(commits[when.value]);
       joinsCommit.hidden = !(when.value === "Now" && this.state() === "Working" && this.autoCommitState === "On");
       repeatBox.hidden = chosen !== "Loop";
@@ -9029,7 +9031,7 @@ class Home {
     const fields = loopFields(field, [], edited.settings);
     const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], edited.settings.autoCommit ? "Commit" : "Keep");
     done.set(done.value);
-    const doneField = field("When Done", done.element);
+    const doneField = field("After Each Run", done.element);
     doneField.hidden = !repo;
     const save = h("button", { class: "primary block save-loop" }, "Save");
     const element = h("div", { class: "dialog loop-editor", "data-view": view.info.id },
