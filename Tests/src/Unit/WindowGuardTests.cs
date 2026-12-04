@@ -54,7 +54,7 @@ public sealed class WindowGuardTests : IDisposable
 
     public void Dispose() => stopping.Cancel();
 
-    // The windows are to reset before a check 15 minutes on, unless a test says otherwise.
+    // The windows are to reset before a check 15 minutes on and after the first one, unless a test says otherwise.
     private UsageStatus Status(double five, double week = 10) => Resetting(five, week, TimeSpan.FromMinutes(14));
 
     private UsageStatus Resetting(double five, double week, TimeSpan? within)
@@ -92,7 +92,7 @@ public sealed class WindowGuardTests : IDisposable
         prompts.Verify(x => x.Prompt(workspace.Id, "pause current work", false, It.IsAny<CancellationToken>()), Times.Once);
         LimitPause pause = guard.Get(workspace.Id)!;
         Assert.Equal(("5h", 96d, 95d), (pause.Window, pause.PercentUsed, pause.MaxPercent));
-        Assert.Equal((time.GetUtcNow(), time.GetUtcNow().AddMinutes(15)), (pause.PausedAt, pause.NextCheckAt));
+        Assert.Equal((time.GetUtcNow(), time.GetUtcNow().AddMinutes(2)), (pause.PausedAt, pause.NextCheckAt));
         Assert.True(guard.IsPaused(workspace.Id));
         Assert.Equal([pause], Changes());
     }
@@ -234,21 +234,21 @@ public sealed class WindowGuardTests : IDisposable
     }
 
     [Fact]
-    public async Task Sweep_ReadsTheWindowsAgainOnlyWhenTheFifteenMinutesAreOverAndKeepsThePauseWhileTheyAreStillPastTheMaximum()
+    public async Task Sweep_ReadsTheWindowsAgainOnlyWhenTheTwoMinutesAreOverAndKeepsThePauseWhileTheyAreStillPastTheMaximum()
     {
         await Paused(96);
         fresh = Status(97);
 
-        time.Advance(TimeSpan.FromMinutes(14));
+        time.Advance(TimeSpan.FromSeconds(119));
         await guard.Sweep(CancellationToken.None);
         usage.Verify(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>()), Times.Never);
 
-        time.Advance(TimeSpan.FromMinutes(1));
+        time.Advance(TimeSpan.FromSeconds(1));
         await guard.Sweep(CancellationToken.None);
 
         usage.Verify(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>()), Times.Once);
         LimitPause pause = guard.Get(workspace.Id)!;
-        Assert.Equal((97d, time.GetUtcNow().AddMinutes(15)), (pause.PercentUsed, pause.NextCheckAt));
+        Assert.Equal((97d, time.GetUtcNow().AddMinutes(2)), (pause.PercentUsed, pause.NextCheckAt));
         prompts.Verify(x => x.Prompt(workspace.Id, "resume unfinished work", It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Equal(2, Changes().Count());
     }
@@ -299,7 +299,7 @@ public sealed class WindowGuardTests : IDisposable
         time.Advance(TimeSpan.FromMinutes(15));
         await guard.Sweep(CancellationToken.None);
         Assert.True(guard.IsPaused(workspace.Id));
-        Assert.Equal(time.GetUtcNow().AddMinutes(15), guard.Get(workspace.Id)!.NextCheckAt);
+        Assert.Equal(time.GetUtcNow().AddMinutes(2), guard.Get(workspace.Id)!.NextCheckAt);
 
         fresh = Status(10);
         prompts.SetupSequence(x => x.Prompt(workspace.Id, "resume unfinished work", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Git is running.")).Returns(Task.CompletedTask);
@@ -719,21 +719,21 @@ public sealed class WindowGuardTests : IDisposable
     [Fact]
     public async Task AReadingBelowTheMaximumBeforeTheWindowIsToResetDoesNotResumeAndTheNextCheckIsAMinuteAfterTheReset()
     {
-        reading = Resetting(96, 10, TimeSpan.FromMinutes(20));
+        reading = Resetting(96, 10, TimeSpan.FromMinutes(3));
         Works();
         await guard.Sweep(CancellationToken.None);
         busy = false;
         DateTimeOffset paused = time.GetUtcNow();
-        Assert.Equal(paused.AddMinutes(15), guard.Get(workspace.Id)!.NextCheckAt);
-        fresh = Resetting(10, 10, TimeSpan.FromMinutes(5));
+        Assert.Equal(paused.AddMinutes(2), guard.Get(workspace.Id)!.NextCheckAt);
+        fresh = Resetting(10, 10, TimeSpan.FromMinutes(1));
 
-        await After(TimeSpan.FromMinutes(15));
+        await After(TimeSpan.FromMinutes(2));
 
         Assert.True(guard.IsPaused(workspace.Id));
         Assert.Equal(0, Resumes());
-        Assert.Equal(paused.AddMinutes(21), guard.Get(workspace.Id)!.NextCheckAt);
+        Assert.Equal(paused.AddMinutes(4), guard.Get(workspace.Id)!.NextCheckAt);
 
-        await After(TimeSpan.FromMinutes(5));
+        await After(TimeSpan.FromMinutes(1));
         Assert.Equal(0, Resumes());
         usage.Verify(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>()), Times.Once);
 
@@ -784,7 +784,7 @@ public sealed class WindowGuardTests : IDisposable
         await After(TimeSpan.FromMinutes(15));
 
         Assert.True(guard.IsPaused(workspace.Id));
-        Assert.Equal(time.GetUtcNow().AddMinutes(15), guard.Get(workspace.Id)!.NextCheckAt);
+        Assert.Equal(time.GetUtcNow().AddMinutes(2), guard.Get(workspace.Id)!.NextCheckAt);
         Assert.Equal(0, Resumes());
     }
 
@@ -866,5 +866,126 @@ public sealed class WindowGuardTests : IDisposable
 
         Assert.Equal(resumes ? 1 : 0, Resumes());
         Assert.Equal(!resumes, guard.IsPaused(workspace.Id));
+    }
+
+    // Another workspace of the provider whose AI works and is not busy once paused.
+    private WorkspaceInfo Another(AiService service = AiService.ClaudeCode)
+    {
+        WorkspaceInfo another = workspace with { Id = Guid.NewGuid(), Service = service };
+        workspaces.Setup(x => x.Get(another.Id, It.IsAny<CancellationToken>())).ReturnsAsync(another);
+        prompts.Setup(x => x.Prompt(another.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        return another;
+    }
+
+    private async Task PausedToo(WorkspaceInfo another)
+    {
+        hub.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = another.Id, Working = true });
+        await guard.Sweep(CancellationToken.None);
+        Assert.True(guard.IsPaused(another.Id));
+    }
+
+    private void Read(Times times) => usage.Verify(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>()), times);
+
+    [Fact]
+    public async Task ThePausedWorkspacesOfAProviderShareOneReadingAndAreCheckedInStepFromThenOn()
+    {
+        WorkspaceInfo another = Another();
+        await Paused();
+        await After(TimeSpan.FromMinutes(1));
+        await PausedToo(another);
+        busy = false;
+        fresh = Resetting(97, 10, TimeSpan.FromHours(1));
+
+        await After(TimeSpan.FromMinutes(1));
+
+        Read(Times.Once());
+        Assert.Equal((97d, 97d), (guard.Get(workspace.Id)!.PercentUsed, guard.Get(another.Id)!.PercentUsed));
+        Assert.Equal((time.GetUtcNow().AddMinutes(2), time.GetUtcNow().AddMinutes(2)), (guard.Get(workspace.Id)!.NextCheckAt, guard.Get(another.Id)!.NextCheckAt));
+
+        await After(TimeSpan.FromMinutes(1));
+        Read(Times.Once());
+        await After(TimeSpan.FromMinutes(1));
+        Read(Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task OneReadingResumesEveryWorkspaceOfTheProviderThatWasPaused()
+    {
+        WorkspaceInfo another = Another();
+        await Paused();
+        await PausedToo(another);
+        busy = false;
+        fresh = Status(3);
+
+        await After(TimeSpan.FromMinutes(15));
+
+        Read(Times.Once());
+        Assert.False(guard.IsPaused(workspace.Id));
+        Assert.False(guard.IsPaused(another.Id));
+        prompts.Verify(x => x.Prompt(another.Id, "resume unfinished work", true, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(2, Resumes());
+    }
+
+    [Fact]
+    public async Task EachProviderIsReadByItself()
+    {
+        WorkspaceInfo codex = Another(AiService.Codex);
+        usage.Setup(x => x.Get(AiService.Codex, It.IsAny<CancellationToken>())).ReturnsAsync(() => reading!);
+        usage.Setup(x => x.Refresh(AiService.Codex, It.IsAny<CancellationToken>())).ReturnsAsync(() => fresh);
+        await Paused();
+        await PausedToo(codex);
+        fresh = Status(97);
+
+        await After(TimeSpan.FromMinutes(2));
+
+        Read(Times.Once());
+        usage.Verify(x => x.Refresh(AiService.Codex, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AReadingTakenForAnotherWorkspaceDoesNotConfirmALowOneBeforeItsTime()
+    {
+        WorkspaceInfo another = Another();
+        reading = Resetting(96, 10, null);
+        Works();
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        await After(TimeSpan.FromSeconds(90));
+        await PausedToo(another);
+        fresh = Resetting(1, 10, null);
+        await After(TimeSpan.FromSeconds(30));
+        DateTimeOffset low = time.GetUtcNow();
+        Assert.Equal(low.AddMinutes(1), guard.Get(workspace.Id)!.NextCheckAt);
+
+        // Another workspace, held at a window that is about to count as reset, has the windows read in between.
+        WorkspaceInfo third = Another();
+        reading = Resetting(96, 10, TimeSpan.FromSeconds(-30));
+        await PausedToo(third);
+        await After(TimeSpan.FromSeconds(30));
+        Read(Times.Exactly(2));
+        Assert.False(guard.IsPaused(third.Id));
+        Assert.True(guard.IsPaused(workspace.Id));
+        Assert.Equal(low.AddMinutes(1), guard.Get(workspace.Id)!.NextCheckAt);
+
+        await After(TimeSpan.FromSeconds(30));
+
+        Assert.False(guard.IsPaused(workspace.Id));
+    }
+
+    [Fact]
+    public async Task AResumeCancelledWhileTheWindowsAreReadIsNotSent()
+    {
+        await Paused();
+        busy = false;
+        TaskCompletionSource<UsageStatus?> read = new();
+        usage.Setup(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>())).Returns(read.Task);
+        time.Advance(TimeSpan.FromMinutes(15));
+        Task checking = guard.Sweep(CancellationToken.None);
+
+        guard.Cancel(workspace.Id);
+        read.SetResult(Status(3));
+        await checking;
+
+        Assert.Equal(0, Resumes());
     }
 }

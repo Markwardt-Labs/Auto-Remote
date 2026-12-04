@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Holds the AI back while a usage window of its provider is at or past the maximum of the global settings: it tells the AI of a workspace to pause when that happens, reads the windows again every 15 minutes and a minute after they are to reset, and tells the AI to resume once the windows that held it back have reset and none is at or past the maximum. A user may let a paused workspace go on, which raises its maximum to the whole of the windows for a while.
+/// Holds the AI back while a usage window of its provider is at or past the maximum of the global settings: it tells the AI of a workspace to pause when that happens, reads the windows again every 2 minutes and a minute after they are to reset, once for all the paused workspaces of a provider, and tells the AI to resume once the windows that held it back have reset and none is at or past the maximum. A user may let a paused workspace go on, which raises its maximum to the whole of the windows for a while.
 /// </summary>
 internal interface IWindowGuard
 {
@@ -101,6 +101,9 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     // Reset times of one window differ a little with where they are read from, which is not a new window.
     private readonly TimeSpan resetSlack = TimeSpan.FromMinutes(10);
 
+    // A window emptied at least this long before its reset was emptied early; one emptied closer to it is waited for.
+    private readonly TimeSpan earlyBy = TimeSpan.FromMinutes(15);
+
     private readonly TimeProvider clock = time ?? TimeProvider.System;
 
     private readonly string pausePrompt = "pause current work";
@@ -117,7 +120,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     /// <summary>
     /// Gets how long a paused workspace waits before the windows are read again to see whether its AI can resume.
     /// </summary>
-    internal TimeSpan RecheckEvery { get; init; } = TimeSpan.FromMinutes(15);
+    internal TimeSpan RecheckEvery { get; init; } = TimeSpan.FromMinutes(2);
 
     /// <summary>
     /// Gets how long after a usage window is to reset it counts as reset, and how long apart two readings are that have to agree when that time is not known.
@@ -226,7 +229,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
                 throw new RequestException("The workspace is not paused at the usage limit.");
             }
 
-            // Read from the provider, since the reading of the pause can be 15 minutes old.
+            // Read from the provider, since the reading of the pause can be 2 minutes old.
             UsageStatus? status = await Read(async () => await usage.Refresh(pause.Service, cancellation));
 
             // Looked at again, since the work may have been stopped meanwhile.
@@ -298,12 +301,13 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     public bool IsSuspended(Guid id) => held.TryGetValue(id, out Held? pause) && !pause.Idle;
 
     /// <summary>
-    /// Reads the windows of the providers of the workspaces whose AI works, pauses the ones past the maximum, and does the check that is due of every paused workspace.
+    /// Reads the windows of the providers of the workspaces whose AI works, pauses the ones past the maximum, and does the checks that are due of the paused workspaces.
     /// </summary>
     /// <param name="cancellation">Cancels the checks.</param>
     /// <returns>A task that completes when the checks are done.</returns>
     internal async Task Sweep(CancellationToken cancellation)
     {
+        DateTimeOffset began = clock.GetUtcNow();
         AiEnvironment environment = host.Get();
         Dictionary<AiService, UsageStatus?> readings = [];
 
@@ -334,12 +338,15 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             }
         }
 
-        foreach ((Guid id, Held pause) in held.ToArray())
+        // Forgets the paused workspaces that are gone.
+        foreach (Guid id in held.Keys)
         {
-            if (await Service(id, cancellation) is not null && pause.Due <= clock.GetUtcNow())
-            {
-                await Recheck(id, pause, environment.MaxWindowPercentOf(pause.Service) ?? wholeWindow, cancellation);
-            }
+            await Service(id, cancellation);
+        }
+
+        foreach (AiService service in held.Values.Select(pause => pause.Service).Distinct().ToArray())
+        {
+            await Recheck(service, environment.MaxWindowPercentOf(service) ?? wholeWindow, began, cancellation);
         }
     }
 
@@ -445,7 +452,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     // When it is to reset is not known, the reading is of a window that already resets later, or the provider emptied one long before its time, which would otherwise hold the work for as long as days.
     private bool MayHaveReset(UsagePeriod window, UsageStatus status, DateTimeOffset now)
         => window.ResetsAt is not { } reset
-            || status.Windows.FirstOrDefault(read => read.Name == window.Name) is { } read && (Believed(read, now) > reset + resetSlack || reset - now > RecheckEvery && read.PercentUsed < window.PercentUsed / 2);
+            || status.Windows.FirstOrDefault(read => read.Name == window.Name) is { } read && (Believed(read, now) > reset + resetSlack || reset - now > earlyBy && read.PercentUsed < window.PercentUsed / 2);
 
     private async Task Pause(Guid id, AiService service, UsageStatus status, UsagePeriod window, double max)
     {
@@ -468,16 +475,38 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
         }
     }
 
-    private async Task Recheck(Guid id, Held pause, double max, CancellationToken cancellation)
+    // One reading serves every paused workspace of a provider, so a check that is due for one of them is done for all of them.
+    private async Task Recheck(AiService service, double max, DateTimeOffset now, CancellationToken cancellation)
     {
         await resuming.WaitAsync(cancellation);
 
         try
         {
-            // The user may have let the workspace go on while this waited.
-            if (held.TryGetValue(id, out Held? current) && current == pause)
+            // Looked up here, since the user may have let a workspace go on while this waited.
+            KeyValuePair<Guid, Held>[] paused = [.. held.Where(entry => entry.Value.Service == service)];
+
+            // Those found ready to resume that the workspace could not take yet need no reading.
+            foreach ((Guid id, Held pause) in paused.Where(entry => entry.Value.Below && entry.Value.Due <= now))
             {
-                await CheckAgain(id, pause, max, cancellation);
+                await Resume(id, pause, now);
+            }
+
+            KeyValuePair<Guid, Held>[] waiting = [.. paused.Where(entry => !entry.Value.Below)];
+
+            if (!waiting.Any(entry => entry.Value.Due <= now))
+            {
+                return;
+            }
+
+            UsageStatus? status = await Read(async () => await usage.Refresh(service, cancellation));
+
+            foreach ((Guid id, Held pause) in waiting)
+            {
+                // The work may have been stopped or its resume cancelled while the windows were read.
+                if (held.TryGetValue(id, out Held? current) && current == pause)
+                {
+                    await CheckAgain(id, pause, status, max, now);
+                }
             }
         }
         finally
@@ -486,40 +515,41 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
         }
     }
 
-    private async Task CheckAgain(Guid id, Held pause, double max, CancellationToken cancellation)
+    private async Task CheckAgain(Guid id, Held pause, UsageStatus? status, double max, DateTimeOffset now)
     {
-        DateTimeOffset now = clock.GetUtcNow();
+        EndIfReset(id, status, max);
+        double limit = Limit(id, max);
+        UsagePeriod? past = Past(status, limit);
 
-        if (!pause.Below)
+        // A reading without any window is one that did not get them, which says nothing of whether they reset.
+        if (status is null or { Windows.Count: 0 } || past is not null)
         {
-            UsageStatus? status = await Read(async () => await usage.Refresh(pause.Service, cancellation));
-            EndIfReset(id, status, max);
-            double limit = Limit(id, max);
-            UsagePeriod? past = Past(status, limit);
-
-            // A reading without any window is one that did not get them, which says nothing of whether they reset.
-            if (status is null or { Windows.Count: 0 } || past is not null)
-            {
-                IReadOnlyList<UsagePeriod> over = past is null ? pause.Over : Holding(status!, limit, pause.Over, now);
-                LimitPause info = past is null ? pause.Info : pause.Info with { Window = past.Name, PercentUsed = past.PercentUsed };
-                Renew(id, pause, info with { MaxPercent = limit, NextCheckAt = NextCheck(over, now) }, over);
-                return;
-            }
-
-            // A reading below the maximum is not enough: one taken as a window is about to reset, or one that lags behind, is soon followed by one that pauses the work again.
-            if (!pause.Over.All(window => HasReset(window, limit, now) || MayHaveReset(window, status, now)))
-            {
-                Renew(id, pause, pause.Info with { MaxPercent = limit, NextCheckAt = NextCheck(pause.Over, now) }, pause.Over);
-                return;
-            }
-
-            if (!pause.Confirming && !pause.Over.All(window => HasReset(window, limit, now)))
-            {
-                Renew(id, pause, pause.Info with { MaxPercent = limit, NextCheckAt = now + SettleFor }, pause.Over, true);
-                return;
-            }
+            IReadOnlyList<UsagePeriod> over = past is null ? pause.Over : Holding(status!, limit, pause.Over, now);
+            LimitPause info = past is null ? pause.Info : pause.Info with { Window = past.Name, PercentUsed = past.PercentUsed };
+            Renew(id, pause, info with { MaxPercent = limit, NextCheckAt = NextCheck(over, now) }, over);
+            return;
         }
 
+        // A reading below the maximum is not enough: one taken as a window is about to reset, or one that lags behind, is soon followed by one that pauses the work again.
+        if (!pause.Over.All(window => HasReset(window, limit, now) || MayHaveReset(window, status, now)))
+        {
+            Renew(id, pause, pause.Info with { MaxPercent = limit, NextCheckAt = NextCheck(pause.Over, now) }, pause.Over);
+            return;
+        }
+
+        // The reading that agrees has to come a while after the first, also when another workspace has the windows read sooner.
+        if (!pause.Over.All(window => HasReset(window, limit, now)) && !(pause.LowSince is { } since && now >= since + SettleFor))
+        {
+            DateTimeOffset first = pause.LowSince ?? now;
+            Renew(id, pause, pause.Info with { MaxPercent = limit, NextCheckAt = first + SettleFor }, pause.Over, first);
+            return;
+        }
+
+        await Resume(id, pause, now);
+    }
+
+    private async Task Resume(Guid id, Held pause, DateTimeOffset now)
+    {
         // A chat the user stopped is not made to go on by itself.
         if (pause.Idle || halted?.Invoke(id) == true)
         {
@@ -596,9 +626,9 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
         }
     }
 
-    private void Renew(Guid id, Held pause, LimitPause info, IReadOnlyList<UsagePeriod> over, bool confirming = false)
+    private void Renew(Guid id, Held pause, LimitPause info, IReadOnlyList<UsagePeriod> over, DateTimeOffset? lowSince = null)
     {
-        if (held.TryUpdate(id, pause with { Info = info, Due = info.NextCheckAt, Over = over, Below = false, Confirming = confirming }, pause))
+        if (held.TryUpdate(id, pause with { Info = info, Due = info.NextCheckAt, Over = over, Below = false, LowSince = lowSince }, pause))
         {
             Announce(id, info);
         }
@@ -616,8 +646,8 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
 
     private void Announce(Guid id, LimitPause? info) => events.Publish(new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = id, LimitPause = info });
 
-    // Over holds the windows that hold the work back. Confirming is set while a reading below the maximum waits for a second one.
-    private sealed record Held(AiService Service, LimitPause Info, DateTimeOffset Due, IReadOnlyList<UsagePeriod> Over, bool Below = false, bool Idle = false, bool Confirming = false);
+    // Over holds the windows that hold the work back. LowSince is set while a reading below the maximum waits for a second one.
+    private sealed record Held(AiService Service, LimitPause Info, DateTimeOffset Due, IReadOnlyList<UsagePeriod> Over, bool Below = false, bool Idle = false, DateTimeOffset? LowSince = null);
 
     // The window the workspace was paused for, and whether the last check found nothing of its work left.
     private sealed record Continued(string Window, bool IsQuiet = false);
