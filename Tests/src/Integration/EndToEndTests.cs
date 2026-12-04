@@ -37,6 +37,8 @@ public sealed class EndToEndTests : IAsyncLifetime
 
     private UpdatePause updatesOf = null!;
 
+    private IFollowUps followUpsOf = null!;
+
     private readonly Mock<IServerUpdater> updater = new();
 
     public Task InitializeAsync() => Open();
@@ -85,6 +87,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, hub, Mock.Of<ILog>(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), () => followUps, journal);
         AutomationStore automation = new(Mock.Of<ILog>());
         followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, null, updates.IsSuspended);
+        followUpsOf = followUps;
         AgendaService agenda = new(workspaces, followUps, savedInputs, loops, queue, guard, activity, hub, id => integrations.Pending(id), TimeSpan.FromMilliseconds(50), updates.IsSuspended);
         FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, hub, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));
         flushOf = async () =>
@@ -1460,6 +1463,37 @@ public sealed class EndToEndTests : IAsyncLifetime
         string[] said = [.. events.Where(remoteEvent => remoteEvent.Kind == RemoteEventKind.MessageAdded && remoteEvent.Message?.Role == MessageRole.User).Select(remoteEvent => remoteEvent.Message!.Text)];
         Assert.Equal(["gate long", "pause current work", "resume unfinished work"], said);
         Assert.Null((await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).LimitPause);
+    }
+
+    [Fact]
+    public async Task WorkToBeCommittedThatTheUsageLimitPaused_IsCommittedOnceResumedAlsoWhenTheAiSaidItCouldNotFinish()
+    {
+        UsageStatus Status(double percent) => new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "5 hours", PercentUsed = percent, WindowMinutes = 300 }] };
+        void Use(double percent)
+        {
+            usageOf.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(percent));
+            usageOf.Setup(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(percent));
+        }
+
+        Use(50);
+        (WorkspaceInfo workspace, string folder) = await Repository("quota");
+        await connection.QueueInput(workspace.Id, "gate quota", true, CancellationToken.None);
+        await Sent(workspace.Id, "gate quota");
+        File.WriteAllText(Path.Combine(folder, "gated-quota.txt"), "quota\n");
+
+        Use(97);
+        await Eventually(async () => (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).LimitPause is not null && await SaidTimes(workspace.Id, "pause current work") == 1, "The pause");
+        followUpsOf.Unfinished(workspace.Id, "Paused at the user's request.");
+        Gate("gate quota").Release();
+        await Eventually(async () => (await Activity(workspace.Id)) is [{ Outcome: ActivityOutcome.Waiting, NeedsAttention: false }], "The paused work");
+        Assert.Equal(["first"], await Commits(workspace.Id));
+        Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
+
+        Use(40);
+
+        await Eventually(async () => (await Commits(workspace.Id))[0] == "Add gated-quota", "The commit of the resumed work");
+        await Idle(workspace.Id);
+        Assert.Equal(1, await SaidTimes(workspace.Id, "resume unfinished work"));
     }
 
     [Fact]
