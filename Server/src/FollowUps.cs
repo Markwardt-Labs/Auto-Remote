@@ -977,8 +977,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 entry.IsStopped = true;
             }
 
-            // Work that never started is over now; work under way ends by itself.
-            if (entry.Step is { } waiting && (!waiting.Started || waiting.IsSuspended))
+            // Work that never started or that the AI left for the usage limit is over now; other work under way ends by itself.
+            if (entry.Step is { } waiting && (!waiting.Started || waiting.IsSuspended || waiting.Id == entry.LeftForLimit))
             {
                 Close(id, entry, waiting, new WorkEnd(ActivityOutcome.Stopped), "It was cancelled.");
             }
@@ -1026,12 +1026,20 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     public string Unfinished(Guid id, string reason)
     {
         string why = string.IsNullOrWhiteSpace(reason) ? "No reason was given." : Cut(reason.Trim(), 1000);
+        bool paused = guard.IsSuspended(id);
 
         lock (gate)
         {
             if (!following.TryGetValue(id, out Following? entry) || entry.Step is not { Started: true } step)
             {
                 return "There is no work under way to report.";
+            }
+
+            // Told to pause at the usage limit, an AI says what it has to leave, which is no shortfall: that work goes on when it is told to resume.
+            if (paused)
+            {
+                entry.LeftForLimit = step.Id;
+                return "Noted. The work is only paused at the usage limit and goes on when you are told to resume, so it does not count as unfinished. Say where you are in your reply.";
             }
 
             entry.Step = step with { Unfinished = why };
@@ -1307,6 +1315,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     {
                         entry.Step = open with { IsSuspended = true };
                         Record(id, entry.Step, ActivityOutcome.Waiting, "Paused at the usage limit.");
+                        journal.Note(id, open.Id, "Paused at the usage limit.");
                     }
 
                     return false;
@@ -2235,6 +2244,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public WorkStep? Expected { get; set; }
 
         public WorkStep? Committed { get; set; }
+
+        public Guid? LeftForLimit { get; set; }
 
         public Guid? Sending { get; set; }
 

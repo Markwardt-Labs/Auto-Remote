@@ -658,6 +658,54 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.Contains(await Entries(), entry => entry is { Title: "big job", Outcome: ActivityOutcome.Done });
     }
 
+    [Fact]
+    public async Task AnAiToldToPauseThatSaysItCannotFinish_IsNotFlaggedAndTheResumedWorkIsCommittedAsOneEntry()
+    {
+        await Open();
+        await Queue("big job");
+        await Until(() => Sent().Count == 1);
+        suspended = true;
+
+        followUps.Unfinished(workspace.Id, "The user asked to pause.");
+        End();
+
+        ActivityEntry paused = Assert.Single(await Entries());
+        Assert.Equal((ActivityOutcome.Waiting, false, "Paused at the usage limit."), (paused.Outcome, paused.NeedsAttention, paused.Reason));
+        Assert.Equal(0, Commits());
+
+        Send("resume unfinished work");
+        suspended = false;
+        End();
+
+        await Until(() => Commits() == 1);
+        await Until(() => followUps.Get(workspace.Id) == AutoCommitState.Off);
+        ActivityEntry done = Assert.Single(await Entries());
+        Assert.Equal(("big job", ActivityOutcome.Done, false), (done.Title, done.Outcome, done.NeedsAttention));
+        Assert.Contains(done.Notes, note => note.EndsWith("Paused at the usage limit.", StringComparison.Ordinal));
+        Assert.Contains(done.Notes, note => note.EndsWith("Resumed after the usage limit.", StringComparison.Ordinal));
+        Assert.DoesNotContain(done.Notes, note => note.Contains("cannot finish", StringComparison.Ordinal));
+        Assert.DoesNotContain("was not finished", briefs[1]);
+    }
+
+    [Fact]
+    public async Task AnAutomaticResumeCancelledWhileTheAiStillPauses_StopsTheWorkItLeft()
+    {
+        await Open();
+        Send("big job");
+        followUps.SetAutoCommit(workspace.Id, true);
+        suspended = true;
+        followUps.Unfinished(workspace.Id, "The user asked to pause.");
+
+        await followUps.Abandon(workspace.Id);
+        suspended = false;
+        End();
+        await Task.Delay(60);
+
+        ActivityEntry entry = Assert.Single(await Entries());
+        Assert.Equal((ActivityOutcome.Stopped, false), (entry.Outcome, entry.NeedsAttention));
+        Assert.Equal(0, Commits());
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

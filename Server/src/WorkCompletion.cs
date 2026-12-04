@@ -65,7 +65,7 @@ internal interface IWorkCompletion
     bool TakeBack(Guid id, string text, string error);
 
     /// <summary>
-    /// Takes the AI's word that it cannot finish the work under way.
+    /// Takes the AI's word that it cannot finish the work under way. While that work is paused at the usage limit it does not count, since the work goes on when it is resumed.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="reason">Why.</param>

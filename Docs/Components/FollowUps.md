@@ -11,7 +11,7 @@ A chat (a workspace or a side session) does one thing at a time. What runs by it
 Every piece of work (a sent message, a queued input, a loop run, a bring-in, delegated results) is followed as a step until it ends:
 
 - **Done**: the AI replied and was neither stopped nor failed. It is committed if its commit is on.
-- **Unfinished**: the AI called `report_unfinished`, which every workspace's AI has. Nothing is committed for it. A bring-in that ends without confirming what it was given counts the same.
+- **Unfinished**: the AI called `report_unfinished`, which every workspace's AI has. Nothing is committed for it. A bring-in that ends without confirming what it was given counts the same. A call made while the work is paused at the usage limit does not count, since it only says what the AI had to leave when told to pause: the work waits, flagged for nobody, and stays the same activity entry when it resumes.
 - **The AI could not run**: it failed before the AI did anything, for a reason that passes by itself (an outage, a usage limit, being signed out, a tool or model server that cannot be reached). A queued input or resumed work is kept and tried again after growing waits, without limit, so the queue is never used up while the AI is unavailable. A queued input that cannot even be sent stays queued the same way; one that fails to send for a reason of its own is moved to the drafts after three tries. A failure that passes while the work is paused at the usage limit leaves it paused.
 - **Failed**: any other error. Queued and resumed work is tried again, telling the AI to check what was already done, and given up after three attempts. A sent message is not tried again, since whoever sent it sees the error.
 - **Stopped**: the user stopped it.
