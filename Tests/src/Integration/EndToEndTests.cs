@@ -69,7 +69,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         WorkQueue queue = new(workspaces, prompts, host, activity, savedInputs, hub, () => followUps);
         WorkspaceVersioning versioning = new(git, prompts, hub, activity, queue);
         Mock<IUsageService> usage = usageOf = new();
-        WindowGuard guard = new(workspaces, prompts, usage.Object, host, hub) { CheckEvery = TimeSpan.FromMilliseconds(50), RecheckEvery = TimeSpan.FromMilliseconds(1200) };
+        WindowGuard guard = new(workspaces, prompts, usage.Object, host, hub) { CheckEvery = TimeSpan.FromMilliseconds(50), RecheckEvery = TimeSpan.FromMilliseconds(1200), SettleFor = TimeSpan.FromMilliseconds(100) };
         WorkspaceLoops loops = new(workspaces, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(20), null, TimeSpan.FromMilliseconds(200), guard, queue, id => integrations?.IsDelivering(id) == true, () => followUps);
         ScriptRunner scripts = new(hub);
         tools = new CombinedSessionTools([new SideSessionTools(() => integrations!, _ => false), new OutcomeTools(() => followUps!)]);

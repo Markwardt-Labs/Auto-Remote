@@ -54,7 +54,22 @@ public sealed class WindowGuardTests : IDisposable
 
     public void Dispose() => stopping.Cancel();
 
-    private UsageStatus Status(double five, double week = 10) => new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "5h", PercentUsed = five, WindowMinutes = 300 }, new UsagePeriod { Name = "7d", PercentUsed = week, WindowMinutes = 10080 }] };
+    // The windows are to reset before a check 15 minutes on, unless a test says otherwise.
+    private UsageStatus Status(double five, double week = 10) => Resetting(five, week, TimeSpan.FromMinutes(14));
+
+    private UsageStatus Resetting(double five, double week, TimeSpan? within)
+    {
+        DateTimeOffset? reset = time.GetUtcNow() + within;
+        return new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "5h", PercentUsed = five, WindowMinutes = 300, ResetsAt = reset }, new UsagePeriod { Name = "7d", PercentUsed = week, WindowMinutes = 10080, ResetsAt = reset }] };
+    }
+
+    private int Resumes() => prompts.Invocations.Count(call => call.Arguments.Count > 1 && call.Arguments[1] is "resume unfinished work");
+
+    private async Task After(TimeSpan span)
+    {
+        time.Advance(span);
+        await guard.Sweep(CancellationToken.None);
+    }
 
     private void Works(bool working = true) => hub.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = working });
 
@@ -699,5 +714,157 @@ public sealed class WindowGuardTests : IDisposable
 
         Resumed(Times.Once());
         Assert.False(guard.IsPaused(workspace.Id));
+    }
+
+    [Fact]
+    public async Task AReadingBelowTheMaximumBeforeTheWindowIsToResetDoesNotResumeAndTheNextCheckIsAMinuteAfterTheReset()
+    {
+        reading = Resetting(96, 10, TimeSpan.FromMinutes(20));
+        Works();
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        DateTimeOffset paused = time.GetUtcNow();
+        Assert.Equal(paused.AddMinutes(15), guard.Get(workspace.Id)!.NextCheckAt);
+        fresh = Resetting(10, 10, TimeSpan.FromMinutes(5));
+
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.True(guard.IsPaused(workspace.Id));
+        Assert.Equal(0, Resumes());
+        Assert.Equal(paused.AddMinutes(21), guard.Get(workspace.Id)!.NextCheckAt);
+
+        await After(TimeSpan.FromMinutes(5));
+        Assert.Equal(0, Resumes());
+        usage.Verify(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>()), Times.Once);
+
+        await After(TimeSpan.FromMinutes(1));
+
+        Assert.False(guard.IsPaused(workspace.Id));
+        Assert.Equal(1, Resumes());
+        usage.Verify(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task AWindowThatResetsWithinTheUsualWaitIsReadAMinuteAfterwards()
+    {
+        reading = Resetting(96, 10, TimeSpan.FromSeconds(30));
+        Works();
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        Assert.Equal(time.GetUtcNow().AddSeconds(90), guard.Get(workspace.Id)!.NextCheckAt);
+        fresh = Status(2);
+
+        await After(TimeSpan.FromSeconds(89));
+        Assert.Equal(0, Resumes());
+        await After(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, Resumes());
+    }
+
+    [Fact]
+    public async Task AReadingWithoutAnyWindowIsNotTakenForAReset()
+    {
+        await Paused();
+        busy = false;
+        fresh = new UsageStatus { Service = AiService.ClaudeCode };
+
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.True(guard.IsPaused(workspace.Id));
+        Assert.Equal(0, Resumes());
+    }
+
+    [Fact]
+    public async Task AWindowThatIsStillPastTheMaximumAfterItWasToResetKeepsThePause()
+    {
+        await Paused();
+        busy = false;
+        fresh = Resetting(96, 10, null);
+
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.True(guard.IsPaused(workspace.Id));
+        Assert.Equal(time.GetUtcNow().AddMinutes(15), guard.Get(workspace.Id)!.NextCheckAt);
+        Assert.Equal(0, Resumes());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WithoutAKnownResetOrWithOneThatCameEarlyTwoReadingsAMinuteApartHaveToAgree(bool early)
+    {
+        reading = Resetting(96, 10, early ? TimeSpan.FromHours(2) : null);
+        Works();
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        fresh = Resetting(1, 10, early ? TimeSpan.FromMinutes(299) : null);
+
+        await After(TimeSpan.FromMinutes(15));
+        Assert.True(guard.IsPaused(workspace.Id));
+        Assert.Equal(time.GetUtcNow().AddMinutes(1), guard.Get(workspace.Id)!.NextCheckAt);
+
+        // The second reading disagrees, so it starts over.
+        fresh = Resetting(97, 10, early ? TimeSpan.FromHours(2) : null);
+        await After(TimeSpan.FromMinutes(1));
+        Assert.True(guard.IsPaused(workspace.Id));
+        fresh = Resetting(1, 10, early ? TimeSpan.FromMinutes(299) : null);
+        await After(TimeSpan.FromMinutes(15));
+        Assert.Equal(0, Resumes());
+
+        await After(TimeSpan.FromMinutes(1));
+
+        Assert.False(guard.IsPaused(workspace.Id));
+        Assert.Equal(1, Resumes());
+    }
+
+    [Fact]
+    public async Task AResetTimeFurtherOffThanTheWindowIsLongIsNotBelieved()
+    {
+        await Paused();
+        busy = false;
+        // What a time of day that has just passed is read as: that of the next day.
+        fresh = Resetting(96, 10, TimeSpan.FromHours(24));
+        await After(TimeSpan.FromMinutes(15));
+        fresh = Status(3);
+
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.Equal(1, Resumes());
+    }
+
+    [Fact]
+    public async Task RaisingTheMaximumPastWhatPausedTheWorkResumesItWithoutWaitingForTheReset()
+    {
+        reading = Resetting(96, 10, TimeSpan.FromHours(3));
+        Works();
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        host.Setup(x => x.Get()).Returns(new AiEnvironment { ClaudeMaxWindowPercent = 99 });
+        fresh = Resetting(96, 10, TimeSpan.FromHours(3));
+
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.False(guard.IsPaused(workspace.Id));
+        Assert.Equal(1, Resumes());
+    }
+
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(90, false)]
+    public async Task AWindowEmptiedLongBeforeItIsToResetResumesOnceASecondReadingAgreesButASmallDropDoesNot(double read, bool resumes)
+    {
+        // The week, since a reset days off is not believed of a window of 5 hours.
+        reading = Resetting(10, 96, TimeSpan.FromDays(3));
+        Works();
+        await guard.Sweep(CancellationToken.None);
+        busy = false;
+        fresh = Resetting(10, read, null);
+
+        await After(TimeSpan.FromMinutes(15));
+        Assert.Equal(0, Resumes());
+        await After(resumes ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(15));
+
+        Assert.Equal(resumes ? 1 : 0, Resumes());
+        Assert.Equal(!resumes, guard.IsPaused(workspace.Id));
     }
 }

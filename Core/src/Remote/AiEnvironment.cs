@@ -121,7 +121,7 @@ public sealed record AiEnvironment
     public int StatusMinutes { get; init; } = 5;
 
     /// <summary>
-    /// Gets the share of a usage window of Claude Code, in percent, at which the AI is told to pause its work in every workspace that uses it. From 1 to 100; 95 by default. The server checks again every 15 minutes and tells the AI to resume once no window of the provider is at or past it.
+    /// Gets the share of a usage window of Claude Code, in percent, at which the AI is told to pause its work in every workspace that uses it. From 1 to 100; 95 by default. The server checks again every 15 minutes and a minute after the window is to reset, and tells the AI to resume once the window has reset and no window of the provider is at or past it.
     /// </summary>
     public double ClaudeMaxWindowPercent { get; init; } = 95;
 
