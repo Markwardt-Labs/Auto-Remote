@@ -54,6 +54,15 @@ internal interface IPromptService
     Task<IReadOnlyList<SavedPrompt>> OfferedPrompts(Guid id, CancellationToken cancellation);
 
     /// <summary>
+    /// Reads every saved prompt there is for a workspace: all of the environment's, those it turned off too, then its own.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the read.</param>
+    /// <returns>The saved prompts.</returns>
+    /// <exception cref="RequestException">The workspace is unknown.</exception>
+    Task<IReadOnlyList<SavedPrompt>> KeptPrompts(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Reads how the AI of a workspace is run, as its session stores it, making the session when the workspace has none yet.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -386,6 +395,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     {
         WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
         return [.. host.Get().SavedPrompts.Where(prompt => !workspace.DisabledPrompts.Contains(prompt.Id)), .. workspace.SavedPrompts];
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SavedPrompt>> KeptPrompts(Guid id, CancellationToken cancellation)
+    {
+        WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
+        return [.. host.Get().SavedPrompts, .. workspace.SavedPrompts];
     }
 
     /// <inheritdoc />

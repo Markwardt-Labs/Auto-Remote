@@ -1084,6 +1084,7 @@ public sealed class PromptServiceTests : IDisposable
         IReadOnlyList<SavedPrompt> offered = await service.OfferedPrompts(workspace.Id, CancellationToken.None);
 
         Assert.Equal([ship, mine], offered);
+        Assert.Equal([review, ship, mine], await service.KeptPrompts(workspace.Id, CancellationToken.None));
         Assert.Equal(sessions, prompter.Sessions.Count);
     }
 

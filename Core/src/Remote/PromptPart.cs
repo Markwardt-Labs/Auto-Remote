@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// One of the prompts a prompt is made of: a saved prompt as it was when it was taken, or one of the user's own. A loop keeps the parts of its prompt, so that every client can name them.
+/// One of the prompts a prompt is made of: a saved prompt as it was when it was taken, or one of the user's own. A loop keeps the parts of its prompt, so that every client can name them, and the server keeps its saved prompts as they are now.
 /// </summary>
 public sealed record PromptPart
 {

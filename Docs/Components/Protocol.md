@@ -368,9 +368,9 @@ Nested objects are shown after the table of the object that contains them. Optio
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `savedPromptId` | GUID, optional | The saved prompt the part is; absent for a prompt of the user's own. |
-| `name` | string, optional | What the saved prompt was listed as when it was taken; absent for a prompt of the user's own. |
-| `text` | string | The part's text, as it was taken. |
+| `savedPromptId` | GUID, optional | The saved prompt the part is; absent for a prompt of the user's own. While that saved prompt exists (in the environment, turned off or not, or among the workspace's own), the server keeps `name`, `text` and the loop's `prompt` as it is now: on `StartLoop` and `UpdateLoop` whatever the client sent, on `SetAiEnvironment` and `SetWorkspaceSettings`, followed by `LoopChanged` for each loop that changed, and when it restores loops. |
+| `name` | string, optional | What the saved prompt is listed as; absent for a prompt of the user's own. |
+| `text` | string | The part's text. |
 
 **loop** (`GetLoop`, and `loop` of `LoopChanged`)
 

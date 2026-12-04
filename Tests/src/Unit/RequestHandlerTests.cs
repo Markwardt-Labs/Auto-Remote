@@ -304,6 +304,7 @@ public sealed class RequestHandlerTests
 
         Assert.Equal(9, response.AiEnvironment?.StatusMinutes);
         prompts.Verify(x => x.RefreshInstructions(It.IsAny<CancellationToken>()), Times.Once);
+        loops.Verify(x => x.FollowSavedPrompts(), Times.Once);
     }
 
     [Fact]
@@ -687,6 +688,7 @@ public sealed class RequestHandlerTests
         Assert.Equal(settings, read.Settings);
         Assert.Equal("kept", written.Settings?.Instructions);
         Assert.Contains("needs settings", missing.Error);
+        loops.Verify(x => x.FollowSavedPrompts(), Times.Once);
     }
 
     [Fact]

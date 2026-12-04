@@ -253,6 +253,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.SetAiEnvironment:
                 AiEnvironment changed = await host.Set(request.AiEnvironment ?? throw new RequestException("The request needs an environment."), cancellation);
                 await prompts.RefreshInstructions(cancellation);
+                await loops.FollowSavedPrompts();
                 queue.Pump();
                 return new RemoteResponse { Id = 0, AiEnvironment = changed };
             case RemoteCommand.GetUsage:
@@ -800,6 +801,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         WorkspaceSettings wanted = request.Settings ?? throw new RequestException("The request needs settings.");
         WorkspaceSettings before = await prompts.GetSettings(id, cancellation);
         WorkspaceSettings after = await prompts.SetSettings(id, wanted, cancellation);
+        await loops.FollowSavedPrompts();
         List<string> changes = [];
 
         void Note<T>(string name, T was, T now)

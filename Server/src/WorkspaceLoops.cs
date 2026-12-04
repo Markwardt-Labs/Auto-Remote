@@ -33,6 +33,12 @@ internal interface IWorkspaceLoops
     Task Update(Guid id, LoopSettings settings, DateTimeOffset? startedAt, CancellationToken cancellation);
 
     /// <summary>
+    /// Takes the saved prompts as they are now into every loop whose prompt is made of them, which applies from its next run on as <see cref="Update" /> does. A saved prompt that is gone stays in the loop as it was.
+    /// </summary>
+    /// <returns>A task that completes once the loops send what the saved prompts say.</returns>
+    Task FollowSavedPrompts();
+
+    /// <summary>
     /// Cancels a workspace's loop at once without stopping the run in progress, which finishes. Does nothing when no loop runs.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -85,6 +91,9 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     private readonly SemaphoreSlim saving = new(1, 1);
 
+    // Held from reading the saved prompts until a loop has what was read, so an older reading never replaces a newer one.
+    private readonly SemaphoreSlim reading = new(1, 1);
+
     private string? path;
 
     private CancellationToken stopping;
@@ -112,7 +121,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             try
             {
                 WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
-                LoopRun run = new(loop.Settings, workspace.Service, loop.StartedAt, loop.Deadline) { Runs = loop.Runs };
+                LoopRun run = new(await Latest(id, loop.Settings, cancellation), workspace.Service, loop.StartedAt, loop.Deadline) { Runs = loop.Runs };
 
                 if (loop.NextRunAt is { } next)
                 {
@@ -151,17 +160,27 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             throw new RequestException(activity.Describe(id));
         }
 
-        LoopRun run = new(Taken(settings, prompt), workspace.Service, now, deadline);
+        LoopRun run;
+        await reading.WaitAsync(cancellation);
 
-        lock (telling)
+        try
         {
-            if (!loops.TryAdd(id, run))
-            {
-                throw new RequestException("A loop already runs in this workspace.");
-            }
+            run = new(await Latest(id, Taken(settings, prompt), cancellation), workspace.Service, now, deadline);
 
-            prompts.Hold(id, true);
-            Announce(id, run);
+            lock (telling)
+            {
+                if (!loops.TryAdd(id, run))
+                {
+                    throw new RequestException("A loop already runs in this workspace.");
+                }
+
+                prompts.Hold(id, true);
+                Announce(id, run);
+            }
+        }
+        finally
+        {
+            reading.Release();
         }
 
         await Keep();
@@ -193,19 +212,92 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             throw new RequestException($"The loop has made {made} run{(made == 1 ? string.Empty : "s")} already. Choose more than that, or cancel the loop.");
         }
 
-        lock (telling)
-        {
-            // It may have ended while the windows were read.
-            if (run.Over)
-            {
-                throw new RequestException("The loop has ended.");
-            }
+        await reading.WaitAsync(cancellation);
 
-            run.Change(Taken(settings, prompt), deadline);
-            Announce(id, run);
+        try
+        {
+            LoopSettings taken = await Latest(id, Taken(settings, prompt), cancellation);
+
+            lock (telling)
+            {
+                // It may have ended while the windows were read.
+                if (run.Over)
+                {
+                    throw new RequestException("The loop has ended.");
+                }
+
+                run.Change(taken, deadline);
+                Announce(id, run);
+            }
+        }
+        finally
+        {
+            reading.Release();
         }
 
         await Keep();
+    }
+
+    /// <inheritdoc />
+    public async Task FollowSavedPrompts()
+    {
+        bool changed = false;
+        await reading.WaitAsync();
+
+        try
+        {
+            foreach ((Guid id, LoopRun run) in loops)
+            {
+                if (!HasSavedParts(run.Settings))
+                {
+                    continue;
+                }
+
+                IReadOnlyList<SavedPrompt> saved;
+
+                try
+                {
+                    saved = await prompts.KeptPrompts(id, CancellationToken.None);
+                }
+                catch (RequestException)
+                {
+                    continue;
+                }
+
+                lock (telling)
+                {
+                    LoopSettings before = run.Settings;
+                    LoopSettings latest = Latest(before, saved);
+
+                    if (run.Over || ReferenceEquals(before, latest))
+                    {
+                        continue;
+                    }
+
+                    // A new name alone changes nothing about what is sent.
+                    if (latest.Prompt == before.Prompt)
+                    {
+                        run.Rename(latest);
+                    }
+                    else
+                    {
+                        run.Change(latest, run.Deadline);
+                    }
+
+                    changed = true;
+                    Announce(id, run);
+                }
+            }
+        }
+        finally
+        {
+            reading.Release();
+        }
+
+        if (changed)
+        {
+            await Keep();
+        }
     }
 
     /// <inheritdoc />
@@ -255,6 +347,23 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     // What the loop runs with: of the parts a client said the prompt is made of, only ones that make it are kept.
     private LoopSettings Taken(LoopSettings settings, string prompt) => settings with { Prompt = prompt, Parts = PromptPart.Kept(prompt, settings.Parts) };
+
+    private bool HasSavedParts(LoopSettings settings) => settings.Parts?.Any(part => !part.IsCustom) == true;
+
+    private async Task<LoopSettings> Latest(Guid id, LoopSettings settings, CancellationToken cancellation)
+        => HasSavedParts(settings) ? Latest(settings, await prompts.KeptPrompts(id, cancellation)) : settings;
+
+    // The parts that are saved prompts take the name and text those have now. The settings are returned as they are when nothing of that changed.
+    private LoopSettings Latest(LoopSettings settings, IReadOnlyList<SavedPrompt> saved)
+    {
+        if (settings.Parts is not { } parts)
+        {
+            return settings;
+        }
+
+        List<PromptPart> latest = [.. parts.Select(part => saved.FirstOrDefault(prompt => prompt.Id == part.SavedPromptId) is { } found ? PromptPart.From(found) : part)];
+        return latest.SequenceEqual(parts) ? settings : settings with { Prompt = PromptPart.Join(latest).Trim(), Parts = latest };
+    }
 
     // Checks the way the loop is to end, and tells when that is for the ways that end it at a time.
     private async Task<DateTimeOffset?> Condition(AiService service, LoopSettings settings, DateTimeOffset now, CancellationToken cancellation)
@@ -776,6 +885,14 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 LastWindowCheck = DateTimeOffset.MinValue;
                 settings = changed;
                 Revision++;
+            }
+        }
+
+        public void Rename(LoopSettings renamed)
+        {
+            lock (this)
+            {
+                settings = renamed;
             }
         }
 

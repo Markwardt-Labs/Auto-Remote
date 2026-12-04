@@ -956,6 +956,130 @@ public sealed class WorkspaceLoopsTests : IDisposable
         Assert.Equal([commits ? null : (bool?)true, expected], asked.Select(step => step.Commit));
     }
 
+    private SavedPrompt Saved(string name, string text) => new() { Id = Guid.NewGuid(), Name = name, Prompt = text };
+
+    // Its prompt is made of the saved prompts as they are given and one of the user's own.
+    private LoopSettings MadeOf(int runs, params SavedPrompt[] saved)
+    {
+        List<PromptPart> parts = [.. saved.Select(PromptPart.From), new PromptPart { Text = "and mine" }];
+        return new LoopSettings { Prompt = PromptPart.Join(parts), Parts = parts, Condition = LoopCondition.Runs, Runs = runs };
+    }
+
+    private void Keeps(IReadOnlyList<SavedPrompt> global, params SavedPrompt[] own)
+    {
+        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { SavedPrompts = global });
+        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { SavedPrompts = own, DisabledPrompts = [.. global.Select(prompt => prompt.Id)] });
+    }
+
+    [Fact]
+    public async Task FollowSavedPrompts_TakesTheirNewNamesAndTextsIntoTheLoopFromTheNextRunOn()
+    {
+        TaskCompletionSource release = Held();
+        SavedPrompt global = Saved("Review", "review it");
+        SavedPrompt own = Saved("Ship", "ship it");
+        Keeps([global], own);
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, MadeOf(2, global, own), CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1 } && prompter.Sessions.Count == 1 && Session.Prompts.Count == 1);
+
+        // The global one was turned off by the workspace, which leaves it the one the loop uses.
+        Keeps([global with { Prompt = "review all of it" }], own with { Name = "Release", Prompt = "release it" });
+        await loops.FollowSavedPrompts();
+
+        LoopSettings followed = loops.Get(workspace.Id)!.Settings;
+        Assert.Equal("review all of it\n\nrelease it\n\nand mine", followed.Prompt);
+        Assert.Equal(["Review", "Release", "Custom"], followed.Parts!.Select(part => part.Title));
+        Assert.Equal(followed, Changes().Last().Loop!.Settings);
+
+        release.SetResult();
+        await Until(() => loops.Get(workspace.Id) is null);
+
+        Assert.Equal(["review it\n\nship it\n\nand mine", "review all of it\n\nrelease it\n\nand mine"], Sent());
+    }
+
+    [Fact]
+    public async Task FollowSavedPrompts_LeavesADeletedOneAsItWasAndSaysNothingWhenNothingChanged()
+    {
+        SavedPrompt saved = Saved("Ship", "ship it");
+        Keeps([], saved);
+        WorkspaceLoops loops = Create();
+        await loops.Start(workspace.Id, MadeOf(5, saved) with { IntervalSeconds = 3600 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+        int told = Changes().Count;
+
+        await loops.FollowSavedPrompts();
+        Keeps([]);
+        await loops.FollowSavedPrompts();
+
+        Assert.Equal("ship it\n\nand mine", loops.Get(workspace.Id)!.Settings.Prompt);
+        Assert.Equal(told, Changes().Count);
+        await loops.Cancel(workspace.Id);
+    }
+
+    [Fact]
+    public async Task FollowSavedPrompts_ForANewNameAloneKeepsWaitingAfterARunThatCouldNotBeMade()
+    {
+        ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "offline")]);
+        SavedPrompt saved = Saved("Ship", "ship it");
+        Keeps([], saved);
+        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMinutes(10));
+        await loops.Start(workspace.Id, MadeOf(1, saved), CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id)?.LimitCheckAt is not null);
+
+        Keeps([], saved with { Name = "Release" });
+        await loops.FollowSavedPrompts();
+        await Task.Delay(200);
+
+        Assert.Equal("Release", loops.Get(workspace.Id)!.Settings.Parts![0].Name);
+        Assert.NotNull(loops.Get(workspace.Id)!.LimitCheckAt);
+        Assert.Single(Sent());
+
+        // A new text is something else to try.
+        Keeps([], saved with { Prompt = "release it" });
+        await loops.FollowSavedPrompts();
+        await Until(() => loops.Get(workspace.Id) is null);
+
+        Assert.Equal(["ship it\n\nand mine", "release it\n\nand mine"], Sent());
+    }
+
+    [Fact]
+    public async Task StartAndUpdate_TakeASavedPromptAsItIsNowAlsoWhenTheClientSentAnOlderText()
+    {
+        SavedPrompt saved = Saved("Ship", "ship it");
+        Keeps([], saved with { Prompt = "release it" });
+        WorkspaceLoops loops = Create();
+
+        await loops.Start(workspace.Id, MadeOf(5, saved) with { IntervalSeconds = 3600 }, CancellationToken.None);
+        Assert.Equal("release it\n\nand mine", loops.Get(workspace.Id)!.Settings.Prompt);
+
+        await loops.Update(workspace.Id, MadeOf(6, saved) with { IntervalSeconds = 3600 }, null, CancellationToken.None);
+        Assert.Equal("release it\n\nand mine", loops.Get(workspace.Id)!.Settings.Prompt);
+        await loops.Cancel(workspace.Id);
+    }
+
+    [Fact]
+    public async Task ARestoredLoop_TakesItsSavedPromptsAsTheyAreNow()
+    {
+        using TempFolder data = new();
+        using CancellationTokenSource server = new();
+        SavedPrompt saved = Saved("Ship", "ship it");
+        Keeps([], saved);
+        WorkspaceLoops loops = Create();
+        await loops.Open(data.Path, server.Token);
+        await loops.Start(workspace.Id, MadeOf(5, saved) with { IntervalSeconds = 3600 }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1, IsRunning: false });
+        await server.CancelAsync();
+        await Task.Delay(100);
+        Keeps([], saved with { Prompt = "release it" });
+        using CancellationTokenSource again = new();
+        WorkspaceLoops restarted = Create();
+
+        await restarted.Open(data.Path, again.Token);
+
+        Assert.Equal("release it\n\nand mine", restarted.Get(workspace.Id)!.Settings.Prompt);
+        await again.CancelAsync();
+    }
+
     [Fact]
     public async Task AChangedLoopGoesOnAsChangedAfterARestart()
     {
