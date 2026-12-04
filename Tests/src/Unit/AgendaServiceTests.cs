@@ -17,7 +17,7 @@ public sealed class AgendaServiceTests
                 published.Add(remoteEvent);
             }
         });
-        agenda = new AgendaService(workspaces.Object, followUps.Object, savedInputs.Object, loops.Object, queue.Object, Mock.Of<IWindowGuard>(), new WorkspaceActivity(events.Object), events.Object, _ => bringIns, TimeSpan.FromMilliseconds(10));
+        agenda = new AgendaService(workspaces.Object, followUps.Object, savedInputs.Object, loops.Object, queue.Object, Mock.Of<IWindowGuard>(), new WorkspaceActivity(events.Object), events.Object, _ => bringIns, TimeSpan.FromMilliseconds(10), _ => updating);
     }
 
     private readonly Mock<IWorkspaceManager> workspaces = new();
@@ -48,6 +48,8 @@ public sealed class AgendaServiceTests
 
     private QueueStatus? local;
 
+    private bool updating;
+
     private SavedInput Queued(string text) => new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, IsQueued = true };
 
     private LoopInfo Loop() => new() { Settings = new LoopSettings { Prompt = "review" }, StartedAt = DateTimeOffset.UtcNow, NextRunAt = DateTimeOffset.UtcNow.AddHours(1) };
@@ -62,6 +64,20 @@ public sealed class AgendaServiceTests
         Assert.Empty(current.Items);
         Assert.Null(current.Status);
         Assert.False(current.IsPending);
+    }
+
+    [Fact]
+    public async Task WorkPausedForAServerUpdate_IsStillToComeAndGoesFirst()
+    {
+        updating = true;
+        inputs = [Queued("next")];
+        state = state with { IsStopped = false };
+
+        Agenda current = await Get();
+
+        Assert.Equal([AgendaKind.Resume, AgendaKind.Queued], current.Items.Select(item => item.Kind).ToList());
+        Assert.True(current.IsPending);
+        Assert.Equal("Paused for a server update · 1 up next", current.Status);
     }
 
     [Fact]

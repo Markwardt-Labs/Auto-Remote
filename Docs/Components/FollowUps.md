@@ -40,7 +40,7 @@ So that every piece of work gets a commit of its own, queuing an input that is t
 
 Nothing may start between work and its commit, so the workspace goes from `Working` straight into `Managing` with no ready moment in between: the work's end is told while the workspace is still taken, and passes the state on. Prompts are refused while a commit is under way. Clients learn of a git action by reading the git status, which is too late here, so `AutoCommitChanged` with `Committing` is sent before the AI is said to have stopped, and clients count it as git working.
 
-Work paused at the usage limit is not over: its commit waits until the work was resumed and ended, or until the automatic resume is cancelled.
+Work paused at the usage limit or for a server update is not over: its commit waits until the work was resumed and ended, or until the automatic resume of the usage limit is cancelled.
 
 ## Delegation
 
@@ -52,7 +52,7 @@ Stop is the one thing that holds work back. When a chat has anything that runs b
 
 ## Restarts
 
-What every chat does is kept in `automation.json` and loops in `loops.json`. After a restart, queued inputs are sent as before (a chat whose queue an older release had paused is stopped instead), loops go on, stopped chats stay stopped, a commit that was still to come is made, and work that was under way is sent again with a note that the server restarted, so the AI checks what was already done, delegations included, before repeating anything. Work paused at the usage limit is taken up too, without counting the restart against it. Work that was under way through three restarts is given up, since it may be what stops the server. Bring-ins are asked for again by whoever asks for them. Waiting work of a local model stays in the local queue, which keeps whether it is to be committed.
+What every chat does is kept in `automation.json` and loops in `loops.json`. After a restart, queued inputs are sent as before (a chat whose queue an older release had paused is stopped instead), loops go on, stopped chats stay stopped, a commit that was still to come is made, and work that was under way is sent again with a note that the server restarted, so the AI checks what was already done, delegations included, before repeating anything. Work paused at the usage limit is taken up too, without counting the restart against it. Work paused for a server update is not sent again: it stays as it was and is told to resume. Work that was under way through three restarts is given up, since it may be what stops the server. Bring-ins are asked for again by whoever asks for them. Waiting work of a local model stays in the local queue, which keeps whether it is to be committed.
 
 ## Activity
 

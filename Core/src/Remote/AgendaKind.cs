@@ -7,6 +7,11 @@ namespace Markwardt.AutoRemote;
 public enum AgendaKind
 {
     /// <summary>
+    /// Work that was paused for a server update is told to resume.
+    /// </summary>
+    Resume,
+
+    /// <summary>
     /// The changes of the work that ended are committed.
     /// </summary>
     Commit,

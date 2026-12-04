@@ -30,7 +30,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -39,6 +39,13 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     [
         RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
         RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
+    ];
+
+    // What would start work or git while an update waits for everything to pause.
+    private readonly HashSet<RemoteCommand> refusedWhileUpdating =
+    [
+        RemoteCommand.Prompt, RemoteCommand.ContinueLimitPause, RemoteCommand.CreateSideSession, RemoteCommand.IntegrateSideSession, RemoteCommand.GenerateCommitMessage, RemoteCommand.CloneWorkspace,
+        RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync
     ];
 
     // What only a workspace itself takes, which a side session is not.
@@ -69,6 +76,13 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         await errors.Open(cancellation);
         guard.Open(cancellation);
         await queue.Open(config.DataFolder, cancellation);
+
+        // Before anything takes up its work, which leaves what an update paused to be resumed.
+        if (updates is not null)
+        {
+            await updates.Open(config.DataFolder, cancellation);
+        }
+
         await swarm.Open(config, cancellation);
         await sideSessions.Open(config, cancellation);
         await integrations.Open(cancellation);
@@ -79,6 +93,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         await loops.Open(config.DataFolder, cancellation);
         // Only now, so a request to integrate that was restored with the queue is taken out before it can be sent.
         queue.Resume();
+        updates?.Resume();
         agenda.Open(cancellation);
         // Once the restored work is known, so nothing that is about to go on is taken for over.
         await finishedWork.Open(config.DataFolder, cancellation);
@@ -103,6 +118,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private async Task<RemoteResponse> Dispatch(RemoteRequest request, object owner, CancellationToken cancellation)
     {
+        if (updates?.IsHolding == true && refusedWhileUpdating.Contains(request.Command))
+        {
+            throw new RequestException("The server is updating.");
+        }
+
         if (request.WorkspaceId is { } target && swarm.IsDelegated(target))
         {
             if (refusedWhenDelegated.Contains(request.Command))

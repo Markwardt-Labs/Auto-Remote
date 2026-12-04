@@ -122,6 +122,11 @@ internal interface IWorkQueue
     /// Lets waiting work start, which <see cref="Open" /> holds back until whoever has something to take out of it has done so.
     /// </summary>
     void Resume();
+
+    /// <summary>
+    /// Keeps waiting work from starting until <see cref="Resume" />, as an update does; work under way can still reserve the AI.
+    /// </summary>
+    void Suspend();
 }
 
 /// <inheritdoc />
@@ -171,6 +176,8 @@ internal sealed class WorkQueue : IWorkQueue
     private readonly Lock gate = new();
 
     private volatile bool held;
+
+    private volatile bool suspended;
 
     private readonly Lock publishing = new();
 
@@ -279,8 +286,12 @@ internal sealed class WorkQueue : IWorkQueue
     public void Resume()
     {
         held = false;
+        suspended = false;
         Pump();
     }
+
+    /// <inheritdoc />
+    public void Suspend() => suspended = true;
 
     /// <inheritdoc />
     public Task<WorkTicket> Submit(Guid id, string text, WorkSource source, CancellationToken cancellation) => Place(id, text, source, null, cancellation);
@@ -885,7 +896,7 @@ internal sealed class WorkQueue : IWorkQueue
         return (slots.Count == 0 || entry.IsReservation && slots.ContainsKey(entry.Workspace)) && !entries.Any(other => other != entry && Precedes(other, entry) && Startable(other));
     }
 
-    private bool Startable(Entry entry) => entry.IsReservation || !slots.ContainsKey(entry.Workspace) && activity.Get(entry.Workspace) == WorkspaceState.Ready;
+    private bool Startable(Entry entry) => entry.IsReservation || !suspended && !slots.ContainsKey(entry.Workspace) && activity.Get(entry.Workspace) == WorkspaceState.Ready;
 
     private bool Precedes(Entry first, Entry second) => first.Delegated == second.Delegated ? first.Sequence < second.Sequence : second.Delegated;
 

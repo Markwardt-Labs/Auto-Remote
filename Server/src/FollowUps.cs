@@ -209,7 +209,7 @@ internal interface IFollowUps : IWorkCompletion
 }
 
 /// <inheritdoc />
-internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null) : IFollowUps
+internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null, Func<Guid, bool>? updating = null) : IFollowUps
 {
     private readonly Lock gate = new();
 
@@ -274,8 +274,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             {
             }
 
-            // The swarm takes up the work of a task another server delegated, or ends it.
-            if (isolated?.Invoke(workspace.Id) != true && stored.TryGetValue(workspace.Id, out StoredAutomation? state))
+            // The swarm takes up the work of a task another server delegated, or ends it, unless an update paused it, which goes on.
+            if ((isolated?.Invoke(workspace.Id) != true || updating?.Invoke(workspace.Id) == true) && stored.TryGetValue(workspace.Id, out StoredAutomation? state))
             {
                 Restore(workspace.Id, state);
             }
@@ -827,6 +827,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 Close(id, entry, earlier, new WorkEnd(ActivityOutcome.Done), null);
             }
             bool resumed = step.IsSuspended;
+            string paused = updating?.Invoke(id) == true ? "a server update" : "the usage limit";
 
             if (entry.Expected?.Id == step.Id)
             {
@@ -851,7 +852,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
             if (resumed)
             {
-                journal.Note(id, step.Id, "Resumed after the usage limit.");
+                journal.Note(id, step.Id, $"Resumed after {paused}.");
             }
 
             commit = step.Commit == true && entry.UserChoice != false;
@@ -977,8 +978,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 entry.IsStopped = true;
             }
 
-            // Work that never started or that the AI left for the usage limit is over now; other work under way ends by itself.
-            if (entry.Step is { } waiting && (!waiting.Started || waiting.IsSuspended || waiting.Id == entry.LeftForLimit))
+            // Work that never started or that the AI left as it was told to pause is over now; other work under way ends by itself.
+            if (entry.Step is { } waiting && (!waiting.Started || waiting.IsSuspended || waiting.Id == entry.LeftPaused))
             {
                 Close(id, entry, waiting, new WorkEnd(ActivityOutcome.Stopped), "It was cancelled.");
             }
@@ -1035,11 +1036,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 return "There is no work under way to report.";
             }
 
-            // Told to pause at the usage limit, an AI says what it has to leave, which is no shortfall: that work goes on when it is told to resume.
+            // Told to pause, an AI says what it has to leave, which is no shortfall: that work goes on when it is told to resume.
             if (paused)
             {
-                entry.LeftForLimit = step.Id;
-                return "Noted. The work is only paused at the usage limit and goes on when you are told to resume, so it does not count as unfinished. Say where you are in your reply.";
+                entry.LeftPaused = step.Id;
+                return "Noted. The work is only paused and goes on when you are told to resume, so it does not count as unfinished. Say where you are in your reply.";
             }
 
             entry.Step = step with { Unfinished = why };
@@ -1249,6 +1250,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     private bool Settle(Guid id, WorkResult result)
     {
         bool suspended = guard.IsSuspended(id);
+        string pausedFor = updating?.Invoke(id) == true ? "Paused for a server update." : "Paused at the usage limit.";
         WorkStep? step;
 
         lock (gate)
@@ -1314,8 +1316,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     if (entry.Step is { } open)
                     {
                         entry.Step = open with { IsSuspended = true };
-                        Record(id, entry.Step, ActivityOutcome.Waiting, "Paused at the usage limit.");
-                        journal.Note(id, open.Id, "Paused at the usage limit.");
+                        Record(id, entry.Step, ActivityOutcome.Waiting, pausedFor);
+                        journal.Note(id, open.Id, pausedFor);
                     }
 
                     return false;
@@ -1635,6 +1637,17 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 entry.Logged.Add(known.Id);
             }
 
+            // Work an update paused stays as it is, and goes on when it is told to resume.
+            if (state.Step is { IsSuspended: true, Source: not ActivitySource.BringIn } left && updating?.Invoke(id) == true)
+            {
+                entry.Step = left;
+                entry.IsArmed = state.IsArmed;
+                entry.IsDue = state.IsArmed;
+                entry.IsArmedByQueue = state.IsArmedByQueue;
+                entry.UserChoice = state.UserChoice;
+                return;
+            }
+
             if (state.IsCommitDue)
             {
                 // The work ended well and only its commit is left, which is made again.
@@ -1672,7 +1685,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 return;
             }
 
-            // Work that waited for the usage limit was not under way, so the restart does not count against it.
+            // Work that was paused was not under way, so the restart does not count against it.
             int interruptions = step.Started && !step.IsSuspended ? step.Interruptions + 1 : step.Interruptions;
 
             if (interruptions >= attempts)
@@ -2245,7 +2258,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         public WorkStep? Committed { get; set; }
 
-        public Guid? LeftForLimit { get; set; }
+        public Guid? LeftPaused { get; set; }
 
         public Guid? Sending { get; set; }
 

@@ -112,6 +112,8 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
     private bool suspended;
 
+    private bool updating;
+
     private bool loopRun;
 
     private bool? pushed = true;
@@ -135,7 +137,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
     private FollowUps Create()
     {
         automation = new AutomationStore();
-        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, loops.Object, guard.Object, events, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(20)]), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10));
+        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, loops.Object, guard.Object, events, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(20)]), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10), null, null, _ => updating);
     }
 
     private Task Open() => followUps.Open(temp.Path, stopping.Token);
@@ -566,6 +568,45 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.Contains("The server restarted while you were working on this", briefs[1]);
         End();
         await Until(() => Commits() == 1);
+        await again.CancelAsync();
+    }
+
+    [Fact]
+    public async Task WorkPausedForAnUpdate_StaysAsItWasThroughTheRestartAndIsCommittedOnceResumedAndEnded()
+    {
+        await Open();
+        await Queue("long job");
+        await Until(() => Sent().Count == 1);
+        suspended = true;
+        updating = true;
+        followUps.Unfinished(workspace.Id, "The user asked to pause.");
+        End();
+        await automation.Flush();
+        await stopping.CancelAsync();
+        using CancellationTokenSource again = new();
+        followUps = Create();
+
+        await followUps.Open(temp.Path, again.Token);
+        await Task.Delay(100);
+
+        // Nothing of it is sent again or committed while it waits to be told to resume.
+        Assert.Single(Sent());
+        Assert.Equal(0, Commits());
+        Assert.True(followUps.Describe(workspace.Id).Step is { IsSuspended: true, Text: "long job" });
+        Assert.Equal(AutoCommitState.On, followUps.Get(workspace.Id));
+        ActivityEntry paused = Assert.Single(await Entries());
+        Assert.Equal((ActivityOutcome.Waiting, false, "Paused for a server update."), (paused.Outcome, paused.NeedsAttention, paused.Reason));
+
+        Send("resume unfinished work");
+        suspended = false;
+        updating = false;
+        End();
+
+        await Until(() => Commits() == 1);
+        await Until(() => followUps.Get(workspace.Id) == AutoCommitState.Off);
+        ActivityEntry done = Assert.Single(await Entries());
+        Assert.Equal(("long job", ActivityOutcome.Done), (done.Title, done.Outcome));
+        Assert.Contains(done.Notes, note => note.EndsWith("Paused for a server update.", StringComparison.Ordinal));
         await again.CancelAsync();
     }
 

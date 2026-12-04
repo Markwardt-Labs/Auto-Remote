@@ -35,6 +35,8 @@ public sealed class EndToEndTests : IAsyncLifetime
 
     private Mock<IUsageService> usageOf = null!;
 
+    private UpdatePause updatesOf = null!;
+
     private readonly Mock<IServerUpdater> updater = new();
 
     public Task InitializeAsync() => Open();
@@ -69,7 +71,10 @@ public sealed class EndToEndTests : IAsyncLifetime
         WorkQueue queue = new(workspaces, prompts, host, activity, savedInputs, hub, () => followUps);
         WorkspaceVersioning versioning = new(git, prompts, hub, activity, queue);
         Mock<IUsageService> usage = usageOf = new();
-        WindowGuard guard = new(workspaces, prompts, usage.Object, host, hub) { CheckEvery = TimeSpan.FromMilliseconds(50), RecheckEvery = TimeSpan.FromMilliseconds(1200), SettleFor = TimeSpan.FromMilliseconds(100) };
+        UpdatePause? updates = null;
+        WindowGuard windows = new(workspaces, prompts, usage.Object, host, hub, null, null, null, () => updates?.IsHolding == true) { CheckEvery = TimeSpan.FromMilliseconds(50), RecheckEvery = TimeSpan.FromMilliseconds(1200), SettleFor = TimeSpan.FromMilliseconds(100) };
+        updates = updatesOf = new(workspaces, prompts, queue, activity, windows, () => followUps!, hub, Mock.Of<ILog>()) { CheckEvery = TimeSpan.FromMilliseconds(30) };
+        UpdateGuard guard = new(windows, updates);
         WorkspaceLoops loops = new(workspaces, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(20), null, TimeSpan.FromMilliseconds(200), guard, queue, id => integrations?.IsDelivering(id) == true, () => followUps);
         ScriptRunner scripts = new(hub);
         tools = new CombinedSessionTools([new SideSessionTools(() => integrations!, _ => false), new OutcomeTools(() => followUps!)]);
@@ -79,8 +84,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         ActivityLog journal = new(hub, Mock.Of<ILog>());
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, hub, Mock.Of<ILog>(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), () => followUps, journal);
         AutomationStore automation = new(Mock.Of<ILog>());
-        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen);
-        AgendaService agenda = new(workspaces, followUps, savedInputs, loops, queue, guard, activity, hub, id => integrations.Pending(id), TimeSpan.FromMilliseconds(50));
+        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, null, updates.IsSuspended);
+        AgendaService agenda = new(workspaces, followUps, savedInputs, loops, queue, guard, activity, hub, id => integrations.Pending(id), TimeSpan.FromMilliseconds(50), updates.IsSuspended);
         FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, hub, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));
         flushOf = async () =>
         {
@@ -88,7 +93,7 @@ public sealed class EndToEndTests : IAsyncLifetime
             await journal.Flush();
             await finishedWork.Flush();
         };
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork);
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork, updates);
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, hub, Mock.Of<ILog>());
         TaskCompletionSource<int> listening = new();
@@ -782,6 +787,39 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.NotNull(await Loop(workspace.Id));
         Assert.Equal(1, await SaidTimes(workspace.Id, "gate restored"));
         await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task AnUpdatePausesTheWorkingAiAndAfterTheRestartTellsItToResumeAndCommitsOnceItEnds()
+    {
+        (WorkspaceInfo workspace, string folder) = await Repository("updated");
+        updater.Setup(x => x.Update(It.IsAny<CancellationToken>())).Returns(() => updatesOf.Pause());
+        await connection.QueueInput(workspace.Id, "gate updated", true, CancellationToken.None);
+        await Sent(workspace.Id, "gate updated");
+        await connection.QueueInput(workspace.Id, "gate behind", true, CancellationToken.None);
+        File.WriteAllText(Path.Combine(folder, "gated-updated.txt"), "updated\n");
+
+        Task updating = connection.UpdateServer(CancellationToken.None);
+        await Eventually(async () => await SaidTimes(workspace.Id, "pause current work") == 1, "The pause");
+        RemoteException refused = await Assert.ThrowsAsync<RemoteException>(() => connection.Prompt(workspace.Id, "more", CancellationToken.None));
+        Assert.Equal("The server is updating.", refused.Message);
+        Assert.False(updating.IsCompleted);
+        Gate("gate updated").Release();
+        await updating;
+        Assert.Equal(["first"], await Commits(workspace.Id));
+        Assert.Equal(0, await SaidTimes(workspace.Id, "gate behind"));
+
+        await Restart();
+
+        await Eventually(async () => await SaidTimes(workspace.Id, "resume unfinished work") == 1, "The resume");
+        await Sent(workspace.Id, "gate behind");
+        Assert.Equal(["Add gated-updated", "first"], await Commits(workspace.Id));
+        Assert.Equal(1, await SaidTimes(workspace.Id, "gate updated"));
+        ActivityEntry resumed = Assert.Single(await Activity(workspace.Id), entry => entry.Title == "gate updated");
+        Assert.Equal((ActivityOutcome.Done, "Add gated-updated"), (resumed.Outcome, resumed.Commit));
+        Assert.Contains(resumed.Notes, note => note.EndsWith("Resumed after a server update.", StringComparison.Ordinal));
+        Gate("gate behind").Release();
+        await Idle(workspace.Id);
     }
 
     [Fact]

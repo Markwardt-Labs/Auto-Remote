@@ -241,7 +241,9 @@ internal sealed class UpdateViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets what the update does, for the tooltip of the update button and for the confirmation.
     /// </summary>
-    public string Summary => (ClientNeedsUpdate, ServerNeedsUpdate) switch
+    public string Summary => ServerNeedsUpdate ? $"{Replaces} Work the AI is doing is paused first and resumed once the server is back." : Replaces;
+
+    private string Replaces => (ClientNeedsUpdate, ServerNeedsUpdate) switch
     {
         (true, true) => $"Version {latest!.Version} replaces {info.Version} on this device and {connection.ServerVersion ?? "the older version"} on the server.",
         (true, false) => $"Version {latest!.Version} replaces {info.Version} on this device.",

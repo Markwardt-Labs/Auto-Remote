@@ -30,7 +30,6 @@ internal static class Program
         IExecutableInstaller installer = new IExecutableInstaller.Factory().Create(feed);
         installer.Clean();
         IServerRestart restart = new ServerRestart(cancellation, Console.Out, installer, [.. args], Environment.GetEnvironmentVariable, Launch, TimeSpan.FromSeconds(1));
-        IServerUpdater updater = new ServerUpdater(info, feed, installer, restart);
         ILog log = new ConsoleLog();
         IFolderBrowser folders = new FolderBrowser();
         IWorkspaceStore store = new WorkspaceStore();
@@ -53,14 +52,21 @@ internal static class Program
         IWorkspaceVersioning versioning = new WorkspaceVersioning(git, prompts, events, activity, queue);
         IScriptRunner scripts = new ScriptRunner(events);
         IAgendaService? agenda = null;
+        IUpdatePause? updates = null;
+        ISwarmWorker? delegatedWork = null;
         // What the agenda holds is still to run by itself, unless the work was stopped; one that cannot be asked yet is taken to hold something.
-        IWindowGuard guard = new WindowGuard(workspaces, prompts, usage, host, events, null, id => followUps?.IsStopped(id) == true,
-            async (id, cancel) => agenda is null || activity.Get(id) != WorkspaceState.Ready || await agenda.Get(id, cancel) is { IsStopped: false, Items.Count: > 0 });
+        IWindowGuard windows = new WindowGuard(workspaces, prompts, usage, host, events, null, id => followUps?.IsStopped(id) == true,
+            async (id, cancel) => agenda is null || activity.Get(id) != WorkspaceState.Ready || await agenda.Get(id, cancel) is { IsStopped: false, Items.Count: > 0 }, () => updates?.IsHolding == true);
+        updates = new UpdatePause(workspaces, prompts, queue, activity, windows, () => followUps!, events, log, id => delegatedWork?.IsDelegated(id) == true);
+        // Whatever waits for the usage limit waits for an update too.
+        IWindowGuard guard = new UpdateGuard(windows, updates);
+        IServerUpdater updater = new ServerUpdater(info, feed, installer, restart, updates);
         IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots);
         ISwarmBook swarmBook = new SwarmBook(events, new ISwarmIdentity.Factory());
         ISwarmCourier courier = new SwarmCourier(swarmBook, new SwarmSealer());
         ISwarmRepository repository = new SwarmRepository(git);
-        ISwarmWorker worker = new SwarmWorker(swarmBook, courier, repository, workspaces, prompts, queue, store, host, events);
+        ISwarmWorker worker = new SwarmWorker(swarmBook, courier, repository, workspaces, prompts, queue, store, host, events, null, updates.IsSuspended);
+        delegatedWork = worker;
         ISwarmCoordinator coordinator = new SwarmCoordinator(swarmBook, courier, repository, workspaces, log);
         tools = new CombinedSessionTools([new DelegationTools(swarmBook, coordinator, worker, workspaces), new SideSessionTools(() => integrations!, worker.IsDelegated), new OutcomeTools(() => followUps!, worker.Unfinished)]);
         IResourceMonitor resources = new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts);
@@ -75,10 +81,10 @@ internal static class Program
         ISwarmService swarm = new SwarmService(swarmBook, courier, worker, coordinator, bringIns, new SwarmDrive(swarmBook, exchange), link, dialer, workspaces, store, log);
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, events, log, swarm, null, null, () => followUps, journal, bringIns.Finish);
         IAutomationStore automation = new AutomationStore(log);
-        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds(), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), null, integrations.Reopen, swarm.IsDelegated);
-        agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)]);
+        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds(), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), null, integrations.Reopen, swarm.IsDelegated, updates.IsSuspended);
+        agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork);
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates);
         IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link), Console.Out);
         int code;
 

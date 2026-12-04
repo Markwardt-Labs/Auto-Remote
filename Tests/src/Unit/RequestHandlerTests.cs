@@ -68,6 +68,8 @@ public sealed class RequestHandlerTests
 
     private readonly RequestHandler handler;
 
+    private readonly Mock<IUpdatePause> updates = new();
+
     private readonly WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
 
     public RequestHandlerTests()
@@ -86,7 +88,7 @@ public sealed class RequestHandlerTests
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
         versioning.Setup(x => x.Perform(It.IsAny<WorkspaceInfo>(), It.IsAny<bool>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>())).Returns((WorkspaceInfo _, bool _, Func<CancellationToken, Task> action, CancellationToken cancellation, bool _) => action(cancellation));
         finishedWork.Setup(x => x.List()).Returns([]);
-        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, swarm.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object);
+        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, swarm.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object, updates.Object);
     }
 
     [Fact]
@@ -99,6 +101,19 @@ public sealed class RequestHandlerTests
 
         Assert.Same(report, response.Resources);
         Assert.Equal(7, response.Id);
+    }
+
+    [Theory]
+    [InlineData(RemoteCommand.Prompt)]
+    [InlineData(RemoteCommand.GitCommit)]
+    [InlineData(RemoteCommand.IntegrateSideSession)]
+    public async Task WhileAnUpdateWaitsForTheWorkToPause_NothingThatStartsWorkIsTaken(RemoteCommand command)
+    {
+        updates.SetupGet(x => x.IsHolding).Returns(true);
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspace.Id, Text = "go" }, owner, CancellationToken.None);
+
+        Assert.Equal("The server is updating.", response.Error);
     }
 
     [Fact]

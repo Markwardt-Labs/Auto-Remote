@@ -10,13 +10,15 @@ public sealed class ServerUpdaterTests
 
     private readonly Mock<IServerRestart> restart = new();
 
+    private readonly Mock<IUpdatePause> pause = new();
+
     private readonly ServerUpdater updater;
 
     public ServerUpdaterTests()
     {
         info.SetupGet(x => x.Version).Returns("1.2.3");
         installer.SetupGet(x => x.Executable).Returns("/opt/server");
-        updater = new ServerUpdater(info.Object, feed.Object, installer.Object, restart.Object);
+        updater = new ServerUpdater(info.Object, feed.Object, installer.Object, restart.Object, pause.Object);
     }
 
     private static ReleaseInfo Release(string version) => new() { Version = AppVersion.TryParse(version, out AppVersion? parsed) ? parsed : throw new ArgumentException(version), Assets = [] };
@@ -35,6 +37,23 @@ public sealed class ServerUpdaterTests
         restart.Verify(x => x.Request(), Times.Once);
     }
 
+    [Fact]
+    public async Task Update_PausesTheWorkOnceDownloadedAndRestartsOnlyOnceItIsPaused()
+    {
+        feed.Setup(x => x.Latest(It.IsAny<CancellationToken>())).ReturnsAsync(Release("1.3.0"));
+        TaskCompletionSource paused = new();
+        pause.Setup(x => x.Pause()).Returns(paused.Task);
+
+        Task update = updater.Update(CancellationToken.None);
+
+        installer.Verify(x => x.Stage(It.IsAny<ReleaseInfo>(), Asset(), null, It.IsAny<CancellationToken>()), Times.Once);
+        pause.Verify(x => x.Pause(), Times.Once);
+        restart.Verify(x => x.Request(), Times.Never);
+        paused.SetResult();
+        await update;
+        restart.Verify(x => x.Request(), Times.Once);
+    }
+
     [Theory]
     [InlineData("1.2.3")]
     [InlineData("1.2.2")]
@@ -46,6 +65,7 @@ public sealed class ServerUpdaterTests
 
         Assert.Contains("up to date", exception.Message);
         installer.Verify(x => x.Stage(It.IsAny<ReleaseInfo>(), It.IsAny<string>(), It.IsAny<IProgress<double>?>(), It.IsAny<CancellationToken>()), Times.Never);
+        pause.Verify(x => x.Pause(), Times.Never);
         restart.Verify(x => x.Request(), Times.Never);
     }
 

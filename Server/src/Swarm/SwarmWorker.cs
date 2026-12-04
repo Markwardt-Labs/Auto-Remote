@@ -110,7 +110,8 @@ internal sealed class SwarmWorker : ISwarmWorker
     /// <param name="host">The local models.</param>
     /// <param name="events">Tells when their work ends or fails.</param>
     /// <param name="loadedModels">Asks the model server which models it has loaded.</param>
-    public SwarmWorker(ISwarmBook book, ISwarmCourier courier, ISwarmRepository repository, IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceStore store, IPrompterHost host, IEventHub events, Func<AiEnvironment, CancellationToken, Task<IReadOnlyList<string>>>? loadedModels = null)
+    /// <param name="paused">Tells whether a server update paused the work of a workspace, which is then not over.</param>
+    public SwarmWorker(ISwarmBook book, ISwarmCourier courier, ISwarmRepository repository, IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceStore store, IPrompterHost host, IEventHub events, Func<AiEnvironment, CancellationToken, Task<IReadOnlyList<string>>>? loadedModels = null, Func<Guid, bool>? paused = null)
     {
         this.book = book;
         this.courier = courier;
@@ -121,6 +122,7 @@ internal sealed class SwarmWorker : ISwarmWorker
         this.store = store;
         this.host = host;
         loaded = loadedModels ?? LoadedModels;
+        this.paused = paused;
         events.Subscribe(Follow);
     }
 
@@ -141,6 +143,8 @@ internal sealed class SwarmWorker : ISwarmWorker
     private readonly IPrompterHost host;
 
     private readonly Func<AiEnvironment, CancellationToken, Task<IReadOnlyList<string>>> loaded;
+
+    private readonly Func<Guid, bool>? paused;
 
     private readonly ConcurrentDictionary<Guid, (Guid TaskId, WorkspaceDelegation Delegation)> delegated = new();
 
@@ -208,6 +212,14 @@ internal sealed class SwarmWorker : ISwarmWorker
             else if (await book.Read(document => document.Incoming.First(task => task.Id == id).IsWorkDone))
             {
                 CompleteApart(id);
+            }
+            else if (paused?.Invoke(running) == true)
+            {
+                // An update paused it, so it goes on, with what it was given to read.
+                if (Directory.Exists(DependencyRoot(id)))
+                {
+                    prompts.Share(running, dependencyShare, [DependencyRoot(id)]);
+                }
             }
             else
             {
@@ -348,7 +360,8 @@ internal sealed class SwarmWorker : ISwarmWorker
     /// <inheritdoc />
     public async Task Unfinished(Guid workspaceId, string reason)
     {
-        if (!delegated.TryGetValue(workspaceId, out (Guid TaskId, WorkspaceDelegation Delegation) entry))
+        // What an AI told to pause for an update has to leave is no failure of its task.
+        if (!delegated.TryGetValue(workspaceId, out (Guid TaskId, WorkspaceDelegation Delegation) entry) || paused?.Invoke(workspaceId) == true)
         {
             return;
         }
@@ -878,7 +891,7 @@ internal sealed class SwarmWorker : ISwarmWorker
     {
         SwarmIncoming? task = await book.Read(document => document.Incoming.FirstOrDefault(entry => entry.Id == id));
 
-        if (task is null || !Active(task.State) || task.WorkspaceId is not { } workspace || prompts.IsBusy(workspace) || queue.Get(workspace) is not null)
+        if (task is null || !Active(task.State) || task.WorkspaceId is not { } workspace || prompts.IsBusy(workspace) || queue.Get(workspace) is not null || paused?.Invoke(workspace) == true)
         {
             return;
         }

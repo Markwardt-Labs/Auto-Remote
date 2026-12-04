@@ -61,7 +61,7 @@ internal sealed record WorkStep
     public bool Started { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether it waits for the usage limit to let the AI go on.
+    /// Gets a value indicating whether it was paused, at the usage limit or for a server update, and waits to be resumed.
     /// </summary>
     public bool IsSuspended { get; init; }
 

@@ -80,7 +80,7 @@ internal interface IWindowGuard
 }
 
 /// <inheritdoc />
-internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService prompts, IUsageService usage, IPrompterHost host, IEventHub events, TimeProvider? time = null, Func<Guid, bool>? halted = null, Func<Guid, CancellationToken, Task<bool>>? unfinished = null) : IWindowGuard
+internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService prompts, IUsageService usage, IPrompterHost host, IEventHub events, TimeProvider? time = null, Func<Guid, bool>? halted = null, Func<Guid, CancellationToken, Task<bool>>? unfinished = null, Func<bool>? updating = null) : IWindowGuard
 {
     private readonly ConcurrentDictionary<Guid, Held> held = new();
 
@@ -557,7 +557,8 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             return;
         }
 
-        if (prompts.IsBusy(id))
+        // A server that is about to be updated starts nothing.
+        if (prompts.IsBusy(id) || updating?.Invoke() == true)
         {
             Retry(id, pause, now);
             return;

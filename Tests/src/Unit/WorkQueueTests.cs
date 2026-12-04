@@ -467,6 +467,29 @@ public sealed class WorkQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task Suspend_KeepsWaitingWorkFromStartingButNotWorkUnderWayFromReservingUntilResumed()
+    {
+        Guid one = Workspace("one");
+        Guid two = Workspace("two");
+        await queue.Submit(one, "first", WorkSource.Direct, CancellationToken.None);
+        WorkTicket waiting = await queue.Submit(two, "second", WorkSource.Direct, CancellationToken.None);
+
+        queue.Suspend();
+        Task<IAsyncDisposable> reserved = queue.Reserve(one, CancellationToken.None);
+        await (await reserved.WaitAsync(TimeSpan.FromSeconds(5))).DisposeAsync();
+        Finish(one);
+        await Task.Delay(60);
+
+        Assert.True(waiting.Queued);
+        Assert.False(waiting.Started.IsCompleted);
+        Assert.Single(sent);
+
+        queue.Resume();
+
+        Assert.True(await waiting.Started.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task Reserve_IsGivenUpWhenItsQueuedWorkIsCancelled()
     {
         Guid one = Workspace("one");

@@ -21,7 +21,7 @@ internal interface IAgendaService
 }
 
 /// <inheritdoc />
-internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps followUps, ISavedInputs savedInputs, IWorkspaceLoops loops, IWorkQueue queue, IWindowGuard guard, IWorkspaceActivity activity, IEventHub events, Func<Guid, IReadOnlyList<BringInItem>> bringIns, TimeSpan? interval = null) : IAgendaService
+internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps followUps, ISavedInputs savedInputs, IWorkspaceLoops loops, IWorkQueue queue, IWindowGuard guard, IWorkspaceActivity activity, IEventHub events, Func<Guid, IReadOnlyList<BringInItem>> bringIns, TimeSpan? interval = null, Func<Guid, bool>? updating = null) : IAgendaService
 {
     private readonly TimeSpan every = interval ?? TimeSpan.FromMilliseconds(500);
 
@@ -44,6 +44,11 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
         LoopInfo? loop = loops.Get(id);
         QueueStatus? local = queue.Get(id);
         List<AgendaItem> items = [];
+
+        if (updating?.Invoke(id) == true)
+        {
+            items.Add(new AgendaItem { Kind = AgendaKind.Resume, Title = "Resume after the server update" });
+        }
 
         if (state.IsCommitting || state.IsCommitDue)
         {
@@ -90,6 +95,11 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
     {
         int next = items.Count(item => item.Kind is AgendaKind.Retry or AgendaKind.BringIn or AgendaKind.Queued);
         string more = next > 0 ? $" · {next} up next" : string.Empty;
+
+        if (items.Any(item => item.Kind == AgendaKind.Resume))
+        {
+            return $"{(activity.Get(id) == WorkspaceState.Working ? "Pausing" : "Paused")} for a server update{more}";
+        }
 
         if (state.IsStopped && items.Count > 0)
         {

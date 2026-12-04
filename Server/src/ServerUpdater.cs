@@ -6,10 +6,10 @@ namespace Markwardt.AutoRemote.Server;
 internal interface IServerUpdater
 {
     /// <summary>
-    /// Downloads the newest release next to the running executable and requests a restart, which puts it in place once the server has shut down.
+    /// Downloads the newest release next to the running executable, pauses the AI work and requests a restart, which puts it in place once the server has shut down.
     /// </summary>
     /// <param name="cancellation">Cancels the download.</param>
-    /// <returns>A task that completes once the new executable is downloaded; the restart follows shortly after.</returns>
+    /// <returns>A task that completes once the new executable is downloaded and the work is paused; the restart follows shortly after.</returns>
     /// <exception cref="RequestException">There is no newer release, there is no build for this platform, the server does not run from an installed release or an update is already running.</exception>
     /// <exception cref="IOException">GitHub could not be reached, or the download or installation failed.</exception>
     /// <exception cref="UnauthorizedAccessException">The folder of the executable is not writable.</exception>
@@ -17,7 +17,7 @@ internal interface IServerUpdater
 }
 
 /// <inheritdoc />
-internal sealed class ServerUpdater(IAppInfo info, IReleaseFeed feed, IExecutableInstaller installer, IServerRestart restart) : IServerUpdater
+internal sealed class ServerUpdater(IAppInfo info, IReleaseFeed feed, IExecutableInstaller installer, IServerRestart restart, IUpdatePause pause) : IServerUpdater
 {
     private readonly SemaphoreSlim updating = new(1, 1);
 
@@ -47,6 +47,8 @@ internal sealed class ServerUpdater(IAppInfo info, IReleaseFeed feed, IExecutabl
             if (!AppVersion.TryParse(info.Version, out AppVersion? current) || release.Version > current)
             {
                 await installer.Stage(release, asset, null, cancellation);
+                // Not cancelled with the request: an update that was asked for goes on when the client leaves while the work pauses.
+                await pause.Pause();
                 restart.Request();
                 return;
             }
