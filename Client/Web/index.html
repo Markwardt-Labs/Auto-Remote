@@ -602,7 +602,33 @@ details.section > .stack { padding: 4px 0 12px; }
 .newws .folders { flex: 1; min-height: 0; background: var(--surface); border-radius: 4px; padding: 6px; overflow-y: auto; }
 .newws .create { display: flex; gap: 8px; margin-top: 12px; }
 .newws .foot { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.newws .fields { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.create-screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.create-screen header { display: flex; align-items: center; justify-content: space-between; width: 100%; max-width: 640px; margin: 0 auto; padding: 16px 16px 8px; }
+.create-screen h1 { font-size: 26px; }
+.create-screen .scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.create-screen .column { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 640px; margin: 0 auto; padding: 4px 16px 16px; }
+.create-screen .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.create-screen input, .create-screen select { min-height: 40px; width: 100%; }
+.create-screen .sources { display: flex; }
+.create-screen .sources button { flex: 1 1 0; border-radius: 0; border-right-width: 0; padding: 10px 4px; font-size: 13px; color: var(--muted); }
+.create-screen .sources button:first-child { border-radius: 6px 0 0 6px; }
+.create-screen .sources button:last-child { border-radius: 0 6px 6px 0; border-right-width: 1px; }
+.create-screen .sources button:hover:not(:disabled) { background: var(--hover); }
+.create-screen .sources button.on, .create-screen .sources button.on:hover { background: var(--accent); color: #FFFFFF; }
+.create-screen .browser { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.create-screen .bar { display: flex; align-items: center; gap: 8px; padding: 6px; background: var(--elevated); border-bottom: 1px solid var(--border); }
+.create-screen .bar .up { width: 34px; height: 34px; padding: 0; flex: none; }
+.create-screen .bar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.create-screen .add { display: flex; gap: 8px; padding: 8px 8px 0; }
+.create-screen .folders { height: 230px; overflow-y: auto; padding: 4px; }
+.create-screen .folders .row { display: flex; align-items: center; gap: 10px; }
+.create-screen .folders .row svg { flex: none; }
+.create-screen .browser > .error { padding: 0 10px 8px; }
+.create-screen .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.create-screen footer { background: var(--surface); border-top: 1px solid var(--border); padding: 12px 16px; }
+.create-screen footer > div { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 608px; margin: 0 auto; }
+.create-screen footer .target { text-align: center; font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
+.create-screen footer button { min-height: 40px; }
 </style>
 </head>
 <body>
@@ -8433,7 +8459,6 @@ class Home {
       h("div", { class: "drawer-lists" }, this.topSections, this.drawerList),
       h("div", { class: "actions" },
         h("button", { class: "block", onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
-        h("button", { class: "block", onclick: () => this.app.showCloneWorkspace(this.connection, this) }, "Clone Workspace"),
         h("button", { class: "block", onclick: () => this.beginNewGroup() }, "New Group"),
         h("button", { class: "block", onclick: () => this.app.changeServer() }, "Change Server")));
     this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
@@ -10183,13 +10208,14 @@ function groupPicker(groups, label = "Group") {
   };
   add(null, "");
   const select = h("select", {}, choices.map(choice => h("option", { value: choice.id }, choice.name)));
-  return { element: h("div", { class: "stack tight", style: "margin-top:8px" }, h("div", { class: "muted" }, label), select), value: () => select.value || undefined };
+  return { element: h("div", { class: "stack tight", style: "margin-top:8px" }, h("div", { class: "muted" }, label), select), select, value: () => select.value || undefined };
 }
 
 function providerPicker(connection) {
   const select = h("select", {}, Object.entries(services).map(([key, service]) => h("option", { value: key }, service.label)));
-  const key = h("input", { type: "password", placeholder: "API key for just this workspace (optional)", autocomplete: "off", autocapitalize: "off", spellcheck: false });
-  const sync = () => { key.hidden = !services[select.value].takesKey; };
+  const key = h("input", { type: "password", placeholder: "Optional, for this workspace only", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+  const keyField = h("div", { class: "field" }, h("div", { class: "muted" }, "API Key"), key);
+  const sync = () => { keyField.hidden = !services[select.value].takesKey; };
   let chosen = false;
   select.onchange = () => {
     chosen = true;
@@ -10198,10 +10224,8 @@ function providerPicker(connection) {
   sync();
 
   return {
-    element: h("div", { class: "stack tight" },
-      h("div", { class: "muted" }, "AI provider"),
-      select,
-      key),
+    element: h("div", { class: "field" }, h("div", { class: "muted" }, "AI Provider"), select),
+    keyElement: keyField,
     service: () => select.value,
     key: () => services[select.value].takesKey && key.value.trim() ? key.value.trim() : undefined,
     async load() {
@@ -10218,17 +10242,32 @@ function providerPicker(connection) {
   };
 }
 
+const workspaceSources = {
+  NewFolder: { label: "New Folder", location: "Create In", submit: "Create Workspace" },
+  ExistingFolder: { label: "Existing Folder", location: "Folder", submit: "Create Workspace" },
+  Repository: { label: "Clone Repository", location: "Clone Into", submit: "Clone Repository" }
+};
+
+const repositoryName = url => {
+  const trimmed = url.trim().replace(/[\\/]+$/, "");
+  const last = trimmed.split(/[\\/:]/).pop();
+  return last.toLowerCase().endsWith(".git") ? last.slice(0, -4) : last;
+};
+
 class NewWorkspace {
   constructor(app, connection, home) {
     this.app = app;
     this.connection = connection;
     this.home = home;
     this.listing = null;
+    this.source = "NewFolder";
+    this.submitting = false;
     this.folderError = new ErrorLine();
     this.error = new ErrorLine();
     this.provider = providerPicker(() => this.connection);
     this.group = groupPicker(home.groups);
     this.build();
+    this.choose(this.source);
     this.provider.load();
     this.open(null);
   }
@@ -10243,23 +10282,115 @@ class NewWorkspace {
   }
 
   build() {
-    this.upButton = h("button", { disabled: true, onclick: () => this.open(this.listing?.parent) }, "↑ Up");
+    const field = (label, control) => h("div", { class: "field" }, h("div", { class: "muted" }, label), control);
+    const onEnter = action => event => {
+      if (event.key === "Enter") {
+        action();
+      }
+    };
+    this.sources = Object.entries(workspaceSources).map(([key, source]) => {
+      const button = h("button", { type: "button", role: "radio", onclick: () => this.choose(key) }, source.label);
+      button.dataset.source = key;
+      return button;
+    });
+    this.urlBox = h("input", { type: "text", inputMode: "url", placeholder: "https://github.com/owner/project.git", autocapitalize: "off", spellcheck: false, oninput: () => this.update(), onkeydown: onEnter(() => this.submit()) });
+    this.urlField = field("Repository URL", this.urlBox);
+    this.nameBox = h("input", { type: "text", autocapitalize: "off", spellcheck: false, oninput: () => this.update(), onkeydown: onEnter(() => this.submit()) });
+    this.nameField = field("Folder Name", this.nameBox);
+    this.upButton = h("button", { class: "flat up", title: "Parent folder", disabled: true, onclick: () => this.open(this.listing?.parent) });
+    this.upButton.innerHTML = '<svg viewBox="0 0 14 14" width="14" height="14"><path d="M7,13 L7,2 M2,7 L7,2 L12,7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
     this.pathLabel = h("span", {}, "Computer");
+    this.addButton = h("button", { class: "flat", onclick: () => this.showAdd(this.addRow.hidden) }, "New Folder");
+    this.addBox = h("input", { type: "text", placeholder: "New folder name", autocapitalize: "off", spellcheck: false, onkeydown: onEnter(() => this.createFolder()) });
+    this.addRow = h("div", { class: "add", hidden: true }, this.addBox, h("button", { onclick: () => this.createFolder() }, "Create"));
     this.folders = h("div", { class: "folders" });
-    this.nameBox = h("input", { type: "text", placeholder: "New folder name", onkeydown: event => { if (event.key === "Enter") { this.createFolder(); } } });
-    this.startButton = h("button", { class: "primary block", disabled: true, onclick: () => this.start() }, "Start Workspace in This Folder");
-    this.element = h("div", { class: "newws" },
+    this.locationLabel = h("div", { class: "muted" });
+    this.progress = h("div", { class: "muted", hidden: true }, "Cloning…");
+    this.target = h("div", { class: "target", hidden: true });
+    this.submitButton = h("button", { class: "primary block", disabled: true, onclick: () => this.submit() });
+    this.element = h("div", { class: "create-screen" },
       h("header", {}, h("h1", { class: "serif" }, "New workspace"), h("button", { class: "flat", onclick: () => this.app.showHome(this.home) }, "Cancel")),
-      h("div", { style: "margin-top:12px" }, this.provider.element, this.group.element),
-      h("div", { class: "path" }, this.upButton, this.pathLabel),
-      this.folders,
-      h("div", { class: "create" }, this.nameBox, h("button", { onclick: () => this.createFolder() }, "Create")),
-      h("div", { style: "margin-top:8px" }, this.folderError.element),
-      h("div", { class: "foot" }, this.error.element, this.startButton));
+      h("div", { class: "scroll" }, h("div", { class: "column" },
+        h("div", { class: "sources", role: "radiogroup" }, this.sources),
+        this.urlField,
+        this.nameField,
+        h("div", { class: "field" }, this.locationLabel,
+          h("div", { class: "browser" },
+            h("div", { class: "bar" }, this.upButton, this.pathLabel, this.addButton),
+            this.addRow,
+            this.folders,
+            this.folderError.element)),
+        h("div", { class: "pair" }, this.provider.element, field("Group", this.group.select)),
+        this.provider.keyElement)),
+      h("footer", {}, h("div", {}, this.error.element, this.progress, this.target, this.submitButton)));
   }
 
   get canChoose() {
     return !!this.listing && this.listing.path.length > 0;
+  }
+
+  get canSubmit() {
+    return !this.submitting && this.canChoose
+      && (this.source !== "NewFolder" || !!this.nameBox.value.trim())
+      && (this.source !== "Repository" || !!this.urlBox.value.trim());
+  }
+
+  // The folder the workspace will work in, empty while that is not yet known.
+  targetPath() {
+    if (!this.canChoose) {
+      return "";
+    }
+
+    if (this.source === "ExistingFolder") {
+      return this.listing.path;
+    }
+
+    const name = this.nameBox.value.trim() || (this.source === "Repository" ? repositoryName(this.urlBox.value) : "");
+    const separator = this.listing.path.includes("\\") ? "\\" : "/";
+    return name ? `${this.listing.path.endsWith(separator) ? this.listing.path.slice(0, -1) : this.listing.path}${separator}${name}` : "";
+  }
+
+  choose(source) {
+    if (this.submitting) {
+      return;
+    }
+
+    if (source !== this.source) {
+      this.error.set(null);
+      this.showAdd(false);
+    }
+
+    this.source = source;
+
+    for (const button of this.sources) {
+      button.classList.toggle("on", button.dataset.source === source);
+      button.setAttribute("aria-checked", String(button.dataset.source === source));
+    }
+
+    this.urlField.hidden = source !== "Repository";
+    this.nameField.hidden = source === "ExistingFolder";
+    this.addButton.hidden = source !== "Repository";
+    this.locationLabel.textContent = workspaceSources[source].location;
+    this.submitButton.textContent = workspaceSources[source].submit;
+    this.update();
+  }
+
+  showAdd(shown) {
+    this.addRow.hidden = !shown;
+
+    if (shown) {
+      this.addBox.focus();
+    }
+  }
+
+  update() {
+    this.nameBox.placeholder = this.source === "Repository" ? repositoryName(this.urlBox.value) : "";
+    const target = this.targetPath();
+    // The direction mark keeps the leading slash in front while a long path is cut at its start.
+    this.target.textContent = target ? `\u200E${target}` : "";
+    this.target.hidden = !target;
+    this.progress.hidden = !(this.submitting && this.source === "Repository");
+    this.submitButton.disabled = !this.canSubmit;
   }
 
   async open(path) {
@@ -10276,16 +10407,20 @@ class NewWorkspace {
 
   show(listing) {
     this.listing = listing;
-    this.pathLabel.textContent = listing.path || "Computer";
+    this.showAdd(false);
+    this.pathLabel.textContent = listing.path ? `\u200E${listing.path}` : "Computer";
     this.upButton.disabled = listing.parent === undefined || listing.parent === null;
-    this.startButton.disabled = !this.canChoose;
-    this.folders.replaceChildren(...listing.folders.map(folder => h("div", { class: "row", onclick: () => this.open(folder.path) },
-      h("div", { class: "name" }, folder.name),
-      h("span", { class: "muted" }, "›"))));
+    this.folders.replaceChildren(...listing.folders.map(folder => {
+      const row = h("div", { class: "row", onclick: () => this.open(folder.path) });
+      row.innerHTML = '<svg viewBox="0 0 14 16" width="14" height="14"><path d="M1,3 L5,3 L6.3,4.5 L13,4.5 L13,15 L1,15 Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>';
+      row.append(h("div", { class: "name" }, folder.name), h("span", { class: "muted" }, "›"));
+      return row;
+    }));
+    this.update();
   }
 
   async createFolder() {
-    const name = this.nameBox.value;
+    const name = this.addBox.value;
 
     if (!name.trim()) {
       this.folderError.set("Enter a name for the new folder.");
@@ -10300,16 +10435,44 @@ class NewWorkspace {
     const result = await attempt(() => this.connection.createFolder(this.listing.path, name), this.folderError);
 
     if (result.ok) {
-      this.nameBox.value = "";
+      this.addBox.value = "";
       this.show(result.value);
     }
   }
 
-  async start() {
-    const result = await attempt(() => this.connection.createWorkspace(this.listing.path, this.provider.service(), this.provider.key(), this.group.value()), this.error);
+  async submit() {
+    if (!this.canSubmit) {
+      return;
+    }
+
+    const source = this.source;
+    const parent = this.listing.path;
+    const name = this.nameBox.value.trim();
+    let made = null;
+    this.submitting = true;
+    this.update();
+    const result = await attempt(async () => {
+      if (source === "Repository") {
+        return this.connection.cloneWorkspace(this.urlBox.value.trim(), parent, name, this.provider.service(), this.provider.key(), this.group.value());
+      }
+
+      if (source === "NewFolder") {
+        made = await this.connection.createFolder(parent, name);
+      }
+
+      return this.connection.createWorkspace(made?.path ?? parent, this.provider.service(), this.provider.key(), this.group.value());
+    }, this.error);
+    this.submitting = false;
+    this.update();
 
     if (result.ok) {
       this.app.showHome(this.home, result.value.id);
+    } else if (made) {
+      // The folder is there now, so trying again is about that folder rather than making it once more.
+      const failure = this.error.element.textContent;
+      await this.open(made.path);
+      this.choose("ExistingFolder");
+      this.error.set(failure);
     }
   }
 }
@@ -10409,114 +10572,6 @@ class MoveWorkspace {
 
   async move() {
     const result = await attempt(() => this.connection.moveWorkspaceToFolder(this.workspace.id, this.listing.path), this.error);
-
-    if (result.ok) {
-      this.app.showHome(this.home, result.value.id);
-    }
-  }
-}
-
-class CloneWorkspace {
-  constructor(app, connection, home) {
-    this.app = app;
-    this.connection = connection;
-    this.home = home;
-    this.listing = null;
-    this.folderError = new ErrorLine();
-    this.error = new ErrorLine();
-    this.provider = providerPicker(() => this.connection);
-    this.group = groupPicker(home.groups);
-    this.build();
-    this.provider.load();
-    this.open(null);
-  }
-
-  reconnected(connection) {
-    this.connection = connection;
-
-    if (!this.listing) {
-      this.provider.load();
-      this.open(null);
-    }
-  }
-
-  build() {
-    this.upButton = h("button", { disabled: true, onclick: () => this.open(this.listing?.parent) }, "↑ Up");
-    this.pathLabel = h("span", {}, "Computer");
-    this.folders = h("div", { class: "folders" });
-    this.urlBox = h("input", { type: "text", placeholder: "Repository URL", autocapitalize: "off", spellcheck: false, oninput: () => this.update() });
-    this.folderBox = h("input", { type: "text", placeholder: "Folder name (optional)", autocapitalize: "off", spellcheck: false });
-    this.nameBox = h("input", { type: "text", placeholder: "New folder name", onkeydown: event => { if (event.key === "Enter") { this.createFolder(); } } });
-    this.progress = h("div", { class: "muted", hidden: true }, "Cloning…");
-    this.startButton = h("button", { class: "primary block", disabled: true, onclick: () => this.start() }, "Clone into This Folder");
-    this.element = h("div", { class: "newws" },
-      h("header", {}, h("h1", { class: "serif" }, "Clone workspace"), h("button", { class: "flat", onclick: () => this.app.showHome(this.home) }, "Cancel")),
-      h("div", { style: "margin-top:12px" }, this.provider.element, this.group.element),
-      h("div", { class: "fields" }, this.urlBox, this.folderBox),
-      h("div", { class: "path" }, this.upButton, this.pathLabel),
-      this.folders,
-      h("div", { class: "create" }, this.nameBox, h("button", { onclick: () => this.createFolder() }, "Create")),
-      h("div", { style: "margin-top:8px" }, this.folderError.element),
-      h("div", { class: "foot" }, this.error.element, this.progress, this.startButton));
-  }
-
-  get canChoose() {
-    return !!this.listing && this.listing.path.length > 0;
-  }
-
-  update() {
-    this.startButton.disabled = !this.canChoose || !this.urlBox.value.trim();
-  }
-
-  async open(path) {
-    if (path === undefined) {
-      return;
-    }
-
-    const result = await attempt(() => this.connection.listFolders(path), this.folderError);
-
-    if (result.ok) {
-      this.show(result.value);
-    }
-  }
-
-  show(listing) {
-    this.listing = listing;
-    this.pathLabel.textContent = listing.path || "Computer";
-    this.upButton.disabled = listing.parent === undefined || listing.parent === null;
-    this.update();
-    this.folders.replaceChildren(...listing.folders.map(folder => h("div", { class: "row", onclick: () => this.open(folder.path) },
-      h("div", { class: "name" }, folder.name),
-      h("span", { class: "muted" }, "›"))));
-  }
-
-  async createFolder() {
-    const name = this.nameBox.value;
-
-    if (!name.trim()) {
-      this.folderError.set("Enter a name for the new folder.");
-      return;
-    }
-
-    if (!this.canChoose) {
-      this.folderError.set("Open a folder first.");
-      return;
-    }
-
-    const result = await attempt(() => this.connection.createFolder(this.listing.path, name), this.folderError);
-
-    if (result.ok) {
-      this.nameBox.value = "";
-      this.show(result.value);
-    }
-  }
-
-  async start() {
-    this.progress.hidden = false;
-    this.startButton.disabled = true;
-    const result = await attempt(() => this.connection.cloneWorkspace(this.urlBox.value.trim(), this.listing.path, this.folderBox.value.trim(), this.provider.service(), this.provider.key(), this.group.value()), this.error);
-    this.progress.hidden = true;
-    this.update();
 
     if (result.ok) {
       this.app.showHome(this.home, result.value.id);
@@ -11604,11 +11659,6 @@ class App {
 
   showMoveWorkspace(connection, home, workspace) {
     const screen = new MoveWorkspace(this, connection, home, workspace);
-    this.show(screen.element, screen);
-  }
-
-  showCloneWorkspace(connection, home) {
-    const screen = new CloneWorkspace(this, connection, home);
     this.show(screen.element, screen);
   }
 

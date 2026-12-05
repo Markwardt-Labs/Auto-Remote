@@ -42,7 +42,11 @@ internal sealed class GroupPickerViewModel : ViewModelBase
         Choices.Clear();
         Choices.Add(new GroupChoice(null, "Top level"));
         Add(groups, null, string.Empty);
-        Selected = Choices.FirstOrDefault(choice => choice.Id == before) ?? Choices[0];
+        selected = Choices.FirstOrDefault(choice => choice.Id == before) ?? Choices[0];
+
+        // Told also when the choice reads as before, since the list that showed it lost it as it was emptied.
+        Raise(nameof(Selected));
+        Raise(nameof(GroupId));
     }
 
     /// <summary>

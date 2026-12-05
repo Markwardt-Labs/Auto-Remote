@@ -391,14 +391,6 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
             Current = creating;
             await creating.Open();
         };
-        opening.CloneWorkspaceRequested += async () =>
-        {
-            CloneWorkspaceViewModel cloning = new(opened);
-            cloning.Created += async workspace => await Open(opened, workspace.Id);
-            cloning.Cancelled += () => Current = opening;
-            Current = cloning;
-            await cloning.Open();
-        };
         opening.MoveWorkspaceRequested += async workspace =>
         {
             MoveWorkspaceViewModel moving = new(opened, workspace);

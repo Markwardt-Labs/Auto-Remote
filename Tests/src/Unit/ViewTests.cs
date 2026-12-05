@@ -1082,7 +1082,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task NewAndCloneWorkspaceViews_OfferTheProvidersAndAKeyFieldForTheOnesThatTakeOne()
+    public async Task NewWorkspaceView_OffersTheProvidersAndAKeyFieldForTheOnesThatTakeOne()
     {
         (int providers, int keyFieldsClaude, int keyFieldsLocal) = await fixture.Run(() =>
         {
@@ -1099,11 +1099,44 @@ public sealed class ViewTests(HeadlessFixture fixture)
             window.Close();
             return (providers, claude, local);
         });
-        bool cloneBuilds = await fixture.Run(() => Shows<CloneWorkspaceView>(new CloneWorkspaceView(), new CloneWorkspaceViewModel(connection.Object)));
 
         Assert.Equal(3, providers);
         Assert.Equal((1, 0), (keyFieldsClaude, keyFieldsLocal));
-        Assert.True(cloneBuilds);
+    }
+
+    [Theory]
+    [InlineData(360, "NewFolder", "NameBox", "Create In", "Create Workspace")]
+    [InlineData(360, "ExistingFolder", "", "Folder", "Create Workspace")]
+    [InlineData(360, "Repository", "UrlBox,NameBox,AddFolderButton", "Clone Into", "Clone Repository")]
+    [InlineData(1200, "Repository", "UrlBox,NameBox,AddFolderButton", "Clone Into", "Clone Repository")]
+    public async Task NewWorkspaceView_ShowsWhatTheChosenSourceNeedsWithTheButtonAlwaysInSight(int width, string source, string shown, string location, string submit)
+    {
+        connection.Setup(x => x.ListFolders(null, It.IsAny<CancellationToken>())).ReturnsAsync(new FolderListing { Path = "/work", Parent = "/", Folders = [new FolderEntry { Name = "code", Path = "/work/code" }] });
+
+        (string[] visible, string? label, string content, bool inSight) = await fixture.Run(() =>
+        {
+            NewWorkspaceViewModel model = new(connection.Object);
+            model.Open().GetAwaiter().GetResult();
+            NewWorkspaceView view = new() { DataContext = model };
+            Window window = new() { Width = width, Height = 600, Content = view };
+            window.Show();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            T Named<T>(string name) where T : Control => window.GetVisualDescendants().OfType<T>().Single(item => item.Name == name);
+            Named<TouchButton>($"{source}Source").Command!.Execute(source);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.All(window.GetVisualDescendants().OfType<ComboBox>(), box => Assert.NotNull(box.SelectedItem));
+            string[] visible = [.. new[] { "UrlBox", "NameBox", "AddFolderButton" }.Where(name => window.GetVisualDescendants().OfType<Control>().Single(item => item.Name == name).IsEffectivelyVisible)];
+            TouchButton button = Named<TouchButton>("SubmitButton");
+            Avalonia.Point at = Avalonia.VisualExtensions.TranslatePoint(button, new Avalonia.Point(), window)!.Value;
+            bool inSight = button.IsEffectivelyVisible && at.X >= 0 && at.Y >= 0 && at.X + button.Bounds.Width <= width && at.Y + button.Bounds.Height <= 600;
+            (string[], string?, string, bool) result = (visible, Named<TextBlock>("LocationLabel").Text, $"{button.Content}", inSight);
+            window.Close();
+            return result;
+        });
+
+        Assert.Equal(shown.Split(',', StringSplitOptions.RemoveEmptyEntries), visible);
+        Assert.Equal((location, submit), (label, content));
+        Assert.True(inSight);
     }
 
     [Fact]
@@ -3615,7 +3648,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [group], Workspaces = [inGroup, loose] });
         connection.SetupGet(x => x.ServerVersion).Returns("1.0.0");
 
-        (bool gearAtTop, bool gearPlain, string[] bottom, bool bottomAlike, string[] groupButtons, string[] workspaceButtons, bool updateButton) = await fixture.Run(() =>
+        (bool gearAtTop, bool gearPlain, string[] bottom, bool bottomAlike, string[] groupButtons, string[] workspaceButtons, bool updateButton, bool cloneButton) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object);
             model.Start().GetAwaiter().GetResult();
@@ -3631,20 +3664,22 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Assert.DoesNotContain(buttons, button => button.Content?.ToString() == "Swarm");
             bool gearAtTop = gearAt.Y < 60 && gearAt.X > 200 && gearAt.X < 340;
             bool gearPlain = gear.Classes.Contains("flat") && !gear.Classes.Contains("primary");
-            Button[] bottom = [.. new[] { "New Workspace", "Clone Workspace", "New Group", "Change Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
+            Button[] bottom = [.. new[] { "New Workspace", "New Group", "Change Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
             bool bottomAlike = bottom.All(button => button.Classes.SequenceEqual(bottom[0].Classes) && button.HorizontalAlignment == Avalonia.Layout.HorizontalAlignment.Stretch) && !bottom.Any(button => button.Classes.Contains("primary"));
             DrawerEntry groupEntry = model.Entries.First(entry => entry.Group == group);
             string[] groupButtons = [.. window.GetVisualDescendants().OfType<Grid>().Where(grid => ReferenceEquals(grid.DataContext, groupEntry) && grid.IsEffectivelyVisible).SelectMany(grid => grid.GetVisualDescendants().OfType<Button>()).Select(button => button.Content?.ToString() ?? string.Empty)];
             DrawerEntry looseEntry = model.Entries.First(entry => entry.Workspace == loose);
             string[] workspaceButtons = [.. window.GetVisualDescendants().OfType<Grid>().Where(grid => ReferenceEquals(grid.DataContext, looseEntry) && grid.IsEffectivelyVisible).SelectMany(grid => grid.GetVisualDescendants().OfType<Button>()).Select(button => button.Content?.ToString() ?? string.Empty)];
             bool updateButton = buttons.Any(button => ToolTip.GetTip(button)?.ToString() == "Update available" && button.Bounds.Width > 0 && Avalonia.VisualExtensions.TranslatePoint(button, new Avalonia.Point(0, 0), window)!.Value.X < 340);
+            bool cloneButton = buttons.Any(button => button.Content?.ToString() == "Clone Workspace");
             window.Close();
-            return (gearAtTop, gearPlain, bottom.Select(button => button.Content!.ToString()!).ToArray(), bottomAlike, groupButtons, workspaceButtons, updateButton);
+            return (gearAtTop, gearPlain, bottom.Select(button => button.Content!.ToString()!).ToArray(), bottomAlike, groupButtons, workspaceButtons, updateButton, cloneButton);
         });
 
         Assert.True(gearAtTop);
         Assert.True(gearPlain);
-        Assert.Equal(["New Workspace", "Clone Workspace", "New Group", "Change Server"], bottom);
+        Assert.Equal(["New Workspace", "New Group", "Change Server"], bottom);
+        Assert.False(cloneButton);
         Assert.True(bottomAlike);
         Assert.DoesNotContain("+", groupButtons);
         Assert.Equal(["▲", "▼", "✎", "↪", "✕"], groupButtons);

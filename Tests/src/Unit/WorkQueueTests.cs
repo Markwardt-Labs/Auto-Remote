@@ -797,9 +797,11 @@ public sealed class WorkQueueTests : IDisposable
         await queue.Open(temp.Path, CancellationToken.None);
         await Submit(running, "a");
         await Submit(second, "b");
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.AutoCommitChanged, WorkspaceId = second, AutoCommit = AutoCommitState.On });
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.AutoCommitChanged, WorkspaceId = second, AutoCommit = last });
         string file = Path.Combine(temp.Path, "queue.json");
+        events.Publish(new RemoteEvent { Kind = RemoteEventKind.AutoCommitChanged, WorkspaceId = second, AutoCommit = AutoCommitState.On });
+        // Saved apart from the event, so a later change could be looked for before this one was written.
+        await Until(() => File.ReadAllText(file).Contains("autoCommit", StringComparison.Ordinal));
+        events.Publish(new RemoteEvent { Kind = RemoteEventKind.AutoCommitChanged, WorkspaceId = second, AutoCommit = last });
         await Until(() => File.ReadAllText(file).Contains("autoCommit", StringComparison.Ordinal) == committed);
         busy.Clear();
         WorkQueue restarted = new(workspaces.Object, prompts.Object, host.Object, new WorkspaceActivity(events), savedInputs.Object, new EventHub());

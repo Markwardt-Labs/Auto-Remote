@@ -1343,7 +1343,6 @@
           </Grid>
           <StackPanel Grid.Row="3" Spacing="8" Margin="0,8,0,0">
             <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <local:TouchButton Content="Clone Workspace" Command="{Binding CloneWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
             <local:TouchButton Content="New Group" Command="{Binding BeginNewGroupCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
             <local:TouchButton Content="Change Server" Command="{Binding ChangeServerCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>

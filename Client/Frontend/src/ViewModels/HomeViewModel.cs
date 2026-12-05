@@ -70,11 +70,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             NewWorkspaceRequested?.Invoke();
             return Task.CompletedTask;
         });
-        CloneWorkspaceCommand = new AsyncCommand(_ =>
-        {
-            CloneWorkspaceRequested?.Invoke();
-            return Task.CompletedTask;
-        });
         EnvironmentCommand = new AsyncCommand(_ =>
         {
             EnvironmentRequested?.Invoke();
@@ -246,11 +241,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Raised when the user asks to create a workspace.
     /// </summary>
     public event Action? NewWorkspaceRequested;
-
-    /// <summary>
-    /// Raised when the user asks to clone a repository into a new workspace.
-    /// </summary>
-    public event Action? CloneWorkspaceRequested;
 
     /// <summary>
     /// Raised when the user opens the environment settings of the server's AI.
@@ -732,11 +722,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets the command that asks for a new workspace.
     /// </summary>
     public AsyncCommand NewWorkspaceCommand { get; }
-
-    /// <summary>
-    /// Gets the command that asks to clone a repository into a new workspace.
-    /// </summary>
-    public AsyncCommand CloneWorkspaceCommand { get; }
 
     /// <summary>
     /// Gets the command that opens the environment settings of the server's AI.

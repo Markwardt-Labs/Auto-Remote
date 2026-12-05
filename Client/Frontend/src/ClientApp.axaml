@@ -137,6 +137,34 @@
     <Style Selector="Button.flat:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Hover}" />
     </Style>
+    <!-- The choices of one thing, joined into one control. -->
+    <Style Selector="Button.source">
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Padding" Value="4,10" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+      <Setter Property="BorderThickness" Value="1,1,0,1" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.source.first">
+      <Setter Property="CornerRadius" Value="6,0,0,6" />
+    </Style>
+    <Style Selector="Button.source.last">
+      <Setter Property="CornerRadius" Value="0,6,6,0" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.source:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Hover}" />
+    </Style>
+    <Style Selector="Button.source.on">
+      <Setter Property="Background" Value="{DynamicResource Accent}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.source.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Accent}" />
+      <Setter Property="TextElement.Foreground" Value="White" />
+    </Style>
     <Style Selector="Button.tab">
       <Setter Property="Background" Value="{DynamicResource Elevated}" />
       <Setter Property="Foreground" Value="{DynamicResource Muted}" />
