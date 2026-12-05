@@ -2508,12 +2508,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
-    [InlineData(360, 0, "#ff6fbf73")]
-    [InlineData(360, 40, "#ff569cd6")]
-    [InlineData(1200, 40, "#ff569cd6")]
-    [InlineData(1200, 60, "#ffe0a458")]
-    [InlineData(1200, 90, "#ffe57373")]
-    public async Task HomeView_KeepsThePaceColorOfTheUsageIconOnADarkBackingWhileTheTopBarIsColoredForWork(int width, int used, string color)
+    [InlineData(360, 0, "#ff2e7d32")]
+    [InlineData(360, 40, "#ff0d47a1")]
+    [InlineData(1200, 40, "#ff0d47a1")]
+    [InlineData(1200, 50, "Transparent")]
+    [InlineData(1200, 60, "#ffa85d00")]
+    [InlineData(1200, 90, "#ffc62828")]
+    public async Task HomeView_KeepsTheUsageIconWhiteOnABackingColoredByPaceAlsoWhileTheTopBarIsColoredForWork(int width, int used, string color)
     {
         WorkspaceInfo workspace = Repository();
         // Half of the window has passed.
@@ -2536,8 +2537,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (idle, Colors(), inside, screen.Misplaced((Control)backing.GetVisualAncestors().OfType<TouchButton>().First().Parent!));
         });
 
-        Assert.Equal([color, "none"], idle);
-        Assert.Equal([color, "#ff002f52"], working);
+        Assert.Equal(["White", color], idle);
+        Assert.Equal(["White", color], working);
         Assert.True(inside);
         Assert.Empty(problems);
     }

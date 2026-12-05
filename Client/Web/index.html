@@ -21,7 +21,6 @@
   --accent-hover: #1F8AD2;
   --working: #007ACC;
   --on-working: #FFFFFF;
-  --usage-backing: #002F52;
   --finished: #2E7D32;
   --finished-hover: #388E3C;
   --danger: #C74E39;
@@ -31,6 +30,10 @@
   --pace-low: #569CD6;
   --pace-high: #E0A458;
   --pace-very-high: #E57373;
+  --pace-backing-very-low: #2E7D32;
+  --pace-backing-low: #0D47A1;
+  --pace-backing-high: #A85D00;
+  --pace-backing-very-high: #C62828;
   --git-added: #73C991;
   --git-modified: #E2C08D;
   --diff-added: #1E4620;
@@ -95,15 +98,18 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
   .topbar .menu { margin-right: 48px; }
   .topbar .tools { width: 96px; }
 }
-/* The pace colors cannot be told apart on the blue of a working top bar, so the icon gets a dark ground of that blue there and keeps them. */
-.topbar.working .usage { position: relative; color: var(--text); }
-.topbar.working .usage::before { content: ""; position: absolute; top: 50%; left: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 6px; background: var(--usage-backing); }
-.topbar.working .usage svg { position: relative; }
-/* Named with the top bar to count for more than the color of the buttons of a working one. */
-.topbar .usage[data-pace=VeryLow], .usage-card [data-pace=VeryLow] { color: var(--pace-very-low); }
-.topbar .usage[data-pace=Low], .usage-card [data-pace=Low] { color: var(--pace-low); }
-.topbar .usage[data-pace=High], .usage-card [data-pace=High] { color: var(--pace-high); }
-.topbar .usage[data-pace=VeryHigh], .usage-card [data-pace=VeryHigh] { color: var(--pace-very-high); }
+/* The usage icon stays white and its backing says the pace, in shades dark enough for white and apart from the blue of a working top bar. */
+.topbar .usage { position: relative; color: #FFFFFF; }
+.topbar .usage::before { content: ""; position: absolute; top: 50%; left: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 6px; }
+.topbar .usage svg { position: relative; }
+.topbar .usage[data-pace=VeryLow]::before { background: var(--pace-backing-very-low); }
+.topbar .usage[data-pace=Low]::before { background: var(--pace-backing-low); }
+.topbar .usage[data-pace=High]::before { background: var(--pace-backing-high); }
+.topbar .usage[data-pace=VeryHigh]::before { background: var(--pace-backing-very-high); }
+.usage-card [data-pace=VeryLow] { color: var(--pace-very-low); }
+.usage-card [data-pace=Low] { color: var(--pace-low); }
+.usage-card [data-pace=High] { color: var(--pace-high); }
+.usage-card [data-pace=VeryHigh] { color: var(--pace-very-high); }
 .usage-wrap { position: absolute; inset: 0; z-index: 12; }
 .usage-card { position: absolute; top: 56px; right: 8px; width: min(300px, calc(100% - 16px)); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .usage-card h3 { font-size: 16px; margin: 0; }
