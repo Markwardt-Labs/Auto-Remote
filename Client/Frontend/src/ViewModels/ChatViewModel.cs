@@ -22,6 +22,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         PauseCommand = new AsyncCommand(_ => Deliver(PausePrompt, [], null), () => blockReason is null && !HasContent);
         ResumeCommand = new AsyncCommand(_ => Deliver(ResumePrompt, [], null), () => blockReason is null && !HasContent);
         ConfirmOverLimitCommand = new AsyncCommand(_ => ConfirmOverLimit());
+        QueueOverLimitCommand = new AsyncCommand(_ => QueueOverLimit());
         CancelOverLimitCommand = new AsyncCommand(_ =>
         {
             ClearOverLimit();
@@ -651,6 +652,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Gets the command that sends the refused input anyway, which makes the workspace ignore the maximum until the work it starts is done.
     /// </summary>
     public AsyncCommand ConfirmOverLimitCommand { get; }
+
+    /// <summary>
+    /// Gets the command that queues the prompt refused at the usage limit, to be sent once the limit allows it.
+    /// </summary>
+    public AsyncCommand QueueOverLimitCommand { get; }
 
     /// <summary>
     /// Gets the command that drops the question and sends nothing.
@@ -2130,6 +2136,51 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             return;
         }
 
+        (bool cleared, List<ChatAttachment> taken) = TakeRefused(ask);
+        PromptStarted?.Invoke();
+        ChatMessage echo = Echo(ask.Prompt);
+
+        if (await Attempt(() => ask.Commit ? connection.PromptWithCommit(workspaceId, ask.Prompt, true, CancellationToken.None) : connection.PromptOverLimit(workspaceId, ask.Prompt, CancellationToken.None)))
+        {
+            ask.Sent?.Invoke();
+        }
+        else
+        {
+            Withdraw(echo);
+            GiveBack(ask, cleared, taken);
+        }
+    }
+
+    private async Task QueueOverLimit()
+    {
+        if (overLimit is not { } ask)
+        {
+            return;
+        }
+
+        (bool cleared, List<ChatAttachment> taken) = TakeRefused(ask);
+        PromptStarted?.Invoke();
+
+        // Queued as the message box queues: committed unless what it was loaded from said otherwise.
+        if (await Attempt(() => connection.QueueInput(workspaceId, ask.Prompt, ask.Commit || (ask.Loaded ?? true), CancellationToken.None)))
+        {
+            ask.Sent?.Invoke();
+        }
+        else
+        {
+            GiveBack(ask, cleared, taken);
+        }
+    }
+
+    private void GiveBack(OverLimitAsk ask, bool cleared, List<ChatAttachment> taken)
+    {
+        PutBack(cleared ? ask.Typed! : string.Empty, taken);
+        Restore(ask.Loaded);
+        PromptFailed?.Invoke();
+    }
+
+    private (bool Cleared, List<ChatAttachment> Taken) TakeRefused(OverLimitAsk ask)
+    {
         ClearOverLimit();
 
         // What the prompt took from the message box leaves it, unless it was edited since.
@@ -2146,20 +2197,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             Attachments.Remove(attachment);
         }
 
-        PromptStarted?.Invoke();
-        ChatMessage echo = Echo(ask.Prompt);
-
-        if (await Attempt(() => ask.Commit ? connection.PromptWithCommit(workspaceId, ask.Prompt, true, CancellationToken.None) : connection.PromptOverLimit(workspaceId, ask.Prompt, CancellationToken.None)))
-        {
-            ask.Sent?.Invoke();
-        }
-        else
-        {
-            Withdraw(echo);
-            PutBack(cleared ? ask.Typed! : string.Empty, taken);
-            Restore(ask.Loaded);
-            PromptFailed?.Invoke();
-        }
+        return (cleared, taken);
     }
 
     private async Task CancelQueued()

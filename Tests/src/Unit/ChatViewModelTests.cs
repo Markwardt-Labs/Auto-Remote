@@ -30,6 +30,30 @@ public sealed class ChatViewModelTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APromptQueuedOverTheLimitIsQueuedToBeCommittedAndComesBackWhenThatFails(bool fails)
+    {
+        Refuse("keep going");
+
+        if (fails)
+        {
+            connection.Setup(x => x.QueueInput(workspaceId, "keep going", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("No."));
+        }
+
+        chat.Input = "keep going";
+        chat.SendCommand.Execute(null);
+        await Until(() => chat.IsAskingOverLimit);
+
+        chat.QueueOverLimitCommand.Execute(null);
+        await Task.Delay(50);
+
+        Assert.Equal((false, fails ? "keep going" : string.Empty), (chat.IsAskingOverLimit, chat.Input));
+        connection.Verify(x => x.QueueInput(workspaceId, "keep going", true, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.PromptOverLimit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
     [InlineData("keep going", false)]
     [InlineData("keep going", true)]
     [InlineData("", false)]

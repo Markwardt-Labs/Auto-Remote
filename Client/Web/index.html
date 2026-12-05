@@ -4281,7 +4281,7 @@ class WorkspaceView {
       text: isCustom(part) && ofBox ? [part.text, ...this.attachments.map(attachment => `Attached file: ${attachment.name}`)].filter(Boolean).join("\n") : part.text
     }));
     const made = promptLabels(() => edit());
-    const when = segments([["Now", "Now"], ["Next", "Next"], ["Repeat", "Repeat"]], canSendNow() ? "Now" : "Next", value => {
+    const when = segments([["Now", "Now"], ["Next", "Next"], ["Repeat", "Repeat"]], canSendNow() && !this.limitPause ? "Now" : "Next", value => {
       // Where this chat takes nothing at once, Now is about a new session.
       where.set(value === "Now" && !canSendNow() ? "New" : value === "Now" ? where.value : "Chat");
       update();
@@ -6501,7 +6501,7 @@ class WorkspaceView {
       return;
     }
 
-    const go = async () => {
+    const go = async queued => {
       this.home.closeDialog();
       const boxed = !!ask.typed && this.input.value.trim() === ask.typed;
       const taken = this.attachments.filter(attachment => ask.attachments.includes(attachment));
@@ -6516,15 +6516,22 @@ class WorkspaceView {
       this.notifyWhenReady = true;
       this.clearReady();
 
-      const echo = this.echo(ask.prompt);
+      const echo = queued ? null : this.echo(ask.prompt);
 
       this.renderLoaded();
 
-      if ((await attempt(() => ask.commit ? this.connection.promptWithCommit(this.info.id, ask.prompt, true) : this.connection.promptOverLimit(this.info.id, ask.prompt), this.chatError)).ok) {
+      // Queued as the message box queues: committed unless what it was loaded from said otherwise.
+      const send = () => queued ? this.connection.queueInput(this.info.id, ask.prompt, ask.commit || (ask.loaded ?? true))
+        : ask.commit ? this.connection.promptWithCommit(this.info.id, ask.prompt, true) : this.connection.promptOverLimit(this.info.id, ask.prompt);
+
+      if ((await attempt(send, this.chatError)).ok) {
         ask.sent?.();
       } else {
         this.settleNotify(waited);
-        this.withdraw(echo);
+        if (echo) {
+          this.withdraw(echo);
+        }
+
         this.giveBack(boxed ? ask.typed : "", taken);
         this.restoreLoaded(ask.loaded);
       }
@@ -6534,7 +6541,8 @@ class WorkspaceView {
     this.home.dialogHost.replaceChildren(h("div", { class: "dialog" },
       h("h3", { class: "serif" }, "Over the usage limit"),
       h("div", { class: "muted" }, text),
-      h("button", { class: "primary block", onclick: go }, "Start Anyway"),
+      h("button", { class: "primary block", onclick: () => go(false) }, "Start Anyway"),
+      h("button", { class: "block", onclick: () => go(true) }, "Queue"),
       h("button", { class: "block", onclick: () => this.home.closeDialog() }, "Cancel")));
     this.home.dialogHost.hidden = false;
   }

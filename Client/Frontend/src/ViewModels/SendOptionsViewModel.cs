@@ -488,7 +488,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public void LoopChanged() => RaiseModes();
 
     /// <summary>
-    /// Opens the panel on sending to this chat now, or next while the chat takes nothing at once.
+    /// Opens the panel on sending to this chat now, or next while the chat takes nothing at once or is paused at the usage limit.
     /// </summary>
     /// <param name="parts">The parts of the saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
     /// <param name="sent">Run with the parts once what they make was sent, queued, made a loop or given to a new session, if anything is to be.</param>
@@ -505,7 +505,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         taken = sent;
         changed = edited;
         ShowLabels();
-        when = CanSendNow ? SendWhen.Now : SendWhen.Next;
+        // While paused at the usage limit, what is queued or repeated waits for the AI to resume.
+        when = CanSendNow && !chat.HasLimitPause ? SendWhen.Now : SendWhen.Next;
         isNewSession = false;
         commitsNow = false;
         commitsQueued = commitsNext ?? (parts is not null || (chat.LoadedAutoCommit ?? true));

@@ -121,7 +121,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             try
             {
                 WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
-                LoopRun run = new(await Latest(id, loop.Settings, cancellation), workspace.Service, loop.StartedAt, loop.Deadline) { Runs = loop.Runs };
+                LoopRun run = new(id, await Latest(id, loop.Settings, cancellation), workspace.Service, loop.StartedAt, loop.Deadline) { Runs = loop.Runs };
 
                 if (loop.NextRunAt is { } next)
                 {
@@ -165,7 +165,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         try
         {
-            run = new(await Latest(id, Taken(settings, prompt), cancellation), workspace.Service, now, deadline);
+            run = new(id, await Latest(id, Taken(settings, prompt), cancellation), workspace.Service, now, deadline);
 
             lock (telling)
             {
@@ -802,6 +802,13 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     private async Task<string?> Ended(LoopRun run)
     {
+        // A loop that waits out a pause before its first run has not begun: the full window does not end it, and the time it is to run for starts after the pause.
+        if (Volatile.Read(ref run.Runs) == 0 && run.Settings.Condition != LoopCondition.UntilTime && guard?.IsPaused(run.WorkspaceId) == true)
+        {
+            run.Postpone(DateTimeOffset.UtcNow);
+            return null;
+        }
+
         if (run.Deadline is { } deadline && DateTimeOffset.UtcNow >= deadline)
         {
             return run.Settings.Condition == LoopCondition.UntilTime ? "The loop reached its end time." : "The loop ran for the time it was given.";
@@ -845,7 +852,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
     }
 
-    private sealed class LoopRun(LoopSettings initial, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)
+    private sealed class LoopRun(Guid workspaceId, LoopSettings initial, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)
     {
         private DateTimeOffset? nextRunAt;
 
@@ -874,6 +881,19 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         public DateTimeOffset? Deadline { get; private set; } = deadline;
 
         public DateTimeOffset LastWindowCheck { get; set; } = DateTimeOffset.MinValue;
+
+        public Guid WorkspaceId { get; } = workspaceId;
+
+        public void Postpone(DateTimeOffset now)
+        {
+            lock (this)
+            {
+                if (settings is { Condition: LoopCondition.ForDuration, DurationSeconds: { } seconds })
+                {
+                    Deadline = now + TimeSpan.FromSeconds(seconds);
+                }
+            }
+        }
 
         public void Change(LoopSettings changed, DateTimeOffset? ends)
         {

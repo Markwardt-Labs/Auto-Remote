@@ -123,6 +123,33 @@ public sealed class WorkspaceLoopsTests : IDisposable
         Assert.Equal(["again"], Session.Prompts.Select(prompt => prompt.Text).ToList());
     }
 
+    [Theory]
+    [InlineData(LoopCondition.UntilWindow)]
+    [InlineData(LoopCondition.ForDuration)]
+    public async Task Start_WhilePausedAtTheUsageLimitNeitherTheFullWindowNorTheTimeWaitedEndsTheLoopBeforeItsFirstRun(LoopCondition condition)
+    {
+        bool paused = true;
+        double used = 99;
+        Mock<IWindowGuard> guard = new();
+        guard.Setup(x => x.IsPaused(workspace.Id)).Returns(() => paused);
+        usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(() => Status(used));
+        WorkspaceLoops loops = Create(guard: guard.Object);
+
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "again", IntervalSeconds = 60, Condition = condition, Window = "5 hours", Percent = 90, DurationSeconds = 1 }, CancellationToken.None);
+        await Task.Delay(1300);
+
+        Assert.NotNull(loops.Get(workspace.Id));
+        Assert.Empty(prompter.Sessions);
+
+        used = 5;
+        paused = false;
+        await Until(() => prompter.Sessions.Count > 0 && Session.Prompts.Count > 0);
+
+        Assert.Equal(["again"], Session.Prompts.Select(prompt => prompt.Text).ToList());
+
+        await loops.Cancel(workspace.Id);
+    }
+
     [Fact]
     public async Task Start_AsksTheGuardBeforeEveryPromptAndSendsNothingWhileItHoldsTheWorkspaceBecauseAUsageWindowIsAtTheMaximum()
     {

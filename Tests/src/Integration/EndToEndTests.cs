@@ -1024,6 +1024,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         // One queued between two runs does not wait for the loop's turn to come round.
         await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
         Gate("gate looped").Release();
         await Idle(workspace.Id);
         await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate resting", IntervalSeconds = 600 }, CancellationToken.None);
@@ -1494,6 +1495,42 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Eventually(async () => (await Commits(workspace.Id))[0] == "Add gated-quota", "The commit of the resumed work");
         await Idle(workspace.Id);
         Assert.Equal(1, await SaidTimes(workspace.Id, "resume unfinished work"));
+    }
+
+    [Fact]
+    public async Task WhatIsQueuedOrLoopedWhileTheUsageLimitPausesAWorkspaceRunsOnceItResumed()
+    {
+        UsageStatus Status(double percent) => new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "5 hours", PercentUsed = percent, WindowMinutes = 300 }] };
+        void Use(double percent)
+        {
+            usageOf.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(percent));
+            usageOf.Setup(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(percent));
+        }
+
+        Use(50);
+        (WorkspaceInfo workspace, string folder) = await Repository("quota");
+        await connection.Prompt(workspace.Id, "gate quota", CancellationToken.None);
+        await Sent(workspace.Id, "gate quota");
+
+        Use(97);
+        await Eventually(async () => (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).LimitPause is not null && await SaidTimes(workspace.Id, "pause current work") == 1, "The pause");
+        Gate("gate quota").Release();
+        await Eventually(async () => await connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Ready, "The paused turn");
+        await connection.QueueInput(workspace.Id, "gate queued", true, CancellationToken.None);
+        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate looped", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 80 }, CancellationToken.None);
+        await Task.Delay(1500);
+        Assert.Equal((0, 0, 0), (await SaidTimes(workspace.Id, "gate queued"), await SaidTimes(workspace.Id, "gate looped"), await SaidTimes(workspace.Id, "resume unfinished work")));
+
+        Use(40);
+
+        await Sent(workspace.Id, "resume unfinished work");
+        await Sent(workspace.Id, "gate queued");
+        Assert.Equal(0, await SaidTimes(workspace.Id, "gate looped"));
+        Gate("gate queued").Release();
+        await Sent(workspace.Id, "gate looped");
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
+        Gate("gate looped").Release();
+        await Idle(workspace.Id);
     }
 
     [Fact]

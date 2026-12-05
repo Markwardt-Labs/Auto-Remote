@@ -1388,6 +1388,7 @@
           <TextBlock Text="Over the usage limit" Classes="serif" FontSize="20" />
           <TextBlock Text="{Binding OverLimitText}" Classes="muted" TextWrapping="Wrap" />
           <local:TouchButton Content="Start Anyway" Command="{Binding ConfirmOverLimitCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <local:TouchButton Content="Queue" Command="{Binding QueueOverLimitCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           <local:TouchButton Content="Cancel" Command="{Binding CancelOverLimitCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
         </StackPanel>
       </Border>

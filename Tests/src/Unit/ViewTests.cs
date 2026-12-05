@@ -1385,6 +1385,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.True(shown);
         Assert.Contains("Over the usage limit", text);
         Assert.Contains("5h usage window is at 96%", text);
+        Assert.Contains("Queue", text.Split(" | "));
         Assert.True(hiddenAfter);
         Assert.Equal((1, 1), (sentAnyway, cancelled));
     }

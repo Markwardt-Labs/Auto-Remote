@@ -73,6 +73,19 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
+    public async Task WhilePausedAtTheUsageLimit_ItOpensOnNextAndARepeatCanBeChosen()
+    {
+        WorkspaceViewModel view = await Started();
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspace.Id, LimitPause = new LimitPause { Window = "5 hours", PercentUsed = 99, MaxPercent = 95, PausedAt = DateTimeOffset.UnixEpoch, NextCheckAt = DateTimeOffset.UnixEpoch } });
+        await Task.Delay(20);
+        view.Chat.Input = "do it";
+
+        await view.SendOptions.Open();
+
+        Assert.Equal((true, true), (view.SendOptions.IsNext, view.SendOptions.CanRepeat));
+    }
+
+    [Fact]
     public async Task Now_AskedToCommitSendsThePromptSoThatItIs()
     {
         (_, SendOptionsViewModel options) = await Opened();
