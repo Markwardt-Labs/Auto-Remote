@@ -8,6 +8,7 @@ public sealed class QueuedInputViewModelTests
         connection.Setup(x => x.GetSavedInputs(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new GitStatus { IsRepo = true, Branch = "main" });
+        connection.Setup(x => x.GetUsage(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         model = new HomeViewModel(connection.Object, ClientLayout.Tabs, null, null, null, notifier.Object, keeper.Object);
     }
 
@@ -508,6 +509,123 @@ public sealed class QueuedInputViewModelTests
         await Task.Delay(50);
 
         Assert.Equal(("do it", "down"), (Chat.Input, Chat.Error));
+    }
+
+    [Fact]
+    public async Task QueueDraft_TakesTheDraftAndQueuesItToBeCommittedWhateverItsCommitChoiceSays()
+    {
+        WorkspaceViewModel view = await Started();
+        SavedInput draft = Input("do it") with { AutoCommit = false };
+        Saved(draft);
+        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
+        view.Chat.OpenStoredInputsCommand.Execute(null);
+
+        view.QueueDraftCommand.Execute(draft);
+        await Task.Delay(50);
+
+        connection.Verify(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.SaveInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.True(view.Chat.IsStoredInputsOpen);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueDraft_ThatFailsLeavesItADraftOrElseInTheMessageBoxAndSaysWhy(bool lost)
+    {
+        WorkspaceViewModel view = await Started();
+        SavedInput draft = Input("do it") with { AutoCommit = false };
+        Saved(draft);
+        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
+        connection.Setup(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("full"));
+
+        if (lost)
+        {
+            connection.Setup(x => x.SaveInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
+        }
+
+        view.Chat.OpenStoredInputsCommand.Execute(null);
+
+        view.QueueDraftCommand.Execute(draft);
+        await Task.Delay(50);
+
+        connection.Verify(x => x.SaveInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((lost ? "do it" : string.Empty, "full", false), (view.Chat.Input, view.Chat.Error, view.Chat.IsStoredInputsOpen));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DraftOptions_OpenSendOptionsOnTheDraftWhichIsRemovedOnlyOnceItWasTaken(bool commits)
+    {
+        WorkspaceViewModel view = await Started();
+        SavedInput draft = Input("do it") with { AutoCommit = commits };
+        Saved(draft);
+
+        view.DraftOptionsCommand.Execute(draft);
+        await Task.Delay(50);
+        view.SendOptions.IsNext = true;
+
+        Assert.Equal((true, "do it", commits), (view.SendOptions.IsOpen, Assert.Single(view.SendOptions.PromptLabels).Text, view.SendOptions.CommitsAfter));
+        connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        view.SendOptions.ConfirmCommand.Execute(null);
+        await Task.Delay(50);
+
+        connection.Verify(x => x.QueueInput(workspace.Id, "do it", commits, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.DiscardSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DraftOptions_CloseTheStoredInputsOnlyForWhatIsSentNow(bool now)
+    {
+        WorkspaceViewModel view = await Started();
+        SavedInput draft = Input("do it");
+        Saved(draft);
+        view.Chat.IsStoredInputsOpen = true;
+
+        view.DraftOptionsCommand.Execute(draft);
+        await Task.Delay(50);
+
+        if (!now)
+        {
+            view.SendOptions.IsNext = true;
+        }
+
+        view.SendOptions.ConfirmCommand.Execute(null);
+        await Task.Delay(50);
+
+        Assert.Equal((false, !now), (view.SendOptions.IsOpen, view.Chat.IsStoredInputsOpen));
+    }
+
+    [Fact]
+    public async Task DraftOptions_KeepTheDraftWhenSendingFailsOrTheyAreCancelledAndAreNotOfferedForAQueuedInput()
+    {
+        WorkspaceViewModel view = await Started();
+        SavedInput draft = Input("do it");
+        SavedInput queued = Input("waiting", true);
+        Saved(queued, draft);
+
+        view.DraftOptionsCommand.Execute(queued);
+        view.QueueDraftCommand.Execute(queued);
+
+        Assert.False(view.SendOptions.IsOpen);
+
+        view.DraftOptionsCommand.Execute(draft);
+        await Task.Delay(50);
+        view.SendOptions.CancelCommand.Execute(null);
+        connection.Setup(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("full"));
+        view.DraftOptionsCommand.Execute(draft);
+        await Task.Delay(50);
+        view.SendOptions.IsNext = true;
+        view.SendOptions.ConfirmCommand.Execute(null);
+        await Task.Delay(50);
+
+        Assert.Equal("full", view.Chat.Error);
+        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]

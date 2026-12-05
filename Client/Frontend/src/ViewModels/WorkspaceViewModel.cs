@@ -52,6 +52,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
         RunInNewSessionCommand = new AsyncCommand(RunInNewSession, () => delegation is null, false);
+        QueueDraftCommand = new AsyncCommand(QueueDraft, () => delegation is null, false);
+        DraftOptionsCommand = new AsyncCommand(OpenDraftOptions, () => delegation is null, false);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.HasContent))
@@ -226,6 +228,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     private bool missedReconnect;
 
     private bool runningInNewSession;
+
+    private readonly HashSet<Guid> queuingDrafts = [];
 
     private readonly ClientLayout layout;
 
@@ -414,6 +418,16 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets the command that takes the draft, or the queued input of the <see cref="AgendaRowViewModel" />, given as its parameter and runs it in a new side session.
     /// </summary>
     public AsyncCommand RunInNewSessionCommand { get; }
+
+    /// <summary>
+    /// Gets the command that queues the draft given as its parameter to be committed after its work.
+    /// </summary>
+    public AsyncCommand QueueDraftCommand { get; }
+
+    /// <summary>
+    /// Gets the command that opens Send Options on the draft given as its parameter, which stays a draft until what was chosen there took it.
+    /// </summary>
+    public AsyncCommand DraftOptionsCommand { get; }
 
     /// <summary>
     /// Gets the command that cancels the loop without stopping the run in progress.
@@ -802,6 +816,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         EditLoopCommand.Refresh();
         SubmitCommand.Refresh();
         RunInNewSessionCommand.Refresh();
+        QueueDraftCommand.Refresh();
+        DraftOptionsCommand.Refresh();
 
         if (delegation is not null)
         {
@@ -886,6 +902,65 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         finally
         {
             runningInNewSession = false;
+        }
+    }
+
+    // The draft leaves its list first, so nothing else sends it meanwhile; one that could not be queued is a draft again.
+    private async Task QueueDraft(object? parameter)
+    {
+        if (parameter is not SavedInput { IsReady: true, IsQueued: false } chosen || delegation is not null || !queuingDrafts.Add(chosen.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            SavedInput? taken = null;
+
+            if (!await Attempt(async () => taken = await connection.TakeSavedInput(Workspace.Id, chosen.Id, CancellationToken.None)))
+            {
+                Chat.IsStoredInputsOpen = false;
+                Chat.Show(Error!);
+                return;
+            }
+
+            bool queued = false;
+            await Chat.QueuePrompt(taken!.Text, true, () => queued = true);
+
+            if (!queued && !await Attempt(() => connection.SaveInput(Workspace.Id, taken.Text, taken.AutoCommit, CancellationToken.None)))
+            {
+                // It is not to be lost, whatever else fails.
+                Chat.Input = Chat.Input.Length == 0 ? taken.Text : $"{taken.Text}\n{Chat.Input}";
+            }
+        }
+        finally
+        {
+            queuingDrafts.Remove(chosen.Id);
+        }
+    }
+
+    private Task OpenDraftOptions(object? parameter)
+    {
+        if (parameter is not SavedInput { IsReady: true, IsQueued: false } draft || delegation is not null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return SendOptions.Open([new PromptPart { Text = draft.Text }], parts =>
+        {
+            // Taken out of what is sent, the draft was not used and stays.
+            if (parts.Any(part => part.IsCustom && part.Text.Length > 0))
+            {
+                _ = DiscardDraft(draft.Id);
+            }
+        }, null, draft.AutoCommit);
+    }
+
+    private async Task DiscardDraft(Guid draftId)
+    {
+        if (!await Attempt(() => connection.DiscardSavedInput(Workspace.Id, draftId, CancellationToken.None)))
+        {
+            Chat.Show(Error!);
         }
     }
 

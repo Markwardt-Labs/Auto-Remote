@@ -1881,6 +1881,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
         else
         {
+            // The list of stored inputs would hide why.
+            IsStoredInputsOpen = false;
             PromptFailed?.Invoke();
         }
     }
@@ -2017,6 +2019,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
         else
         {
+            // The list of stored inputs would hide why.
+            IsStoredInputsOpen = false;
             PromptFailed?.Invoke();
         }
 

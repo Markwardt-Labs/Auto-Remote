@@ -2338,7 +2338,11 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
             Wait(() => screen.Window.GetVisualDescendants().OfType<TouchButton>().Any(button => button.Name == "LoadStoredInputButton" && button.IsEffectivelyVisible), 5000);
             screen.Settle();
-            shown.Add($"stored input {Over(screen.Named<TouchButton>("LoadStoredInputButton"))}");
+            // The whole card highlights, not only the part that takes the input.
+            TouchButton load = screen.Named<TouchButton>("LoadStoredInputButton");
+            string part = Over(load);
+            Avalonia.Media.Color card = ((Avalonia.Media.ISolidColorBrush)screen.Named<Border>("StoredInput").Background!).Color;
+            shown.Add($"stored input {(card == Of("Hover") ? "Hover" : card.ToString())} {(part == Avalonia.Media.Colors.Transparent.ToString() ? "alone" : part)}");
             screen.Model.Active.Chat.ToggleStoredInputsCommand.Execute(null);
             screen.Model.Sessions.IsOpen = true;
             screen.Settle();
@@ -2348,7 +2352,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         // The faintest highlight there was could not be told from what it lay on: 1 is no difference at all.
         Assert.True(weakest >= 1.4, $"The hover highlight has a contrast of only {weakest:0.00}.");
-        Assert.Equal(["saved prompt Hover", "tab Hover", "selected tab Background", "toggle Hover", "toggle that is on Selection", "stored input Hover", "selected session Selection"], shown);
+        Assert.Equal(["saved prompt Hover", "tab Hover", "selected tab Background", "toggle Hover", "toggle that is on Selection", "stored input Hover alone", "selected session Selection"], shown);
     }
 
     [Theory]
@@ -4888,6 +4892,34 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData("LoadStoredInputButton", false, true)]
+    [InlineData("StoredInputTime", false, true)]
+    [InlineData("LoadStoredInputButton", true, false)]
+    [InlineData("StoredInputTime", true, false)]
+    public async Task StoredInputs_ARightClickAnywhereOnADraftOpensSendOptionsOnIt(string clicked, bool queued, bool opens)
+    {
+        WorkspaceInfo workspace = Repository();
+        SavedInput input = queued ? Queued("fix it") : Kept("fix it");
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([input]);
+        connection.Setup(x => x.GetUsage(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
+
+        (bool open, string made) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 1280);
+            screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
+            screen.Settle();
+            RightClick(screen.Window, screen.Named<Control>(clicked));
+            screen.Settle();
+            bool open = screen.Named<Grid>("SendOptionsPanel").IsEffectivelyVisible;
+            return (open, string.Join(',', screen.Model.Active.SendOptions.PromptLabels.Select(label => label.Text)));
+        });
+
+        Assert.Equal(opens, open);
+        Assert.Equal(opens ? "fix it" : string.Empty, opens ? made : string.Empty);
+        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
     [InlineData(360)]
     [InlineData(1280)]
     public async Task StoredInputs_ListWhatIsQueuedAboveTheDraftsWithEveryInputInACardOfTheSameForm(int width)
@@ -4939,8 +4971,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(["Queued 2", "Drafts 2"], headings);
         Assert.Equal(["StoredInput queued", "StoredInput look", "AutomaticItem Loop:"], queue);
         Assert.Equal(["StoredInput kept", "StoredInput also"], drafts);
-        Assert.All(actions, found => Assert.Equal("savedCommit,runSaved,deleteSaved", found));
-        Assert.Equal(4, actions.Length);
+        // A draft can also be queued.
+        Assert.Equal(["savedCommit,runSaved,deleteSaved", "savedCommit,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved"], actions);
         Assert.Equal([true, true, false, true], commits);
         Assert.Equal([32], sizes);
         Assert.Contains("it could not be sent", texts);

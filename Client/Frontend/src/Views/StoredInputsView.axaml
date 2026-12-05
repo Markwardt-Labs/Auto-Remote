@@ -10,6 +10,7 @@
         <StackPanel>
           <local:TouchButton Name="LoadStoredInputButton" Classes="flat storedLoad" IsVisible="{Binding Input.IsReady}"
                              Command="{Binding $parent[local:StoredInputsView].DataContext.LoadSavedInputCommand}" CommandParameter="{Binding Input}"
+                             OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.DraftOptionsCommand}" OptionsParameter="{Binding Input}"
                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10,12,6" CornerRadius="5,5,0,0">
             <StackPanel Spacing="6">
               <TextBlock Name="StoredInputText" Text="{Binding Text}" MaxLines="6" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" IsVisible="{Binding HasText}" />
@@ -26,7 +27,7 @@
           </StackPanel>
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="12,0,6,6" MinHeight="32">
             <StackPanel VerticalAlignment="Center" Spacing="2">
-              <TextBlock Classes="muted" FontSize="11" Text="{Binding Input.Time, Converter={x:Static local:MessageConverters.Time}}"
+              <TextBlock Name="StoredInputTime" Classes="muted" FontSize="11" Text="{Binding Input.Time, Converter={x:Static local:MessageConverters.Time}}"
                          ToolTip.Tip="{Binding Input.Time, Converter={x:Static local:MessageConverters.FullTime}}" />
               <TextBlock Name="StoredInputDetail" Text="{Binding Detail}" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource Warning}" FontSize="11" TextWrapping="Wrap" />
             </StackPanel>
@@ -40,6 +41,17 @@
                   </MultiBinding>
                 </local:TouchButton.IsVisible>
                 <Path Classes="lineIcon" Data="{StaticResource AutoCommitIconGeometry}" MaxWidth="14" MaxHeight="14" />
+              </local:TouchButton>
+              <local:TouchButton Classes="icon cardAction queueSaved" ToolTip.Tip="Queue with Auto Commit"
+                                 Command="{Binding $parent[local:HomeView].DataContext.Active.QueueDraftCommand}" CommandParameter="{Binding Input}">
+                <local:TouchButton.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
+                    <Binding Path="Input.IsReady" />
+                    <Binding Path="!Input.IsQueued" />
+                  </MultiBinding>
+                </local:TouchButton.IsVisible>
+                <Path Classes="lineIcon" Data="{StaticResource QueueIconGeometry}" MaxWidth="14" MaxHeight="14" />
               </local:TouchButton>
               <local:TouchButton Classes="icon cardAction runSaved" ToolTip.Tip="Run in New Session"
                                  Command="{Binding $parent[local:HomeView].DataContext.Active.RunInNewSessionCommand}" CommandParameter="{Binding Input}">

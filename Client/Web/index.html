@@ -454,12 +454,13 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .stored-stopped span { flex: 1; }
 .saved-inputs .stored-stopped button { flex: none; font-size: 12px; padding: 5px 10px; }
 .saved-inputs .stored-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; }
-.saved-inputs .stored-card:hover { border-color: #5A5A5A; }
+.saved-inputs .stored-card:hover { background: var(--hover); border-color: #5A5A5A; }
 /* What the workspace does by itself is not an input that can be taken, and does not look like one. */
 .saved-inputs .stored-card.automatic { background: transparent; }
-.saved-inputs .stored-card.automatic:hover { border-color: var(--border); }
+.saved-inputs .stored-card.automatic:hover { background: transparent; border-color: var(--border); }
 .saved-inputs .stored-card > button.load { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 5px 5px 0 0; padding: 10px 12px 6px; color: inherit; cursor: pointer; font-size: 13px; line-height: 1.35; }
-.saved-inputs .stored-card > button.load:hover:not(:disabled) { background: var(--hover); }
+/* The card highlights as a whole, so the part of it that takes the input has no highlight of its own, and its buttons need one that shows on that. */
+.saved-inputs .stored-card > button.load:hover:not(:disabled) { background: transparent; }
 .saved-inputs .stored-card > button.load:disabled { opacity: 1; }
 .saved-inputs .stored-text { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .saved-inputs .stored-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; padding: 10px 12px 6px; font-size: 13px; }
@@ -473,6 +474,7 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .stored-detail.waits { color: var(--warning); }
 .saved-inputs .stored-actions { flex: none; display: flex; gap: 4px; }
 .saved-inputs .stored-actions button.icon { width: 32px; height: 32px; padding: 0; border-radius: 4px; }
+.saved-inputs .stored-actions button.icon:not(.toggled):hover:not(:disabled) { background: #5A5A5A; }
 .saved-inputs .stored-actions button.icon.toggled { background: var(--selection); border: 2px solid var(--accent); }
 .saved-inputs .confirm { position: absolute; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .saved-inputs .confirm .card { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
@@ -2240,6 +2242,7 @@ const icons = {
   autoCommit: ["M1,10 L4,10 M10,10 L13,10 M10,10 A3,3 0 1 1 4,10 A3,3 0 1 1 10,10 Z M4.5,3 L6.5,5 L10,1", "0 0 14 14", 14],
   trash: ["M1.5,3.5 L12.5,3.5 M5,3.5 L5,1.5 L9,1.5 L9,3.5 M3.5,3.5 L4,12.5 L10,12.5 L10.5,3.5 M5.8,6 L5.8,10 M8.2,6 L8.2,10", "0.5 0.5 13 13", 14],
   saveInput: ["M2,2 L10,2 L12,4 L12,12 L2,12 Z M4.5,2 L4.5,5.5 L9,5.5 L9,2 M4.5,12 L4.5,8 L9.5,8 L9.5,12", "1 1 12 12", 14],
+  queueDraft: ["M1.5,3 L12.5,3 M1.5,7 L6.5,7 M1.5,11 L6.5,11 M10.5,7.5 L10.5,12.5 M8,10 L13,10", "1 1 12 12", 14],
   storedInputs: ["M1.5,8 L1.5,12.5 L12.5,12.5 L12.5,8 M1.5,8 L4.5,8 L5.5,10 L8.5,10 L9.5,8 L12.5,8 M7,1.5 L7,7 M4.5,4.5 L7,7 L9.5,4.5", "1 1 12 12", 14],
   mic: ["M7,1 A2.5,2.5 0 0 1 9.5,3.5 L9.5,7 A2.5,2.5 0 0 1 4.5,7 L4.5,3.5 A2.5,2.5 0 0 1 7,1 Z M2.5,6.5 A4.5,4.5 0 0 0 11.5,6.5 M7,11 L7,13.5 M4.5,13.5 L9.5,13.5", "2 0.75 10 13", 14],
   foldAll: ["M1,7 L13,7 M4,2 L7,5 L10,2 M4,12 L7,9 L10,12", "1 1.5 12 11", 13],
@@ -4211,7 +4214,7 @@ class WorkspaceView {
   }
 
   // The choices of when and where something is sent and what happens afterwards.
-  async openSendOptions({ parts = null, sent = null, edited = null } = {}) {
+  async openSendOptions({ parts = null, sent = null, edited = null, commitsNext = null } = {}) {
     if (this.openingOptions || this.delegation()) {
       return;
     }
@@ -4232,7 +4235,7 @@ class WorkspaceView {
       const swarm = await read(() => this.connection.swarm("GetSwarm"));
 
       if (this.home.active === this) {
-        this.showSendOptions({ parts, sent, edited, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
+        this.showSendOptions({ parts, sent, edited, commitsNext, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
       }
     } finally {
       this.openingOptions = false;
@@ -4240,7 +4243,7 @@ class WorkspaceView {
   }
 
   // Shows what is submitted (the parts of a saved or combined prompt, or what is in the message box) and when and where it goes.
-  showSendOptions({ parts: given, sent, edited, windows, peers }) {
+  showSendOptions({ parts: given, sent, edited, commitsNext, windows, peers }) {
     const home = this.home;
     const main = home.workspaces.find(workspace => workspace.id === home.mainOf(this.info.id));
 
@@ -4289,7 +4292,7 @@ class WorkspaceView {
     const whereField = field("Where", where.element, unavailable);
 
     // Kept apart for each choice of when.
-    const commits = { Now: "Keep", Next: ofBox && this.loadedAutoCommit === false ? "Keep" : "Commit", Repeat: "Keep" };
+    const commits = { Now: "Keep", Next: (commitsNext ?? !(ofBox && this.loadedAutoCommit === false)) ? "Commit" : "Keep", Repeat: "Keep" };
     const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[when.value] = value; });
     const joinsCommit = note("The running work still commits.");
     const doneField = field("When Done", done.element, joinsCommit);
@@ -4508,6 +4511,8 @@ class WorkspaceView {
 
         const commit = repo && commits.Now === "Commit";
         close();
+        // The list of stored inputs would hide what was sent.
+        this.closePanel();
         return usesBox() ? this.send(commit, composer()) : this.deliver(submitted(), [], null, null, commit, taken());
       }
 
@@ -5634,14 +5639,76 @@ class WorkspaceView {
         entry.isConverting ? h("div", { class: "bar" }) : null);
     }
 
-    return h("div", { class: "stored-card" },
+    const draft = ready && !entry.isQueued;
+    const card = h("div", { class: "stored-card" },
       content,
       h("div", { class: "stored-foot" },
         h("div", { class: "stored-meta" }, when, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
         h("div", { class: "stored-actions" },
           this.gitStatus.isRepo && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null,
+          this.gitStatus.isRepo && draft ? h("button", { class: "flat icon queue-saved", title: "Queue with Auto Commit", disabled: delegated, onclick: () => this.queueDraft(entry) }, icon("queueDraft")) : null,
           this.gitStatus.isRepo && ready ? h("button", { class: "flat icon run-saved", title: "Run in New Session", disabled: delegated, onclick: () => this.runInNewSession(entry) }, icon("session")) : null,
           h("button", { class: "flat icon delete", title: "Delete", disabled: delegated, onclick: () => this.askDelete(entry) }, icon("trash")))));
+
+    if (draft && !delegated) {
+      offerOnHold(card, () => this.openDraftOptions(entry));
+    }
+
+    return card;
+  }
+
+  // The draft leaves its list first, so nothing else sends it meanwhile; one that could not be queued is a draft again.
+  async queueDraft(entry) {
+    this.queuingDrafts ??= new Set();
+
+    if (this.delegation() || this.queuingDrafts.has(entry.id)) {
+      return;
+    }
+
+    this.queuingDrafts.add(entry.id);
+
+    try {
+      const taken = await attempt(() => this.connection.takeSavedInput(this.info.id, entry.id), this.chatError);
+
+      if (!taken.ok) {
+        this.closePanel();
+        await this.reloadSaved();
+        return;
+      }
+
+      const input = taken.value;
+      let queued = false;
+      await this.queuePrompt(input.text, true, () => queued = true);
+
+      if (!queued) {
+        try {
+          this.setSavedInputs(await this.connection.saveInput(this.info.id, input.text, input.autoCommit));
+        } catch (exception) {
+          // It is not to be lost, whatever else fails.
+          this.giveBack(input.text, []);
+        }
+      }
+    } finally {
+      this.queuingDrafts.delete(entry.id);
+    }
+  }
+
+  // Send Options on a draft, which stays a draft until what was chosen there took it.
+  openDraftOptions(entry) {
+    return this.openSendOptions({
+      parts: [{ text: entry.text }],
+      commitsNext: entry.autoCommit,
+      // Taken out of what is sent, the draft was not used and stays.
+      sent: async parts => {
+        if (parts.some(part => isCustom(part) && part.text.length > 0)) {
+          const result = await attempt(() => this.connection.discardSavedInput(this.info.id, entry.id), this.chatError);
+
+          if (result.ok) {
+            this.setSavedInputs(result.value);
+          }
+        }
+      }
+    });
   }
 
   waitText(item) {
@@ -5844,6 +5911,8 @@ class WorkspaceView {
     if ((await attempt(() => this.connection.queueInput(this.info.id, text, commits), this.chatError)).ok) {
       sent?.();
     } else {
+      // The list of stored inputs would hide why.
+      this.closePanel();
       this.settleNotify(waited);
     }
   }
@@ -6404,6 +6473,11 @@ class WorkspaceView {
     if (refused || !result.ok) {
       this.settleNotify(waited);
       this.withdraw(echo);
+    }
+
+    // The list of stored inputs would hide why.
+    if (!refused && !result.ok) {
+      this.closePanel();
     }
 
     if (refused) {

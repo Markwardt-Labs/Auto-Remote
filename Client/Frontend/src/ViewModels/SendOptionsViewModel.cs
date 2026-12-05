@@ -493,8 +493,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <param name="parts">The parts of the saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
     /// <param name="sent">Run with the parts once what they make was sent, queued, made a loop or given to a new session, if anything is to be.</param>
     /// <param name="edited">Run with the parts when they were edited, if anything is to be.</param>
+    /// <param name="commitsNext">Whether queuing starts out set to commit, or <see langword="null" /> for what the message box or the prompt calls for.</param>
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
-    public async Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null)
+    public async Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null, bool? commitsNext = null)
     {
         int mine = ++turn;
         Error = null;
@@ -507,7 +508,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         when = CanSendNow ? SendWhen.Now : SendWhen.Next;
         isNewSession = false;
         commitsNow = false;
-        commitsQueued = parts is not null || (chat.LoadedAutoCommit ?? true);
+        commitsQueued = commitsNext ?? (parts is not null || (chat.LoadedAutoCommit ?? true));
         commitsRuns = false;
         bringInChoice = null;
         Name = string.Empty;
@@ -676,6 +677,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             bool queues = when == SendWhen.Next;
             bool commit = queues ? commitsQueued : git.IsRepo && commitsNow;
             IsOpen = false;
+
+            if (!queues)
+            {
+                // The list of stored inputs would hide what was sent.
+                chat.IsStoredInputsOpen = false;
+            }
 
             if (UsesBox)
             {
