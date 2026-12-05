@@ -554,5 +554,15 @@ public enum RemoteCommand
     /// <summary>
     /// Takes note that the client has <see cref="RemoteRequest.WorkspaceId" /> on screen, so a finished one no longer shows as finished in any client.
     /// </summary>
-    MarkOpened
+    MarkOpened,
+
+    /// <summary>
+    /// Moves the queued input <see cref="RemoteRequest.InputId" /> of <see cref="RemoteRequest.WorkspaceId" /> by <see cref="RemoteRequest.Offset" /> places in the queue: negative is sooner, positive later. Answered in <see cref="RemoteResponse.SavedInputs" />.
+    /// </summary>
+    MoveQueuedInput,
+
+    /// <summary>
+    /// Replaces the text of the queued input <see cref="RemoteRequest.InputId" /> of <see cref="RemoteRequest.WorkspaceId" /> with <see cref="RemoteRequest.Text" />, leaving it queued where it is. Answered in <see cref="RemoteResponse.SavedInputs" />.
+    /// </summary>
+    EditQueuedInput
 }

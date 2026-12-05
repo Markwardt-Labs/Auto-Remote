@@ -1102,7 +1102,13 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Sent(workspace.Id, "gate quiet");
         Assert.Equal(AutoCommitState.Off, (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).AutoCommit);
         // A queued input kept uncommitted goes with the next one, whatever is queued behind it.
-        await connection.QueueInput(workspace.Id, "gate third", true, CancellationToken.None);
+        SavedInput third = (await connection.QueueInput(workspace.Id, "gate thrid", true, CancellationToken.None))[1];
+        SavedInput extra = (await connection.QueueInput(workspace.Id, "gate extra", true, CancellationToken.None))[2];
+        // What is queued can be put in another order and reworded, and stays queued.
+        Assert.Equal(["gate loud", "gate extra", "gate thrid"], (await connection.MoveQueuedInput(workspace.Id, extra.Id, -1, CancellationToken.None)).Select(input => input.Text).ToList());
+        Assert.Equal(["gate loud", "gate thrid", "gate extra"], (await connection.MoveQueuedInput(workspace.Id, extra.Id, 1, CancellationToken.None)).Select(input => input.Text).ToList());
+        Assert.Equal(["gate loud", "gate third", "gate extra"], (await connection.EditQueuedInput(workspace.Id, third.Id, "gate third", CancellationToken.None)).Select(input => input.Text).ToList());
+        await connection.DiscardSavedInput(workspace.Id, extra.Id, CancellationToken.None);
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
         File.WriteAllText(Path.Combine(folder, "gated-quiet.txt"), "quiet\n");
         Gate("gate quiet").Release();

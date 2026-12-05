@@ -25,13 +25,27 @@
             <ProgressBar IsIndeterminate="True" IsVisible="{Binding Input.IsConverting}" Foreground="{DynamicResource Accent}" MinWidth="40" />
             <TextBlock Text="{Binding Input.Error}" IsVisible="{Binding Input.HasError}" Classes="error" TextWrapping="Wrap" />
           </StackPanel>
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="12,0,6,6" MinHeight="32">
+          <!-- In a narrow panel the buttons go below the time, which they would otherwise squeeze to nothing. -->
+          <local:AdaptiveRow MinFillWidth="64" Margin="12,0,6,6" MinHeight="32">
+            <Panel />
             <StackPanel VerticalAlignment="Center" Spacing="2">
               <TextBlock Name="StoredInputTime" Classes="muted" FontSize="11" Text="{Binding Input.Time, Converter={x:Static local:MessageConverters.Time}}"
                          ToolTip.Tip="{Binding Input.Time, Converter={x:Static local:MessageConverters.FullTime}}" />
               <TextBlock Name="StoredInputDetail" Text="{Binding Detail}" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource Warning}" FontSize="11" TextWrapping="Wrap" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom">
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="8,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+              <local:TouchButton Classes="icon cardAction moveUp" ToolTip.Tip="Move Up" IsVisible="{Binding Input.IsQueued}" IsEnabled="{Binding Place.CanMoveUp, FallbackValue=False}"
+                                 Command="{Binding $parent[local:StoredInputsView].DataContext.MoveQueuedUpCommand}" CommandParameter="{Binding Input}">
+                <Path Classes="lineIcon" Data="{StaticResource UpIconGeometry}" MaxWidth="14" MaxHeight="14" />
+              </local:TouchButton>
+              <local:TouchButton Classes="icon cardAction moveDown" ToolTip.Tip="Move Down" IsVisible="{Binding Input.IsQueued}" IsEnabled="{Binding Place.CanMoveDown, FallbackValue=False}"
+                                 Command="{Binding $parent[local:StoredInputsView].DataContext.MoveQueuedDownCommand}" CommandParameter="{Binding Input}">
+                <Path Classes="lineIcon" Data="{StaticResource DownIconGeometry}" MaxWidth="14" MaxHeight="14" />
+              </local:TouchButton>
+              <local:TouchButton Classes="icon cardAction editQueued" ToolTip.Tip="Edit" IsVisible="{Binding Input.IsQueued}"
+                                 Command="{Binding $parent[local:StoredInputsView].DataContext.AskEditQueuedInputCommand}" CommandParameter="{Binding Input}">
+                <Path Classes="lineIcon" Data="{StaticResource EditIconGeometry}" MaxWidth="14" MaxHeight="14" />
+              </local:TouchButton>
               <local:TouchButton Classes="icon cardAction savedCommit" Classes.toggled="{Binding Input.AutoCommit}" ToolTip.Tip="{Binding Input.AutoCommitTip}"
                                  Command="{Binding $parent[local:StoredInputsView].DataContext.ToggleSavedInputAutoCommitCommand}" CommandParameter="{Binding Input}">
                 <local:TouchButton.IsVisible>
@@ -68,7 +82,7 @@
                 <Path Classes="lineIcon" Data="{StaticResource DeleteIconGeometry}" MaxWidth="14" MaxHeight="14" />
               </local:TouchButton>
             </StackPanel>
-          </Grid>
+          </local:AdaptiveRow>
         </StackPanel>
       </Border>
     </DataTemplate>

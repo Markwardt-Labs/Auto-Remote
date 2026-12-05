@@ -228,6 +228,8 @@ public sealed class QueuedInputViewModelTests
         Saved(second, Input("newer"), draft);
 
         Assert.Same(kept, Assert.Single(Chat.QueueRows));
+        // It is first and last now, which the row it keeps says.
+        Assert.Equal((false, false), (((StoredInputRowViewModel)kept).Place!.CanMoveUp, ((StoredInputRowViewModel)kept).Place!.CanMoveDown));
         Assert.Same(keptDraft, Chat.Drafts[1]);
 
         // A change of the order moves rows, and one that changed is made anew.
@@ -298,6 +300,7 @@ public sealed class QueuedInputViewModelTests
         Chat.IsDelegated = true;
 
         Assert.False(Chat.IsStoredInputsOpen);
+        Assert.Equal((false, false, false), (Chat.MoveQueuedUpCommand.CanExecute(draft), Chat.MoveQueuedDownCommand.CanExecute(draft), Chat.AskEditQueuedInputCommand.CanExecute(draft)));
         Assert.Equal((false, false, false, false), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.LoadSavedInputCommand.CanExecute(draft), Chat.ToggleSavedInputAutoCommitCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
         Assert.Equal((true, true), (Chat.OpenStoredInputsCommand.CanExecute(null), Chat.CloseStoredInputsCommand.CanExecute(null)));
 
@@ -648,6 +651,100 @@ public sealed class QueuedInputViewModelTests
         Told(new Agenda { IsStopped = true, Items = [Item(AgendaKind.Loop, "Loop: x")] });
 
         Assert.Equal("The loop is paused since the work was stopped. It goes on after Resume.", view.LoopNext);
+    }
+
+    [Fact]
+    public async Task QueuedInputs_CanBeMovedWithinTheQueueOnTheServer()
+    {
+        await Started();
+        SavedInput first = Input("first", true);
+        SavedInput second = Input("second", true);
+        SavedInput third = Input("third", true);
+        Saved(first, second, third, Input("draft"));
+
+        Assert.Equal([(false, true), (true, true), (true, false)], Chat.QueueRows.Cast<StoredInputRowViewModel>().Select(row => (row.Place!.CanMoveUp, row.Place.CanMoveDown)).ToList());
+        Assert.Null(Chat.Drafts[0].Place);
+
+        Chat.MoveQueuedUpCommand.Execute(second);
+        Chat.MoveQueuedDownCommand.Execute(second);
+
+        connection.Verify(x => x.MoveQueuedInput(workspace.Id, second.Id, -1, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.MoveQueuedInput(workspace.Id, second.Id, 1, It.IsAny<CancellationToken>()), Times.Once);
+
+        // Only what the server says moves them.
+        Saved(second, first, third);
+
+        Assert.Equal(["second", "first", "third"], Queue());
+        Assert.Equal([(false, true), (true, true), (true, false)], Chat.QueueRows.Cast<StoredInputRowViewModel>().Select(row => (row.Place!.CanMoveUp, row.Place.CanMoveDown)).ToList());
+
+        Saved(second);
+
+        Assert.Equal([(false, false)], Chat.QueueRows.Cast<StoredInputRowViewModel>().Select(row => (row.Place!.CanMoveUp, row.Place.CanMoveDown)).ToList());
+    }
+
+    [Fact]
+    public async Task QueuedInput_IsEditedWhereItIsAndKeepsItsAttachedFiles()
+    {
+        await Started();
+        SavedInput queued = Input("look\nAttached file: /data/0123abcd-notes.txt", true);
+        Saved(queued);
+        Chat.OpenStoredInputsCommand.Execute(null);
+
+        Chat.AskEditQueuedInputCommand.Execute(queued);
+
+        Assert.Equal((true, "look", "notes.txt", true), (Chat.IsEditingQueuedInput, Chat.EditText, Chat.EditAttachments, Chat.ConfirmEditQueuedInputCommand.CanExecute(null)));
+
+        Chat.EditText = "look closely";
+        Chat.ConfirmEditQueuedInputCommand.Execute(null);
+
+        connection.Verify(x => x.EditQueuedInput(workspace.Id, queued.Id, "look closely\nAttached file: /data/0123abcd-notes.txt", It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal((false, true, string.Empty), (Chat.IsEditingQueuedInput, Chat.IsStoredInputsOpen, Chat.Input));
+    }
+
+    [Fact]
+    public async Task QueuedInputEditor_NeedsSomethingToQueueAndStaysWithTheReasonWhenItCannotSave()
+    {
+        connection.Setup(x => x.EditQueuedInput(workspace.Id, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The input is longer than 100000 characters."));
+        await Started();
+        SavedInput queued = Input("queued", true);
+        Saved(queued);
+        Chat.AskEditQueuedInputCommand.Execute(queued);
+
+        Chat.EditText = " ";
+
+        Assert.False(Chat.ConfirmEditQueuedInputCommand.CanExecute(null));
+
+        Chat.EditText = "long";
+        Chat.ConfirmEditQueuedInputCommand.Execute(null);
+
+        Assert.Equal((true, "long", "The input is longer than 100000 characters."), (Chat.IsEditingQueuedInput, Chat.EditText, Chat.EditError));
+
+        Chat.CancelEditQueuedInputCommand.Execute(null);
+
+        Assert.Equal((false, false), (Chat.IsEditingQueuedInput, Chat.HasEditError));
+    }
+
+    [Fact]
+    public async Task QueuedInputEditor_ClosesWhenItsInputIsSentUnlessSomethingWasTyped()
+    {
+        await Started();
+        SavedInput first = Input("first", true);
+        SavedInput second = Input("second", true);
+        Saved(first, second);
+        Chat.AskEditQueuedInputCommand.Execute(first);
+
+        Saved(second);
+
+        Assert.False(Chat.IsEditingQueuedInput);
+
+        Chat.AskEditQueuedInputCommand.Execute(second);
+        Chat.EditText = "second, reworded";
+        // It could not be sent and is a draft now.
+        Saved(second with { IsQueued = false });
+
+        Assert.Equal((true, "second, reworded", "That input is no longer queued.", false), (Chat.IsEditingQueuedInput, Chat.EditText, Chat.EditError, Chat.ConfirmEditQueuedInputCommand.CanExecute(null)));
+        connection.Verify(x => x.EditQueuedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

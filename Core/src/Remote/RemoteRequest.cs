@@ -31,7 +31,7 @@ public sealed record RemoteRequest
     public Guid? ParentId { get; init; }
 
     /// <summary>
-    /// Gets the saved input that <see cref="RemoteCommand.TakeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> is about, or the bring-in that <see cref="RemoteCommand.SetBringInCommit" /> is about.
+    /// Gets the saved input that <see cref="RemoteCommand.TakeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" />, <see cref="RemoteCommand.SetSavedInputAutoCommit" />, <see cref="RemoteCommand.MoveQueuedInput" /> or <see cref="RemoteCommand.EditQueuedInput" /> is about, or the bring-in that <see cref="RemoteCommand.SetBringInCommit" /> is about.
     /// </summary>
     public Guid? InputId { get; init; }
 
@@ -186,7 +186,7 @@ public sealed record RemoteRequest
     public int? Skip { get; init; }
 
     /// <summary>
-    /// Gets how many places <see cref="RemoteCommand.ShiftGroup" /> moves the group: negative moves it up the list, positive down.
+    /// Gets how many places <see cref="RemoteCommand.ShiftGroup" /> moves the group, or <see cref="RemoteCommand.MoveQueuedInput" /> the queued input: negative moves it up the list, positive down.
     /// </summary>
     public int? Offset { get; init; }
 

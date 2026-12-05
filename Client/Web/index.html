@@ -475,16 +475,20 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .stored-files svg { flex: none; width: 11px; height: 11px; }
 .saved-inputs .stored-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-inputs .stored-pending { padding: 10px 12px 6px; font-size: 13px; }
-.saved-inputs .stored-foot { display: flex; align-items: flex-end; gap: 8px; min-height: 32px; padding: 0 6px 6px 12px; }
-.saved-inputs .stored-meta { flex: 1; min-width: 0; min-height: 32px; display: flex; flex-direction: column; justify-content: center; gap: 2px; color: var(--muted); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
+.saved-inputs .stored-foot { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; min-height: 32px; padding: 0 6px 6px 12px; }
+.saved-inputs .stored-meta { flex: 1 1 64px; min-width: 64px; min-height: 32px; display: flex; flex-direction: column; justify-content: center; gap: 2px; color: var(--muted); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
 .saved-inputs .stored-detail.waits { color: var(--warning); }
-.saved-inputs .stored-actions { flex: none; display: flex; gap: 4px; }
+.saved-inputs .stored-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; margin-left: auto; }
 .saved-inputs .stored-actions button.icon { width: 32px; height: 32px; padding: 0; border-radius: 4px; }
 .saved-inputs .stored-actions button.icon:not(.toggled):hover:not(:disabled) { background: #5A5A5A; }
 .saved-inputs .stored-actions button.icon.toggled { background: var(--selection); border: 2px solid var(--accent); }
 .saved-inputs .confirm { position: absolute; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .saved-inputs .confirm .card { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .saved-inputs .confirm h3 { margin: 0; font-size: 18px; }
+.saved-inputs .confirm.edit-queued { padding: 16px; }
+.saved-inputs .confirm.edit-queued .card { max-width: 640px; max-height: 100%; overflow-y: auto; }
+.saved-inputs .confirm.edit-queued textarea { flex: none; min-height: 96px; max-height: 320px; resize: vertical; }
+.saved-inputs .confirm.edit-queued .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .saved-inputs .confirm .preview-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .saved-inputs .bar { height: 3px; margin-top: 6px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat, var(--elevated); animation: saved-bar 1.2s linear infinite; }
 @keyframes saved-bar { from { background-position: -40% 0, 0 0; } to { background-position: 140% 0, 0 0; } }
@@ -2103,6 +2107,8 @@ class Connection {
   queueInput(workspaceId, text, autoCommit) { return this.request("QueueInput", { workspaceId, text, autoCommit }).then(r => r.savedInputs); }
   setSavedInputAutoCommit(workspaceId, inputId, enabled) { return this.request("SetSavedInputAutoCommit", { workspaceId, inputId, enabled }).then(r => r.savedInputs); }
   setAutoCommit(workspaceId, enabled) { return this.request("SetAutoCommit", { workspaceId, enabled }); }
+  moveQueuedInput(workspaceId, inputId, offset) { return this.request("MoveQueuedInput", { workspaceId, inputId, offset }).then(r => r.savedInputs); }
+  editQueuedInput(workspaceId, inputId, text) { return this.request("EditQueuedInput", { workspaceId, inputId, text }).then(r => r.savedInputs); }
   resumeAutomation(workspaceId) { return this.request("ResumeAutomation", { workspaceId }); }
   takeSavedInput(workspaceId, inputId) { return this.request("TakeSavedInput", { workspaceId, inputId }).then(r => r.savedInput); }
   setShowWork(workspaceId, showWork) { return this.request("SetShowWork", { workspaceId, showWork }); }
@@ -2253,6 +2259,8 @@ const icons = {
   folder: ["M1,3 L5,3 L6.3,4.5 L13,4.5 L13,15 L1,15 Z", "1 3 12 12", 12],
   collapse: ["M2,6 L7,1 L12,6 M2,13 L7,8 L12,13", "2 1 10 12", 13],
   up: ["M7,13 L7,2 M2,7 L7,2 L12,7", "2 2 10 11", 13],
+  down: ["M7,2 L7,13 M2,8 L7,13 L12,8", "2 2 10 11", 13],
+  edit: ["M2,12 L2.7,9 L9.7,2 L12,4.3 L5,11.3 Z M8.3,3.4 L10.6,5.7", "1 1 12 12", 14],
   find: ["M1,5 A4,4 0 1,1 9,5 A4,4 0 1,1 1,5 Z M7.83,7.83 L13,13", "1 1 12 12", 13],
   close: ["M1,1 L13,13 M13,1 L1,13", "1 1 12 12", 10],
   back: ["M8.5,1.5 L3,7 L8.5,12.5", "-0.25 1 12 12", 12],
@@ -3297,6 +3305,8 @@ class WorkspaceView {
     offerOnHold(this.promptsButton, () => this.openCombinePrompts());
 
     this.deletingInput = null;
+    // The editor of a queued input while it is open, which is kept as it is while the list around it is built anew.
+    this.editing = null;
     // What auto commit of a draft loaded into the box is, or null when it holds nothing that was loaded.
     this.loadedAutoCommit = null;
     this.savedInputs = [];
@@ -5645,6 +5655,11 @@ class WorkspaceView {
       this.deletingInput = null;
     }
 
+    // One that was sent or taken meanwhile closes an editor nothing was typed in; otherwise what was typed stays, with why it cannot be saved.
+    if (this.editing && !this.isStillQueued(this.editing.entry.id) && this.editing.box.value === this.editing.parts.body) {
+      this.editing = null;
+    }
+
     this.renderSaved();
     this.home.updateNotify(this);
   }
@@ -5654,7 +5669,7 @@ class WorkspaceView {
   }
 
   // A queued input or a draft: its text takes it into the message box, and the buttons are the same wherever it is listed. A queued one also says why it waits.
-  storedCard(entry, waits = "") {
+  storedCard(entry, waits = "", place = null) {
     const delegated = !!this.delegation();
     const when = h("div", { title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time));
     const ready = !entry.isConverting && !entry.error;
@@ -5677,6 +5692,9 @@ class WorkspaceView {
       h("div", { class: "stored-foot" },
         h("div", { class: "stored-meta" }, when, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
         h("div", { class: "stored-actions" },
+          place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || place.first, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
+          place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || place.last, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
+          place ? h("button", { class: "flat icon edit-queued", title: "Edit", disabled: delegated, onclick: () => this.editQueued(entry) }, icon("edit")) : null,
           this.gitStatus.isRepo && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null,
           this.gitStatus.isRepo && draft ? h("button", { class: "flat icon queue-saved", title: "Queue with Auto Commit", disabled: delegated, onclick: () => this.queueDraft(entry) }, icon("queueDraft")) : null,
           this.gitStatus.isRepo && ready ? h("button", { class: "flat icon run-saved", title: "Run in New Session", disabled: delegated, onclick: () => this.runInNewSession(entry) }, icon("session")) : null,
@@ -5687,6 +5705,83 @@ class WorkspaceView {
     }
 
     return card;
+  }
+
+  isStillQueued(inputId) {
+    return this.queuedInputs().some(entry => entry.id === inputId);
+  }
+
+  // The list is left to what the server tells, as with the commit of an input.
+  async moveQueued(entry, offset) {
+    await attempt(() => this.connection.moveQueuedInput(this.info.id, entry.id, offset), this.chatError);
+  }
+
+  // The input stays queued while it is edited; the lines that name its attached files are left out of the box and kept.
+  editQueued(entry) {
+    if (this.delegation()) {
+      return;
+    }
+
+    const parts = splitAttachments(entry.text);
+    const box = h("textarea", { rows: 6, value: parts.body, oninput: () => this.renderEditing() });
+    const error = h("div", { class: "error", hidden: true });
+    const save = h("button", { class: "primary block", onclick: () => this.saveEdit() }, "Save");
+    const element = h("div", { class: "confirm edit-queued" },
+      h("div", { class: "card" },
+        h("h3", { class: "serif" }, "Edit Queued Input"),
+        box,
+        parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null,
+        error,
+        h("div", { class: "buttons" }, h("button", { class: "block", onclick: () => this.cancelEdit() }, "Cancel"), save)));
+    this.editing = { entry, parts, box, error, save, element, failure: null, saving: false };
+    this.renderSaved();
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+
+  renderEditing() {
+    const editing = this.editing;
+
+    if (!editing) {
+      return;
+    }
+
+    const gone = !this.isStillQueued(editing.entry.id);
+    const failure = gone ? "That input is no longer queued." : editing.failure;
+    editing.error.textContent = failure ?? "";
+    editing.error.hidden = !failure;
+    editing.save.disabled = gone || editing.saving || !!this.delegation() || (!editing.box.value.trim() && editing.parts.files.length === 0);
+  }
+
+  async saveEdit() {
+    const editing = this.editing;
+
+    if (!editing || editing.saving) {
+      return;
+    }
+
+    editing.saving = true;
+    editing.failure = null;
+    this.renderEditing();
+    const text = this.written(editing.box.value.trim(), editing.parts.files.map(file => file.path));
+    const result = await attempt(() => this.connection.editQueuedInput(this.info.id, editing.entry.id, text), { set: message => editing.failure = message });
+    editing.saving = false;
+
+    // Another editor may have been opened while this one was being saved.
+    if (this.editing !== editing) {
+      return;
+    }
+
+    if (result.ok) {
+      this.cancelEdit();
+    } else {
+      this.renderEditing();
+    }
+  }
+
+  cancelEdit() {
+    this.editing = null;
+    this.renderSaved();
   }
 
   // The draft leaves its list first, so nothing else sends it meanwhile; one that could not be queued is a draft again.
@@ -5765,7 +5860,7 @@ class WorkspaceView {
     const after = ["Loop", "LocalAi"];
     return [
       ...items.filter(item => item.kind !== "Queued" && !after.includes(item.kind)).map(item => this.automaticCard(item)),
-      ...this.queuedInputs().map(entry => this.storedCard(entry, waits.get(entry.id) ?? "")),
+      ...this.queuedInputs().map((entry, index, all) => this.storedCard(entry, waits.get(entry.id) ?? "", { first: index === 0, last: index === all.length - 1 })),
       ...items.filter(item => after.includes(item.kind)).map(item => this.automaticCard(item))];
   }
 
@@ -5780,6 +5875,7 @@ class WorkspaceView {
     this.savedPanel.hidden = !this.panelOpen;
 
     if (!this.panelOpen) {
+      this.editing = null;
       this.savedPanel.replaceChildren();
       return;
     }
@@ -5789,7 +5885,7 @@ class WorkspaceView {
     const deleting = this.deletingInput;
     const question = !deleting ? "" : deleting.isQueued ? "Delete this queued input? It will not be sent." : deleting.isConverting || deleting.error ? "Delete this recording? Its text is not kept." : "Delete this draft? This cannot be undone.";
 
-    this.savedPanel.replaceChildren(...[
+    const built = [
       h("div", { class: "head" }, h("h3", { class: "serif" }, "Stored Inputs"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),
       h("div", { class: "list" },
         queue.length > 0 ? this.storedHeading("Queued", this.queuedInputs().length, "queued") : null,
@@ -5803,7 +5899,18 @@ class WorkspaceView {
           h("div", { class: "muted preview-text" }, deleting.text),
           h("button", { class: "block danger", onclick: () => this.confirmDelete() }, "Delete"),
           h("button", { class: "block", onclick: () => this.askDelete(null) }, "Cancel"))) : null
-    ].filter(node => node !== null));
+    ].filter(node => node !== null);
+    const editor = this.editing?.element;
+
+    // The editor stays where it is, since taking it out and putting it back would take the keyboard from its box.
+    if (editor?.parentNode === this.savedPanel) {
+      [...this.savedPanel.children].filter(child => child !== editor).forEach(child => child.remove());
+      editor.before(...built);
+    } else {
+      this.savedPanel.replaceChildren(...built, ...(editor ? [editor] : []));
+    }
+
+    this.renderEditing();
     this.savedPanel.querySelector(".list").scrollTop = scrolled;
   }
 

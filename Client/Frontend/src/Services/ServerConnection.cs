@@ -679,6 +679,28 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<SavedInput>> SetSavedInputAutoCommit(Guid id, Guid inputId, bool autoCommit, CancellationToken cancellation);
 
     /// <summary>
+    /// Moves a queued input among the queued ones.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="inputId">The queued input.</param>
+    /// <param name="offset">How many places: negative is sooner, positive later.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>The saved inputs now.</returns>
+    /// <exception cref="RemoteException">The input is no longer queued, or the server refused.</exception>
+    Task<IReadOnlyList<SavedInput>> MoveQueuedInput(Guid id, Guid inputId, int offset, CancellationToken cancellation);
+
+    /// <summary>
+    /// Replaces the text of a queued input, which stays queued where it is.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="inputId">The queued input.</param>
+    /// <param name="text">The new text.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>The saved inputs now.</returns>
+    /// <exception cref="RemoteException">The input is no longer queued, or the server refused.</exception>
+    Task<IReadOnlyList<SavedInput>> EditQueuedInput(Guid id, Guid inputId, string text, CancellationToken cancellation);
+
+    /// <summary>
     /// Lists the errors the AI of a workspace ended with in the last 30 days.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1509,6 +1531,12 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedInput>> SetSavedInputAutoCommit(Guid id, Guid inputId, bool autoCommit, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetSavedInputAutoCommit, WorkspaceId = id, InputId = inputId, Enabled = autoCommit }, cancellation)).SavedInputs ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SavedInput>> MoveQueuedInput(Guid id, Guid inputId, int offset, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.MoveQueuedInput, WorkspaceId = id, InputId = inputId, Offset = offset }, cancellation)).SavedInputs ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<SavedInput>> EditQueuedInput(Guid id, Guid inputId, string text, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.EditQueuedInput, WorkspaceId = id, InputId = inputId, Text = text }, cancellation)).SavedInputs ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<SavedInput> TakeSavedInput(Guid id, Guid inputId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.TakeSavedInput, WorkspaceId = id, InputId = inputId }, cancellation)).SavedInput ?? throw Malformed();

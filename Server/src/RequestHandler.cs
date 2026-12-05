@@ -37,7 +37,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
     [
-        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
+        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.MoveQueuedInput, RemoteCommand.EditQueuedInput, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
         RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
     ];
 
@@ -443,6 +443,10 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
                 followUps.Reconsider(RequireWorkspace(request));
                 return new RemoteResponse { Id = 0, SavedInputs = toggled };
+            case RemoteCommand.MoveQueuedInput:
+                return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.Move(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs a saved input."), request.Offset ?? throw new RequestException("The request needs an offset."), cancellation) };
+            case RemoteCommand.EditQueuedInput:
+                return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.Edit(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs a saved input."), Require(request.Text, "text"), cancellation) };
             case RemoteCommand.TakeSavedInput:
                 SavedInput taken = await savedInputs.Take(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs a saved input."), cancellation);
                 followUps.Reconsider(RequireWorkspace(request));

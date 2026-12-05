@@ -4993,7 +4993,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] drafts = [.. Cards(draftList).Select(Kind)];
             Border[] inputs = [.. Cards(queuedList).Concat(Cards(draftList)).Where(card => card.Name == "StoredInput")];
             // The buttons of an input are the same wherever it is listed.
-            string[] actions = [.. inputs.Select(card => string.Join(',', card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction")).Select(button => button.Classes.Last(name => name.EndsWith("Saved", StringComparison.Ordinal) || name.StartsWith("saved", StringComparison.Ordinal)))))];
+            string[] actions = [.. inputs.Select(card => string.Join(',', card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction")).Select(button => button.Classes.Last(name => name.EndsWith("Saved", StringComparison.Ordinal) || name.StartsWith("saved", StringComparison.Ordinal) || name.StartsWith("move", StringComparison.Ordinal) || name == "editQueued"))))];
             bool[] commits = [.. inputs.Select(card => card.GetVisualDescendants().OfType<TouchButton>().Single(button => button.Classes.Contains("savedCommit")).Classes.Contains("toggled"))];
             double[] sizes = [.. inputs.SelectMany(card => card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction"))).SelectMany(button => new[] { button.Bounds.Width, button.Bounds.Height }).Distinct()];
             string[] texts = Texts(panel);
@@ -5008,8 +5008,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(["Queued 2", "Drafts 2"], headings);
         Assert.Equal(["StoredInput queued", "StoredInput look", "AutomaticItem Loop:"], queue);
         Assert.Equal(["StoredInput kept", "StoredInput also"], drafts);
-        // A draft can also be queued.
-        Assert.Equal(["savedCommit,runSaved,deleteSaved", "savedCommit,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved"], actions);
+        // A queued input can be moved and edited, and a draft can also be queued.
+        Assert.Equal(["moveUp,moveDown,editQueued,savedCommit,runSaved,deleteSaved", "moveUp,moveDown,editQueued,savedCommit,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved"], actions);
         Assert.Equal([true, true, false, true], commits);
         Assert.Equal([32], sizes);
         Assert.Contains("it could not be sent", texts);
@@ -5018,6 +5018,48 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.True(below);
         Assert.Empty(problems);
         Assert.Equal("True kept True", taken);
+    }
+
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task StoredInputs_MoveQueuedInputsAndEditOneInADialogOverTheList(int width)
+    {
+        Repository();
+        SavedInput first = Queued(string.Join(' ', Enumerable.Repeat("a long queued input", 40)));
+        SavedInput second = Queued("second\nAttached file: /data/0123abcd-a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt");
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([first, second]);
+
+        (string enabled, string shown, string[] problems, bool closed, bool oneLine) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
+            screen.Settle();
+            StoredInputsView panel = screen.Named<StoredInputsView>("StoredInputsPanel");
+            TouchButton[] Buttons(string name) => [.. panel.GetVisualDescendants().OfType<TouchButton>().Where(button => button.Classes.Contains(name))];
+            string enabled = string.Join(' ', new[] { "moveUp", "moveDown" }.Select(name => string.Join(',', Buttons(name).Select(button => button.IsEffectivelyEnabled))));
+            TouchButton up = Buttons("moveUp")[1];
+            up.Command!.Execute(up.CommandParameter);
+            TouchButton edit = Buttons("editQueued")[1];
+            edit.Command!.Execute(edit.CommandParameter);
+            screen.Settle();
+            Border dialog = screen.Named<Border>("EditQueuedInputDialog");
+            string shown = $"{dialog.IsEffectivelyVisible} {screen.Named<TextBox>("EditQueuedText").Text} {screen.Named<TextBlock>("EditQueuedFiles").IsEffectivelyVisible} {screen.Named<TextBlock>("EditQueuedError").IsEffectivelyVisible} {screen.Named<TouchButton>("SaveEditQueuedButton").IsEffectivelyEnabled}";
+            string[] problems = [.. screen.Misplaced(panel), .. screen.Misplaced(dialog)];
+            TouchButton cancel = screen.Named<TouchButton>("CancelEditQueuedButton");
+            cancel.Command!.Execute(null);
+            screen.Settle();
+            // The buttons leave the time its width, however many there are.
+            bool oneLine = panel.GetVisualDescendants().OfType<TextBlock>().Where(block => block.Name == "StoredInputTime").All(block => block.Bounds.Height < 20);
+            return (enabled, shown, problems, !dialog.IsEffectivelyVisible, oneLine);
+        });
+
+        Assert.Equal("False,True True,False", enabled);
+        Assert.Equal("True second True False True", shown);
+        Assert.Empty(problems);
+        Assert.True(closed);
+        Assert.True(oneLine);
+        connection.Verify(x => x.MoveQueuedInput(It.IsAny<Guid>(), second.Id, -1, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]

@@ -98,6 +98,28 @@ internal interface ISavedInputs
     Task<IReadOnlyList<SavedInput>> SetAutoCommit(Guid id, Guid inputId, bool autoCommit, CancellationToken cancellation);
 
     /// <summary>
+    /// Moves a queued input among the queued ones, which changes when it is sent, and tells every client.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="inputId">The queued input.</param>
+    /// <param name="offset">How many places: negative is sooner, positive later. It stops at either end of the queue.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>The saved inputs now.</returns>
+    /// <exception cref="RequestException">No such workspace exists, or the input is no longer queued.</exception>
+    Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation);
+
+    /// <summary>
+    /// Replaces the text of a queued input, which keeps its place in the queue, and tells every client.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="inputId">The queued input.</param>
+    /// <param name="text">The new text.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>The saved inputs now.</returns>
+    /// <exception cref="RequestException">No such workspace exists, the input is no longer queued, or the text is empty or too long.</exception>
+    Task<IReadOnlyList<SavedInput>> Edit(Guid id, Guid inputId, string text, CancellationToken cancellation);
+
+    /// <summary>
     /// Saves a prompt that will not run, whatever its length, since waiting prompts joined together can be longer than a saved input a client may send.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -320,6 +342,56 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
             }
 
             return Publish(id, Current(id, Track(id, stored)));
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation) => ChangeQueue(id, inputId, (queue, index) =>
+    {
+        SavedInput moved = queue[index];
+        queue.RemoveAt(index);
+        queue.Insert((int)Math.Clamp((long)index + offset, 0, queue.Count), moved);
+    }, cancellation);
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<SavedInput>> Edit(Guid id, Guid inputId, string text, CancellationToken cancellation)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return Task.FromException<IReadOnlyList<SavedInput>>(new RequestException("There is nothing to queue."));
+        }
+
+        return text.Length > maxLength
+            ? Task.FromException<IReadOnlyList<SavedInput>>(new RequestException($"The input is longer than {maxLength} characters."))
+            : ChangeQueue(id, inputId, (queue, index) => queue[index] = queue[index] with { Text = text }, cancellation);
+    }
+
+    // The queue is kept in the order it is stored in, so a change of that order or of one entry is written as it is.
+    private async Task<IReadOnlyList<SavedInput>> ChangeQueue(Guid id, Guid inputId, Action<List<SavedInput>, int> change, CancellationToken cancellation)
+    {
+        await workspaces.Get(id, cancellation);
+        SemaphoreSlim gate = Gate(id);
+        await gate.WaitAsync(cancellation);
+
+        try
+        {
+            IReadOnlyList<SavedInput> stored = Newest(await Load(id, cancellation));
+            List<SavedInput> queue = [.. stored.Where(input => input.IsQueued)];
+            int index = queue.FindIndex(input => input.Id == inputId);
+
+            if (index < 0)
+            {
+                throw new RequestException("That input is no longer queued.");
+            }
+
+            change(queue, index);
+            IReadOnlyList<SavedInput> saved = [.. queue, .. stored.Where(input => !input.IsQueued)];
+            await store.SaveInputs(id, saved, cancellation);
+            return Publish(id, Current(id, Track(id, saved)));
         }
         finally
         {
@@ -569,8 +641,8 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
         }
     }
 
-    // The queued ones come first, the next to be sent at the top.
-    private IReadOnlyList<SavedInput> Newest(IEnumerable<SavedInput> inputs) => [.. inputs.OrderByDescending(input => input.IsQueued).ThenBy(input => input.IsQueued ? input.Time.UtcTicks : -input.Time.UtcTicks)];
+    // The queued ones come first, the next to be sent at the top. They stay in the order given, which the user can change, and the others go by their time.
+    private IReadOnlyList<SavedInput> Newest(IEnumerable<SavedInput> inputs) => [.. inputs.OrderByDescending(input => input.IsQueued).ThenBy(input => input.IsQueued ? 0 : -input.Time.UtcTicks)];
 
     private sealed class Conversion(SavedInput entry)
     {

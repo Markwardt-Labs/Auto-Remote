@@ -119,6 +119,83 @@ public sealed class SavedInputsTests
         Assert.Empty(inputs.Waiting);
     }
 
+    [Theory]
+    [InlineData(2, -1, "first,third,second")]
+    [InlineData(0, 1, "second,first,third")]
+    [InlineData(2, -2, "third,first,second")]
+    [InlineData(0, -1, "first,second,third")]
+    [InlineData(2, 1, "first,second,third")]
+    [InlineData(1, int.MaxValue, "first,third,second")]
+    [InlineData(1, int.MinValue, "second,first,third")]
+    public async Task Move_ChangesTheOrderTheQueuedInputsAreSentIn(int moved, int offset, string expected)
+    {
+        await inputs.Save(id, "draft", true, CancellationToken.None);
+
+        foreach (string text in new[] { "first", "second", "third" })
+        {
+            await inputs.Queue(id, text, true, CancellationToken.None);
+            await Task.Delay(5);
+        }
+
+        SavedInput chosen = (await inputs.List(id, CancellationToken.None))[moved];
+        published.Clear();
+
+        IReadOnlyList<SavedInput> changed = await inputs.Move(id, chosen.Id, offset, CancellationToken.None);
+
+        Assert.Equal($"{expected},draft", string.Join(',', changed.Select(input => input.Text)));
+        Assert.Equal($"{expected},draft", string.Join(',', (await inputs.List(id, CancellationToken.None)).Select(input => input.Text)));
+        Assert.Equal($"{expected},draft", string.Join(',', Assert.Single(published).SavedInputs!.Select(input => input.Text)));
+        // What is queued later still goes behind, wherever the others were moved to.
+        Assert.Equal($"{expected},fourth,draft", string.Join(',', (await inputs.Queue(id, "fourth", true, CancellationToken.None)).Select(input => input.Text)));
+        List<string> sent = [];
+
+        while (await inputs.SendNext(id, input =>
+        {
+            sent.Add(input.Text);
+            return Task.CompletedTask;
+        }, CancellationToken.None))
+        {
+        }
+
+        Assert.Equal($"{expected},fourth", string.Join(',', sent));
+    }
+
+    [Fact]
+    public async Task Edit_ChangesTheTextOfAQueuedInputWhichKeepsItsPlaceAndWhatElseItHas()
+    {
+        await inputs.Queue(id, "first", false, CancellationToken.None);
+        await Task.Delay(5);
+        SavedInput second = (await inputs.Queue(id, "second", true, CancellationToken.None))[1];
+        SavedInput first = (await inputs.List(id, CancellationToken.None))[0];
+
+        IReadOnlyList<SavedInput> changed = await inputs.Edit(id, first.Id, "first, reworded", CancellationToken.None);
+
+        Assert.Equal([first with { Text = "first, reworded" }, second], changed);
+        Assert.Equal(changed, stored);
+        Assert.Equal(changed, published[^1].SavedInputs);
+        Assert.True(inputs.HasQueued(id));
+    }
+
+    [Fact]
+    public async Task MoveAndEdit_RefuseWhatIsNotQueuedAndEditRefusesAnUnusableText()
+    {
+        SavedInput draft = Assert.Single(await inputs.Save(id, "draft", true, CancellationToken.None));
+        SavedInput queued = (await inputs.Queue(id, "queued", true, CancellationToken.None))[0];
+        published.Clear();
+
+        foreach (Guid other in new[] { draft.Id, Guid.NewGuid() })
+        {
+            Assert.Equal("That input is no longer queued.", (await Assert.ThrowsAsync<RequestException>(() => inputs.Move(id, other, 1, CancellationToken.None))).Message);
+            Assert.Equal("That input is no longer queued.", (await Assert.ThrowsAsync<RequestException>(() => inputs.Edit(id, other, "changed", CancellationToken.None))).Message);
+        }
+
+        await Assert.ThrowsAsync<RequestException>(() => inputs.Edit(id, queued.Id, "  ", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => inputs.Edit(id, queued.Id, new string('x', 100001), CancellationToken.None));
+
+        Assert.Equal(["queued", "draft"], stored.Select(input => input.Text).ToList());
+        Assert.Empty(published);
+    }
+
     [Fact]
     public async Task SetAutoCommit_ChangesOneEntryWhichKeepsItWhenTakenAndTellsEveryClient()
     {

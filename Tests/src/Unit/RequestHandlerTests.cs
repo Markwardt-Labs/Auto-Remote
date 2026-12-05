@@ -1093,6 +1093,27 @@ public sealed class RequestHandlerTests
     }
 
     [Fact]
+    public async Task Handle_MoveAndEditQueuedInput_GoToTheSavedInputs()
+    {
+        Guid input = Guid.NewGuid();
+        SavedInput queued = new() { Id = input, Text = "changed", Time = DateTimeOffset.UtcNow, IsQueued = true };
+        savedInputs.Setup(x => x.Move(workspace.Id, input, -1, It.IsAny<CancellationToken>())).ReturnsAsync([queued]);
+        savedInputs.Setup(x => x.Edit(workspace.Id, input, "changed", It.IsAny<CancellationToken>())).ReturnsAsync([queued]);
+
+        RemoteResponse moved = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.MoveQueuedInput, WorkspaceId = workspace.Id, InputId = input, Offset = -1 }, owner, CancellationToken.None);
+        RemoteResponse edited = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.EditQueuedInput, WorkspaceId = workspace.Id, InputId = input, Text = "changed" }, owner, CancellationToken.None);
+        RemoteResponse nowhere = await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.MoveQueuedInput, WorkspaceId = workspace.Id, InputId = input }, owner, CancellationToken.None);
+        RemoteResponse unworded = await handler.Handle(new RemoteRequest { Id = 4, Command = RemoteCommand.EditQueuedInput, WorkspaceId = workspace.Id, InputId = input }, owner, CancellationToken.None);
+
+        Assert.Equal([queued], moved.SavedInputs);
+        Assert.Equal([queued], edited.SavedInputs);
+        Assert.NotNull(nowhere.Error);
+        Assert.NotNull(unworded.Error);
+        savedInputs.Verify(x => x.Move(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        savedInputs.Verify(x => x.Edit(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task Handle_CancelLimitPause_GivesUpOnWhatWasToFollowTheWork()
     {
         await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CancelLimitPause, WorkspaceId = workspace.Id }, owner, CancellationToken.None);

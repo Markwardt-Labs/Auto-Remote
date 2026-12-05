@@ -47,13 +47,13 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `workspaceId` | GUID | per command | The workspace targeted. |
 | `groupId` | GUID | per command | The group targeted; for `MoveWorkspace`, omitted means no group; for `CreateWorkspace` and `CloneWorkspace`, the group the new workspace is filed in (omitted: the top level), refused when it no longer exists. |
 | `parentId` | GUID | no | `CreateGroup` and `MoveGroup`: the group to put the group in; omitted means the top level. |
-| `inputId` | GUID | `TakeSavedInput`, `DiscardSavedInput`, `SetSavedInputAutoCommit`, `SetBringInCommit` | The saved input meant; for `SetBringInCommit`, the bring-in. |
+| `inputId` | GUID | `TakeSavedInput`, `DiscardSavedInput`, `SetSavedInputAutoCommit`, `MoveQueuedInput`, `EditQueuedInput`, `SetBringInCommit` | The saved input meant; for `SetBringInCommit`, the bring-in. |
 | `autoCommit` | bool | no | `SaveInput` and `QueueInput`: whether the work the input starts is committed, `true` when omitted. `Prompt`: `true` commits the work the prompt starts or joins; otherwise it never turns the commit on. `GitCommit`: `true` for the commit of the Auto Commit action, which the chat then notes. |
 | `bringIn` | bool | no | `CreateSideSession`: whether the session is brought into the main one by itself once its work is done; when omitted, it is when a first task is given. |
 | `before` | string | no | `GetActivity`: the `older` cursor of the page before. `GetHistory`: read the messages before this cursor (the `older` of an earlier chunk); omitted means the newest. The cursor is the position, counted from the oldest message the client may be shown (work messages count only while the workspace shows its work), of the first message after it: a client that drops the oldest messages it holds adds their number to the cursor it has to read before the first message it keeps, and clients ask for 100 messages at a time. |
 | `characters` | number | no | `GetHistory`: the most characters of text to read, at least one message always; 20,000 when omitted, at most 400,000. A chunk ends at whichever of `limit` and `characters` is reached first. |
 | `limit` | number | no | `GetHistory`: the most messages to read; 50 when omitted, at most 200. `GetGitHistory`: the most commits to read; 30 when omitted, at most 200. `GetActivity`: the most entries to read; 30 when omitted, at most 100. |
-| `offset` | number | `ShiftGroup` | How many places to move: negative is up, positive is down. |
+| `offset` | number | `ShiftGroup`, `MoveQueuedInput` | How many places to move: negative is up, positive is down. |
 | `skip` | number | no | `GetGitHistory` only: how many of the newest commits to skip; zero when omitted. |
 | `service` | string | `CreateWorkspace`, `CloneWorkspace`, `GetUsage` | `ClaudeCode`, `Codex` or `Local` (the models of a server on the server's machine such as Ollama, run through OpenCode); the provider a new workspace runs on for good, which is the default of the environment when omitted. `OpenCode` is accepted as `Local`. |
 | `apiKey` | string | no | `CreateWorkspace`, `CloneWorkspace`: an API key for just the new workspace's AI session (Claude Code and Codex), which Live AI stores with the session; the server keeps no copy. Refused for `Local`. |
@@ -72,7 +72,7 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `base` | string | per command | The branch to compare with, rebase onto, squash against or merge into. |
 | `email` | string | `GitSetIdentity` | The git email. |
 | `force` | bool | no | `GitCheckout` only: discard changes that are not committed first; omitted means false. |
-| `text` | string | `CreateSideSession` (optional first task), `Prompt`, `GitCommit`, `SaveInput`, `QueueInput`, `SendScriptInput`, `SearchFiles`, `RenderDiagram`, `GitSquash`, `GitRebase`, `GitMerge` | The prompt text, the commit message (of the squashed commit for the last three, optional for `GitRebase` and `GitMerge`), the chat input to save, the line written to a script, the text to search for or the Mermaid source. |
+| `text` | string | `CreateSideSession` (optional first task), `Prompt`, `GitCommit`, `SaveInput`, `QueueInput`, `EditQueuedInput`, `SendScriptInput`, `SearchFiles`, `RenderDiagram`, `GitSquash`, `GitRebase`, `GitMerge` | The prompt text, the commit message (of the squashed commit for the last three, optional for `GitRebase` and `GitMerge`), the chat input to save, the new text of a queued input, the line written to a script, the text to search for or the Mermaid source. |
 | `deleteFolder` | bool | no | `DeleteWorkspace` only; defaults to `true` when omitted. |
 | `showWork` | bool | `SetShowWork` | Whether the chat of the workspace shows the AI's work (required for that command). |
 | `ignoreLimit` | bool | no | `Prompt` only: the user confirmed that the work starts although a usage window is at or past the maximum; the workspace then ignores the maximum until the work is done. |
@@ -126,7 +126,7 @@ Exactly one payload property is set on success (commands whose response column b
 | `gitHistory` | git history | `GetGitHistory` |
 | `gitDiff` | git diff | `GetGitDiff`, `GetSessionDiff` |
 | `commitMessage` | string | `GenerateCommitMessage` |
-| `savedInputs` | array of saved input | `GetSavedInputs`, `SaveInput`, `QueueInput`, `TranscribeSavedInput`, `DiscardSavedInput`, `SetSavedInputAutoCommit` |
+| `savedInputs` | array of saved input | `GetSavedInputs`, `SaveInput`, `QueueInput`, `TranscribeSavedInput`, `DiscardSavedInput`, `SetSavedInputAutoCommit`, `MoveQueuedInput`, `EditQueuedInput` |
 | `savedPrompts` | array of saved prompt | `GetSavedPrompts` |
 | `savedInput` | saved input | `TakeSavedInput` |
 | `errors` | array of error | `GetErrors` |
@@ -139,7 +139,7 @@ Exactly one payload property is set on success (commands whose response column b
 
 ### Commands
 
-While a workspace runs a delegated task, `Prompt`, `QueueInput`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `SetSavedInputAutoCommit`, `UploadAttachment`, `StartLoop`, `UpdateLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
+While a workspace runs a delegated task, `Prompt`, `QueueInput`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `SetSavedInputAutoCommit`, `MoveQueuedInput`, `EditQueuedInput`, `UploadAttachment`, `StartLoop`, `UpdateLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
 
 A missing required property fails with a message that starts `The request needs` and names it (usually `a <field>.`; `workspaceId` reports `a workspace` and `groupId` reports `a group`).
 
@@ -191,6 +191,8 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `GetSavedPrompts` | `workspaceId` | `savedPrompts` | The saved prompts the workspace offers: the environment's that it has not turned off, then its own, each list in its order. It makes no AI session, so it is quick and works whatever the workspace does. A client sends one as an ordinary prompt with its text. |
 | `QueueInput` | `workspaceId`, `text`, optional `autoCommit` | `savedInputs` | Adds a queued input behind those already queued. The server sends it once nothing is in its way, at once when the workspace is free and ahead of further runs of a loop, with its commit setting, and removes it from the list when it was sent. One to be committed also turns on the commit of other work under way, so it is committed first (not when the user turned that off, or when that work is a queued input kept uncommitted). A stopped chat is not resumed. Refused for an empty text, one longer than 100000 characters, or when 200 inputs are queued already. Accepted in any state. |
 | `SetSavedInputAutoCommit` | `workspaceId`, `inputId`, `enabled` | `savedInputs` | Sets whether the work a saved or queued input starts is committed. Turning it on for a queued input also commits the work under way before it, as queuing it that way does. A commit that only queuing turned on for the current work goes off again once nothing queued is to be committed. Refused once the input is gone. Every client gets a `SavedInputsChanged` event. |
+| `MoveQueuedInput` | `workspaceId`, `inputId`, `offset` | `savedInputs` | Moves a queued input that many places in the queue, which is the order they are sent in; it stops at either end. Refused once the input is no longer queued. Every client gets a `SavedInputsChanged` event. |
+| `EditQueuedInput` | `workspaceId`, `inputId`, `text` | `savedInputs` | Replaces the text of a queued input, which keeps its place, time and commit setting. Refused once the input is no longer queued, and for an empty text or one longer than 100000 characters. Every client gets a `SavedInputsChanged` event. |
 | `ResumeAutomation` | `workspaceId` | none | Lets a stopped chat go on: queued inputs, the loop, work to try again and bring-ins. Changes nothing when it was not stopped. |
 | `SetBringInCommit` | `workspaceId` (the chat brought into), `inputId`, `enabled` | none | Whether the changes are committed after the bring-in that `inputId` names (an agenda item of kind `BringIn`). |
 | `GetAgenda` | `workspaceId` | `agenda` | What the chat is going to run by itself and why it waits. |

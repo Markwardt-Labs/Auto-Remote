@@ -505,6 +505,20 @@
             </Grid>
            </Grid>
            <local:StoredInputsView Name="StoredInputsPanel" DataContext="{Binding Chat}" IsVisible="{Binding IsStoredInputsOpen}" />
+           <Border Name="EditQueuedInputDialog" DataContext="{Binding Chat}" IsVisible="{Binding IsEditingQueuedInput}" Background="{DynamicResource Scrim}">
+              <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="16" MaxWidth="640" VerticalAlignment="Center">
+                <Grid RowDefinitions="Auto,*,Auto,Auto,Auto">
+                  <TextBlock Text="Edit Queued Input" Classes="serif" FontSize="18" TextWrapping="Wrap" />
+                  <TextBox Name="EditQueuedText" Grid.Row="1" Margin="0,12,0,0" Text="{Binding EditText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxHeight="320" />
+                  <TextBlock Name="EditQueuedFiles" Grid.Row="2" Margin="0,12,0,0" Text="{Binding EditAttachments}" IsVisible="{Binding HasEditAttachments}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Name="EditQueuedError" Grid.Row="3" Margin="0,12,0,0" Text="{Binding EditError}" IsVisible="{Binding HasEditError}" Classes="error" TextWrapping="Wrap" />
+                  <Grid Grid.Row="4" ColumnDefinitions="*,*" ColumnSpacing="12" Margin="0,12,0,0">
+                    <local:TouchButton Name="CancelEditQueuedButton" Content="Cancel" Command="{Binding CancelEditQueuedInputCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <local:TouchButton Name="SaveEditQueuedButton" Grid.Column="1" Content="Save" Command="{Binding ConfirmEditQueuedInputCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </Grid>
+                </Grid>
+              </Border>
+            </Border>
            <Border Name="DeleteSavedInputDialog" DataContext="{Binding Chat}" IsVisible="{Binding IsAskingDelete}" Background="{DynamicResource Scrim}">
               <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="24" MaxWidth="420" VerticalAlignment="Center">
                 <StackPanel Spacing="12">

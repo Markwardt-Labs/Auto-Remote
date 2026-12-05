@@ -5,7 +5,8 @@ namespace Markwardt.AutoRemote.Client;
 /// </summary>
 /// <param name="Input">The stored input.</param>
 /// <param name="Detail">For a queued input, why it waits and when it is due, or an empty text.</param>
-internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail = "")
+/// <param name="Place">For a queued input, where it stands in the queue, or <see langword="null" /> for a draft.</param>
+internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail = "", QueuePlaceViewModel? Place = null)
 {
     /// <summary>
     /// Gets the text of the input without the lines that name its attached files.

@@ -61,6 +61,19 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             DeletingInput = parameter as SavedInput;
             return Task.CompletedTask;
         }, () => !isDelegated);
+        MoveQueuedUpCommand = new AsyncCommand(parameter => MoveQueued(parameter, -1), () => !isDelegated, false);
+        MoveQueuedDownCommand = new AsyncCommand(parameter => MoveQueued(parameter, 1), () => !isDelegated, false);
+        AskEditQueuedInputCommand = new AsyncCommand(parameter =>
+        {
+            Edit(parameter as SavedInput);
+            return Task.CompletedTask;
+        }, () => !isDelegated);
+        ConfirmEditQueuedInputCommand = new AsyncCommand(_ => SaveEdit(), () => CanSaveEdit);
+        CancelEditQueuedInputCommand = new AsyncCommand(_ =>
+        {
+            Edit(null);
+            return Task.CompletedTask;
+        });
         ConfirmDeleteSavedInputCommand = new AsyncCommand(_ =>
         {
             SavedInput? deleted = deletingInput;
@@ -159,7 +172,15 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private Agenda agenda = new();
 
+    private readonly Dictionary<Guid, QueuePlaceViewModel> places = new();
+
     private SavedInput? deletingInput;
+
+    private SavedInput? editingInput;
+
+    private string editText = string.Empty;
+
+    private string? editError;
 
     private AutoCommitState autoCommit;
 
@@ -246,6 +267,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
                 LoadSavedInputCommand.Refresh();
                 ToggleSavedInputAutoCommitCommand.Refresh();
                 AskDeleteSavedInputCommand.Refresh();
+                MoveQueuedUpCommand.Refresh();
+                MoveQueuedDownCommand.Refresh();
+                AskEditQueuedInputCommand.Refresh();
                 QueueCommand.Refresh();
                 ResumeAutomationCommand.Refresh();
                 ContinueLimitPauseCommand.Refresh();
@@ -387,6 +411,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             if (Set(ref isStoredInputsOpen, value) && !value)
             {
                 DeletingInput = null;
+                Edit(null);
             }
         }
     }
@@ -447,6 +472,57 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the editor of a queued input shows.
+    /// </summary>
+    public bool IsEditingQueuedInput => editingInput is not null;
+
+    /// <summary>
+    /// Gets or sets the text in the editor of a queued input, which is without the lines that name its attached files.
+    /// </summary>
+    public string EditText
+    {
+        get => editText;
+        set
+        {
+            // The text box tells of its text again as it closes, which is not a change.
+            if (Set(ref editText, value ?? string.Empty))
+            {
+                ConfirmEditQueuedInputCommand.Refresh();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the names of the files attached to the queued input being edited, which it keeps, in one line.
+    /// </summary>
+    public string EditAttachments => editingInput is null ? string.Empty : string.Join(", ", MessageParts.Parse(editingInput.Text).Files.Select(file => file.Name));
+
+    /// <summary>
+    /// Gets a value indicating whether files are attached to the queued input being edited.
+    /// </summary>
+    public bool HasEditAttachments => EditAttachments.Length > 0;
+
+    /// <summary>
+    /// Gets why the edit of a queued input cannot be or was not saved, or <see langword="null" />.
+    /// </summary>
+    public string? EditError
+    {
+        get => editError;
+        private set
+        {
+            if (Set(ref editError, value))
+            {
+                Raise(nameof(HasEditError));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether <see cref="EditError" /> says anything.
+    /// </summary>
+    public bool HasEditError => editError is not null;
 
     /// <summary>
     /// Gets a value indicating whether the question whether to delete a draft or queued input shows.
@@ -596,6 +672,31 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Gets the command that asks whether to delete the <see cref="SavedInput" /> given as its parameter.
     /// </summary>
     public AsyncCommand AskDeleteSavedInputCommand { get; }
+
+    /// <summary>
+    /// Gets the command that moves the queued <see cref="SavedInput" /> given as its parameter one place sooner.
+    /// </summary>
+    public AsyncCommand MoveQueuedUpCommand { get; }
+
+    /// <summary>
+    /// Gets the command that moves the queued <see cref="SavedInput" /> given as its parameter one place later.
+    /// </summary>
+    public AsyncCommand MoveQueuedDownCommand { get; }
+
+    /// <summary>
+    /// Gets the command that opens the editor on the queued <see cref="SavedInput" /> given as its parameter, which stays queued.
+    /// </summary>
+    public AsyncCommand AskEditQueuedInputCommand { get; }
+
+    /// <summary>
+    /// Gets the command that saves what the editor of a queued input holds and closes it.
+    /// </summary>
+    public AsyncCommand ConfirmEditQueuedInputCommand { get; }
+
+    /// <summary>
+    /// Gets the command that closes the editor of a queued input and leaves the input as it is.
+    /// </summary>
+    public AsyncCommand CancelEditQueuedInputCommand { get; }
 
     /// <summary>
     /// Gets the command that deletes <see cref="DeletingInput" />.
@@ -1451,13 +1552,25 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
         Arrange(QueueRows, [
             .. agenda.Items.Where(item => item.Kind < AgendaKind.Queued).Select(item => new AgendaRowViewModel(item)),
-            .. SavedInputs.Where(entry => entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry, waits.GetValueOrDefault(entry.Id, string.Empty))),
+            .. SavedInputs.Where(entry => entry.IsQueued).Select((entry, index) => new StoredInputRowViewModel(entry, waits.GetValueOrDefault(entry.Id, string.Empty), Place(entry.Id, index))),
             .. agenda.Items.Where(item => item.Kind > AgendaKind.Queued).Select(item => new AgendaRowViewModel(item))]);
         Arrange(Drafts, [.. SavedInputs.Where(entry => !entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry))]);
         Raise(nameof(HasQueueRows));
         Raise(nameof(IsQueueStopped));
         Raise(nameof(HasDrafts));
         Raise(nameof(DraftCount));
+    }
+
+    private QueuePlaceViewModel Place(Guid inputId, int index)
+    {
+        if (!places.TryGetValue(inputId, out QueuePlaceViewModel? place))
+        {
+            places[inputId] = place = new();
+        }
+
+        place.CanMoveUp = index > 0;
+        place.CanMoveDown = index < QueuedCount - 1;
+        return place;
     }
 
     // Rows that stay as they are keep their buttons, which would otherwise be made again with every change of another.
@@ -1522,6 +1635,20 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         if (deletingInput is { } asked && saved.All(entry => entry.Id != asked.Id))
         {
             DeletingInput = null;
+        }
+
+        // One that was sent or taken meanwhile closes an editor nothing was typed in; otherwise what was typed stays, with why it cannot be saved.
+        if (editingInput is { } edited && !IsStillQueued(edited.Id))
+        {
+            if (editText == MessageParts.Parse(edited.Text).Body)
+            {
+                Edit(null);
+            }
+            else
+            {
+                EditError = "That input is no longer queued.";
+                ConfirmEditQueuedInputCommand.Refresh();
+            }
         }
 
         Raise(nameof(QueuedCount));
@@ -1933,6 +2060,59 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         if (parameter is SavedInput entry)
         {
             await Attempt(() => connection.SetSavedInputAutoCommit(workspaceId, entry.Id, !entry.AutoCommit, CancellationToken.None));
+        }
+    }
+
+    private bool CanSaveEdit => editingInput is { } edited && !isDelegated && IsStillQueued(edited.Id) && (!string.IsNullOrWhiteSpace(editText) || HasEditAttachments);
+
+    private bool IsStillQueued(Guid inputId) => SavedInputs.Any(entry => entry.Id == inputId && entry.IsQueued);
+
+    // The list is left to what the server tells, as with the commit of an input.
+    private async Task MoveQueued(object? parameter, int offset)
+    {
+        if (parameter is SavedInput entry)
+        {
+            await Attempt(() => connection.MoveQueuedInput(workspaceId, entry.Id, offset, CancellationToken.None));
+        }
+    }
+
+    private void Edit(SavedInput? entry)
+    {
+        if (entry == editingInput)
+        {
+            return;
+        }
+
+        editingInput = entry;
+        EditError = null;
+        EditText = entry is null ? string.Empty : MessageParts.Parse(entry.Text).Body;
+        Raise(nameof(EditAttachments));
+        Raise(nameof(HasEditAttachments));
+        Raise(nameof(IsEditingQueuedInput));
+        ConfirmEditQueuedInputCommand.Refresh();
+    }
+
+    private async Task SaveEdit()
+    {
+        if (editingInput is not { } edited || !CanSaveEdit)
+        {
+            return;
+        }
+
+        string text = Written(editText.Trim(), MessageParts.Parse(edited.Text).Files.Select(file => file.Path));
+        EditError = null;
+
+        if (await Attempt(() => connection.EditQueuedInput(workspaceId, edited.Id, text, CancellationToken.None)))
+        {
+            // Another editor may have been opened while this one was being saved.
+            if (editingInput == edited)
+            {
+                Edit(null);
+            }
+        }
+        else if (editingInput == edited)
+        {
+            EditError = Error;
         }
     }
 
