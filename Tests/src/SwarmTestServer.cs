@@ -165,7 +165,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         WorkspaceVersioning versioning = new(git, prompts, events, activity, Queue);
         ScriptRunner scripts = new(events);
         WindowGuard guard = new(workspaces, prompts, usage, host, events);
-        WorkspaceLoops loops = new(workspaces, prompts, activity, usage, events, TimeSpan.FromMilliseconds(20), null, null, guard, Queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps);
+        WorkspaceLoops loops = new(workspaces, prompts, activity, usage, events, TimeSpan.FromMilliseconds(20), null, guard, Queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps);
         SwarmBook book = new(events, new ISwarmIdentity.Factory());
         SwarmCourier courier = new(book, new SwarmSealer());
         SwarmRepository repository = new(git) { AllowLocalRemotes = true };
@@ -183,7 +183,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         SwarmService swarm = new(book, courier, worker, Coordinator, bringIns, new SwarmDrive(book, exchange), link, dialer, workspaces, store, Mock.Of<ILog>());
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, Queue, activity, loops, scripts, guard, snapshots, events, Mock.Of<ILog>(), swarm, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(100), () => followUps, journal, bringIns.Finish);
         AutomationStore automation = new(Mock.Of<ILog>());
-        followUps = new FollowUps(workspaces, savedInputs, prompts, Queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, swarm.IsDelegated);
+        followUps = new FollowUps(workspaces, savedInputs, prompts, Queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds(), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, swarm.IsDelegated);
         FollowUps = followUps;
         AgendaService agenda = new(workspaces, followUps, savedInputs, loops, Queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], TimeSpan.FromMilliseconds(50));
         FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, events, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));

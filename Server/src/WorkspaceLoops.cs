@@ -69,7 +69,7 @@ internal interface IWorkspaceLoops
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, TimeSpan? limitInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null) : IWorkspaceLoops
+internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null) : IWorkspaceLoops
 {
     private readonly ConcurrentDictionary<Guid, LoopRun> loops = new();
 
@@ -82,8 +82,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     private readonly TimeSpan poll = pollInterval ?? TimeSpan.FromMilliseconds(250);
 
     private readonly TimeSpan windowCheck = windowInterval ?? TimeSpan.FromMinutes(1);
-
-    private readonly IFailureKinds kinds = new FailureKinds(limitInterval is { } interval ? [interval] : null);
 
     private readonly IStoredFile file = new StoredFile([], true);
 
@@ -429,9 +427,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     private async Task Run(Guid id, LoopRun run)
     {
-        // How often in a row the AI could not run, or a run failed, which makes the loop wait longer before the next.
-        int unable = 0;
-        int failing = 0;
         int unchanged = 0;
         int revision = run.Revision;
 
@@ -473,13 +468,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     return;
                 }
 
-                // What failed or could not run before the loop was changed says nothing about what it sends now.
-                if (revision != run.Revision)
-                {
-                    revision = run.Revision;
-                    unable = 0;
-                    failing = 0;
-                }
+                revision = run.Revision;
 
                 // Said before the prompt is sent, so nobody takes the work it starts for other work.
                 Turn(id, run, true);
@@ -585,18 +574,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                         return;
                     }
 
-                    if (activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id))
+                    // The loop does not end over a run that could not start: the work is paused, and it makes the run once resumed.
+                    if (activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && followed is not null)
                     {
-                        // The loop does not end over a run that could not start: it tries again later.
-                        reason = await Rest(id, run, unable++, exception.Message);
-
-                        if (reason is not null)
-                        {
-                            End(id, run, reason);
-                            return;
-                        }
-
-                        continue;
+                        events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = $"A run of the loop could not be made, so the work is paused: {exception.Message}" });
+                        followed.Halt(id, exception.Message);
                     }
 
                     Turn(id, run, false);
@@ -642,21 +624,13 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
                 if (ended.Task.IsCompleted && (await ended.Task).CouldNotRun)
                 {
+                    // The error paused the work, so the run is made once that is resumed.
                     run.Counted = false;
                     Interlocked.Decrement(ref run.Runs);
-                    reason = await Rest(id, run, unable++, (await ended.Task).Error);
-
-                    if (reason is not null)
-                    {
-                        End(id, run, reason);
-                        return;
-                    }
-
+                    Turn(id, run, false);
+                    await Task.Delay(poll);
                     continue;
                 }
-
-                unable = 0;
-                failing = revision == run.Revision && ended.Task.IsCompleted && (await ended.Task).Outcome == ActivityOutcome.Failed ? failing + 1 : 0;
 
                 if (run.Settings.Condition == LoopCondition.Runs && run.Runs >= run.Settings.Runs)
                 {
@@ -677,12 +651,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 }
 
                 Turn(id, run, false);
-                // A loop whose runs keep failing slows down, so it does not spend usage and fill the chat as fast as it can.
-                reason = failing > 0 && kinds.Delay(failing - 1) is { } pause && DateTimeOffset.UtcNow + pause > started + TimeSpan.FromSeconds(run.Settings.IntervalSeconds)
-                    ? await Rest(id, run, failing - 1, null)
-                    : null;
                 // The interval is read as it goes, since it may be changed while it is waited out.
-                reason ??= await Wait(run, () => DateTimeOffset.UtcNow - started >= TimeSpan.FromSeconds(run.Settings.IntervalSeconds));
+                reason = await Wait(run, () => DateTimeOffset.UtcNow - started >= TimeSpan.FromSeconds(run.Settings.IntervalSeconds));
 
                 if (reason is not null)
                 {
@@ -733,25 +703,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Loop = run.Info() });
             }
         }
-    }
-
-    // Waits before a run that could not be made is tried again, which the loop shows.
-    private async Task<string?> Rest(Guid id, LoopRun run, int attempt, string? why)
-    {
-        DateTimeOffset next = DateTimeOffset.UtcNow + kinds.Delay(attempt);
-        int revision = run.Revision;
-        run.Running = false;
-        run.Await(next);
-        if (why is not null)
-        {
-            following?.Invoke()?.Tell(id, $"A run of the loop could not be made: {why}");
-        }
-
-        Announce(id, run);
-        string? reason = await Wait(run, () => DateTimeOffset.UtcNow >= next || run.Revision != revision);
-        run.Await(null);
-        Announce(id, run);
-        return reason;
     }
 
     private async Task Keep()
@@ -856,8 +807,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     {
         private DateTimeOffset? nextRunAt;
 
-        private DateTimeOffset? limitCheckAt;
-
         private volatile LoopSettings settings = initial;
 
         public int Runs;
@@ -916,14 +865,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             }
         }
 
-        public void Await(DateTimeOffset? next)
-        {
-            lock (this)
-            {
-                limitCheckAt = next;
-            }
-        }
-
         public void Schedule(DateTimeOffset next)
         {
             lock (this)
@@ -955,7 +896,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         {
             lock (this)
             {
-                return new() { Settings = Settings, StartedAt = StartedAt, Runs = Volatile.Read(ref Runs), NextRunAt = nextRunAt, LimitCheckAt = limitCheckAt, IsRunning = Running };
+                return new() { Settings = Settings, StartedAt = StartedAt, Runs = Volatile.Read(ref Runs), NextRunAt = nextRunAt, IsRunning = Running };
             }
         }
     }

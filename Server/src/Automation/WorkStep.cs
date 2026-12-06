@@ -41,16 +41,6 @@ internal sealed record WorkStep
     public string? Preface { get; init; }
 
     /// <summary>
-    /// Gets how often it failed in a way that counts toward giving it up.
-    /// </summary>
-    public int Failures { get; init; }
-
-    /// <summary>
-    /// Gets how often it was put off because the AI could not run.
-    /// </summary>
-    public int Delays { get; init; }
-
-    /// <summary>
     /// Gets how often the server stopped while it was under way.
     /// </summary>
     public int Interruptions { get; init; }

@@ -671,6 +671,13 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         Assert.Equal(SideSessionState.Ready, (await Session(side.Id))!.Side!.State);
         Assert.Equal(0, await Requests(workspace.Id));
 
+        // The error paused the session, until what failed is skipped and it is resumed.
+        if (how == "failed")
+        {
+            await Connection.StopWorkspace(side.Id, CancellationToken.None);
+            await Connection.ResumeAutomation(side.Id, CancellationToken.None);
+        }
+
         // Given more work that ends well, it is brought in.
         await Connection.Prompt(side.Id, "carry on", CancellationToken.None);
         await Gone(side);

@@ -58,14 +58,6 @@ internal interface ISavedInputs
     Task<IReadOnlyList<SavedInput>> Queue(Guid id, string text, bool autoCommit, CancellationToken cancellation);
 
     /// <summary>
-    /// Takes a queued input out of the queue and leaves it among the drafts, as one that could not be sent.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="inputId">The input.</param>
-    /// <param name="cancellation">Cancels the write.</param>
-    Task Unqueue(Guid id, Guid inputId, CancellationToken cancellation);
-
-    /// <summary>
     /// Sends the next queued input that is not paused and removes it once it was sent; nothing else can take or delete it meanwhile.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -240,30 +232,6 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
             IReadOnlyList<SavedInput> saved = Trim(Newest([.. stored, added]), added.Id);
             await store.SaveInputs(id, saved, cancellation);
             return Publish(id, Current(id, Track(id, saved)));
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task Unqueue(Guid id, Guid inputId, CancellationToken cancellation)
-    {
-        await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = Gate(id);
-        await gate.WaitAsync(cancellation);
-
-        try
-        {
-            IReadOnlyList<SavedInput> stored = Track(id, await Load(id, cancellation));
-
-            if (stored.Any(input => input.Id == inputId && input.IsQueued))
-            {
-                IReadOnlyList<SavedInput> saved = [.. stored.Select(input => input.Id == inputId ? input with { IsQueued = false } : input)];
-                await store.SaveInputs(id, saved, cancellation);
-                Publish(id, Current(id, Track(id, saved)));
-            }
         }
         finally
         {

@@ -84,18 +84,6 @@ public sealed class SavedInputsTests
     }
 
     [Fact]
-    public async Task Unqueue_LeavesAnInputAmongTheDrafts()
-    {
-        SavedInput queued = Assert.Single(await inputs.Queue(id, "first", true, CancellationToken.None));
-
-        await inputs.Unqueue(id, queued.Id, CancellationToken.None);
-
-        Assert.False(Assert.Single(stored).IsQueued);
-        Assert.False(inputs.HasQueued(id));
-        Assert.Empty(inputs.Waiting);
-    }
-
-    [Fact]
     public async Task SendNext_SendsTheOldestQueuedInputAndRemovesItOnlyOnceItWasSent()
     {
         await inputs.Save(id, "saved", true, CancellationToken.None);

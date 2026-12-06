@@ -634,6 +634,12 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             // Work that got there first is not a failure; an AI that cannot run is waited for; anything else counts against it.
             bool busy = activity.Get(mainId) != WorkspaceState.Ready || prompts.IsBusy(mainId);
             await Ended(mainId, sessionsToBring, new WorkEnd(busy || kinds.IsPassing(exception.Message) ? ActivityOutcome.Waiting : ActivityOutcome.Failed, !busy && kinds.IsPassing(exception.Message), exception.Message));
+
+            if (!busy)
+            {
+                events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = mainId, Time = DateTimeOffset.UtcNow, Error = $"Side sessions could not be brought in, so the work is paused: {exception.Message}" });
+                followed?.Halt(mainId, exception.Message);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -690,8 +696,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
                 // A turn the AI never really had, or that the user stopped, does not count against it.
                 bool counts = !end.CouldNotRun && end.Outcome is not (ActivityOutcome.Stopped or ActivityOutcome.Waiting);
                 bool gaveUp = end.Outcome == ActivityOutcome.Unfinished && end.Error != unconfirmed;
-                // An AI that cannot run is waited for ever longer, so it is not asked again and again.
-                notBefore[id] = DateTimeOffset.UtcNow + (end.CouldNotRun ? Longer(kinds.Delay(integration.Delays), retryAfter) : retryAfter);
+                notBefore[id] = DateTimeOffset.UtcNow + retryAfter;
 
                 if (counts && (gaveUp || integration.Deliveries >= deliveryLimit))
                 {
@@ -699,7 +704,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
                 }
                 else
                 {
-                    await Change(id, integration.Id, current => current with { InWork = false, Deliveries = counts ? current.Deliveries : Math.Max(0, current.Deliveries - 1), Delays = end.CouldNotRun ? current.Delays + 1 : 0 });
+                    await Change(id, integration.Id, current => current with { InWork = false, Deliveries = counts ? current.Deliveries : Math.Max(0, current.Deliveries - 1) });
                 }
             }
         }
@@ -767,8 +772,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             }
         }, CancellationToken.None);
     }
-
-    private TimeSpan Longer(TimeSpan first, TimeSpan second) => first > second ? first : second;
 
     private bool IsCancelled(string integrationId)
     {

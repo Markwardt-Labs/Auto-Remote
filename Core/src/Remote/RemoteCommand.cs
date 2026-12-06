@@ -507,7 +507,7 @@ public enum RemoteCommand
     GetResources,
 
     /// <summary>
-    /// Queues <see cref="RemoteRequest.Text" /> for <see cref="RemoteRequest.WorkspaceId" />: it is sent once the work of the workspace is over, at once when there is none, and committed after it unless <see cref="RemoteRequest.AutoCommit" /> is <see langword="false" />. Work under way is then committed before it too. A stopped workspace keeps it until it is resumed. Answered in <see cref="RemoteResponse.SavedInputs" />.
+    /// Queues <see cref="RemoteRequest.Text" /> for <see cref="RemoteRequest.WorkspaceId" />: it is sent once the work of the workspace is over, at once when there is none, and committed after it unless <see cref="RemoteRequest.AutoCommit" /> is <see langword="false" />. Work under way is then committed before it too. A stopped or paused workspace keeps it until it is resumed. Answered in <see cref="RemoteResponse.SavedInputs" />.
     /// </summary>
     QueueInput,
 
@@ -522,7 +522,7 @@ public enum RemoteCommand
     SetSavedInputAutoCommit,
 
     /// <summary>
-    /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was stopped: queued inputs, the loop and what is to be brought in. Changes nothing when it was not stopped.
+    /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was stopped or an error paused it: work that failed, queued inputs, the loop and what is to be brought in. Changes nothing when it was not held.
     /// </summary>
     ResumeAutomation,
 

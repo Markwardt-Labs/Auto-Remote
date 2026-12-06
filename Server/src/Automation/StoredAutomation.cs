@@ -6,9 +6,14 @@ namespace Markwardt.AutoRemote.Server;
 internal sealed record StoredAutomation
 {
     /// <summary>
-    /// Gets a value indicating whether the user stopped it, which holds everything that runs by itself.
+    /// Gets a value indicating whether the user stopped it or an error paused it, which holds everything that runs by itself.
     /// </summary>
     public bool IsStopped { get; init; }
+
+    /// <summary>
+    /// Gets the error that paused it, or <see langword="null" />.
+    /// </summary>
+    public string? Error { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether the changes are to be committed when the current work ends.
@@ -46,7 +51,7 @@ internal sealed record StoredAutomation
     public IReadOnlyList<WorkStep> Backlog { get; init; } = [];
 
     /// <summary>
-    /// Gets when it is tried again.
+    /// Gets when it is tried again, once nothing holds it.
     /// </summary>
     public DateTimeOffset? RetryAt { get; init; }
 

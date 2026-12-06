@@ -475,7 +475,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a description of the loop that runs, for the tooltip of its icon: what it sends, how often, when it ends and how many runs it made.
     /// </summary>
-    public string LoopTip => activeLoop is null ? string.Empty : $"Loop: {Shorten(activeLoop.Settings.Prompt)}, {(activeLoop.Settings.IntervalSeconds > 0 ? $"every {activeLoop.Settings.IntervalSeconds / 60.0:0.#} min" : "back to back")}, {Describe(activeLoop.Settings)}, {activeLoop.Runs} run{(activeLoop.Runs == 1 ? string.Empty : "s")} so far{(activeLoop.Settings.AutoCommit ? ", committing each run" : string.Empty)}{(activeLoop.LimitCheckAt is null ? string.Empty : ", waiting until the AI can run")}{(Chat.HasLimitPause ? ", paused with the AI at the max usage window limit" : string.Empty)}";
+    public string LoopTip => activeLoop is null ? string.Empty : $"Loop: {Shorten(activeLoop.Settings.Prompt)}, {(activeLoop.Settings.IntervalSeconds > 0 ? $"every {activeLoop.Settings.IntervalSeconds / 60.0:0.#} min" : "back to back")}, {Describe(activeLoop.Settings)}, {activeLoop.Runs} run{(activeLoop.Runs == 1 ? string.Empty : "s")} so far{(activeLoop.Settings.AutoCommit ? ", committing each run" : string.Empty)}{(Chat.HasLimitPause ? ", paused with the AI at the max usage window limit" : string.Empty)}";
 
     /// <summary>
     /// Gets when the next automatic prompt of the loop is sent, in words, which the editor of the loop shows and which counts down while it is open.
@@ -1133,19 +1133,12 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
         if (Chat.IsStopped)
         {
-            return "The loop is paused since the work was stopped. It goes on after Resume.";
+            return Chat.IsPausedByError ? "The loop is paused after an error. It goes on after Resume." : "The loop is paused since the work was stopped. It goes on after Resume.";
         }
 
         if (Chat.HasLimitPause)
         {
             return "The loop is paused with the AI because a usage window is at or past the max usage window limit. It sends nothing until the AI resumes, and goes on then.";
-        }
-
-        if (activeLoop.LimitCheckAt is { } check)
-        {
-            TimeSpan left = check - now;
-            string until = left.TotalHours >= 1 ? $"{(int)left.TotalHours} h {left.Minutes} min" : left.TotalMinutes >= 1 ? $"{(int)left.TotalMinutes} min {left.Seconds} s" : $"{Math.Max(1, left.Seconds)} s";
-            return left <= TimeSpan.Zero ? "The AI could not run. The loop is trying again now." : $"The AI could not run, so the loop waits. It tries again in {until}.";
         }
 
         if (activeLoop.NextRunAt is not { } next)

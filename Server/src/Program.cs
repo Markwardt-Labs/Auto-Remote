@@ -61,7 +61,7 @@ internal static class Program
         // Whatever waits for the usage limit waits for an update too.
         IWindowGuard guard = new UpdateGuard(windows, updates);
         IServerUpdater updater = new ServerUpdater(info, feed, installer, restart, updates);
-        IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots);
+        IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots);
         ISwarmBook swarmBook = new SwarmBook(events, new ISwarmIdentity.Factory());
         ISwarmCourier courier = new SwarmCourier(swarmBook, new SwarmSealer());
         ISwarmRepository repository = new SwarmRepository(git);

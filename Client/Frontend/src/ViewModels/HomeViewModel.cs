@@ -1660,7 +1660,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
         held.Remove(workspace.Id);
 
-        // Nor is it while more is to come by itself, such as queued inputs, a retry or the next run of a loop, unless the user stopped it all, or while work waits for the local AI.
+        // Nor is it while more is to come by itself, such as queued inputs, a retry or the next run of a loop, unless it is all held until resumed, or while work waits for the local AI.
         if (view.HasMoreToCome)
         {
             return;

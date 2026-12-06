@@ -16,9 +16,14 @@ public sealed record Agenda
     public string? Status { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the user stopped the work that runs by itself, which holds it all until it is resumed.
+    /// Gets a value indicating whether the work that runs by itself is held until resumed, since the user stopped it or an error paused it.
     /// </summary>
     public bool IsStopped { get; init; }
+
+    /// <summary>
+    /// Gets the error that paused the work, or <see langword="null" /> when no error did.
+    /// </summary>
+    public string? Error { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether more work is to come without anyone asking for it, not counting the runs of a loop.

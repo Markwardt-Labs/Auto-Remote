@@ -124,7 +124,7 @@
         </StackPanel>
         <Border Name="QueueStoppedNote" IsVisible="{Binding IsQueueStopped}" BorderBrush="{DynamicResource Warning}" BorderThickness="1" CornerRadius="6" Padding="12,6,8,6" Margin="0,0,0,8">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="Stopped" FontSize="12" VerticalAlignment="Center" />
+            <TextBlock Name="QueueStoppedText" Text="{Binding QueueStoppedText}" FontSize="12" VerticalAlignment="Center" />
             <local:TouchButton Grid.Column="1" Content="Resume" Command="{Binding ResumeAutomationCommand}" Classes="primary" FontSize="12" Padding="10,5" VerticalAlignment="Center" />
           </Grid>
         </Border>

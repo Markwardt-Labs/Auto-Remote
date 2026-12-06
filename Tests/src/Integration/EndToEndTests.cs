@@ -77,7 +77,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         WindowGuard windows = new(workspaces, prompts, usage.Object, host, hub, null, null, null, () => updates?.IsHolding == true) { CheckEvery = TimeSpan.FromMilliseconds(50), RecheckEvery = TimeSpan.FromMilliseconds(1200), SettleFor = TimeSpan.FromMilliseconds(100) };
         updates = updatesOf = new(workspaces, prompts, queue, activity, windows, () => followUps!, hub, Mock.Of<ILog>()) { CheckEvery = TimeSpan.FromMilliseconds(30) };
         UpdateGuard guard = new(windows, updates);
-        WorkspaceLoops loops = new(workspaces, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(20), null, TimeSpan.FromMilliseconds(200), guard, queue, id => integrations?.IsDelivering(id) == true, () => followUps);
+        WorkspaceLoops loops = new(workspaces, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(20), null, guard, queue, id => integrations?.IsDelivering(id) == true, () => followUps);
         ScriptRunner scripts = new(hub);
         tools = new CombinedSessionTools([new SideSessionTools(() => integrations!, _ => false), new OutcomeTools(() => followUps!)]);
         WorkspaceWatcher watcher = new(hub, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(300));
@@ -86,7 +86,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         ActivityLog journal = new(hub, Mock.Of<ILog>());
         integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, hub, Mock.Of<ILog>(), null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100), () => followUps, journal);
         AutomationStore automation = new(Mock.Of<ILog>());
-        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(200)]), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, null, updates.IsSuspended);
+        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, hub, journal, automation, new FailureKinds(), _ => Task.FromResult(false), id => integrations.IsDelivering(id), TimeSpan.FromMilliseconds(30), integrations.Reopen, null, updates.IsSuspended);
         followUpsOf = followUps;
         AgendaService agenda = new(workspaces, followUps, savedInputs, loops, queue, guard, activity, hub, id => integrations.Pending(id), TimeSpan.FromMilliseconds(50), updates.IsSuspended);
         FinishedWork finishedWork = new(workspaces, agenda, activity, loops, guard, hub, Mock.Of<ILog>(), TimeSpan.FromMilliseconds(30));
@@ -291,6 +291,9 @@ public sealed class EndToEndTests : IAsyncLifetime
         }
     }
 
+    // Waits until the error of the given attempt has paused the chat.
+    private Task Paused(Guid id, int attempt, string text) => Eventually(async () => await SaidTimes(id, text) == attempt && await connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready && await connection.GetAgenda(id, CancellationToken.None) is { IsStopped: true, Error: not null }, $"The pause after attempt {attempt}");
+
     private Task Working(Guid id) => Eventually(async () => await connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Working, "The work");
 
     private Task Idle(Guid id) => Eventually(async () => await connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready && (await connection.GetHistory(id, null, null, null, CancellationToken.None)) is { Working: false, AutoCommit: AutoCommitState.Off }, "The end of the work");
@@ -488,7 +491,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AFailedSentMessage_IsNotCommittedHoldsNothingUpAndTheAiIsToldWithItsNextTurn()
+    public async Task AFailedSentMessage_IsNotCommittedAndPausesTheQueueAndTheAiIsToldWhenItIsSkipped()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("failing");
         await connection.Prompt(workspace.Id, "gate goes badly", CancellationToken.None);
@@ -497,10 +500,13 @@ public sealed class EndToEndTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(folder, "gated-broken.txt"), "broken\n");
         Gate("gate goes badly").Release();
 
+        await Paused(workspace.Id, 1, "gate goes badly");
+        Assert.Equal(["gate after"], (await connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Select(input => input.Text).ToList());
+        await connection.StopWorkspace(workspace.Id, CancellationToken.None);
+        await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
         await Sent(workspace.Id, "gate after");
 
         Assert.Equal(["first"], await Commits(workspace.Id));
-        Assert.False((await connection.GetAgenda(workspace.Id, CancellationToken.None)).IsStopped);
         string told = Assert.Single(AiGot("gate after"));
         Assert.Contains("Since your last turn:", told);
         Assert.Contains("\"gate goes badly\" failed: boom", told);
@@ -511,11 +517,11 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(["Add gated-broken", "first"], await Commits(workspace.Id));
         Assert.Empty(await connection.GetSavedInputs(workspace.Id, CancellationToken.None));
         ActivityEntry failed = Assert.Single(await Activity(workspace.Id), entry => entry.Title == "gate goes badly");
-        Assert.Equal((ActivitySource.Send, ActivityOutcome.Failed, "boom", null), (failed.Source, failed.Outcome, failed.Reason, failed.Commit));
+        Assert.Equal((ActivitySource.Send, ActivityOutcome.Stopped, null), (failed.Source, failed.Outcome, failed.Commit));
     }
 
     [Fact]
-    public async Task AQueuedInputThatFails_IsTriedThreeTimesThenGivenUpAndFlaggedWhileTheQueueGoesOn()
+    public async Task AQueuedInputThatFails_PausesTheQueueIsDoneAgainOnEachResumeAndCanBeSkipped()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("retried");
         await connection.QueueInput(workspace.Id, "gate broken badly", true, CancellationToken.None);
@@ -526,8 +532,16 @@ public sealed class EndToEndTests : IAsyncLifetime
             await Sent(workspace.Id, "gate broken badly", attempt);
             File.WriteAllText(Path.Combine(folder, "gated-broken.txt"), $"attempt {attempt}\n");
             Gate("gate broken badly").Release();
+            await Paused(workspace.Id, attempt, "gate broken badly");
+
+            if (attempt < 3)
+            {
+                await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
+            }
         }
 
+        await connection.StopWorkspace(workspace.Id, CancellationToken.None);
+        await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
         await Sent(workspace.Id, "gate following");
 
         Assert.Equal(["gate broken badly", "gate broken badly", "gate broken badly", "gate following"], await Said(workspace.Id));
@@ -535,32 +549,42 @@ public sealed class EndToEndTests : IAsyncLifetime
         string[] attempts = AiGot("gate broken badly");
         Assert.DoesNotContain("The previous attempt", attempts[0]);
         Assert.All(attempts.Skip(1), text => Assert.Contains("The previous attempt at this ended with an error: boom Check what was already done", text));
-        Assert.Contains("failed 3 times and was given up", Assert.Single(AiGot("gate following")));
+        Assert.Contains("\"gate broken badly\" failed: boom", Assert.Single(AiGot("gate following")));
         ActivityEntry given = Assert.Single(await Activity(workspace.Id), entry => entry.Title == "gate broken badly");
-        Assert.Equal((ActivityOutcome.Failed, true, null), (given.Outcome, given.NeedsAttention, given.Commit));
+        Assert.Equal((ActivityOutcome.Stopped, true, null), (given.Outcome, given.NeedsAttention, given.Commit));
         Gate("gate following").Release();
         await Idle(workspace.Id);
         Assert.Equal(["Add gated-broken", "first"], await Commits(workspace.Id));
     }
 
     [Fact]
-    public async Task WhileTheAiCannotRun_TheQueuedInputIsKeptAndTriedAgainWithoutLimitSoTheQueueIsNeverUsedUp()
+    public async Task WhileTheAiCannotRun_TheChatIsPausedWithTheQueueAsItIsUntilResumed()
     {
         (WorkspaceInfo workspace, _) = await Repository("outage");
-        outages = 5;
+        outages = 2;
 
         await connection.QueueInput(workspace.Id, "outage one", true, CancellationToken.None);
         await connection.QueueInput(workspace.Id, "two", true, CancellationToken.None);
 
-        await Received(items => items.Any(item => item.Kind == RemoteEventKind.AgendaChanged && item.Agenda!.Items.Any(entry => entry.Kind == AgendaKind.Retry && entry.At is not null) && item.Agenda.Status?.StartsWith("Retrying shortly: The service is overloaded.", StringComparison.Ordinal) == true));
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            await Paused(workspace.Id, attempt, "outage one");
+            await Task.Delay(300);
+            Assert.Equal(attempt, await SaidTimes(workspace.Id, "outage one"));
+            Agenda paused = await connection.GetAgenda(workspace.Id, CancellationToken.None);
+            Assert.StartsWith("Paused after an error: The service is over", paused.Status);
+            Assert.Equal(["two"], (await connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Where(input => input.IsQueued).Select(input => input.Text).ToList());
+            await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
+        }
+
         await Eventually(async () => (await Said(workspace.Id)).Contains("two"), "The second input");
         await Idle(workspace.Id);
-        Assert.Equal(["outage one", "outage one", "outage one", "outage one", "outage one", "outage one", "two"], await Said(workspace.Id));
+        Assert.Equal(["outage one", "outage one", "outage one", "two"], await Said(workspace.Id));
         // Nothing of the work was done, so there is nothing for the AI to check.
         Assert.All(AiGot("outage one"), text => Assert.DoesNotContain("The previous attempt", text));
         ActivityEntry waited = Assert.Single(await Activity(workspace.Id), entry => entry.Title == "outage one");
         Assert.Equal((ActivityOutcome.Done, false), (waited.Outcome, waited.NeedsAttention));
-        Assert.Contains(waited.Notes, note => note.Contains("The AI could not run"));
+        Assert.Contains(waited.Notes, note => note.Contains("waits to be resumed"));
     }
 
     [Fact]
@@ -742,17 +766,24 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AFailedRunNeverEndsALoopAndEachOneIsFlagged()
+    public async Task AFailedRunPausesALoopWithoutEndingItAndEachOneIsFlagged()
     {
         (WorkspaceInfo workspace, _) = await Repository("unlucky");
 
         await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "fail every run", Condition = LoopCondition.Runs, Runs = 3 }, CancellationToken.None);
 
+        for (int run = 1; run <= 2; run++)
+        {
+            await Paused(workspace.Id, run, "fail every run");
+            await Task.Delay(300);
+            Assert.Equal(run, await SaidTimes(workspace.Id, "fail every run"));
+            await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
+        }
+
         List<RemoteEvent> events = await Received(items => items.Any(item => item.Kind == RemoteEventKind.LoopChanged && item.Loop is null));
         Assert.Equal("The loop made all its runs.", events.Last(item => item.Kind == RemoteEventKind.LoopChanged).Text);
         await Idle(workspace.Id);
         Assert.Equal(3, await SaidTimes(workspace.Id, "fail every run"));
-        Assert.False((await connection.GetAgenda(workspace.Id, CancellationToken.None)).IsStopped);
         await Eventually(async () => (await Activity(workspace.Id)).Count(entry => entry is { Source: ActivitySource.Loop, Outcome: ActivityOutcome.Failed, NeedsAttention: true }) == 3, "The three flagged runs");
     }
 

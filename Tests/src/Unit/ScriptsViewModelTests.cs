@@ -469,25 +469,19 @@ public sealed class ScriptsViewModelTests
     }
 
     [Fact]
-    public async Task Workspace_SaysThatTheLoopWaitsUntilTheAiCanRunAndWhenItTriesAgain()
+    public async Task Workspace_SaysThatTheLoopIsPausedAfterAnError()
     {
         DateTimeOffset now = new(2026, 11, 4, 12, 0, 0, TimeSpan.Zero);
         WorkspaceViewModel model = await StartedWorkspace(true);
         LoopInfo loop = new() { Settings = new LoopSettings { Prompt = "check", IntervalSeconds = 600 }, StartedAt = now, Runs = 2, NextRunAt = now.AddSeconds(30) };
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id, Loop = loop });
-        Assert.DoesNotContain("until the AI can run", model.LoopTip);
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspace.Id, Agenda = new Agenda { IsStopped = true, Error = "Failed to authenticate" } });
 
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id, Loop = loop with { LimitCheckAt = now.AddMinutes(15) } });
+        Assert.Equal("The loop is paused after an error. It goes on after Resume.", model.DescribeNext(now));
 
-        Assert.EndsWith(", 2 runs so far, waiting until the AI can run", model.LoopTip);
-        Assert.Equal("The AI could not run, so the loop waits. It tries again in 15 min 0 s.", model.DescribeNext(now));
-        Assert.Equal("The AI could not run, so the loop waits. It tries again in 45 s.", model.DescribeNext(now.AddSeconds(15 * 60 - 45)));
-        Assert.Equal("The AI could not run. The loop is trying again now.", model.DescribeNext(now.AddMinutes(16)));
-
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id, Loop = loop with { LimitCheckAt = null } });
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspace.Id, Agenda = new Agenda() });
 
         Assert.Equal("The next prompt is sent in 30 s.", model.DescribeNext(now));
-        Assert.DoesNotContain("usage limit", model.LoopTip);
     }
 
     [Fact]

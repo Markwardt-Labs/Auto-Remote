@@ -173,8 +173,6 @@ internal sealed class SwarmBringIns : ISwarmBringIns
 
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> notBefore = new();
 
-    private readonly ConcurrentDictionary<Guid, int> unavailable = new();
-
     private readonly ConcurrentDictionary<Guid, int> unprepared = new();
 
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> lost = new();
@@ -194,8 +192,6 @@ internal sealed class SwarmBringIns : ISwarmBringIns
     private readonly int summaryLimit = 1500;
 
     private readonly int nameLimit = 60;
-
-    private readonly TimeSpan longestPause = TimeSpan.FromMinutes(15);
 
     private readonly string unconfirmed = "Bringing it in was not confirmed.";
 
@@ -1011,8 +1007,13 @@ internal sealed class SwarmBringIns : ISwarmBringIns
         {
             followed.NotSent(id, turn.Id);
             log.Write($"Results of delegated tasks could not be sent to their workspace: {exception.Message}");
-            // Each attempt that reaches the AI leaves the message in the chat, so failures are tried ever more rarely.
-            await Revert(turn.Id, Pause(id));
+            await Revert(turn.Id, RetryDelay);
+
+            if (activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id))
+            {
+                events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = $"Results of delegated tasks could not be given to the AI, so the work is paused: {exception.Message}" });
+                followed.Halt(id, exception.Message);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -1022,13 +1023,6 @@ internal sealed class SwarmBringIns : ISwarmBringIns
             sending.TryRemove(new KeyValuePair<Guid, Guid>(id, turn.Id));
             Wake();
         }
-    }
-
-    private TimeSpan Pause(Guid workspaceId)
-    {
-        int before = unavailable.AddOrUpdate(workspaceId, 1, (_, count) => count + 1) - 1;
-        double wait = RetryDelay.TotalMilliseconds * Math.Pow(2, Math.Min(before, 20));
-        return TimeSpan.FromMilliseconds(Math.Min(wait, longestPause.TotalMilliseconds));
     }
 
     // The news of a job counts as given once the turn that carries it started, so a restart before that gives it again.
@@ -1155,14 +1149,7 @@ internal sealed class SwarmBringIns : ISwarmBringIns
             bool counts = !end.CouldNotRun && end.Outcome is not (ActivityOutcome.Stopped or ActivityOutcome.Waiting);
             bool gaveUp = end.Outcome == ActivityOutcome.Unfinished && end.Error != unconfirmed;
             bool told = !end.CouldNotRun && (turn.IsStarted || end.Outcome is not (ActivityOutcome.Stopped or ActivityOutcome.Waiting));
-            TimeSpan wait = end.CouldNotRun ? Pause(turn.WorkspaceId) : RetryDelay;
-
-            if (!end.CouldNotRun)
-            {
-                unavailable.TryRemove(turn.WorkspaceId, out _);
-            }
-
-            Delay([.. turn.Tasks, .. turn.Jobs.Keys], wait);
+            Delay([.. turn.Tasks, .. turn.Jobs.Keys], RetryDelay);
             await book.Change(document =>
             {
                 Report(document, turn, told);

@@ -137,7 +137,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
     private FollowUps Create()
     {
         automation = new AutomationStore();
-        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, loops.Object, guard.Object, events, journal, automation, new FailureKinds([TimeSpan.FromMilliseconds(20)]), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10), null, null, _ => updating);
+        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, loops.Object, guard.Object, events, journal, automation, new FailureKinds(), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10), null, null, _ => updating);
     }
 
     private Task Open() => followUps.Open(temp.Path, stopping.Token);
@@ -444,47 +444,120 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.Equal(string.Empty, briefs[2]);
     }
 
-    [Fact]
-    public async Task WorkThatCannotRun_IsTriedAgainAndTheQueueWaitsForIt()
+    [Theory]
+    [InlineData(false, "The connection to the service timed out.")]
+    [InlineData(true, "Failed to authenticate: this login reached its time limit.")]
+    public async Task AnError_PausesTheChatAndLeavesTheQueueUntilTheUserResumes(bool answered, string error)
     {
         await Open();
         await Queue("first");
         await Until(() => Sent().Count == 1);
         await Queue("second");
+        await Queue("third");
 
-        for (int attempt = 2; attempt <= 5; attempt++)
-        {
-            End(answered: false, error: "You have reached your usage limit.");
-            await Until(() => Sent().Count == attempt);
-        }
+        End(answered, failed: true, error: error);
+        await Task.Delay(150);
 
-        Assert.All(Sent(), text => Assert.Equal("first", text));
-        Assert.Equal(["second"], inputs.Select(input => input.Text).ToList());
+        Assert.Equal(["first"], Sent());
+        Assert.True(followUps.IsStopped(workspace.Id));
+        Assert.Equal(error, followUps.Describe(workspace.Id).Error);
+        Assert.Equal(["second", "third"], inputs.Where(input => input.IsQueued).Select(input => input.Text).ToList());
+        Assert.Equal(0, Commits());
+        Assert.Contains(await Entries(), entry => entry is { Title: "first", Outcome: ActivityOutcome.Waiting, NeedsAttention: true });
+
+        followUps.Resume(workspace.Id);
+        await Until(() => Sent().Count == 2);
+
+        Assert.Equal("first", Sent()[1]);
+        // An AI that could not run did nothing there would be to check.
+        Assert.Equal(answered, briefs[1].Contains($"ended with an error: {error}", StringComparison.Ordinal));
+        Assert.Null(followUps.Describe(workspace.Id).Error);
         End();
-        await Until(() => Sent().Count == 6);
-        Assert.Equal("second", Sent()[5]);
-        Assert.Equal(1, Commits());
+        await Until(() => Sent().Count == 3);
+        Assert.Equal("second", Sent()[2]);
+        Assert.Contains(await Entries(), entry => entry is { Title: "first", Outcome: ActivityOutcome.Done, NeedsAttention: false });
     }
 
     [Fact]
-    public async Task WorkThatKeepsFailing_IsGivenUpAfterThreeAttemptsAndTheQueueGoesOn()
+    public async Task AFailedMessage_IsDoneAgainOnResumeButNotOneSentWhileTheChatIsAlreadyPaused()
+    {
+        await Open();
+        Send("hello");
+        End(failed: true, error: "Failed to authenticate.");
+        Send("are you there?");
+        End(failed: true, error: "Failed to authenticate.");
+
+        Assert.True(followUps.IsStopped(workspace.Id));
+        Assert.Equal("hello", followUps.Describe(workspace.Id).Retry!.Text);
+
+        followUps.Resume(workspace.Id);
+        await Until(() => Sent().Count == 3);
+        End();
+        await Task.Delay(80);
+
+        Assert.Equal(["hello", "are you there?", "hello"], Sent());
+    }
+
+    [Fact]
+    public async Task SkippingFailedWork_LeavesTheQueuePausedUntilResumed()
     {
         await Open();
         await Queue("broken");
         await Until(() => Sent().Count == 1);
-        await Queue("fine");
+        await Queue("next");
+        End(failed: true, error: "The AI crashed.");
 
-        for (int attempt = 1; attempt <= 3; attempt++)
+        Assert.True(followUps.StopRetries(workspace.Id));
+        await Task.Delay(80);
+
+        Assert.True(followUps.IsStopped(workspace.Id));
+        Assert.Null(followUps.Describe(workspace.Id).Error);
+        Assert.Equal(["broken"], Sent());
+        followUps.Resume(workspace.Id);
+        await Until(() => Sent().Count == 2);
+        Assert.Equal("next", Sent()[1]);
+    }
+
+    [Fact]
+    public async Task AConfirmedUsageLimit_GoesOnByItself()
+    {
+        bool limited = false;
+        int confirmed = 0;
+        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(() =>
         {
-            End(failed: true, error: "The AI crashed.");
-            await Until(() => Sent().Count == attempt + 1);
-        }
+            bool holds = limited;
+            limited = false;
+            confirmed += holds ? 1 : 0;
+            return Task.FromResult(holds);
+        });
+        await Open();
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
 
-        Assert.Equal(["broken", "broken", "broken", "fine"], Sent());
-        Assert.Contains("ended with an error: The AI crashed.", briefs[1]);
-        Assert.Contains("failed 3 times", briefs[3]);
+        limited = true;
+        End(answered: false, error: "You have reached your usage limit.");
+
+        await Until(() => Sent().Count == 2);
+        Assert.Equal(1, confirmed);
+        Assert.Equal("first", Sent()[1]);
         Assert.False(followUps.IsStopped(workspace.Id));
-        Assert.Contains(await Entries(), entry => entry is { Title: "broken", Outcome: ActivityOutcome.Failed, NeedsAttention: true });
+    }
+
+    [Fact]
+    public async Task ACommitMessageTheAiCannotWrite_PausesTheQueue()
+    {
+        versioning.Setup(x => x.CommitMessage(It.IsAny<WorkspaceInfo>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Failed to authenticate."));
+        await Open();
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
+        await Queue("second");
+
+        End();
+        await Until(() => followUps.IsStopped(workspace.Id) && !followUps.IsCommitting(workspace.Id));
+        await Task.Delay(100);
+
+        Assert.Equal(["first"], Sent());
+        Assert.Equal("Failed to authenticate.", followUps.Describe(workspace.Id).Error);
     }
 
     [Fact]
@@ -522,30 +595,28 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.False(followUps.IsStopped(workspace.Id));
     }
 
-    [Fact]
-    public async Task AQueuedInputThatCannotBeSentWhileTheAiCannotRun_StaysQueuedAndIsSentLater()
+    [Theory]
+    [InlineData("The connection to the service timed out.")]
+    [InlineData("The attached file is gone.")]
+    public async Task AQueuedInputThatCannotBeSent_StaysQueuedAndPausesTheChat(string error)
     {
         await Open();
-        refusal = "The connection to the service timed out.";
+        refusal = error;
         await Queue("next");
-        await Task.Delay(200);
+        await Until(() => followUps.IsStopped(workspace.Id));
+        await Task.Delay(150);
+
         Assert.Equal(["next"], inputs.Where(input => input.IsQueued).Select(input => input.Text).ToList());
+        Assert.Equal(error, followUps.Describe(workspace.Id).Error);
+        lock (published)
+        {
+            Assert.Single(published, item => item.Kind == RemoteEventKind.Failed);
+        }
 
         refusal = null;
+        followUps.Resume(workspace.Id);
 
         await Until(() => Sent().Count == 1);
-    }
-
-    [Fact]
-    public async Task AQueuedInputThatCannotBeSentByItsOwnFault_IsLeftAmongTheDraftsAfterThreeTries()
-    {
-        await Open();
-        refusal = "The attached file is gone.";
-
-        await Queue("next");
-
-        await Until(() => inputs.Count == 1 && !inputs[0].IsQueued);
-        Assert.Contains(await Entries(), entry => entry is { Outcome: ActivityOutcome.Failed, NeedsAttention: true });
     }
 
     [Fact]
@@ -1049,6 +1120,10 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Until(() => Sent().Count == 1);
 
         End(answered: false, error: "The network is unreachable.");
+        followUps.Resume(workspace.Id);
+        await Until(() => Sent().Count == 2 && followUps.IsStopped(workspace.Id));
+        await Task.Delay(80);
+        followUps.Resume(workspace.Id);
 
         await Until(() => Sent().Count == 3);
         Assert.All(Sent(), text => Assert.Equal("keep me", text));
@@ -1182,4 +1257,11 @@ public sealed class FollowUpsTests : IAsyncLifetime
     [InlineData("The prompt is too long for the model.", false)]
     [InlineData("The AI ended without a reply.", false)]
     public void FailureKinds_TellWhatPassesByItself(string error, bool passing) => Assert.Equal(passing, new FailureKinds().IsPassing(error));
+
+    [Theory]
+    [InlineData("You have hit your usage limit.", true)]
+    [InlineData("You've reached your weekly limit.", true)]
+    [InlineData("Failed to authenticate: this login reached its time limit.", false)]
+    [InlineData("fetch failed: ECONNREFUSED", false)]
+    public void FailureKinds_TellAUsageLimit(string error, bool limit) => Assert.Equal(limit, new FailureKinds().IsLimit(error));
 }

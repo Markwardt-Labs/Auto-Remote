@@ -427,14 +427,24 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public bool HasQueueRows => QueueRows.Count > 0;
 
     /// <summary>
-    /// Gets a value indicating whether anything in the queued part of the list is held since the work was stopped, which the list says and offers to resume.
+    /// Gets a value indicating whether anything in the queued part of the list is held until resumed, which the list says and offers to resume.
     /// </summary>
     public bool IsQueueStopped => IsStopped && HasQueueRows;
 
     /// <summary>
-    /// Gets a value indicating whether the user stopped the work that runs by itself, which the status line offers to resume.
+    /// Gets a value indicating whether the work that runs by itself is held since the user stopped it or an error paused it, which the status line offers to resume.
     /// </summary>
     public bool IsStopped => agenda.IsStopped;
+
+    /// <summary>
+    /// Gets a value indicating whether an error paused the work that runs by itself.
+    /// </summary>
+    public bool IsPausedByError => agenda.Error is not null;
+
+    /// <summary>
+    /// Gets what the list of queued inputs says while they are held.
+    /// </summary>
+    public string QueueStoppedText => IsPausedByError ? "Paused after an error" : "Stopped";
 
     /// <summary>
     /// Gets a value indicating whether the status line shows above the conversation.
@@ -452,9 +462,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public bool HasStatusButtons => IsStopped || IsRetrying || HasLimitPause || IsQueued;
 
     /// <summary>
-    /// Gets a value indicating whether work waits to be tried again, which the status line offers to stop.
+    /// Gets a value indicating whether work that failed or was interrupted waits to be done again, which the status line offers to skip.
     /// </summary>
-    public bool IsRetrying => !IsStopped && agenda.Items.Any(item => item.Kind == AgendaKind.Retry);
+    public bool IsRetrying => agenda.Items.Any(item => item.Kind == AgendaKind.Retry);
 
     /// <summary>
     /// Gets the draft or queued input the user is asked whether to delete, or <see langword="null" /> when no such question shows.
@@ -629,12 +639,12 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public int DraftCount => Drafts.Count;
 
     /// <summary>
-    /// Gets the command that lets the work that runs by itself go on after it was stopped.
+    /// Gets the command that lets the work that runs by itself go on after it was stopped or an error paused it.
     /// </summary>
     public AsyncCommand ResumeAutomationCommand { get; }
 
     /// <summary>
-    /// Gets the command that stops the work that waits to be tried again, so it is not tried again.
+    /// Gets the command that gives up on the work that waits to be done again.
     /// </summary>
     public AsyncCommand StopRetryingCommand { get; }
 
@@ -1541,6 +1551,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         agenda = next;
         ArrangeRows();
         Raise(nameof(IsStopped));
+        Raise(nameof(IsPausedByError));
+        Raise(nameof(QueueStoppedText));
         RaiseStatus();
         Raise(nameof(Agenda));
     }

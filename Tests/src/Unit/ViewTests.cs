@@ -4609,7 +4609,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (hidden, buttons, problems, text, opened, rows, toggles, panelProblems, asked);
         });
 
-        Assert.Equal(["Resume", "Cancel Auto Resume", "Cancel Waiting Work"], buttons);
+        Assert.Equal(["Resume", "Skip Failed Work", "Cancel Auto Resume", "Cancel Waiting Work"], buttons);
         Assert.Empty(problems);
         Assert.StartsWith("Stopped · 3 up next", text);
         Assert.True(opened);

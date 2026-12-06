@@ -36,11 +36,6 @@ internal sealed record StoredIntegration
     public Guid StepId { get; init; }
 
     /// <summary>
-    /// Gets how often in a row it was put off because the AI could not run, which makes it wait longer each time.
-    /// </summary>
-    public int Delays { get; init; }
-
-    /// <summary>
     /// Gets a value indicating whether a restart of the server ended a turn it had.
     /// </summary>
     public bool Interrupted { get; init; }

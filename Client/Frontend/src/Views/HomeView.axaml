@@ -258,7 +258,7 @@
                 </local:TouchButton>
                 <WrapPanel Name="StatusButtons" HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding HasStatusButtons}">
                   <local:TouchButton Name="ResumeAutomationButton" Content="Resume" Command="{Binding ResumeAutomationCommand}" IsVisible="{Binding IsStopped}" Classes="primary" FontSize="12" Padding="10,5" Margin="3,2" />
-                  <local:TouchButton Name="StopRetryingButton" Content="Stop Retrying" Command="{Binding StopRetryingCommand}" IsVisible="{Binding IsRetrying}" FontSize="12" Padding="8,4" Margin="3,2" ToolTip.Tip="Give up on the work that waits to be tried again" />
+                  <local:TouchButton Name="StopRetryingButton" Content="Skip Failed Work" Command="{Binding StopRetryingCommand}" IsVisible="{Binding IsRetrying}" FontSize="12" Padding="8,4" Margin="3,2" ToolTip.Tip="Do not do the failed or interrupted work again" />
                   <local:TouchButton Name="CancelAutoResumeButton" Content="Cancel Auto Resume" Command="{Binding CancelLimitPauseCommand}" IsVisible="{Binding HasLimitPause}" FontSize="12" Padding="8,4" Margin="3,2" ToolTip.Tip="End the automatic pause without resuming the work" />
                   <local:TouchButton Name="CancelWaitingButton" Content="Cancel Waiting Work" Command="{Binding CancelQueuedCommand}" IsVisible="{Binding IsQueued}" FontSize="12" Padding="8,4" Margin="3,2" />
                 </WrapPanel>

@@ -60,7 +60,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
 
     private FakePromptSession Session => prompter.Sessions[^1];
 
-    private WorkspaceLoops Create(TimeSpan? windowInterval = null, TimeSpan? limitInterval = null, IWindowGuard? guard = null) => new(workspaces.Object, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(10), windowInterval ?? TimeSpan.FromMilliseconds(30), limitInterval, guard);
+    private WorkspaceLoops Create(TimeSpan? windowInterval = null, IWindowGuard? guard = null) => new(workspaces.Object, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(10), windowInterval ?? TimeSpan.FromMilliseconds(30), guard);
 
     private UsageStatus Status(double percent) => new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "5 hours", PercentUsed = percent, WindowMinutes = 300 }] };
 
@@ -543,18 +543,29 @@ public sealed class WorkspaceLoopsTests : IDisposable
     }
 
     [Fact]
-    public async Task ARunThatIsRefused_IsTriedAgainLaterWithoutEndingTheLoop()
+    public async Task ARunThatIsRefused_PausesTheWorkAndIsMadeOnceResumedWithoutEndingTheLoop()
     {
         int reads = 0;
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => Interlocked.Increment(ref reads) == 2 ? throw new RequestException("busy elsewhere") : workspace);
-        WorkspaceLoops loops = Create(limitInterval: TimeSpan.FromMilliseconds(50));
+        bool paused = false;
+        Mock<IFollowUps> followed = Following(new ConcurrentQueue<WorkEnd>());
+        followed.Setup(x => x.Halt(workspace.Id, "busy elsewhere")).Callback(() => paused = true);
+        followed.Setup(x => x.IsWaiting(workspace.Id)).Returns(() => paused);
+        WorkspaceLoops loops = Followed(followed);
 
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
+        await Until(() => paused);
+        await Task.Delay(100);
+
+        Assert.Empty(Sent());
+        Assert.NotNull(loops.Get(workspace.Id));
+
+        paused = false;
         await Until(() => loops.Get(workspace.Id) is null);
 
         Assert.Equal("The loop made all its runs.", Ended());
-        Assert.True(Waiting());
         Assert.Single(Session.Prompts);
+        followed.Verify(x => x.Halt(workspace.Id, It.IsAny<string>()), Times.Once);
     }
 
     [Fact]
@@ -588,8 +599,6 @@ public sealed class WorkspaceLoopsTests : IDisposable
         return [new PromptMessageEvent { Text = text }];
     }
 
-    private bool Waiting() => Changes().Any(change => change.Loop?.LimitCheckAt is not null);
-
     // What follows the work, which tells the loop how each of its runs ended.
     private Mock<IFollowUps> Following(ConcurrentQueue<WorkEnd> ends, List<WorkStep>? asked = null)
     {
@@ -603,20 +612,19 @@ public sealed class WorkspaceLoopsTests : IDisposable
         return followed;
     }
 
-    private WorkspaceLoops Followed(Mock<IFollowUps> followed, TimeSpan? limitInterval = null) => new(workspaces.Object, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(30), limitInterval, following: () => followed.Object);
+    private WorkspaceLoops Followed(Mock<IFollowUps> followed) => new(workspaces.Object, prompts, activity, usage.Object, hub, TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(30), following: () => followed.Object);
 
     [Fact]
-    public async Task ARunTheAiCouldNotMake_IsNotCountedAndIsTriedAgainLater()
+    public async Task ARunTheAiCouldNotMake_IsNotCountedAndIsMadeAgain()
     {
         ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "usage limit"), new WorkEnd(ActivityOutcome.Waiting, true, "usage limit")]);
-        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMilliseconds(60));
+        WorkspaceLoops loops = Followed(Following(ends));
 
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
         await Until(() => loops.Get(workspace.Id) is null);
 
         Assert.Equal("The loop made all its runs.", Ended());
         Assert.Equal(3, Session.Prompts.Count);
-        Assert.True(Waiting());
     }
 
     [Theory]
@@ -737,32 +745,17 @@ public sealed class WorkspaceLoopsTests : IDisposable
     }
 
     [Fact]
-    public async Task Cancel_EndsALoopThatWaitsToTryAgainAtOnce()
+    public async Task AHeldLoop_StillEndsWhenItsTimeIsUp()
     {
-        ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "offline")]);
-        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMinutes(10));
-        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go" }, CancellationToken.None);
-        await Until(Waiting);
-
-        await loops.Cancel(workspace.Id);
-        await Task.Delay(100);
-
-        Assert.Null(loops.Get(workspace.Id));
-        Assert.Single(Session.Prompts);
-    }
-
-    [Fact]
-    public async Task ALoopThatWaitsToTryAgain_StillEndsWhenItsTimeIsUp()
-    {
-        ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "offline")]);
-        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMinutes(10));
+        Mock<IFollowUps> followed = Following(new ConcurrentQueue<WorkEnd>());
+        followed.Setup(x => x.IsWaiting(workspace.Id)).Returns(true);
+        WorkspaceLoops loops = Followed(followed);
 
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.ForDuration, DurationSeconds = 1 }, CancellationToken.None);
-        await Until(Waiting);
         await Until(() => loops.Get(workspace.Id) is null);
 
         Assert.Equal("The loop ran for the time it was given.", Ended());
-        Assert.Single(Session.Prompts);
+        Assert.Empty(Sent());
     }
 
     private IEnumerable<string> Sent() => prompter.Sessions.SelectMany(session => session.Prompts).Select(prompt => prompt.Text);
@@ -953,20 +946,6 @@ public sealed class WorkspaceLoopsTests : IDisposable
         Assert.Null(Changes().Last().Loop);
     }
 
-    [Fact]
-    public async Task Update_EndsTheWaitOfALoopThatCouldNotRunAndTriesWithWhatItWasChangedTo()
-    {
-        ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "offline")]);
-        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMinutes(10));
-        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 1 }, CancellationToken.None);
-        await Until(() => loops.Get(workspace.Id)?.LimitCheckAt is not null);
-
-        await loops.Update(workspace.Id, new LoopSettings { Prompt = "try this", Condition = LoopCondition.Runs, Runs = 1 }, null, CancellationToken.None);
-
-        await Until(() => loops.Get(workspace.Id) is null);
-        Assert.Equal(["go", "try this"], Sent());
-    }
-
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, null)]
@@ -1041,32 +1020,6 @@ public sealed class WorkspaceLoopsTests : IDisposable
         Assert.Equal("ship it\n\nand mine", loops.Get(workspace.Id)!.Settings.Prompt);
         Assert.Equal(told, Changes().Count);
         await loops.Cancel(workspace.Id);
-    }
-
-    [Fact]
-    public async Task FollowSavedPrompts_ForANewNameAloneKeepsWaitingAfterARunThatCouldNotBeMade()
-    {
-        ConcurrentQueue<WorkEnd> ends = new([new WorkEnd(ActivityOutcome.Waiting, true, "offline")]);
-        SavedPrompt saved = Saved("Ship", "ship it");
-        Keeps([], saved);
-        WorkspaceLoops loops = Followed(Following(ends), TimeSpan.FromMinutes(10));
-        await loops.Start(workspace.Id, MadeOf(1, saved), CancellationToken.None);
-        await Until(() => loops.Get(workspace.Id)?.LimitCheckAt is not null);
-
-        Keeps([], saved with { Name = "Release" });
-        await loops.FollowSavedPrompts();
-        await Task.Delay(200);
-
-        Assert.Equal("Release", loops.Get(workspace.Id)!.Settings.Parts![0].Name);
-        Assert.NotNull(loops.Get(workspace.Id)!.LimitCheckAt);
-        Assert.Single(Sent());
-
-        // A new text is something else to try.
-        Keeps([], saved with { Prompt = "release it" });
-        await loops.FollowSavedPrompts();
-        await Until(() => loops.Get(workspace.Id) is null);
-
-        Assert.Equal(["ship it\n\nand mine", "release it\n\nand mine"], Sent());
     }
 
     [Fact]

@@ -557,6 +557,14 @@ public sealed class SwarmEndToEndTests : IAsyncLifetime
         coordinator.Ai = (session, prompt) => !prompt.Text.Contains("(integration ") ? [new PromptMessageEvent { Text = "ok" }] : ++asked <= 3 ? [new PromptFailureEvent { Message = "network is unreachable" }] : bring(session, prompt);
         await coordinator.Coordinator.Delegate(workspace.Id, [new SwarmPlannedTask(Request("patiently"), [])], false, CancellationToken.None);
 
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            await SwarmTestServer.Until(() => Task.FromResult(asked == attempt && coordinator.FollowUps.IsStopped(workspace.Id)), () => Task.FromResult($"{asked} asked"));
+            await Task.Delay(300);
+            Assert.Equal(attempt, asked);
+            coordinator.FollowUps.Resume(workspace.Id);
+        }
+
         await SwarmTestServer.Until(async () => confirmed.Count == 1 && (await coordinator.Status()).Tasks.Count == 0, async () => $"{asked}: " + string.Join(" | ", (await coordinator.Status()).Tasks.Select(task => $"{task.Title} {task.State} {task.Error} {task.BringIn}")));
 
         Assert.Equal(4, asked);

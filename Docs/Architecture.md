@@ -60,7 +60,7 @@ The mobile, desktop and web clients are one product in three shells: a change to
 
 ## The AI is trusted with unattended work
 
-The server schedules what users give the AI (messages, queued inputs, loops, new sessions and delegations) and records what comes of it, but never judges or approves the work. It only holds work back when the user stops it or while the AI cannot run. The AI says itself when it cannot finish something, and whatever is not finished is told to its next turn.
+The server schedules what users give the AI (messages, queued inputs, loops, new sessions and delegations) and records what comes of it, but never judges or approves the work. It only holds work back when the user stops it or something fails, until the user resumes it, and for usage limits and server updates. The AI says itself when it cannot finish something, and whatever is not finished is told to its next turn.
 
 ## Local AI work is queued between whole pieces of work
 

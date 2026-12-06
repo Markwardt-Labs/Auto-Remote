@@ -57,7 +57,7 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
 
         if (state.Retry is { } retry)
         {
-            items.Add(new AgendaItem { Kind = AgendaKind.Retry, Id = retry.Id, Title = retry.Title, Waiting = state.RetryReason, At = state.RetryAt });
+            items.Add(new AgendaItem { Kind = AgendaKind.Retry, Id = retry.Id, Title = retry.Title, Waiting = state.RetryReason, At = state.IsStopped ? null : state.RetryAt });
         }
 
         items.AddRange(bringIns(id).Select(item => new AgendaItem { Kind = AgendaKind.BringIn, Id = item.Id, Title = item.Title, AutoCommit = item.Commit, Waiting = item.Waiting }));
@@ -80,7 +80,7 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
 
         if (loop is not null)
         {
-            items.Add(new AgendaItem { Kind = AgendaKind.Loop, Title = $"Loop: {Title(loop.Settings.Prompt)}", Waiting = loop.LimitCheckAt is null ? null : "The AI could not run", At = loop.LimitCheckAt ?? loop.NextRunAt });
+            items.Add(new AgendaItem { Kind = AgendaKind.Loop, Title = $"Loop: {Title(loop.Settings.Prompt)}", At = loop.NextRunAt });
         }
 
         if (local is not null)
@@ -88,10 +88,10 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
             items.Add(new AgendaItem { Kind = AgendaKind.LocalAi, Title = Title(local.Text), Waiting = $"Waiting for the local AI, position {local.Position}" });
         }
 
-        return new Agenda { Items = items, IsStopped = state.IsStopped, Status = Status(id, state, items, loop, local, now) };
+        return new Agenda { Items = items, IsStopped = state.IsStopped, Error = state.IsStopped ? state.Error : null, Status = Status(id, state, items, local, now, loop) };
     }
 
-    private string? Status(Guid id, FollowState state, IReadOnlyList<AgendaItem> items, LoopInfo? loop, QueueStatus? local, DateTimeOffset now)
+    private string? Status(Guid id, FollowState state, IReadOnlyList<AgendaItem> items, QueueStatus? local, DateTimeOffset now, LoopInfo? loop)
     {
         int next = items.Count(item => item.Kind is AgendaKind.Retry or AgendaKind.BringIn or AgendaKind.Queued);
         string more = next > 0 ? $" · {next} up next" : string.Empty;
@@ -99,6 +99,11 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
         if (items.Any(item => item.Kind == AgendaKind.Resume))
         {
             return $"{(activity.Get(id) == WorkspaceState.Working ? "Pausing" : "Paused")} for a server update{more}";
+        }
+
+        if (state is { IsStopped: true, Error: { } error })
+        {
+            return $"Paused after an error: {Title(error)}{more}";
         }
 
         if (state.IsStopped && items.Count > 0)
@@ -116,19 +121,9 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
             return $"Waiting for Local AI, position {local.Position}{more}";
         }
 
-        if (state.Retry is not null && state.RetryAt is { } retryAt && retryAt > now)
-        {
-            return $"Retrying {In(retryAt - now)}: {Title(state.RetryReason ?? "it failed")}{more}";
-        }
-
         if (state.HoldUntil is { } holdUntil && holdUntil > now && items.Any(item => item.Kind == AgendaKind.Queued))
         {
             return $"Queue tries again {In(holdUntil - now)}: {Title(state.HoldReason ?? "it could not be sent")}{more}";
-        }
-
-        if (loop?.LimitCheckAt is { } check && check > now)
-        {
-            return $"Loop tries again {In(check - now)}: the AI could not run{more}";
         }
 
         if (state.IsAwaited && (next > 0 || loop is not null))

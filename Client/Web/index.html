@@ -3242,7 +3242,7 @@ class WorkspaceView {
     this.readyNote = null;
     this.lastState = "Ready";
     this.loop = null;
-    this.agenda = { items: [], status: null, isStopped: false };
+    this.agenda = { items: [], status: null, isStopped: false, error: null };
     this.agendaHeard = 0;
     this.limitHeard = 0;
     this.loopHeard = 0;
@@ -3347,7 +3347,7 @@ class WorkspaceView {
     this.submitted = [];
     this.statusText = h("button", { class: "text", onclick: () => this.openStoredInputs() });
     this.resumeAutomationButton = h("button", { class: "primary", onclick: () => this.resumeAutomation() }, "Resume");
-    this.stopRetryingButton = h("button", { title: "Give up on the work that waits to be tried again", onclick: () => attempt(() => this.connection.stopWorkspace(this.info.id), this.chatError) }, "Stop Retrying");
+    this.stopRetryingButton = h("button", { title: "Do not do the failed or interrupted work again", onclick: () => attempt(() => this.connection.stopWorkspace(this.info.id), this.chatError) }, "Skip Failed Work");
     this.cancelPauseButton = h("button", { title: "End the automatic pause without resuming the work and the loop", onclick: () => this.cancelLimitPause() }, "Cancel Auto Resume");
     this.cancelWaitingButton = h("button", { onclick: () => this.cancelQueued() }, "Cancel Waiting Work");
     this.statusLine = h("div", { class: "status-line", hidden: true }, this.statusText, this.resumeAutomationButton, this.stopRetryingButton, this.cancelPauseButton, this.cancelWaitingButton);
@@ -3990,7 +3990,7 @@ class WorkspaceView {
 
   setAgenda(agenda) {
     const waited = this.hasWorkToCome();
-    this.agenda = { items: agenda?.items ?? [], status: agenda?.status ?? null, isStopped: agenda?.isStopped === true };
+    this.agenda = { items: agenda?.items ?? [], status: agenda?.status ?? null, isStopped: agenda?.isStopped === true, error: agenda?.error ?? null };
     this.renderStatusLine();
     this.renderStoredButton();
 
@@ -4029,7 +4029,7 @@ class WorkspaceView {
     this.statusText.textContent = text;
     this.statusText.title = paused ? this.limitPauseText() : "Stored Inputs";
     this.resumeAutomationButton.hidden = !agenda.isStopped;
-    this.stopRetryingButton.hidden = agenda.isStopped || !(agenda.items ?? []).some(item => item.kind === "Retry");
+    this.stopRetryingButton.hidden = !(agenda.items ?? []).some(item => item.kind === "Retry");
     this.cancelPauseButton.hidden = !paused;
     this.cancelWaitingButton.hidden = !this.queue;
   }
@@ -4211,7 +4211,7 @@ class WorkspaceView {
     }[settings.condition];
     const runs = loop.runs ?? 0;
     const line = settings.prompt.replace(/\s+/g, " ").trim();
-    return `Loop: "${line.length <= 40 ? line : `${line.slice(0, 40).trimEnd()}...`}", ${settings.intervalSeconds > 0 ? `every ${Math.round(settings.intervalSeconds / 6) / 10} min` : "back to back"}, ${ends ? ends() : "until cancelled"}, ${runs} run${runs === 1 ? "" : "s"} so far${settings.autoCommit ? ", committing each run" : ""}${loop.limitCheckAt ? ", waiting until the AI can run" : ""}${this.limitPause ? ", paused with the AI at the max usage window limit" : ""}`;
+    return `Loop: "${line.length <= 40 ? line : `${line.slice(0, 40).trimEnd()}...`}", ${settings.intervalSeconds > 0 ? `every ${Math.round(settings.intervalSeconds / 6) / 10} min` : "back to back"}, ${ends ? ends() : "until cancelled"}, ${runs} run${runs === 1 ? "" : "s"} so far${settings.autoCommit ? ", committing each run" : ""}${this.limitPause ? ", paused with the AI at the max usage window limit" : ""}`;
   }
 
   loopNext() {
@@ -4224,17 +4224,11 @@ class WorkspaceView {
     const busy = this.state() !== "Ready";
 
     if (this.agenda.isStopped) {
-      return "The loop is paused since the work was stopped. It goes on after Resume.";
+      return this.agenda.error ? "The loop is paused after an error. It goes on after Resume." : "The loop is paused since the work was stopped. It goes on after Resume.";
     }
 
     if (this.limitPause) {
       return "The loop is paused with the AI because a usage window is at or past the max usage window limit. It sends nothing until the AI resumes, and goes on then.";
-    }
-
-    if (loop.limitCheckAt) {
-      const left = (new Date(loop.limitCheckAt).getTime() - Date.now()) / 1000;
-      const until = left >= 3600 ? `${Math.floor(left / 3600)} h ${Math.floor(left % 3600 / 60)} min` : left >= 60 ? `${Math.floor(left / 60)} min ${Math.floor(left % 60)} s` : `${Math.max(1, Math.floor(left))} s`;
-      return left <= 0 ? "The AI could not run. The loop is trying again now." : `The AI could not run, so the loop waits. It tries again in ${until}.`;
     }
 
     if (!loop.nextRunAt) {
@@ -5889,7 +5883,7 @@ class WorkspaceView {
       h("div", { class: "head" }, h("h3", { class: "serif" }, "Stored Inputs"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),
       h("div", { class: "list" },
         queue.length > 0 ? this.storedHeading("Queued", this.queuedInputs().length, "queued") : null,
-        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, "Stopped"), h("button", { class: "primary", disabled: !!this.delegation(), onclick: () => this.resumeAutomation() }, "Resume")) : null,
+        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, this.agenda.error ? "Paused after an error" : "Stopped"), h("button", { class: "primary", disabled: !!this.delegation(), onclick: () => this.resumeAutomation() }, "Resume")) : null,
         h("div", { class: "stored-queue" }, ...queue),
         drafts.length > 0 ? this.storedHeading("Drafts", drafts.length, "drafts") : null,
         h("div", { class: "stored-drafts" }, ...drafts.map(entry => this.storedCard(entry)))),

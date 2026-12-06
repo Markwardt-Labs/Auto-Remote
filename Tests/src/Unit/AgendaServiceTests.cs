@@ -93,7 +93,23 @@ public sealed class AgendaServiceTests
         Assert.Equal([AgendaKind.Commit, AgendaKind.Retry, AgendaKind.BringIn, AgendaKind.DelegatedResults, AgendaKind.Queued, AgendaKind.Queued, AgendaKind.Loop], current.Items.Select(item => item.Kind).ToList());
         Assert.Equal("first", current.Items[4].Title);
         Assert.True(current.IsPending);
-        Assert.Equal("Retrying in 4 min: usage limit reached · 4 up next", current.Status);
+        Assert.Equal("Waiting for delegated tasks · 4 up next", current.Status);
+    }
+
+    [Fact]
+    public async Task AChatPausedByAnError_SaysTheErrorAndKeepsWhatWaitsInOrder()
+    {
+        state = state with { IsStopped = true, Error = "Failed to authenticate", Retry = new WorkStep { Source = ActivitySource.Queue, Text = "again" }, RetryAt = DateTimeOffset.UtcNow, RetryReason = "Failed to authenticate" };
+        inputs = [Queued("first")];
+
+        Agenda current = await Get();
+
+        Assert.True(current.IsStopped);
+        Assert.False(current.IsPending);
+        Assert.Equal("Failed to authenticate", current.Error);
+        Assert.Equal([AgendaKind.Retry, AgendaKind.Queued], current.Items.Select(item => item.Kind).ToList());
+        Assert.Null(current.Items[0].At);
+        Assert.StartsWith("Paused after an error: Failed to authenticate", current.Status);
     }
 
     [Fact]
