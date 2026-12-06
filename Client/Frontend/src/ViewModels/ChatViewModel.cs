@@ -1102,12 +1102,19 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public bool IsBehind(ActivityEntry entry) => HasMore && !(Messages.FirstOrDefault(message => message.Time is not null)?.Time <= entry.StartedAt - TimeSpan.FromMinutes(1));
 
     /// <summary>
-    /// Finds the loaded message an entry of the activity began with: what the AI was asked, the one nearest to when it started where that was asked more than once, or else what came first from then on.
+    /// Finds the loaded message an entry of the activity began with: the note of a pause or resume, or what the AI was asked, the one nearest to when it started where that was asked more than once, or else what came first from then on.
     /// </summary>
     /// <param name="entry">The entry.</param>
     /// <returns>The message, or <see langword="null" /> when none is loaded.</returns>
     public ChatMessage? FindEntry(ActivityEntry entry)
     {
+        if (entry.Source is ActivitySource.Pause or ActivitySource.Resume)
+        {
+            return Messages.Where(message => (entry.Source == ActivitySource.Pause ? message.IsAutoPause : message.IsAutoResume) && message.Time is not null).MinBy(message => (message.Time!.Value - entry.StartedAt).Duration())
+                ?? Messages.FirstOrDefault(message => message.Time >= entry.StartedAt - TimeSpan.FromSeconds(5))
+                ?? Messages.LastOrDefault();
+        }
+
         List<ChatMessage> asked = [.. Messages.Where(message => message is { Role: MessageRole.User, IsPending: false, Time: not null })];
         // A long text is kept cut in the activity.
         string? start = entry.Text.EndsWith("...", StringComparison.Ordinal) ? entry.Text[..^3] : null;

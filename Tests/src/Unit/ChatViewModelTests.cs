@@ -1579,6 +1579,24 @@ public sealed class ChatViewModelTests
     }
 
     [Theory]
+    [InlineData(ActivitySource.Pause, 29, "first pause")]
+    [InlineData(ActivitySource.Pause, 90, "second pause")]
+    [InlineData(ActivitySource.Resume, 90, "resumed")]
+    public void FindEntry_TakesTheNoteOfTheSameKindForAnAutomaticPauseOrResume(ActivitySource source, int minute, string found)
+    {
+        DateTimeOffset start = new(2026, 11, 4, 12, 0, 0, TimeSpan.Zero);
+
+        foreach ((string text, int sent, bool pause) in new[] { ("first pause", 30, true), ("resumed", 60, false), ("second pause", 90, true) })
+        {
+            chat.Messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = start.AddMinutes(sent), IsNotice = true, IsAutoPause = pause, IsAutoResume = !pause });
+        }
+
+        ChatMessage? message = chat.FindEntry(new ActivityEntry { Id = Guid.NewGuid(), Source = source, Title = "t", StartedAt = start.AddMinutes(minute) });
+
+        Assert.Equal(found, message!.Text);
+    }
+
+    [Theory]
     [InlineData("go", 61, "go", 60)]
     [InlineData("go", 5, "go", 0)]
     [InlineData("a long...", 31, "a long text that is cut", 30)]

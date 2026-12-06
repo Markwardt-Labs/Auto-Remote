@@ -56,7 +56,7 @@ internal static class Program
         ISwarmWorker? delegatedWork = null;
         // What the agenda holds is still to run by itself, unless the work was stopped; one that cannot be asked yet is taken to hold something.
         IWindowGuard windows = new WindowGuard(workspaces, prompts, usage, host, events, null, id => followUps?.IsStopped(id) == true,
-            async (id, cancel) => agenda is null || activity.Get(id) != WorkspaceState.Ready || await agenda.Get(id, cancel) is { IsStopped: false, Items.Count: > 0 }, () => updates?.IsHolding == true);
+            async (id, cancel) => agenda is null || activity.Get(id) != WorkspaceState.Ready || await agenda.Get(id, cancel) is { IsStopped: false, Items.Count: > 0 }, () => updates?.IsHolding == true, (id, resumed, text) => followUps?.Mark(id, resumed, text));
         updates = new UpdatePause(workspaces, prompts, queue, activity, windows, () => followUps!, events, log, id => delegatedWork?.IsDelegated(id) == true);
         // Whatever waits for the usage limit waits for an update too.
         IWindowGuard guard = new UpdateGuard(windows, updates);

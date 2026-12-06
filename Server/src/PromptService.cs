@@ -45,6 +45,29 @@ internal interface IPromptService
     void NoteNotice(Guid id, string text);
 
     /// <summary>
+    /// Adds the note of an automatic pause or resume to the chat of a workspace and tells the clients of it.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="resumed">Whether it went on rather than paused.</param>
+    /// <param name="text">What happened.</param>
+    void NoteAuto(Guid id, bool resumed, string text);
+
+    /// <summary>
+    /// Says that the next prompt of a workspace with the given text is the server's own doing, so the chat shows what <paramref name="shown" /> adds to it instead of the text as input of the user.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="text">The prompt.</param>
+    /// <param name="shown">Called in place of showing the prompt, once it is on its way to the AI.</param>
+    void ShowAs(Guid id, string text, Action shown);
+
+    /// <summary>
+    /// Takes back <see cref="ShowAs" /> for a prompt that is not sent after all.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="text">The prompt.</param>
+    void Forget(Guid id, string text);
+
+    /// <summary>
     /// Lists the saved prompts a workspace offers, which needs no AI session.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -217,6 +240,8 @@ internal interface IPromptService
 internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null) : IPromptService
 {
     private readonly ConcurrentDictionary<Guid, Live> lives = new();
+
+    private readonly ConcurrentDictionary<(Guid, string), Action> replaced = new();
 
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, IReadOnlyList<string>>> shares = new();
 
@@ -391,6 +416,15 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     public void NoteNotice(Guid id, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true });
 
     /// <inheritdoc />
+    public void NoteAuto(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsAutoPause = !resumed, IsAutoResume = resumed });
+
+    /// <inheritdoc />
+    public void ShowAs(Guid id, string text, Action shown) => replaced[(id, text)] = shown;
+
+    /// <inheritdoc />
+    public void Forget(Guid id, string text) => replaced.TryRemove((id, text), out _);
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<SavedPrompt>> OfferedPrompts(Guid id, CancellationToken cancellation)
     {
         WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
@@ -501,7 +535,17 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 }
             }
 
-            Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow });
+            bool own = replaced.TryRemove((id, text), out Action? shown);
+
+            if (own)
+            {
+                shown!();
+            }
+            else
+            {
+                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow });
+            }
+
             // New work is told what it has to know, which the chat does not show; a message that joins work is told nothing.
             string sent = started && completion?.Invoke()?.Brief(id, text) is { } brief ? $"{text}\n\n{brief}" : text;
 
@@ -545,7 +589,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 SetWorking(id, live, true);
             }
 
-            if (!started)
+            if (!started && !own)
             {
                 completion?.Invoke()?.Joined(id, text);
             }

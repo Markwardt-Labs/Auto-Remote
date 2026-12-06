@@ -93,6 +93,14 @@ internal interface IFollowUps : IWorkCompletion
     void Resume(Guid id);
 
     /// <summary>
+    /// Shows an automatic pause or resume in the chat and in the activity of a workspace.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="resumed">Whether it went on rather than paused.</param>
+    /// <param name="text">What happened.</param>
+    void Mark(Guid id, bool resumed, string text);
+
+    /// <summary>
     /// Pauses everything that runs by itself because of an error, until the user resumes it. A usage limit the provider confirms is waited out instead, which needs no user. A delegated task is not paused, since its failure goes back to whoever asked for it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -550,6 +558,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             Following entry = Entry(id);
             entry.IsStopped = false;
+            entry.IsMarked = false;
             entry.Error = null;
             entry.HoldUntil = null;
             entry.HoldReason = null;
@@ -590,6 +599,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             entry.RetryReason = null;
             entry.Backlog.Clear();
             entry.Error = null;
+            entry.IsMarked = false;
         }
 
         // With nothing left that runs by itself there is nothing to hold.
@@ -617,6 +627,14 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
+    public void Mark(Guid id, bool resumed, string text)
+    {
+        prompts.NoteAuto(id, resumed, text);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.Resume : ActivitySource.Pause, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
+    }
+
+    /// <inheritdoc />
     public void Halt(Guid id, string error)
     {
         if (isolated?.Invoke(id) == true)
@@ -632,10 +650,33 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         Keep();
         Wake();
 
+        // A usage limit that is confirmed is shown as the pause it becomes.
         if (kinds.IsLimit(error))
         {
             _ = Task.Run(() => AwaitLimit(id, error), CancellationToken.None);
         }
+        else
+        {
+            MarkError(id, error);
+        }
+    }
+
+    // Once for each time it is paused, however many errors come while it is.
+    private void MarkError(Guid id, string error)
+    {
+        lock (gate)
+        {
+            Following entry = Entry(id);
+
+            if (!entry.IsStopped || entry.IsMarked)
+            {
+                return;
+            }
+
+            entry.IsMarked = true;
+        }
+
+        Mark(id, false, $"Paused after an error: {error}");
     }
 
     /// <inheritdoc />
@@ -882,7 +923,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 journal.Change(id, left.Id, current => current.EndedAt is null ? current with { EndedAt = DateTimeOffset.UtcNow, Outcome = ActivityOutcome.Stopped } : current);
             }
 
-            entry.Step = step = step with { Started = true, IsSuspended = false, Unfinished = null };
+            entry.Step = step = step with { Started = true, IsSuspended = false, Unfinished = null, IsShown = true };
 
             // Work still being sent stays to be tried again until the send went through.
             if (entry.Retry?.Id == step.Id && entry.Sending != step.Id)
@@ -1288,13 +1329,20 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         try
         {
-            if (await Find(id) is not { } workspace || !await guard.Hold(id, workspace.Service, stopping))
+            if (await Find(id) is not { } workspace)
             {
+                return;
+            }
+
+            if (!await guard.Hold(id, workspace.Service, stopping))
+            {
+                MarkError(id, error);
                 return;
             }
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            MarkError(id, error);
             return;
         }
 
@@ -1304,6 +1352,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             if (following.TryGetValue(id, out Following? entry) && entry.Error == error)
             {
                 entry.IsStopped = false;
+                entry.IsMarked = false;
                 entry.Error = null;
             }
         }
@@ -1818,7 +1867,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
 
             bool commit = state.IsArmed || step.Commit == true && state.UserChoice != false;
-            WorkStep again = step with { Started = false, IsSuspended = false, Interruptions = interruptions, Preface = step.Started ? restarted : step.Preface, Commit = commit };
+            WorkStep again = step with { Started = false, IsSuspended = false, Interruptions = interruptions, Preface = step.Started ? restarted : step.Preface, Commit = commit, IsShown = step.IsShown || step.Started };
 
             if (entry.Retry is null)
             {
@@ -2318,13 +2367,28 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
         }
 
-        if (workspace.Service == AiService.Local)
+        // The chat has what is asked already, so it only says that the work goes on.
+        if (step.IsShown)
         {
-            await queue.SubmitWhenFree(id, step.Text, Taken, stopping);
+            string resumed = step.Preface == restarted ? "Resumed after a server restart" : "Resumed";
+            prompts.ShowAs(id, step.Text, () => Mark(id, true, $"{resumed}: {step.Title}"));
         }
-        else
+
+        try
         {
-            await prompts.PromptWhenIdle(id, step.Text, Taken, stopping);
+            if (workspace.Service == AiService.Local)
+            {
+                await queue.SubmitWhenFree(id, step.Text, Taken, stopping);
+            }
+            else
+            {
+                await prompts.PromptWhenIdle(id, step.Text, Taken, stopping);
+            }
+        }
+        catch (Exception)
+        {
+            prompts.Forget(id, step.Text);
+            throw;
         }
     }
 
@@ -2343,6 +2407,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public bool IsStopped { get; set; }
 
         public string? Error { get; set; }
+
+        public bool IsMarked { get; set; }
 
         public bool IsAwaited { get; set; }
 

@@ -45,6 +45,18 @@ public sealed record ChatMessage
     public bool IsNotice { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether it is a note that something was paused automatically; it is a notice too.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsAutoPause { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether it is a note that something paused went on, or that the server sent work again; it is a notice too.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsAutoResume { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether this is a prompt a client shows while it is on its way to the server, until the server's copy takes its place. It is the client's own and never sent.
     /// </summary>
     [JsonIgnore]

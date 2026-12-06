@@ -292,7 +292,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     // Waits until the error of the given attempt has paused the chat.
-    private Task Paused(Guid id, int attempt, string text) => Eventually(async () => await SaidTimes(id, text) == attempt && await connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready && await connection.GetAgenda(id, CancellationToken.None) is { IsStopped: true, Error: not null }, $"The pause after attempt {attempt}");
+    private Task Paused(Guid id, int attempt, string text) => Eventually(async () => AiGot(text).Length == attempt && await connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready && await connection.GetAgenda(id, CancellationToken.None) is { IsStopped: true, Error: not null }, $"The pause after attempt {attempt}");
 
     private Task Working(Guid id) => Eventually(async () => await connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Working, "The work");
 
@@ -529,7 +529,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         for (int attempt = 1; attempt <= 3; attempt++)
         {
-            await Sent(workspace.Id, "gate broken badly", attempt);
+            await Reached(workspace.Id, "gate broken badly", attempt);
             File.WriteAllText(Path.Combine(folder, "gated-broken.txt"), $"attempt {attempt}\n");
             Gate("gate broken badly").Release();
             await Paused(workspace.Id, attempt, "gate broken badly");
@@ -544,7 +544,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
         await Sent(workspace.Id, "gate following");
 
-        Assert.Equal(["gate broken badly", "gate broken badly", "gate broken badly", "gate following"], await Said(workspace.Id));
+        Assert.Equal(["gate broken badly", "gate following"], await Said(workspace.Id));
+        Assert.Equal(["Resumed: gate broken badly", "Resumed: gate broken badly"], await Notes(workspace.Id, true));
         Assert.Equal(["first"], await Commits(workspace.Id));
         string[] attempts = AiGot("gate broken badly");
         Assert.DoesNotContain("The previous attempt", attempts[0]);
@@ -570,7 +571,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         {
             await Paused(workspace.Id, attempt, "outage one");
             await Task.Delay(300);
-            Assert.Equal(attempt, await SaidTimes(workspace.Id, "outage one"));
+            Assert.Equal(attempt, AiGot("outage one").Length);
+            Assert.Equal(attempt, (await Notes(workspace.Id, false)).Length);
             Agenda paused = await connection.GetAgenda(workspace.Id, CancellationToken.None);
             Assert.StartsWith("Paused after an error: The service is over", paused.Status);
             Assert.Equal(["two"], (await connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Where(input => input.IsQueued).Select(input => input.Text).ToList());
@@ -579,7 +581,9 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         await Eventually(async () => (await Said(workspace.Id)).Contains("two"), "The second input");
         await Idle(workspace.Id);
-        Assert.Equal(["outage one", "outage one", "outage one", "two"], await Said(workspace.Id));
+        Assert.Equal(["outage one", "two"], await Said(workspace.Id));
+        Assert.Equal(["Resumed: outage one", "Resumed: outage one"], await Notes(workspace.Id, true));
+        Assert.All(await Notes(workspace.Id, false), note => Assert.StartsWith("Paused after an error: The service is over", note));
         // Nothing of the work was done, so there is nothing for the AI to check.
         Assert.All(AiGot("outage one"), text => Assert.DoesNotContain("The previous attempt", text));
         ActivityEntry waited = Assert.Single(await Activity(workspace.Id), entry => entry.Title == "outage one");
@@ -803,7 +807,9 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         await Restart("gate interrupted");
 
-        await Sent(workspace.Id, "gate interrupted", 2);
+        await Reached(workspace.Id, "gate interrupted", 2);
+        Assert.Equal(1, await SaidTimes(workspace.Id, "gate interrupted"));
+        Assert.Equal(["Resumed after a server restart: gate interrupted"], await Notes(workspace.Id, true));
         Assert.DoesNotContain("The server restarted", AiGot("gate interrupted")[0]);
         Assert.Contains("The server restarted while you were working on this. Check what was already done", AiGot("gate interrupted")[1]);
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
@@ -834,7 +840,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         File.WriteAllText(Path.Combine(folder, "gated-updated.txt"), "updated\n");
 
         Task updating = connection.UpdateServer(CancellationToken.None);
-        await Eventually(async () => await SaidTimes(workspace.Id, "pause current work") == 1, "The pause");
+        await Eventually(async () => (await Notes(workspace.Id, false)).Contains("Paused automatically for a server update."), "The pause");
         RemoteException refused = await Assert.ThrowsAsync<RemoteException>(() => connection.Prompt(workspace.Id, "more", CancellationToken.None));
         Assert.Equal("The server is updating.", refused.Message);
         Assert.False(updating.IsCompleted);
@@ -845,7 +851,10 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         await Restart();
 
-        await Eventually(async () => await SaidTimes(workspace.Id, "resume unfinished work") == 1, "The resume");
+        await Eventually(async () => (await Notes(workspace.Id, true)).Contains("Resumed automatically after the server update."), "The resume");
+        await Eventually(() => Task.FromResult(AiGot("resume unfinished work").Length == 1), "The AI being told to resume");
+        Assert.Equal(["gate updated"], (await Said(workspace.Id)).Where(text => text != "gate behind").ToList());
+        Assert.Equal([ActivitySource.Resume, ActivitySource.Pause], (await Activity(workspace.Id)).Where(entry => entry.Source is ActivitySource.Pause or ActivitySource.Resume).Select(entry => entry.Source).ToList());
         await Sent(workspace.Id, "gate behind");
         Assert.Equal(["Add gated-updated", "first"], await Commits(workspace.Id));
         Assert.Equal(1, await SaidTimes(workspace.Id, "gate updated"));
@@ -1012,6 +1021,16 @@ public sealed class EndToEndTests : IAsyncLifetime
     private async Task<LoopInfo?> Loop(Guid id) => await connection.GetLoop(id, CancellationToken.None);
 
     private async Task<int> SaidTimes(Guid id, string said) => (await Said(id)).Count(text => text == said);
+
+    // The notes of automatic pauses or resumes the chat shows, in place of input of the user.
+    private async Task<string[]> Notes(Guid id, bool resumed) => [.. (await connection.GetHistory(id, null, 100, null, CancellationToken.None)).Messages.Where(message => resumed ? message.IsAutoResume : message.IsAutoPause).Select(message => message.Text)];
+
+    // Waits until the AI got a prompt as often as asked, however the chat shows it, and its work is under way.
+    private async Task Reached(Guid id, string text, int times)
+    {
+        await Eventually(() => Task.FromResult(AiGot(text).Length == times), $"'{text}' reaching the AI {times} times");
+        await Working(id);
+    }
 
     // Waits until a prompt was sent as often as asked and its work is under way.
     private async Task Sent(Guid id, string text, int times = 1)

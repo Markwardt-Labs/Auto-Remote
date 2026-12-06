@@ -235,6 +235,55 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoteAuto_AddsTheNoteToTheChatAsAnAutomaticPauseOrResume(bool resumed)
+    {
+        Use(workspace);
+        chats[workspace.Id] = [];
+
+        service.NoteAuto(workspace.Id, resumed, "what happened");
+
+        ChatMessage published = Assert.Single(Events(RemoteEventKind.MessageAdded)).Message!;
+        Assert.Equal((MessageRole.Assistant, "what happened", true, !resumed, resumed), (published.Role, published.Text, published.IsNotice, published.IsAutoPause, published.IsAutoResume));
+        Assert.Equal([published], (await service.History(workspace.Id, null, null, null, CancellationToken.None)).Messages);
+    }
+
+    [Fact]
+    public async Task ShowAs_ShowsWhatItIsGivenInPlaceOfTheNextPromptWithThatTextOnlyAndTheAiStillGetsIt()
+    {
+        prompter.OnCreate = session => session.Reply("ok");
+        service.ShowAs(workspace.Id, "resume unfinished work", () => service.NoteAuto(workspace.Id, true, "Resumed"));
+
+        await service.Prompt(workspace.Id, "resume unfinished work", CancellationToken.None);
+        await Settled();
+
+        Assert.Empty(Messages(MessageRole.User));
+        Assert.Contains("Resumed", Messages(MessageRole.Assistant));
+        Assert.StartsWith("resume unfinished work", Assert.Single(Session.Prompts).Text);
+
+        await service.Prompt(workspace.Id, "resume unfinished work", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal(["resume unfinished work"], Messages(MessageRole.User));
+    }
+
+    [Fact]
+    public async Task Forget_LeavesAPromptThatWasNotSentAfterAllToShowAsInput()
+    {
+        prompter.OnCreate = session => session.Reply("ok");
+        bool shown = false;
+        service.ShowAs(workspace.Id, "pause current work", () => shown = true);
+        service.Forget(workspace.Id, "pause current work");
+
+        await service.Prompt(workspace.Id, "pause current work", CancellationToken.None);
+        await Settled();
+
+        Assert.False(shown);
+        Assert.Equal(["pause current work"], Messages(MessageRole.User));
+    }
+
+    [Theory]
     [InlineData(false, new[] { "first", "answer one", "second", "answer two" })]
     [InlineData(true, new[] { "first", "ls", "answer one", "second", "cat", "answer two" })]
     public async Task History_LeavesTheWorkOutUnlessTheWorkspaceShowsItAndCountsOnlyWhatItReturns(bool show, string[] expected)

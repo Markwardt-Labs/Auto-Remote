@@ -27,6 +27,10 @@ An error says something is wrong that more work would only run into again, using
 - A usage limit needs nobody: an error that names one is paused as the limit is, going on by itself, once the provider confirms it. A failure that passes while the work is already paused at the limit leaves it paused.
 - A delegated task's workspace is not paused, since its failure goes back to the sender.
 
+## Pause and resume notes
+
+What the server does to pause or go on is not input of the user, so it never shows as one: the chat gets a note marked as an automatic pause or resume in its place (the AI is still sent "pause current work" or "resume unfinished work", or the work again), and the activity an entry of its own (source `Pause` or `Resume`). This covers the usage limit (also when nothing was under way, and going on past it by Continue), server updates, a pause after an error, and work sent again whose text the chat already has. The pause and resume buttons beside the message box send ordinary messages of the user.
+
 ## What the AI is told
 
 What the AI is sent for new work may get an addition the chat does not show: what did not end well since its last turn (kept until a turn the AI answered), why work is being done again, and, for work that runs unattended, that nobody may be there, so it decides for itself, says what it assumed and calls `report_unfinished` when it cannot finish. A message that joins running work gets nothing. The standing instructions say what an unattended message means.

@@ -8,9 +8,24 @@ namespace Markwardt.AutoRemote.Client;
 internal sealed record ActivityEntryViewModel(ActivityEntry Entry, bool IsExpanded = false)
 {
     /// <summary>
-    /// Gets how it went, in a word.
+    /// Gets how it went, in a word, or what kind of entry it is when it is no work.
     /// </summary>
-    public string Outcome => Entry.Outcome.ToString();
+    public string Outcome => Entry.Source switch
+    {
+        ActivitySource.Pause => "Auto Pause",
+        ActivitySource.Resume => "Auto Resume",
+        _ => Entry.Outcome.ToString()
+    };
+
+    /// <summary>
+    /// Gets a value indicating whether it says that something was paused automatically.
+    /// </summary>
+    public bool IsPause => Entry.Source == ActivitySource.Pause;
+
+    /// <summary>
+    /// Gets a value indicating whether there is more to show than the line naming it, which a pause or resume has not.
+    /// </summary>
+    public bool HasDetails => Entry.Source is not (ActivitySource.Pause or ActivitySource.Resume);
 
     /// <summary>
     /// Gets the line naming it.

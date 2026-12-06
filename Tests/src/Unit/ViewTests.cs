@@ -743,6 +743,40 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData(360, false, "AutoPauseEntry", "Auto Pause")]
+    [InlineData(1280, true, "AutoResumeEntry", "Auto Resume")]
+    public async Task HomeView_ShowsAnAutomaticPauseOrResumeInTheChatAsAnEntryOfItsOwn(int width, bool resumed, string name, string label)
+    {
+        string message = "Paused automatically: the 5h usage window is at 96%, at or past the maximum of 95%.";
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory
+        {
+            Messages = [new ChatMessage { Role = MessageRole.User, Text = "fix the sign in" }, new ChatMessage { Role = MessageRole.Assistant, Text = message, IsNotice = true, IsAutoPause = !resumed, IsAutoResume = resumed, Time = DateTimeOffset.UtcNow }]
+        });
+
+        (string[] written, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+
+            for (int attempt = 0; attempt < 100 && !screen.Window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == name); attempt++)
+            {
+                screen.Settle();
+                Thread.Sleep(10);
+            }
+
+            Border entry = screen.Named<Border>(name);
+            string[] texts = [.. entry.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+            return (texts, screen.Misplaced(entry));
+        });
+
+        Assert.Contains(label, written);
+        Assert.Contains(message, written);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
     [InlineData(360, false)]
     [InlineData(1280, true)]
     public async Task HomeView_ShowsAnAutoCommitInTheChatAsAnEntryOfItsOwnWithItsWholeMessage(int width, bool showWork)

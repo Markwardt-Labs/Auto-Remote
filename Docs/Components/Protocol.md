@@ -507,6 +507,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | `isThought` | bool, optional | `true` for the reasoning of the AI, always work too (so only shown with the work): the text it reasoned, cut at 20,000 characters, with the time it started, stored and published when the reasoning ends in the place it happened. A client that streamed `MessageDelta` pieces with `thought` replaces them with this message. Omitted for everything else. |
 | `isCommit` | bool, optional | `true` for the note the server adds to the chat for an Auto Commit, its own or that of a `GitCommit` with `autoCommit`: `role` is `Assistant`, though the AI did not write it, and `text` is the commit message. It is published and stored once the commit is made, and is never work, so it shows whether or not the workspace shows its work. Omitted for everything else. |
 | `isNotice` | bool, optional | `true` for a note the server adds to the chat about what it did by itself, such as that it stopped a loop that made no changes: `role` is `Assistant`, though the AI did not write it, and `text` is the note. It is published and stored like any message, and is never work. Omitted for everything else. |
+| `isAutoPause`, `isAutoResume` | bool, optional | `true` for the note of an automatic pause or resume, which shows in place of what the server sent the AI; `isNotice` is `true` too. |
 | `time` | string, optional | When the message was written, ISO 8601 UTC; the time the server published it (a message taken over from an older server's conversation has the time the conversation tool stored, absent when it stored none). |
 
 **files** (`ListFiles`)
@@ -737,7 +738,7 @@ The server pushes events to every authenticated connection, as responses with `i
 | --- | --- | --- |
 | `id` | GUID | The entry. |
 | `startedAt`, `endedAt` | string | When the work started and ended; `endedAt` is omitted while it has not. |
-| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`. |
+| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, in `title`. |
 | `title`, `text` | string | A short line naming the work, and what the AI was asked, cut when long. |
 | `outcome` | string | `Running`, `Waiting`, `Done`, `Unfinished`, `Failed` or `Stopped`. |
 | `reason` | string, optional | Why it did not end well or waits. |

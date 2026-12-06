@@ -71,4 +71,9 @@ internal sealed record WorkStep
     /// </summary>
     [JsonIgnore]
     public string Title => Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() is { } line ? line.Length > 120 ? $"{line[..120]}..." : line : "Work";
+
+    /// <summary>
+    /// Gets a value indicating whether the chat shows what it was asked already, so sending it again is the server's own doing.
+    /// </summary>
+    public bool IsShown { get; init; }
 }

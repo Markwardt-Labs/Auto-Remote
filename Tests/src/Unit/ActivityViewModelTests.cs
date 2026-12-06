@@ -95,6 +95,16 @@ public sealed class ActivityViewModelTests
     }
 
     [Theory]
+    [InlineData(ActivitySource.Pause, "Auto Pause", true)]
+    [InlineData(ActivitySource.Resume, "Auto Resume", false)]
+    public void Rows_NameAnAutomaticPauseOrResumeAndHaveNoDetails(ActivitySource source, string label, bool pause)
+    {
+        ActivityEntryViewModel row = new(Entry("what happened", 0) with { Source = source, Outcome = ActivityOutcome.Done, EndedAt = DateTimeOffset.UnixEpoch });
+
+        Assert.Equal((label, pause, false, "what happened"), (row.Outcome, row.IsPause, row.HasDetails, row.Title));
+    }
+
+    [Theory]
     [InlineData("add parser", true, null, "add parser (pushed)")]
     [InlineData("add parser", false, null, "add parser (not pushed)")]
     [InlineData("add parser", false, "rejected", "add parser (not pushed)\nPush failed: rejected")]

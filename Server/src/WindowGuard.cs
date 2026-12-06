@@ -80,7 +80,7 @@ internal interface IWindowGuard
 }
 
 /// <inheritdoc />
-internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService prompts, IUsageService usage, IPrompterHost host, IEventHub events, TimeProvider? time = null, Func<Guid, bool>? halted = null, Func<Guid, CancellationToken, Task<bool>>? unfinished = null, Func<bool>? updating = null) : IWindowGuard
+internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService prompts, IUsageService usage, IPrompterHost host, IEventHub events, TimeProvider? time = null, Func<Guid, bool>? halted = null, Func<Guid, CancellationToken, Task<bool>>? unfinished = null, Func<bool>? updating = null, Action<Guid, bool, string>? mark = null) : IWindowGuard
 {
     private readonly ConcurrentDictionary<Guid, Held> held = new();
 
@@ -164,6 +164,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
         if (held.TryAdd(id, new Held(service, info, info.NextCheckAt, over, Idle: true)))
         {
             Announce(id, info);
+            mark?.Invoke(id, false, Paused(info));
         }
 
         return true;
@@ -257,11 +258,17 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             cancelled.TryRemove(id, out _);
 
             // Told while the pause still holds, so the work that waits is not taken for done. It joins what the AI may still be doing.
-            if (!pause.Idle)
+            string going = $"Resumed past the maximum of the {window} usage window, as you asked.";
+
+            if (pause.Idle)
+            {
+                mark?.Invoke(id, true, going);
+            }
+            else
             {
                 try
                 {
-                    await prompts.Prompt(id, resumePrompt, false, cancellation);
+                    await Send(id, resumePrompt, false, true, going, cancellation);
                 }
                 catch (RequestException)
                 {
@@ -456,18 +463,18 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
 
     private async Task Pause(Guid id, AiService service, UsageStatus status, UsagePeriod window, double max)
     {
+        DateTimeOffset now = clock.GetUtcNow();
+        IReadOnlyList<UsagePeriod> over = Holding(status, max, [], now);
+        LimitPause info = new() { Window = window.Name, PercentUsed = window.PercentUsed, MaxPercent = max, PausedAt = now, NextCheckAt = NextCheck(over, now) };
+
         try
         {
-            await prompts.Prompt(id, pausePrompt, false, CancellationToken.None);
+            await Send(id, pausePrompt, false, false, Paused(info), CancellationToken.None);
         }
         catch (RequestException)
         {
             return;
         }
-
-        DateTimeOffset now = clock.GetUtcNow();
-        IReadOnlyList<UsagePeriod> over = Holding(status, max, [], now);
-        LimitPause info = new() { Window = window.Name, PercentUsed = window.PercentUsed, MaxPercent = max, PausedAt = now, NextCheckAt = NextCheck(over, now) };
 
         if (held.TryAdd(id, new Held(service, info, info.NextCheckAt, over)))
         {
@@ -550,10 +557,19 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
 
     private async Task Resume(Guid id, Held pause, DateTimeOffset now)
     {
+        string going = $"Resumed automatically: the {pause.Info.Window} usage window no longer holds the work back.";
+
         // A chat the user stopped is not made to go on by itself.
-        if (pause.Idle || halted?.Invoke(id) == true)
+        if (halted?.Invoke(id) == true)
         {
             Release(id);
+            return;
+        }
+
+        if (pause.Idle)
+        {
+            Release(id);
+            mark?.Invoke(id, true, going);
             return;
         }
 
@@ -566,7 +582,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
 
         try
         {
-            await prompts.Prompt(id, resumePrompt, true, CancellationToken.None);
+            await Send(id, resumePrompt, true, true, going, CancellationToken.None);
         }
         catch (RequestException)
         {
@@ -576,6 +592,27 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
 
         Release(id);
     }
+
+    // What the AI is told is no input of the user, so the chat shows what happened instead.
+    private async Task Send(Guid id, string prompt, bool onlyWhenIdle, bool resumed, string happened, CancellationToken cancellation)
+    {
+        if (mark is not null)
+        {
+            prompts.ShowAs(id, prompt, () => mark(id, resumed, happened));
+        }
+
+        try
+        {
+            await prompts.Prompt(id, prompt, onlyWhenIdle, cancellation);
+        }
+        catch (Exception)
+        {
+            prompts.Forget(id, prompt);
+            throw;
+        }
+    }
+
+    private string Paused(LimitPause info) => string.Create(CultureInfo.InvariantCulture, $"Paused automatically: the {info.Window} usage window is at {info.PercentUsed:0.#}%, at or past the maximum of {info.MaxPercent:0.#}%.");
 
     private double Limit(Guid id, double max) => continued.ContainsKey(id) ? wholeWindow : max;
 

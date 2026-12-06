@@ -27,6 +27,8 @@ public sealed class WindowGuardTests : IDisposable
 
     private readonly List<RemoteEvent> published = [];
 
+    private readonly List<(bool Resumed, string Text)> marked = [];
+
     private readonly WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.ClaudeCode };
 
     private readonly WindowGuard guard;
@@ -45,10 +47,12 @@ public sealed class WindowGuardTests : IDisposable
         host.Setup(x => x.Get()).Returns(new AiEnvironment());
         prompts.Setup(x => x.IsBusy(workspace.Id)).Returns(() => busy);
         prompts.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        // What is shown in place of a prompt is shown as soon as it is announced, as if the prompt was on its way at once.
+        prompts.Setup(x => x.ShowAs(workspace.Id, It.IsAny<string>(), It.IsAny<Action>())).Callback<Guid, string, Action>((_, _, shown) => shown());
         usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(() => reading!);
         usage.Setup(x => x.Refresh(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(() => fresh);
         hub.Subscribe(published.Add);
-        guard = new WindowGuard(workspaces.Object, prompts.Object, usage.Object, host.Object, hub, time, null, (_, _) => Task.FromResult(unfinished)) { CheckEvery = TimeSpan.FromDays(1) };
+        guard = new WindowGuard(workspaces.Object, prompts.Object, usage.Object, host.Object, hub, time, null, (_, _) => Task.FromResult(unfinished), mark: (_, resumed, text) => marked.Add((resumed, text))) { CheckEvery = TimeSpan.FromDays(1) };
         guard.Open(stopping.Token);
     }
 
@@ -63,7 +67,7 @@ public sealed class WindowGuardTests : IDisposable
         return new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "5h", PercentUsed = five, WindowMinutes = 300, ResetsAt = reset }, new UsagePeriod { Name = "7d", PercentUsed = week, WindowMinutes = 10080, ResetsAt = reset }] };
     }
 
-    private int Resumes() => prompts.Invocations.Count(call => call.Arguments.Count > 1 && call.Arguments[1] is "resume unfinished work");
+    private int Resumes() => prompts.Invocations.Count(call => call.Method.Name == nameof(IPromptService.Prompt) && call.Arguments[1] is "resume unfinished work");
 
     private async Task After(TimeSpan span)
     {
@@ -267,6 +271,52 @@ public sealed class WindowGuardTests : IDisposable
         Assert.False(guard.IsPaused(workspace.Id));
         Assert.Null(guard.Get(workspace.Id));
         Assert.Null(Changes().Last());
+    }
+
+    [Fact]
+    public async Task Sweep_NotesThePauseAndTheResumeInPlaceOfWhatTheAiIsTold()
+    {
+        await Paused(96);
+        busy = false;
+        fresh = Status(60);
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.Equal([(false, "Paused automatically: the 5h usage window is at 96%, at or past the maximum of 95%."), (true, "Resumed automatically: the 5h usage window no longer holds the work back.")], marked);
+        prompts.Verify(x => x.ShowAs(workspace.Id, "pause current work", It.IsAny<Action>()), Times.Once);
+        prompts.Verify(x => x.ShowAs(workspace.Id, "resume unfinished work", It.IsAny<Action>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Hold_NotesThePauseAndTheResumeOfWorkThatWasOnlyHeldBackOnce()
+    {
+        busy = false;
+        reading = Status(96);
+        await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None);
+        await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None);
+        fresh = Status(60);
+        await After(TimeSpan.FromMinutes(15));
+
+        Assert.Equal([false, true], marked.Select(note => note.Resumed));
+    }
+
+    [Fact]
+    public async Task Continue_NotesThatTheUserLetTheWorkGoOnPastTheMaximum()
+    {
+        await WentOn();
+
+        Assert.Equal((true, "Resumed past the maximum of the 5h usage window, as you asked."), marked[^1]);
+    }
+
+    [Fact]
+    public async Task Sweep_TakesBackWhatItWasToShowWhenThePausePromptIsRefused()
+    {
+        prompts.Setup(x => x.ShowAs(workspace.Id, It.IsAny<string>(), It.IsAny<Action>()));
+        prompts.Setup(x => x.Prompt(workspace.Id, "pause current work", false, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("no"));
+
+        await Paused(96);
+
+        prompts.Verify(x => x.Forget(workspace.Id, "pause current work"), Times.Once);
+        Assert.Empty(marked);
     }
 
     [Fact]

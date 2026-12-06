@@ -207,12 +207,15 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
         // Marked before it is told, so its work is not taken for over however soon it ends.
         told[id] = 0;
 
+        prompts.ShowAs(id, pausePrompt, () => following().Mark(id, false, "Paused automatically for a server update."));
+
         try
         {
             await prompts.Prompt(id, pausePrompt, false, stopping);
         }
         catch (Exception exception) when (exception is RequestException or IOException)
         {
+            prompts.Forget(id, pausePrompt);
             told.TryRemove(id, out _);
             log.Write($"A workspace could not be told to pause: {exception.Message}");
         }
@@ -266,6 +269,8 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
             return;
         }
 
+        prompts.ShowAs(id, resumePrompt, () => following().Mark(id, true, "Resumed automatically after the server update."));
+
         try
         {
             // Work of the local AI takes its turn like any other.
@@ -280,6 +285,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
         }
         catch (Exception exception) when (exception is RequestException or IOException)
         {
+            prompts.Forget(id, resumePrompt);
             log.Write($"A workspace could not be told to resume, and is told again: {exception.Message}");
         }
     }

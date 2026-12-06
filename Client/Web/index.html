@@ -190,6 +190,7 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .msg.commit .bubble { border-left: 3px solid var(--finished); padding: 2px 10px; }
 .msg.commit .label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .msg.commit .text { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.msg.auto-pause .bubble { border-left-color: var(--warning); }
 .msg.notice { margin: 8px 0; }
 .msg.notice .bubble { border-left: 3px solid var(--warning); padding: 2px 10px; }
 .msg.notice .text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
@@ -581,6 +582,7 @@ details.section > .stack { padding: 4px 0 12px; }
 .activity-entry .head .icon { flex: none; margin-right: 6px; }
 .activity-entry .line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11px; color: var(--muted); }
 .activity-entry .line .outcome { font-weight: 700; color: var(--accent-hover); }
+.activity-entry .line .outcome.pause { color: var(--warning); }
 .activity-entry .line .outcome.Unfinished, .activity-entry .line .outcome.Failed { color: var(--danger); }
 .activity-entry .line .flag { color: var(--warning); font-weight: 700; border: 1px solid var(--warning); border-radius: 3px; padding: 0 5px; }
 .activity-entry .title { font-size: 13px; overflow-wrap: anywhere; }
@@ -5277,6 +5279,14 @@ class WorkspaceView {
   // What the AI was asked, the one nearest to when the work started where that was asked more than once, or else what came first from then on.
   findEntry(entry) {
     const started = Date.parse(entry.startedAt);
+    const distance = message => Math.abs(Date.parse(message.time) - started);
+    const then = () => this.messages.find(message => message.time && Date.parse(message.time) >= started - 5000) ?? this.messages.at(-1);
+
+    // A pause or resume has a note of its own.
+    if (entry.source === "Pause" || entry.source === "Resume") {
+      return this.messages.filter(message => (entry.source === "Pause" ? message.isAutoPause : message.isAutoResume) && message.time).sort((first, second) => distance(first) - distance(second))[0] ?? then();
+    }
+
     const text = entry.text ?? "";
     const asked = this.messages.filter(message => message.role === "User" && !message.pending && message.time);
     // A long text is kept cut in the activity.
@@ -5288,10 +5298,7 @@ class WorkspaceView {
       found = asked.filter(message => message.text.includes(text));
     }
 
-    const distance = message => Math.abs(Date.parse(message.time) - started);
-    return found.sort((first, second) => distance(first) - distance(second))[0]
-      ?? this.messages.find(message => message.time && Date.parse(message.time) >= started - 5000)
-      ?? this.messages.at(-1);
+    return found.sort((first, second) => distance(first) - distance(second))[0] ?? then();
   }
 
   trimToNewest() {
@@ -5476,6 +5483,11 @@ class WorkspaceView {
 
     if (message.isCommit) {
       return h("div", { class: "msg commit" }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon("autoCommit"), "Auto Commit"), h("div", { class: "text" }, message.text), ...stamp));
+    }
+
+    if (message.isAutoPause || message.isAutoResume) {
+      const kind = message.isAutoPause ? "pause" : "resume";
+      return h("div", { class: `msg commit auto-${kind}` }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon(kind), message.isAutoPause ? "Auto Pause" : "Auto Resume"), h("div", { class: "text" }, message.text), ...stamp));
     }
 
     if (message.isNotice) {
@@ -8057,15 +8069,17 @@ class WorkspaceView {
 
   activityElement(entry) {
     const open = this.activity.open.has(entry.id);
+    // A pause or resume is no work, and has nothing more to show than its line.
+    const auto = entry.source === "Pause" || entry.source === "Resume";
     const jump = h("button", { class: "open", onclick: () => this.jumpToEntry(entry) },
       h("div", { class: "line" },
-        h("span", { class: `outcome ${entry.outcome}` }, entry.outcome),
+        h("span", { class: `outcome ${auto ? entry.source.toLowerCase() : entry.outcome}` }, auto ? `Auto ${entry.source}` : entry.outcome),
         entry.needsAttention ? h("span", { class: "flag" }, "Needs Attention") : null,
         h("span", { title: new Date(entry.startedAt).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.startedAt))),
       h("div", { class: "title" }, entry.title));
     const details = h("button", { class: "flat icon", title: "Details", onclick: () => this.toggleActivity(entry.id) }, icon(open ? "retract" : "expand"));
     details.setAttribute("aria-expanded", String(open));
-    const head = h("div", { class: "head" }, jump, details);
+    const head = h("div", { class: "head" }, jump, auto ? null : details);
     const element = h("div", { class: `activity-entry${entry.needsAttention ? " attention" : ""}`, "data-entry": entry.id }, head);
 
     if (!open) {

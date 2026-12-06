@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// What started a piece of work.
+/// What started a piece of work, or what an entry of the activity that is no work says happened.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum ActivitySource
@@ -29,5 +29,15 @@ public enum ActivitySource
     /// <summary>
     /// The results of tasks the AI delegated.
     /// </summary>
-    DelegatedResults
+    DelegatedResults,
+
+    /// <summary>
+    /// No work: what runs by itself was paused automatically.
+    /// </summary>
+    Pause,
+
+    /// <summary>
+    /// No work: what was paused went on, or work was sent again.
+    /// </summary>
+    Resume
 }
