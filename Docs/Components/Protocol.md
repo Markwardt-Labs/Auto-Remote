@@ -466,7 +466,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `windowMinutes` | number | Length of the window. |
 | `resetsAt` | string, optional | When the window resets, ISO 8601 UTC; omitted when unknown. |
 
-The client lists every window and colors each one, and the usage icon by the shortest one, by its pace: percent used minus the percent of the window already passed. Within 5 points is even (normal color), 5 to 15 under is low (blue) and beyond that very low (green), 5 to 15 over is high (orange) and beyond that very high (red); a used up limit is always very high, and an unknown or passed reset time is even.
+The client colors only the session window (the shortest one) and the usage icon with it, by its pace: percent used minus the percent of the window already passed. Within 5 points is even and under is low or very low, none of which show a color; 5 to 15 over is high (orange) and beyond that very high (red); a used up limit is always very high, and an unknown or passed reset time is even.
 
 **saved prompt** (items of `savedPrompts` and `globalSavedPrompts`)
 

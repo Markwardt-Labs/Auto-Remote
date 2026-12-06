@@ -26,12 +26,8 @@
   --danger: #C74E39;
   --warning: #D7A52B;
   --scrim: #00000099;
-  --pace-very-low: #6FBF73;
-  --pace-low: #569CD6;
   --pace-high: #E0A458;
   --pace-very-high: #E57373;
-  --pace-backing-very-low: #2E7D32;
-  --pace-backing-low: #0D47A1;
   --pace-backing-high: #A85D00;
   --pace-backing-very-high: #C62828;
   --git-added: #73C991;
@@ -98,16 +94,12 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
   .topbar .menu { margin-right: 48px; }
   .topbar .tools { width: 96px; }
 }
-/* The usage icon stays white and its backing says the pace, in shades dark enough for white and apart from the blue of a working top bar. */
+/* The usage icon stays white and its backing says the pace when it is over, in shades dark enough for white and apart from the blue of a working top bar. */
 .topbar .usage { position: relative; color: #FFFFFF; }
 .topbar .usage::before { content: ""; position: absolute; top: 50%; left: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 6px; }
 .topbar .usage svg { position: relative; }
-.topbar .usage[data-pace=VeryLow]::before { background: var(--pace-backing-very-low); }
-.topbar .usage[data-pace=Low]::before { background: var(--pace-backing-low); }
 .topbar .usage[data-pace=High]::before { background: var(--pace-backing-high); }
 .topbar .usage[data-pace=VeryHigh]::before { background: var(--pace-backing-very-high); }
-.usage-card [data-pace=VeryLow] { color: var(--pace-very-low); }
-.usage-card [data-pace=Low] { color: var(--pace-low); }
 .usage-card [data-pace=High] { color: var(--pace-high); }
 .usage-card [data-pace=VeryHigh] { color: var(--pace-very-high); }
 .usage-wrap { position: absolute; inset: 0; z-index: 12; }
@@ -687,7 +679,7 @@ const paceOf = (period, now = Date.now()) => {
   const window = period.windowMinutes * 60000;
   const passed = Math.min(100, Math.max(0, (window - (resets - now)) / window * 100));
   const difference = Math.round((period.percentUsed - passed) * 1e6) / 1e6;
-  return difference < -15 ? "VeryLow" : difference < -5 ? "Low" : difference <= 5 ? "Even" : difference <= 15 ? "High" : "VeryHigh";
+  return difference <= 5 ? "Even" : difference <= 15 ? "High" : "VeryHigh";
 };
 const resetText = period => {
   const left = period.resetsAt ? Date.parse(period.resetsAt) - Date.now() : null;
@@ -9288,10 +9280,11 @@ class Home {
   renderUsage() {
     const windows = this.usage?.windows ?? [];
     const shortest = windows.reduce((best, period) => !best || period.windowMinutes < best.windowMinutes ? period : best, null);
-    this.usageButton.dataset.pace = shortest ? paceOf(shortest) : "Even";
+    const shown = period => period && period === shortest ? paceOf(period) : "Even";
+    this.usageButton.dataset.pace = shown(shortest);
     const section = period => {
       const value = h("div", { class: "value" }, `${Math.round(period.percentUsed)}% used`);
-      value.dataset.pace = paceOf(period);
+      value.dataset.pace = shown(period);
       const reset = resetText(period);
       return h("div", { class: "stack tight" }, h("div", { class: "muted" }, period.name), value, ...(reset ? [h("div", { class: "muted small" }, reset)] : []));
     };

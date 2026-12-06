@@ -206,15 +206,11 @@
       <Setter Property="HorizontalAlignment" Value="Center" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
-    <!-- The usage icon stays white and its backing says the pace, in shades dark enough for white and apart from the blue of a working top bar. -->
+    <!-- The usage icon stays white and its backing says the pace when it is over, in shades dark enough for white and apart from the blue of a working top bar. -->
     <Style Selector="Border.usageBacking > Path.usageIcon"><Setter Property="Stroke" Value="White" /></Style>
     <Style Selector="Border.usageBacking"><Setter Property="Background" Value="Transparent" /></Style>
-    <Style Selector="Border.usageBacking[Tag=VeryLow]"><Setter Property="Background" Value="{DynamicResource PaceBackingVeryLow}" /></Style>
-    <Style Selector="Border.usageBacking[Tag=Low]"><Setter Property="Background" Value="{DynamicResource PaceBackingLow}" /></Style>
     <Style Selector="Border.usageBacking[Tag=High]"><Setter Property="Background" Value="{DynamicResource PaceBackingHigh}" /></Style>
     <Style Selector="Border.usageBacking[Tag=VeryHigh]"><Setter Property="Background" Value="{DynamicResource PaceBackingVeryHigh}" /></Style>
-    <Style Selector="TextBlock.usageText[Tag=VeryLow]"><Setter Property="Foreground" Value="{DynamicResource PaceVeryLow}" /></Style>
-    <Style Selector="TextBlock.usageText[Tag=Low]"><Setter Property="Foreground" Value="{DynamicResource PaceLow}" /></Style>
     <Style Selector="TextBlock.usageText[Tag=High]"><Setter Property="Foreground" Value="{DynamicResource PaceHigh}" /></Style>
     <Style Selector="TextBlock.usageText[Tag=VeryHigh]"><Setter Property="Foreground" Value="{DynamicResource PaceVeryHigh}" /></Style>
 
@@ -625,12 +621,9 @@
       <SolidColorBrush x:Key="FinishedHover" Color="#388E3C" />
       <SolidColorBrush x:Key="Danger" Color="#C74E39" />
       <SolidColorBrush x:Key="Warning" Color="#D7A52B" />
-      <SolidColorBrush x:Key="PaceVeryLow" Color="#6FBF73" />
       <SolidColorBrush x:Key="PaceLow" Color="#569CD6" />
       <SolidColorBrush x:Key="PaceHigh" Color="#E0A458" />
       <SolidColorBrush x:Key="PaceVeryHigh" Color="#E57373" />
-      <SolidColorBrush x:Key="PaceBackingVeryLow" Color="#2E7D32" />
-      <SolidColorBrush x:Key="PaceBackingLow" Color="#0D47A1" />
       <SolidColorBrush x:Key="PaceBackingHigh" Color="#A85D00" />
       <SolidColorBrush x:Key="PaceBackingVeryHigh" Color="#C62828" />
       <SolidColorBrush x:Key="Scrim" Color="#99000000" />

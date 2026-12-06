@@ -46,9 +46,9 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
     public IReadOnlyList<UsageLine> Windows => [.. (status?.Windows ?? []).Select(Line)];
 
     /// <summary>
-    /// Gets the pace that colors the usage icon: the pace of the shortest window.
+    /// Gets the pace that colors the usage icon: <c>High</c> or <c>VeryHigh</c> when the session window (the shortest) is over an even pace, otherwise <c>Even</c>.
     /// </summary>
-    public string IconPace => (status?.Windows.MinBy(window => window.WindowMinutes)?.Pace(DateTimeOffset.UtcNow) ?? UsagePace.Even).ToString();
+    public string IconPace => Shown(status?.Windows.MinBy(window => window.WindowMinutes));
 
     /// <summary>
     /// Shows the limits of an AI service and keeps them up to date, or stops showing any.
@@ -130,7 +130,13 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private UsageLine Line(UsagePeriod period) => new() { Name = period.Name, Text = $"{Math.Round(period.PercentUsed):0}% used", Reset = Reset(period), Pace = period.Pace(DateTimeOffset.UtcNow).ToString() };
+    private UsageLine Line(UsagePeriod period) => new() { Name = period.Name, Text = $"{Math.Round(period.PercentUsed):0}% used", Reset = Reset(period), Pace = Shown(period) };
+
+    private string Shown(UsagePeriod? period)
+    {
+        UsagePace pace = period is not null && period == status?.Windows.MinBy(window => window.WindowMinutes) ? period.Pace(DateTimeOffset.UtcNow) : UsagePace.Even;
+        return (pace is UsagePace.High or UsagePace.VeryHigh ? pace : UsagePace.Even).ToString();
+    }
 
     private string Reset(UsagePeriod period)
     {

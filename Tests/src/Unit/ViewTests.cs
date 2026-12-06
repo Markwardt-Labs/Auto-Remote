@@ -2611,9 +2611,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
-    [InlineData(360, 0, "#ff2e7d32")]
-    [InlineData(360, 40, "#ff0d47a1")]
-    [InlineData(1200, 40, "#ff0d47a1")]
+    [InlineData(360, 0, "Transparent")]
+    [InlineData(360, 40, "Transparent")]
+    [InlineData(1200, 40, "Transparent")]
     [InlineData(1200, 50, "Transparent")]
     [InlineData(1200, 60, "#ffa85d00")]
     [InlineData(1200, 90, "#ffc62828")]

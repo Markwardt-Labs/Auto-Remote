@@ -15,7 +15,7 @@ public sealed class UsageViewModelTests
     };
 
     [Fact]
-    public async Task Show_ListsEveryWindowTheServiceReportsAndColorsEachByPace()
+    public async Task Show_ListsEveryWindowTheServiceReportsAndColorsOnlyTheSessionByPaceWhenItIsOver()
     {
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(Status(80, 150, 10) with { Windows = [.. Status(80, 150, 10).Windows, new UsagePeriod { Name = "Week (Opus)", PercentUsed = 0, WindowMinutes = 10080 }] });
         using UsageViewModel model = new(connection.Object);
@@ -26,14 +26,14 @@ public sealed class UsageViewModelTests
         Assert.Equal("Claude Code", model.ServiceName);
         Assert.Equal(["Session", "Week", "Week (Opus)"], model.Windows.Select(line => line.Name).ToList());
         Assert.Equal(["80% used", "10% used", "0% used"], model.Windows.Select(line => line.Text).ToList());
-        Assert.Equal(["VeryHigh", "VeryLow", "Even"], model.Windows.Select(line => line.Pace).ToList());
+        Assert.Equal(["VeryHigh", "Even", "Even"], model.Windows.Select(line => line.Pace).ToList());
         Assert.StartsWith("Resets in 2h", model.Windows[0].Reset);
         Assert.StartsWith("Resets in 2d", model.Windows[1].Reset);
         Assert.Equal(string.Empty, model.Windows[2].Reset);
     }
 
     [Fact]
-    public async Task Show_ColorsTheIconByTheShortestWindow()
+    public async Task Show_ColorsTheIconByTheShortestWindowAndOnlyWhenItIsOver()
     {
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus
         {
@@ -52,6 +52,10 @@ public sealed class UsageViewModelTests
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(Status(50, 150, 100));
         await model.Show(AiService.ClaudeCode);
         Assert.Equal("Even", model.IconPace);
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(Status(10, 150, 100));
+        await model.Show(AiService.ClaudeCode);
+        Assert.Equal("Even", model.IconPace);
+        Assert.Equal(["Even", "Even"], model.Windows.Select(line => line.Pace).ToList());
     }
 
     [Fact]

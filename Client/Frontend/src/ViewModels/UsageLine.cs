@@ -21,7 +21,7 @@ internal sealed record UsageLine
     public required string Reset { get; init; }
 
     /// <summary>
-    /// Gets the pace of the window's usage, which colors the text: <c>VeryLow</c> green, <c>Low</c> blue, <c>Even</c> normal, <c>High</c> orange and <c>VeryHigh</c> red.
+    /// Gets the pace that colors the text, only ever set for the session window (the shortest): <c>High</c> orange and <c>VeryHigh</c> red, otherwise <c>Even</c> normal.
     /// </summary>
     public required string Pace { get; init; }
 }
