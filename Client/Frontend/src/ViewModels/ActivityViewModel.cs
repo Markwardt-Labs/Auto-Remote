@@ -15,6 +15,7 @@ internal sealed class ActivityViewModel : ViewModelBase
         this.connection = connection;
         this.workspaceId = workspaceId;
         ToggleCommand = new AsyncCommand(Toggle, null, false);
+        OpenCommand = new AsyncCommand(Open, null, false);
         LoadMoreCommand = new AsyncCommand(_ => LoadMore());
     }
 
@@ -36,6 +37,11 @@ internal sealed class ActivityViewModel : ViewModelBase
     private int generation;
 
     /// <summary>
+    /// Raised when the user asks to see an entry in the conversation.
+    /// </summary>
+    public event Action<ActivityEntry>? Opened;
+
+    /// <summary>
     /// Gets the entries, the newest first.
     /// </summary>
     public ObservableCollection<ActivityEntryViewModel> Entries { get; } = [];
@@ -49,6 +55,11 @@ internal sealed class ActivityViewModel : ViewModelBase
     /// Gets the command that shows or hides everything about the <see cref="ActivityEntryViewModel" /> given as its parameter.
     /// </summary>
     public AsyncCommand ToggleCommand { get; }
+
+    /// <summary>
+    /// Gets the command that shows where the <see cref="ActivityEntryViewModel" /> given as its parameter is in the conversation.
+    /// </summary>
+    public AsyncCommand OpenCommand { get; }
 
     /// <summary>
     /// Gets the command that reads older entries.
@@ -195,6 +206,16 @@ internal sealed class ActivityViewModel : ViewModelBase
             {
                 Entries[index] = row with { IsExpanded = !row.IsExpanded };
             }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task Open(object? parameter)
+    {
+        if (parameter is ActivityEntryViewModel row)
+        {
+            Opened?.Invoke(row.Entry);
         }
 
         return Task.CompletedTask;

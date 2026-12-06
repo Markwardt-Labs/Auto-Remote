@@ -1773,6 +1773,34 @@ public sealed class ViewTests(HeadlessFixture fixture)
         }
     }
 
+    [Theory]
+    [InlineData(ClientLayout.Panels, 83)]
+    [InlineData(ClientLayout.Panels, 3)]
+    [InlineData(ClientLayout.Tabs, 29)]
+    public async Task Activity_PressingAnEntryShowsTheChatWithTheInputOfItsWorkAtTheTop(ClientLayout layout, int number)
+    {
+        DateTimeOffset started = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero).AddMinutes(number).AddSeconds(2);
+        ActivityEntry entry = new() { Id = Guid.NewGuid(), StartedAt = started, Source = ActivitySource.Queue, Title = $"a{number}", Text = $"a{number}\nan input\nover two lines" };
+        connection.Setup(x => x.GetActivity(It.IsAny<Guid>(), null, It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ActivityPage { Entries = [entry] });
+
+        (bool chatShown, string top, bool auto) = await InALongChat((chat, scroller, window, _, pump) =>
+        {
+            HomeView view = (HomeView)window.Content!;
+            WorkspaceViewModel workspace = ((HomeViewModel)view.DataContext!).Active!;
+            workspace.ShowActivityCommand.Execute(null);
+            pump(20);
+            Button row = window.GetVisualDescendants().OfType<Button>().First(button => button.Classes.Contains("activity") && button.IsEffectivelyVisible);
+            row.Command!.Execute(row.CommandParameter);
+            FinishJump(view, pump);
+            string top = string.Join(",", window.GetVisualDescendants().OfType<Border>().Where(border => border.Name == "UserEntry" && Math.Abs(Avalonia.VisualExtensions.TranslatePoint(border, new Avalonia.Point(0, 0), scroller)!.Value.Y) <= 1.5).Select(border => ((ChatMessage)border.DataContext!).Text.Split('\n')[0]));
+            return (workspace.ShowChatView && scroller.IsEffectivelyVisible, top, chat.AutoScroll);
+        }, layout, 3, 27, 29, 83, 90);
+
+        Assert.True(chatShown);
+        Assert.Equal($"a{number}", top);
+        Assert.False(auto);
+    }
+
     // A jump may read older messages several times, which takes as long as the machine is slow; then what it moved is laid out.
     private void FinishJump(HomeView view, Action<int> pump)
     {
@@ -1788,7 +1816,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     // Shows a chat of the messages a80 to a99, with older ones to load twenty at a time after a delay as a server takes, and hands the view to the actions of a test.
-    private async Task<T> InALongChat<T>(Func<ChatViewModel, ScrollViewer, Window, WorkspaceInfo, Action<int>, T> actions, params int[] inputs)
+    private Task<T> InALongChat<T>(Func<ChatViewModel, ScrollViewer, Window, WorkspaceInfo, Action<int>, T> actions, params int[] inputs) => InALongChat(actions, ClientLayout.Panels, inputs);
+
+    private async Task<T> InALongChat<T>(Func<ChatViewModel, ScrollViewer, Window, WorkspaceInfo, Action<int>, T> actions, ClientLayout layout, params int[] inputs)
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
@@ -1804,11 +1834,17 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         return await fixture.Run(() =>
         {
-            HomeViewModel model = new(connection.Object, ClientLayout.Panels);
+            HomeViewModel model = new(connection.Object, layout);
             model.Start().GetAwaiter().GetResult();
             HomeView view = new() { DataContext = model };
-            Window window = new() { Width = 1200, Height = 700, Content = view };
+            Window window = new() { Width = layout == ClientLayout.Tabs ? 360 : 1200, Height = 700, Content = view };
             window.Show();
+
+            if (layout == ClientLayout.Tabs)
+            {
+                // A phone opens with the list of workspaces in front.
+                model.IsDrawerOpen = false;
+            }
 
             void Pump(int rounds)
             {
@@ -5144,8 +5180,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] Texts() => [.. view.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && !string.IsNullOrEmpty(block.Text)).Select(block => block.Text!)];
             string[] closed = Texts();
             List<string> problems = [.. screen.Misplaced(view)];
-            Button header = view.GetVisualDescendants().OfType<Button>().First(button => button.Classes.Contains("activity"));
-            header.Command!.Execute(header.CommandParameter);
+            Button details = view.GetVisualDescendants().OfType<Button>().First(button => button.Classes.Contains("activityDetails"));
+            details.Command!.Execute(details.CommandParameter);
             screen.Settle();
             string[] open = Texts();
             problems.AddRange(screen.Misplaced(view));

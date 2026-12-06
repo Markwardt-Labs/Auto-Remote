@@ -1577,4 +1577,25 @@ public sealed class ChatViewModelTests
         Assert.True(chat.HasMore);
         Assert.Equal(25_006, chat.Messages[0].Text.Length);
     }
+
+    [Theory]
+    [InlineData("go", 61, "go", 60)]
+    [InlineData("go", 5, "go", 0)]
+    [InlineData("a long...", 31, "a long text that is cut", 30)]
+    [InlineData("and this", 41, "first\nand this", 40)]
+    [InlineData("never sent", 31, "a long text that is cut", 30)]
+    [InlineData("never sent", 500, "go", 60)]
+    public void FindEntry_TakesWhatWasAskedNearestToWhenTheWorkStartedOrElseWhatCameThen(string asked, int minute, string found, int at)
+    {
+        DateTimeOffset start = new(2026, 11, 4, 12, 0, 0, TimeSpan.Zero);
+
+        foreach ((string text, int sent) in new[] { ("go", 0), ("a long text that is cut", 30), ("first\nand this", 40), ("go", 60) })
+        {
+            chat.Messages.Add(new ChatMessage { Role = MessageRole.User, Text = text, Time = start.AddMinutes(sent) });
+        }
+
+        ChatMessage? message = chat.FindEntry(new ActivityEntry { Id = Guid.NewGuid(), Source = ActivitySource.Queue, Title = asked, Text = asked, StartedAt = start.AddMinutes(minute).AddSeconds(-61) });
+
+        Assert.Equal((found, start.AddMinutes(at)), (message!.Text, message.Time));
+    }
 }

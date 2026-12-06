@@ -618,16 +618,24 @@
                     <DataTemplate>
                       <Border Classes="activityRow" Classes.attention="{Binding NeedsAttention}">
                         <StackPanel>
-                          <local:TouchButton Classes="flat activity" Command="{Binding $parent[ItemsControl].DataContext.ToggleCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,8">
-                            <StackPanel Spacing="3">
-                              <WrapPanel>
-                                <TextBlock Text="{Binding Outcome}" Classes="outcome" Classes.bad="{Binding IsBad}" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
-                                <TextBlock Text="Needs Attention" Classes="needsAttention" IsVisible="{Binding NeedsAttention}" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
-                                <TextBlock Text="{Binding Time}" Classes="muted" FontSize="11" />
-                              </WrapPanel>
-                              <TextBlock Text="{Binding Title}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-                          </local:TouchButton>
+                          <Grid ColumnDefinitions="*,Auto">
+                            <local:TouchButton Classes="flat activity" Command="{Binding $parent[ItemsControl].DataContext.OpenCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,8">
+                              <StackPanel Spacing="3">
+                                <WrapPanel>
+                                  <TextBlock Text="{Binding Outcome}" Classes="outcome" Classes.bad="{Binding IsBad}" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
+                                  <TextBlock Text="Needs Attention" Classes="needsAttention" IsVisible="{Binding NeedsAttention}" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
+                                  <TextBlock Text="{Binding Time}" Classes="muted" FontSize="11" />
+                                </WrapPanel>
+                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                            </local:TouchButton>
+                            <local:TouchButton Grid.Column="1" Classes="icon activityDetails" ToolTip.Tip="Details" Command="{Binding $parent[ItemsControl].DataContext.ToggleCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" Margin="4,0,6,0">
+                              <Panel>
+                                <Path Classes="lineIcon" Data="M2,5 L7,10 L12,5" MaxWidth="11" MaxHeight="11" IsVisible="{Binding !IsExpanded}" />
+                                <Path Classes="lineIcon" Data="M2,10 L7,5 L12,10" MaxWidth="11" MaxHeight="11" IsVisible="{Binding IsExpanded}" />
+                              </Panel>
+                            </local:TouchButton>
+                          </Grid>
                           <StackPanel IsVisible="{Binding IsExpanded}" Spacing="3" Margin="8,0,8,10">
                             <TextBlock Text="Input" Classes="muted" FontSize="11" IsVisible="{Binding HasText}" />
                             <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="12" IsVisible="{Binding HasText}" Margin="0,0,0,6" />

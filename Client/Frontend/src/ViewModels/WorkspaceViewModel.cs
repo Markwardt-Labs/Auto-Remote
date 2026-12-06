@@ -27,6 +27,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Settings = new SettingsViewModel(connection, workspace);
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
+        Activity.Opened += entry =>
+        {
+            Tab = WorkspaceTab.Chat;
+            Chat.ShowEntry(entry);
+        };
         PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, OpenSaved);
         PromptEditor = new PromptCombinerViewModel(PromptPicker, () => delegation is null);
         PromptCombiner = new PromptCombinerViewModel(PromptPicker, () => delegation is null, OpenCombined);

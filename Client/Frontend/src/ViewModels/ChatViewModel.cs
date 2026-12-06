@@ -217,6 +217,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public event Action? DictationStored;
 
     /// <summary>
+    /// Raised when the view is to bring an entry of the activity on screen.
+    /// </summary>
+    public event Action<ActivityEntry>? EntryRequested;
+
+    /// <summary>
     /// Gets the most messages a chunk of the conversation holds, which is both what a read asks the server for and what the window of the newest messages keeps.
     /// </summary>
     internal int ChunkMessages { get; init; } = 100;
@@ -1077,6 +1082,46 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             subscribed = false;
             connection.EventReceived -= Receive;
         }
+    }
+
+    /// <summary>
+    /// Asks for the place in the conversation where an entry of the activity is, uncovering the conversation for it.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    public void ShowEntry(ActivityEntry entry)
+    {
+        IsStoredInputsOpen = false;
+        EntryRequested?.Invoke(entry);
+    }
+
+    /// <summary>
+    /// Checks whether the messages loaded so far may begin after the work of an entry of the activity did, so older ones are to be read before it is looked for.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    /// <returns><see langword="true" /> if older messages are to be read.</returns>
+    public bool IsBehind(ActivityEntry entry) => HasMore && !(Messages.FirstOrDefault(message => message.Time is not null)?.Time <= entry.StartedAt - TimeSpan.FromMinutes(1));
+
+    /// <summary>
+    /// Finds the loaded message an entry of the activity began with: what the AI was asked, the one nearest to when it started where that was asked more than once, or else what came first from then on.
+    /// </summary>
+    /// <param name="entry">The entry.</param>
+    /// <returns>The message, or <see langword="null" /> when none is loaded.</returns>
+    public ChatMessage? FindEntry(ActivityEntry entry)
+    {
+        List<ChatMessage> asked = [.. Messages.Where(message => message is { Role: MessageRole.User, IsPending: false, Time: not null })];
+        // A long text is kept cut in the activity.
+        string? start = entry.Text.EndsWith("...", StringComparison.Ordinal) ? entry.Text[..^3] : null;
+        List<ChatMessage> found = [.. asked.Where(message => message.Text == entry.Text || start is not null && message.Text.StartsWith(start, StringComparison.Ordinal))];
+
+        // A message that joined waiting work is part of what was sent.
+        if (found.Count == 0 && entry.Text.Length > 0)
+        {
+            found = [.. asked.Where(message => message.Text.Contains(entry.Text, StringComparison.Ordinal))];
+        }
+
+        return found.MinBy(message => (message.Time!.Value - entry.StartedAt).Duration())
+            ?? Messages.FirstOrDefault(message => message.Time >= entry.StartedAt - TimeSpan.FromSeconds(5))
+            ?? Messages.LastOrDefault();
     }
 
     /// <summary>

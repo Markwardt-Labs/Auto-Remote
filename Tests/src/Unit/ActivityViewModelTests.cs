@@ -34,6 +34,21 @@ public sealed class ActivityViewModelTests
     }
 
     [Fact]
+    public async Task OpeningAnEntryTellsWhichOneAndLeavesItsDetailsAsTheyWere()
+    {
+        ActivityEntry entry = Entry("a", 1);
+        Page(null, null, entry);
+        await model.Load();
+        List<ActivityEntry> opened = [];
+        model.Opened += opened.Add;
+
+        model.OpenCommand.Execute(model.Entries[0]);
+
+        Assert.Equal([entry], opened);
+        Assert.False(model.Entries[0].IsExpanded);
+    }
+
+    [Fact]
     public async Task ChangedEntries_ReplaceThemselvesStayExpandedAndNewOnesTakeTheirPlaceByTime()
     {
         ActivityEntry first = Entry("first", 2);

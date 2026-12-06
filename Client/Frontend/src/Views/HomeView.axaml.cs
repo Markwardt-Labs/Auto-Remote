@@ -1017,6 +1017,56 @@ public sealed partial class HomeView : UserControl
         }
     }
 
+    private async void OnEntryRequested(ActivityEntry entry)
+    {
+        if (jumping || this.FindControl<ScrollViewer>("MessageScroller") is not { DataContext: ChatViewModel chat } scroller)
+        {
+            return;
+        }
+
+        jumping = true;
+
+        try
+        {
+            await JumpToEntry(scroller, chat, entry);
+        }
+        finally
+        {
+            jumping = false;
+        }
+    }
+
+    private async Task JumpToEntry(ScrollViewer scroller, ChatViewModel chat, ActivityEntry entry)
+    {
+        // Auto scroll would take the chat back to its end, also while older messages are read.
+        chat.AutoScroll = false;
+        chat.IsAtEnd = false;
+        returning = null;
+
+        while (chat.IsBehind(entry) && await LoadOlderMessages(chat) && followed == chat)
+        {
+        }
+
+        // The conversation was hidden until now, so it is laid out before anything in it has a place.
+        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+
+        if (followed != chat || this.FindControl<ItemsControl>("MessageList") is not { } list || chat.FindEntry(entry) is not { } message)
+        {
+            return;
+        }
+
+        UpdateLayout();
+        Compensate(scroller);
+        int index = chat.Messages.IndexOf(message);
+
+        // An input goes to the top as with the jump to the previous one, without the room around it.
+        if (list.ContainerFromIndex(index) is { } container && ContentTop(container.GetVisualDescendants().OfType<Border>().FirstOrDefault(border => border.Name == "UserEntry") ?? container, list) is { } top)
+        {
+            chat.IsAtEnd = false;
+            scroller.Offset = new Vector(scroller.Offset.X, Math.Max(0, top));
+        }
+    }
+
     // When no input that is loaded starts above what is on screen, older messages are read until one does.
     private async Task JumpToPreviousInput(ScrollViewer scroller, ChatViewModel chat)
     {
@@ -1241,6 +1291,7 @@ public sealed partial class HomeView : UserControl
         {
             followed.Loaded -= ScrollMessagesToEnd;
             followed.OutputArrived -= FollowOutput;
+            followed.EntryRequested -= OnEntryRequested;
             followed.Messages.CollectionChanged -= OnMessagesReplaced;
         }
 
@@ -1252,6 +1303,7 @@ public sealed partial class HomeView : UserControl
         {
             followed.Loaded += ScrollMessagesToEnd;
             followed.OutputArrived += FollowOutput;
+            followed.EntryRequested += OnEntryRequested;
             followed.Messages.CollectionChanged += OnMessagesReplaced;
         }
 
