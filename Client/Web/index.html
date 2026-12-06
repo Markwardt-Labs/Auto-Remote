@@ -3070,6 +3070,82 @@ function lineBox(placeholder) {
     box.scrollTop = box.scrollHeight;
   };
 
+  // Undo steps over chunks of typing, not the characters the browser would take back one by one: a run of typing or of deleting without a pause, up to a new line or a word end past 40 characters, and each paste or other edit on its own. The history is kept for 1000 chunks and forgotten when the text is set from outside.
+  const history = { before: [], after: [], text: "", last: 0, inChunk: false, kind: "", expected: 0, length: 0, inside: false };
+  const diff = (old, now) => {
+    const shortest = Math.min(old.length, now.length);
+    let start = 0;
+    let end = 0;
+
+    while (start < shortest && old[start] === now[start]) {
+      start++;
+    }
+
+    while (end < shortest - start && old[old.length - 1 - end] === now[now.length - 1 - end]) {
+      end++;
+    }
+
+    return { start, removed: old.length - start - end, added: now.length - start - end };
+  };
+  // The browser holds a trailing space as a no break space until the next letter, which would look like a replaced character.
+  const plain = text => text.replace(/\u00a0/g, " ");
+  const edited = typed => {
+    const now = plain(typed);
+
+    if (now === history.text || history.inside) {
+      return;
+    }
+
+    const { start, removed, added } = diff(history.text, now);
+    const kind = removed === 0 && added > 0 && added <= 2 ? "typed" : added === 0 && removed === 1 ? "deleted" : "replaced";
+    const at = Date.now();
+    const breaks = kind === "typed" && (now.substr(start, added).includes("\n") || (history.length >= 40 && /\s/.test(now[start])));
+
+    if (!(history.inChunk && kind !== "replaced" && kind === history.kind && !breaks && at - history.last <= 1500 && Math.abs(start - history.expected) <= 1)) {
+      history.before.push(history.text);
+
+      if (history.before.length > 1000) {
+        history.before.shift();
+      }
+
+      history.after.length = 0;
+      history.length = 0;
+    }
+
+    history.inChunk = kind !== "replaced";
+    history.kind = kind;
+    history.expected = kind === "typed" ? start + added : start;
+    history.length += added + removed;
+    history.last = at;
+    history.text = now;
+  };
+  const move = (from, to) => {
+    if (from.length === 0) {
+      return;
+    }
+
+    const target = from.pop();
+    to.push(history.text);
+    const { start, added } = diff(history.text, target);
+    history.inside = true;
+    box.value = target;
+    history.inside = false;
+    history.text = target;
+    history.inChunk = false;
+    caretAt(start + added);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const caretAt = offset => {
+    const lines = lineBoxText(box).slice(0, offset).split("\n");
+    const line = box.children[lines.length - 1];
+
+    if (line) {
+      const target = line.firstChild?.nodeType === Node.TEXT_NODE ? line.firstChild : line;
+      getSelection().collapse(target, target === line ? 0 : lines[lines.length - 1].length);
+      line.scrollIntoView({ block: "nearest" });
+    }
+  };
+
   Object.defineProperties(box, {
     value: {
       get: () => lineBoxText(box),
@@ -3079,6 +3155,13 @@ function lineBox(placeholder) {
         const held = selection.rangeCount > 0 && box.contains(selection.anchorNode);
         box.replaceChildren(...(text === "" ? [] : text.replace(/\r\n?/g, "\n").split("\n").map(line => h("div", {}, line === "" ? h("br") : line))));
         mark();
+
+        if (!history.inside && plain(lineBoxText(box)) !== history.text) {
+          history.before.length = 0;
+          history.after.length = 0;
+          history.inChunk = false;
+          history.text = plain(lineBoxText(box));
+        }
 
         if (document.activeElement === box) {
           caretToEnd();
@@ -3139,18 +3222,38 @@ function lineBox(placeholder) {
       to = range.collapsed ? from : length(range.endContainer, range.endOffset);
     }
 
+    history.inside = true;
     box.value = value.slice(0, from) + text + value.slice(to);
-    const lines = box.value.slice(0, from + text.length).split("\n");
-    const line = box.children[lines.length - 1];
-    const target = line.firstChild?.nodeType === Node.TEXT_NODE ? line.firstChild : line;
-    selection.collapse(target, target === line ? 0 : lines[lines.length - 1].length);
-    line.scrollIntoView({ block: "nearest" });
+    history.inside = false;
+    caretAt(from + text.length);
     box.dispatchEvent(new Event("input", { bubbles: true }));
   };
 
   box.addEventListener("input", mark);
+  box.addEventListener("input", () => edited(lineBoxText(box)));
+  box.addEventListener("keydown", event => {
+    const key = event.key.toLowerCase();
+
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === "z" || key === "y")) {
+      event.preventDefault();
+
+      if (key === "z" && !event.shiftKey) {
+        move(history.before, history.after);
+      } else {
+        move(history.after, history.before);
+      }
+    }
+  });
   box.addEventListener("beforeinput", event => {
-    if (event.inputType === "insertLineBreak") {
+    if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
+      event.preventDefault();
+
+      if (event.inputType === "historyUndo") {
+        move(history.before, history.after);
+      } else {
+        move(history.after, history.before);
+      }
+    } else if (event.inputType === "insertLineBreak") {
       event.preventDefault();
       document.execCommand("insertParagraph");
     } else if (event.inputType.startsWith("format")) {

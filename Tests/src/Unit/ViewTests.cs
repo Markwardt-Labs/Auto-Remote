@@ -2162,6 +2162,38 @@ public sealed class ViewTests(HeadlessFixture fixture)
     private static extern ref Avalonia.Rect CaretBounds(Avalonia.Controls.Presenters.TextPresenter presenter);
 
     [Theory]
+    [InlineData(Avalonia.Input.RawInputModifiers.Control, Avalonia.Input.Key.Y)]
+    [InlineData(Avalonia.Input.RawInputModifiers.Control | Avalonia.Input.RawInputModifiers.Shift, Avalonia.Input.Key.Z)]
+    public async Task HomeView_UndoesAndRedoesTheMessageBoxInWholeChunksOfTyping(Avalonia.Input.RawInputModifiers redoModifiers, Avalonia.Input.Key redoKey)
+    {
+        Repository();
+
+        (string[] texts, string[] inputs) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 1280, ClientLayout.Panels);
+            TextBox box = screen.Named<TextBox>("ChatInput");
+            box.Focus();
+
+            foreach (char letter in "hello big world")
+            {
+                screen.Window.KeyTextInput(letter.ToString());
+            }
+
+            screen.Settle();
+            void Press(Avalonia.Input.Key key, Avalonia.Input.RawInputModifiers modifiers) => screen.Window.KeyPress(key, modifiers, Avalonia.Input.PhysicalKey.None, null);
+            string[] texts = [box.Text ?? string.Empty];
+            Press(Avalonia.Input.Key.Z, Avalonia.Input.RawInputModifiers.Control);
+            texts = [.. texts, box.Text ?? string.Empty];
+            Press(redoKey, redoModifiers);
+            texts = [.. texts, box.Text ?? string.Empty];
+            return (texts, new[] { screen.Model.Active!.Chat.Input ?? string.Empty });
+        });
+
+        Assert.Equal(["hello big world", string.Empty, "hello big world"], texts);
+        Assert.Equal(["hello big world"], inputs);
+    }
+
+    [Theory]
     [InlineData(360, ClientLayout.Tabs)]
     [InlineData(1280, ClientLayout.Panels)]
     public async Task HomeView_SetsTheLinesEnterStartsInTheMessageBoxApartButNotThoseOfWrapping(int width, ClientLayout layout)

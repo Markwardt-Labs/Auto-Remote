@@ -20,6 +20,11 @@ public sealed partial class HomeView : UserControl
         this.FindControl<ScrollViewer>("MessageScroller")?.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, OnMessagesWheel, Avalonia.Interactivity.RoutingStrategies.Bubble, true);
         this.FindControl<TextBox>("ChatInput")?.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnChatKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
+        if (this.FindControl<TextBox>("ChatInput") is { } chatInput)
+        {
+            chatUndo = new ChunkedUndo(chatInput);
+        }
+
         AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnPromptKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         if (this.FindControl<Border>("PromptOverlay") is { } overlay && this.FindControl<TextBox>("PromptInput") is { } prompt)
@@ -247,6 +252,8 @@ public sealed partial class HomeView : UserControl
 
     private readonly double holdSlop = 10;
 
+    private ChunkedUndo? chatUndo;
+
     private CancellationTokenSource? fileHold;
 
     private Avalonia.Point holdStart;
@@ -436,6 +443,25 @@ public sealed partial class HomeView : UserControl
 
     private void OnChatKeyDown(object? sender, Avalonia.Input.KeyEventArgs args)
     {
+        bool withCommandKey = (args.KeyModifiers & (Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Meta)) != 0 && (args.KeyModifiers & Avalonia.Input.KeyModifiers.Alt) == 0;
+        bool shifted = (args.KeyModifiers & Avalonia.Input.KeyModifiers.Shift) != 0;
+
+        if (chatUndo is not null && withCommandKey && (args.Key == Avalonia.Input.Key.Y && !shifted || args.Key == Avalonia.Input.Key.Z))
+        {
+            args.Handled = true;
+
+            if (args.Key == Avalonia.Input.Key.Z && !shifted)
+            {
+                chatUndo.Undo();
+            }
+            else
+            {
+                chatUndo.Redo();
+            }
+
+            return;
+        }
+
         if (args.Key == Avalonia.Input.Key.Enter && args.KeyModifiers is Avalonia.Input.KeyModifiers.Shift or Avalonia.Input.KeyModifiers.Alt)
         {
             args.Handled = true;
