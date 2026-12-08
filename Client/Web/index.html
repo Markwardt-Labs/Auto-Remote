@@ -696,7 +696,9 @@ const resetText = period => {
   const minutes = Math.floor(left / 60000);
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor(minutes / 60);
-  return days >= 1 ? `Resets in ${days}d ${hours % 24}h` : hours >= 1 ? `Resets in ${hours}h ${minutes % 60}m` : `Resets in ${Math.max(1, minutes)}m`;
+  const length = period.windowMinutes * 60000;
+  const passed = length > 0 ? ` (${Math.round(Math.min(100, Math.max(0, (length - left) / length * 100)))}%)` : "";
+  return (days >= 1 ? `Resets in ${days}d ${hours % 24}h` : hours >= 1 ? `Resets in ${hours}h ${minutes % 60}m` : `Resets in ${Math.max(1, minutes)}m`) + passed;
 };
 const log = message => console.log(`${new Date().toLocaleTimeString("en-GB")} ${message}`);
 function messageStamp(time) {
@@ -9402,7 +9404,7 @@ class Home {
 
   renderUsage() {
     const windows = this.usage?.windows ?? [];
-    const shortest = windows.reduce((best, period) => !best || period.windowMinutes < best.windowMinutes ? period : best, null);
+    const shortest = windows.filter(period => period.windowMinutes > 0).reduce((best, period) => !best || period.windowMinutes < best.windowMinutes ? period : best, null);
     const shown = period => period && period === shortest ? paceOf(period) : "Even";
     this.usageButton.dataset.pace = shown(shortest);
     const section = period => {

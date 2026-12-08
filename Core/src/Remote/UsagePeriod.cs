@@ -53,4 +53,20 @@ public sealed record UsagePeriod
             _ => UsagePace.VeryHigh
         };
     }
+
+    /// <summary>
+    /// Works out how far through its period the window is.
+    /// </summary>
+    /// <param name="now">The current time.</param>
+    /// <returns>The share of the period that has passed, from 0 to 100, or <see langword="null" /> when the reset time or the length of the period is unknown or the reset time has passed.</returns>
+    public double? PercentPassed(DateTimeOffset now)
+    {
+        if (ResetsAt is not { } resetsAt || resetsAt <= now || WindowMinutes <= 0)
+        {
+            return null;
+        }
+
+        TimeSpan window = TimeSpan.FromMinutes(WindowMinutes);
+        return Math.Clamp((window - (resetsAt - now)) / window * 100, 0, 100);
+    }
 }

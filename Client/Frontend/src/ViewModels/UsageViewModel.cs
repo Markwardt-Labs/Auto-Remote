@@ -46,9 +46,9 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
     public IReadOnlyList<UsageLine> Windows => [.. (status?.Windows ?? []).Select(Line)];
 
     /// <summary>
-    /// Gets the pace that colors the usage icon: <c>High</c> or <c>VeryHigh</c> when the session window (the shortest) is over an even pace, otherwise <c>Even</c>.
+    /// Gets the pace that colors the usage icon: <c>High</c> or <c>VeryHigh</c> when the session window (the shortest one, which is the week when the service reports no session) is over an even pace, otherwise <c>Even</c>.
     /// </summary>
-    public string IconPace => Shown(status?.Windows.MinBy(window => window.WindowMinutes));
+    public string IconPace => Shown(Session);
 
     /// <summary>
     /// Shows the limits of an AI service and keeps them up to date, or stops showing any.
@@ -132,9 +132,11 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
 
     private UsageLine Line(UsagePeriod period) => new() { Name = period.Name, Text = $"{Math.Round(period.PercentUsed):0}% used", Reset = Reset(period), Pace = Shown(period) };
 
+    private UsagePeriod? Session => status?.Windows.Where(window => window.WindowMinutes > 0).MinBy(window => window.WindowMinutes);
+
     private string Shown(UsagePeriod? period)
     {
-        UsagePace pace = period is not null && period == status?.Windows.MinBy(window => window.WindowMinutes) ? period.Pace(DateTimeOffset.UtcNow) : UsagePace.Even;
+        UsagePace pace = period is not null && period == Session ? period.Pace(DateTimeOffset.UtcNow) : UsagePace.Even;
         return (pace is UsagePace.High or UsagePace.VeryHigh ? pace : UsagePace.Even).ToString();
     }
 
@@ -152,7 +154,8 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
             return "Resets now";
         }
 
-        return left.TotalDays >= 1 ? $"Resets in {(int)left.TotalDays}d {left.Hours}h" : left.TotalHours >= 1 ? $"Resets in {(int)left.TotalHours}h {left.Minutes}m" : $"Resets in {Math.Max(1, left.Minutes)}m";
+        string passed = period.PercentPassed(DateTimeOffset.UtcNow) is { } percent ? $" ({Math.Round(percent):0}%)" : string.Empty;
+        return (left.TotalDays >= 1 ? $"Resets in {(int)left.TotalDays}d {left.Hours}h" : left.TotalHours >= 1 ? $"Resets in {(int)left.TotalHours}h {left.Minutes}m" : $"Resets in {Math.Max(1, left.Minutes)}m") + passed;
     }
 
     private void RaiseAll()

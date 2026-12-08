@@ -28,8 +28,30 @@ public sealed class UsageViewModelTests
         Assert.Equal(["80% used", "10% used", "0% used"], model.Windows.Select(line => line.Text).ToList());
         Assert.Equal(["VeryHigh", "Even", "Even"], model.Windows.Select(line => line.Pace).ToList());
         Assert.StartsWith("Resets in 2h", model.Windows[0].Reset);
+        Assert.EndsWith("(50%)", model.Windows[0].Reset);
         Assert.StartsWith("Resets in 2d", model.Windows[1].Reset);
         Assert.Equal(string.Empty, model.Windows[2].Reset);
+    }
+
+    [Fact]
+    public async Task Show_FallsBackToTheWeekWhenThereIsNoSessionWindow()
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus
+        {
+            Service = AiService.ClaudeCode,
+            Windows =
+            [
+                new UsagePeriod { Name = "Unknown", PercentUsed = 0, WindowMinutes = 0 },
+                new UsagePeriod { Name = "Week", PercentUsed = 90, WindowMinutes = 10080, ResetsAt = DateTimeOffset.UtcNow.AddDays(5) }
+            ]
+        });
+        using UsageViewModel model = new(connection.Object);
+
+        await model.Show(AiService.ClaudeCode);
+
+        Assert.Equal(["Even", "VeryHigh"], model.Windows.Select(line => line.Pace).ToList());
+        Assert.Equal("VeryHigh", model.IconPace);
+        Assert.EndsWith("(29%)", model.Windows[1].Reset);
     }
 
     [Fact]
