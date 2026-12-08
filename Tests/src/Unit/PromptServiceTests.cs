@@ -1666,6 +1666,7 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "q1", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
         int sessions = prompter.Sessions.Count;
+        await Saved(service);
 
         ChatHistory history = await Restart().History(workspace.Id, null, null, null, CancellationToken.None);
 
