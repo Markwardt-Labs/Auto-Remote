@@ -1072,10 +1072,26 @@ public sealed class RequestHandlerTests
     [Fact]
     public async Task Handle_ResumeAutomation_GoesToWhatFollowsTheWork()
     {
+        followUps.Setup(x => x.ResumeByUser(workspace.Id, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
         RemoteResponse resumed = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.ResumeAutomation, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
 
         Assert.Null(resumed.Error);
-        followUps.Verify(x => x.Resume(workspace.Id), Times.Once);
+        followUps.Verify(x => x.ResumeByUser(workspace.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_PauseWorkspace_GoesToWhatFollowsTheWorkAndAnswersWhatItRefusesWithAnError()
+    {
+        followUps.Setup(x => x.PauseByUser(workspace.Id, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
+        RemoteResponse paused = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.PauseWorkspace, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        followUps.Setup(x => x.PauseByUser(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The workspace is stopping."));
+        RemoteResponse refused = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.PauseWorkspace, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+
+        Assert.Null(paused.Error);
+        followUps.Verify(x => x.PauseByUser(workspace.Id, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        Assert.Equal("The workspace is stopping.", refused.Error);
     }
 
     [Fact]

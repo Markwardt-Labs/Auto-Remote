@@ -39,4 +39,9 @@ public static class MessageConverters
     /// Gets the converter from the time of a message to whether the message has one.
     /// </summary>
     public static readonly IValueConverter HasTime = new FuncValueConverter<DateTimeOffset?, bool>(time => time is not null);
+
+    /// <summary>
+    /// Gets the converter from a message and the note of the current pause to whether the message is that note.
+    /// </summary>
+    public static readonly IMultiValueConverter IsPauseNote = new FuncMultiValueConverter<object?, bool>(values => values.ToList() is [{ } message, { } note] && ReferenceEquals(message, note));
 }

@@ -249,6 +249,21 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal([published], (await service.History(workspace.Id, null, null, null, CancellationToken.None)).Messages);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoteUser_AddsTheNoteToTheChatAsThePauseOrResumeOfTheUser(bool resumed)
+    {
+        Use(workspace);
+        chats[workspace.Id] = [];
+
+        service.NoteUser(workspace.Id, resumed, "what happened");
+
+        ChatMessage published = Assert.Single(Events(RemoteEventKind.MessageAdded)).Message!;
+        Assert.Equal((MessageRole.Assistant, "what happened", true, !resumed, resumed, false, false), (published.Role, published.Text, published.IsNotice, published.IsPause, published.IsResume, published.IsAutoPause, published.IsAutoResume));
+        Assert.Equal([published], (await service.History(workspace.Id, null, null, null, CancellationToken.None)).Messages);
+    }
+
     [Fact]
     public async Task ShowAs_ShowsWhatItIsGivenInPlaceOfTheNextPromptWithThatTextOnlyAndTheAiStillGetsIt()
     {

@@ -866,6 +866,40 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task APausedWorkspace_TellsTheAiToPauseHoldsTheQueueAndResumesBothWithNotesInPlaceOfInput()
+    {
+        (WorkspaceInfo workspace, string folder) = await Repository("userpaused");
+        await connection.QueueInput(workspace.Id, "gate paused", true, CancellationToken.None);
+        await Sent(workspace.Id, "gate paused");
+        await connection.QueueInput(workspace.Id, "gate behind", true, CancellationToken.None);
+        File.WriteAllText(Path.Combine(folder, "gated-paused.txt"), "paused\n");
+
+        await connection.PauseWorkspace(workspace.Id, CancellationToken.None);
+
+        Assert.Equal(["Paused by you."], await Notes(workspace.Id, false, user: true));
+        Assert.True((await connection.GetAgenda(workspace.Id, CancellationToken.None)).IsPaused);
+        Gate("gate paused").Release();
+        await Eventually(async () => await connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Ready, "The paused turn");
+        await Eventually(() => Task.FromResult(AiGot("pause current work").Length == 1), "The AI being told to pause");
+        await Task.Delay(1500);
+        Assert.Equal(0, await SaidTimes(workspace.Id, "gate behind"));
+        Assert.Equal(["first"], await Commits(workspace.Id));
+        Assert.Equal(["gate paused"], await Said(workspace.Id));
+
+        await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
+
+        Assert.Equal(["Resumed by you."], await Notes(workspace.Id, true, user: true));
+        await Eventually(() => Task.FromResult(AiGot("resume unfinished work").Length == 1), "The AI being told to resume");
+        Assert.False((await connection.GetAgenda(workspace.Id, CancellationToken.None)).IsPaused);
+        await Sent(workspace.Id, "gate behind");
+        Assert.Equal(["gate paused", "gate behind"], await Said(workspace.Id));
+        Assert.Equal(["Add gated-paused", "first"], await Commits(workspace.Id));
+        Assert.Equal([ActivitySource.UserResume, ActivitySource.UserPause], (await Activity(workspace.Id)).Where(entry => entry.Source is ActivitySource.UserPause or ActivitySource.UserResume).Select(entry => entry.Source).ToList());
+        Gate("gate behind").Release();
+        await Idle(workspace.Id);
+    }
+
+    [Fact]
     public async Task ACommitThatTheServerStoppedDuringIsMadeAfterTheRestart()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("interrupted");
@@ -1023,7 +1057,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     private async Task<int> SaidTimes(Guid id, string said) => (await Said(id)).Count(text => text == said);
 
     // The notes of automatic pauses or resumes the chat shows, in place of input of the user.
-    private async Task<string[]> Notes(Guid id, bool resumed) => [.. (await connection.GetHistory(id, null, 100, null, CancellationToken.None)).Messages.Where(message => resumed ? message.IsAutoResume : message.IsAutoPause).Select(message => message.Text)];
+    private async Task<string[]> Notes(Guid id, bool resumed, bool user = false) => [.. (await connection.GetHistory(id, null, 100, null, CancellationToken.None)).Messages.Where(message => user ? resumed ? message.IsResume : message.IsPause : resumed ? message.IsAutoResume : message.IsAutoPause).Select(message => message.Text)];
 
     // Waits until the AI got a prompt as often as asked, however the chat shows it, and its work is under way.
     private async Task Reached(Guid id, string text, int times)

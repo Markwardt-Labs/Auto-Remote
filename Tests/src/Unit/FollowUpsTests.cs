@@ -1076,6 +1076,124 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await earlier.Flush();
     }
 
+    private void ShownAtOnce(string text) => prompts.Setup(x => x.ShowAs(workspace.Id, text, It.IsAny<Action>())).Callback<Guid, string, Action>((_, _, shown) => shown());
+
+    [Fact]
+    public async Task PauseByUser_HoldsWhatRunsByItselfTellsAWorkingAiAndNotesItInPlaceOfInput()
+    {
+        await Open();
+        busy = true;
+        ShownAtOnce("pause current work");
+
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+
+        Assert.True(followUps.IsStopped(workspace.Id));
+        Assert.True(followUps.IsPausedByUser(workspace.Id));
+        Assert.True(followUps.Describe(workspace.Id).IsPaused);
+        prompts.Verify(x => x.Prompt(workspace.Id, "pause current work", false, It.IsAny<CancellationToken>()), Times.Once);
+        prompts.Verify(x => x.NoteUser(workspace.Id, false, "Paused by you."), Times.Once);
+        ActivityEntry entry = Assert.Single(await Entries());
+        Assert.Equal((ActivitySource.UserPause, ActivityOutcome.Done, "Paused by you."), (entry.Source, entry.Outcome, entry.Title));
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+        prompts.Verify(x => x.Prompt(workspace.Id, "pause current work", false, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task PauseByUser_SaysNothingToAnAiThatIsIdle()
+    {
+        await Open();
+
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+
+        prompts.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        prompts.Verify(x => x.NoteUser(workspace.Id, false, "Paused by you."), Times.Once);
+        Assert.True(followUps.IsPausedByUser(workspace.Id));
+    }
+
+    [Fact]
+    public async Task PauseByUser_ThatTheAiCannotBeToldOfLeavesTheWorkspaceAsItWas()
+    {
+        await Open();
+        busy = true;
+        prompts.Setup(x => x.Prompt(workspace.Id, "pause current work", false, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The workspace is stopping."));
+
+        await Assert.ThrowsAsync<RequestException>(() => followUps.PauseByUser(workspace.Id, CancellationToken.None));
+
+        Assert.False(followUps.IsPausedByUser(workspace.Id));
+        Assert.False(followUps.IsStopped(workspace.Id));
+        prompts.Verify(x => x.Forget(workspace.Id, "pause current work"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ResumeByUser_TellsAnAiThatWasToldToPauseToResumeAndLetsWhatRunsByItselfGoOn()
+    {
+        await Open();
+        busy = true;
+        ShownAtOnce("pause current work");
+        ShownAtOnce("resume unfinished work");
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        prompts.Verify(x => x.Prompt(workspace.Id, "resume unfinished work", false, It.IsAny<CancellationToken>()), Times.Once);
+        prompts.Verify(x => x.NoteUser(workspace.Id, true, "Resumed by you."), Times.Once);
+        Assert.False(followUps.IsStopped(workspace.Id));
+        Assert.False(followUps.IsPausedByUser(workspace.Id));
+        Assert.Equal([ActivitySource.UserResume, ActivitySource.UserPause], (await Entries()).Select(entry => entry.Source).ToList());
+    }
+
+    [Fact]
+    public async Task ResumeByUser_OnlyNotesItForAWorkspaceWhoseAiWasNotToldToPause()
+    {
+        await Open();
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        prompts.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        prompts.Verify(x => x.NoteUser(workspace.Id, true, "Resumed by you."), Times.Once);
+        Assert.False(followUps.IsStopped(workspace.Id));
+    }
+
+    [Fact]
+    public async Task ResumeByUser_ThatTheAiCannotBeToldOfKeepsTheWorkspacePaused()
+    {
+        await Open();
+        busy = true;
+        ShownAtOnce("pause current work");
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+        prompts.Setup(x => x.Prompt(workspace.Id, "resume unfinished work", false, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Git is running."));
+
+        await Assert.ThrowsAsync<RequestException>(() => followUps.ResumeByUser(workspace.Id, CancellationToken.None));
+
+        Assert.True(followUps.IsPausedByUser(workspace.Id));
+        Assert.True(followUps.IsStopped(workspace.Id));
+        prompts.Verify(x => x.Forget(workspace.Id, "resume unfinished work"), Times.Once);
+    }
+
+    [Fact]
+    public async Task ResumeByUser_OfAWorkspaceThatIsOnlyStoppedLetsItGoOnWithoutNotes()
+    {
+        await Open();
+        followUps.Pause(workspace.Id);
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        Assert.False(followUps.IsStopped(workspace.Id));
+        prompts.Verify(x => x.NoteUser(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AfterARestart_AWorkspaceThatTheUserPausedStaysPaused()
+    {
+        await Earlier(new StoredAutomation { IsStopped = true, IsPaused = true, IsPausedAi = true });
+
+        await Open();
+
+        Assert.True(followUps.IsPausedByUser(workspace.Id));
+        Assert.True(followUps.Describe(workspace.Id).IsPaused);
+    }
+
     [Fact]
     public async Task AfterARestart_WorkThatWaitedForTheUsageLimitIsGoneOnWithRatherThanCommitted()
     {

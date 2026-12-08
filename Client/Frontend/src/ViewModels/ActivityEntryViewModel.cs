@@ -14,18 +14,20 @@ internal sealed record ActivityEntryViewModel(ActivityEntry Entry, bool IsExpand
     {
         ActivitySource.Pause => "Auto Pause",
         ActivitySource.Resume => "Auto Resume",
+        ActivitySource.UserPause => "Pause",
+        ActivitySource.UserResume => "Resume",
         _ => Entry.Outcome.ToString()
     };
 
     /// <summary>
-    /// Gets a value indicating whether it says that something was paused automatically.
+    /// Gets a value indicating whether it says that something was paused, automatically or by the user.
     /// </summary>
-    public bool IsPause => Entry.Source == ActivitySource.Pause;
+    public bool IsPause => Entry.Source is ActivitySource.Pause or ActivitySource.UserPause;
 
     /// <summary>
     /// Gets a value indicating whether there is more to show than the line naming it, which a pause or resume has not.
     /// </summary>
-    public bool HasDetails => Entry.Source is not (ActivitySource.Pause or ActivitySource.Resume);
+    public bool HasDetails => Entry.Source is not (ActivitySource.Pause or ActivitySource.Resume or ActivitySource.UserPause or ActivitySource.UserResume);
 
     /// <summary>
     /// Gets the line naming it.

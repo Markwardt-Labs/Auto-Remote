@@ -182,7 +182,8 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .msg.commit .bubble { border-left: 3px solid var(--finished); padding: 2px 10px; }
 .msg.commit .label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .msg.commit .text { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.msg.auto-pause .bubble { border-left-color: var(--warning); }
+.msg.auto-pause .bubble, .msg.pause .bubble { border-left-color: var(--warning); }
+.msg.pause .resume-note { margin-top: 4px; }
 .msg.notice { margin: 8px 0; }
 .msg.notice .bubble { border-left: 3px solid var(--warning); padding: 2px 10px; }
 .msg.notice .text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
@@ -715,8 +716,6 @@ function messageStamp(time) {
   return date.getFullYear() === now.getFullYear() ? `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${clock}` : `${date.toLocaleDateString()}, ${clock}`;
 }
 
-const pausePrompt = "pause current work";
-
 // What a prompt is made of: saved prompts as they were taken, and the user's own, which has only a text.
 const partFrom = saved => ({ savedPromptId: saved.id, name: saved.name, text: saved.prompt });
 const isCustom = part => !part.savedPromptId;
@@ -775,7 +774,6 @@ function promptLabels(edit) {
   };
   return { element: h("div", { class: "prompt-parts" }, list, button), button, show };
 }
-const resumePrompt = "resume unfinished work";
 const services = {
   ClaudeCode: { label: "Claude Code", takesKey: true },
   Codex: { label: "OpenAI Codex", takesKey: true },
@@ -2105,6 +2103,7 @@ class Connection {
   setAutoCommit(workspaceId, enabled) { return this.request("SetAutoCommit", { workspaceId, enabled }); }
   moveQueuedInput(workspaceId, inputId, offset) { return this.request("MoveQueuedInput", { workspaceId, inputId, offset }).then(r => r.savedInputs); }
   editQueuedInput(workspaceId, inputId, text) { return this.request("EditQueuedInput", { workspaceId, inputId, text }).then(r => r.savedInputs); }
+  pauseWorkspace(workspaceId) { return this.request("PauseWorkspace", { workspaceId }); }
   resumeAutomation(workspaceId) { return this.request("ResumeAutomation", { workspaceId }); }
   takeSavedInput(workspaceId, inputId) { return this.request("TakeSavedInput", { workspaceId, inputId }).then(r => r.savedInput); }
   setShowWork(workspaceId, showWork) { return this.request("SetShowWork", { workspaceId, showWork }); }
@@ -3343,7 +3342,7 @@ class WorkspaceView {
     this.readyNote = null;
     this.lastState = "Ready";
     this.loop = null;
-    this.agenda = { items: [], status: null, isStopped: false, error: null };
+    this.agenda = { items: [], status: null, isStopped: false, isPaused: false, error: null };
     this.agendaHeard = 0;
     this.limitHeard = 0;
     this.loopHeard = 0;
@@ -3378,6 +3377,7 @@ class WorkspaceView {
     this.anchor = null;
     this.anchorContent = 0;
     new ResizeObserver(() => this.keepAnchor()).observe(this.list);
+    new MutationObserver(() => this.updatePauseNotes()).observe(this.list, { childList: true });
     this.restoreHeight = null;
     this.input = lineBox("Enter query...");
     this.input.addEventListener("input", () => this.inputChanged());
@@ -3395,8 +3395,8 @@ class WorkspaceView {
     this.promptReads = 0;
     // What was chosen to be combined, kept until the combination was taken.
     this.combination = { ids: new Set(), custom: false, text: "" };
-    this.pauseButton = h("button", { class: "primary act", title: "Pause: ask the AI to pause its current work", onclick: () => this.quick(pausePrompt) }, icon("pause"));
-    this.resumeButton = h("button", { class: "primary act", title: "Resume: ask the AI to resume its unfinished work", onclick: () => this.quick(resumePrompt) }, icon("resume"));
+    this.pauseButton = h("button", { class: "primary act", title: "Pause the AI and the queue", onclick: () => this.pause() }, icon("pause"));
+    this.resumeButton = h("button", { class: "primary act", title: "Resume the AI and the queue", onclick: () => this.resumeAutomation() }, icon("resume"));
     this.cancelLoopButton = h("button", { class: "act", hidden: true, title: "Cancel the loop (the work in progress keeps going)", onclick: () => this.cancelLoop() }, icon("loopcancel"));
     this.autoCommitState = "Off";
     this.autoCommitText = h("span", {});
@@ -4091,8 +4091,10 @@ class WorkspaceView {
 
   setAgenda(agenda) {
     const waited = this.hasWorkToCome();
-    this.agenda = { items: agenda?.items ?? [], status: agenda?.status ?? null, isStopped: agenda?.isStopped === true, error: agenda?.error ?? null };
+    this.agenda = { items: agenda?.items ?? [], status: agenda?.status ?? null, isStopped: agenda?.isStopped === true, isPaused: agenda?.isPaused === true, error: agenda?.error ?? null };
     this.renderStatusLine();
+    this.updatePauseNotes();
+    this.updateSend();
     this.renderStoredButton();
 
     if (this.panelOpen) {
@@ -4143,6 +4145,23 @@ class WorkspaceView {
     this.queuedBadge.classList.toggle("paused", this.agenda.isStopped);
     this.storedButton.hidden = this.input.value.trim().length > 0;
     this.storedButton.title = queued === 0 ? "Stored Inputs" : `Stored Inputs: ${queued} queued`;
+  }
+
+  async pause() {
+    if (this.input.value.trim() || this.attachments.length > 0 || this.delegation()) {
+      return;
+    }
+
+    this.chatNotice.hidden = true;
+    await attempt(() => this.connection.pauseWorkspace(this.info.id), this.chatError);
+  }
+
+  // Only the note of the latest pause offers to resume, and only while the workspace is paused.
+  updatePauseNotes() {
+    const notes = [...this.list.querySelectorAll(".msg.pause")];
+    notes.forEach((note, index) => {
+      note.querySelector(".resume-note").hidden = !(this.agenda.isPaused && index === notes.length - 1 && !this.delegation());
+    });
   }
 
   // Resuming gives the workspace work like queuing does, so its end is waited for in the same way.
@@ -5378,8 +5397,10 @@ class WorkspaceView {
     const then = () => this.messages.find(message => message.time && Date.parse(message.time) >= started - 5000) ?? this.messages.at(-1);
 
     // A pause or resume has a note of its own.
-    if (entry.source === "Pause" || entry.source === "Resume") {
-      return this.messages.filter(message => (entry.source === "Pause" ? message.isAutoPause : message.isAutoResume) && message.time).sort((first, second) => distance(first) - distance(second))[0] ?? then();
+    const notes = { Pause: "isAutoPause", Resume: "isAutoResume", UserPause: "isPause", UserResume: "isResume" };
+
+    if (notes[entry.source]) {
+      return this.messages.filter(message => message[notes[entry.source]] && message.time).sort((first, second) => distance(first) - distance(second))[0] ?? then();
     }
 
     const text = entry.text ?? "";
@@ -5583,6 +5604,12 @@ class WorkspaceView {
     if (message.isAutoPause || message.isAutoResume) {
       const kind = message.isAutoPause ? "pause" : "resume";
       return h("div", { class: `msg commit auto-${kind}` }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon(kind), message.isAutoPause ? "Auto Pause" : "Auto Resume"), h("div", { class: "text" }, message.text), ...stamp));
+    }
+
+    if (message.isPause || message.isResume) {
+      const kind = message.isPause ? "pause" : "resume";
+      const resume = h("button", { class: "primary resume-note", hidden: true, onclick: () => this.resumeAutomation() }, "Resume");
+      return h("div", { class: `msg commit ${kind}` }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon(kind), message.isPause ? "Pause" : "Resume"), h("div", { class: "text" }, message.text), ...(message.isPause ? [resume] : []), ...stamp));
     }
 
     if (message.isNotice) {
@@ -6320,10 +6347,10 @@ class WorkspaceView {
       this.closePromptMenu();
     }
 
-    this.pauseButton.disabled = !this.takesAiInput();
-    this.pauseButton.hidden = !(empty && state === "Working");
-    this.resumeButton.disabled = !this.takesAiInput();
-    this.resumeButton.hidden = !(empty && state === "Ready");
+    this.pauseButton.disabled = !!this.delegation();
+    this.pauseButton.hidden = !(empty && !this.agenda.isPaused && !this.agenda.isStopped && (state === "Working" || state === "Ready" && this.agenda.items.length > 0));
+    this.resumeButton.disabled = !!this.delegation();
+    this.resumeButton.hidden = !(empty && this.agenda.isPaused);
     this.renderLoaded();
     this.cancelLoopButton.hidden = this.loop === null;
     this.saveInputButton.hidden = this.input.value.trim().length === 0;
@@ -6724,14 +6751,6 @@ class WorkspaceView {
     }
 
     await this.deliver(saved.prompt, []);
-  }
-
-  async quick(prompt) {
-    if (this.input.value.trim() || this.attachments.length > 0 || !this.takesAiInput()) {
-      return;
-    }
-
-    await this.deliver(prompt, []);
   }
 
   // What is to run once the server has the prompt also does when that takes going past a usage limit.
@@ -8165,10 +8184,11 @@ class WorkspaceView {
   activityElement(entry) {
     const open = this.activity.open.has(entry.id);
     // A pause or resume is no work, and has nothing more to show than its line.
-    const auto = entry.source === "Pause" || entry.source === "Resume";
+    const kinds = { Pause: ["Auto Pause", "pause"], Resume: ["Auto Resume", "resume"], UserPause: ["Pause", "pause"], UserResume: ["Resume", "resume"] };
+    const auto = kinds[entry.source] ?? null;
     const jump = h("button", { class: "open", onclick: () => this.jumpToEntry(entry) },
       h("div", { class: "line" },
-        h("span", { class: `outcome ${auto ? entry.source.toLowerCase() : entry.outcome}` }, auto ? `Auto ${entry.source}` : entry.outcome),
+        h("span", { class: `outcome ${auto ? auto[1] : entry.outcome}` }, auto ? auto[0] : entry.outcome),
         entry.needsAttention ? h("span", { class: "flag" }, "Needs Attention") : null,
         h("span", { title: new Date(entry.startedAt).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.startedAt))),
       h("div", { class: "title" }, entry.title));

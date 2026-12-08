@@ -368,6 +368,48 @@
                         </Panel>
                       </DataTemplate>
                     </local:ChatMessageTemplate.AutoResume>
+                    <local:ChatMessageTemplate.Pause>
+                      <DataTemplate>
+                        <Panel Margin="0,8">
+                          <Border Name="PauseEntry" BorderBrush="{DynamicResource Warning}" BorderThickness="3,0,0,0" Padding="10,2">
+                            <StackPanel Spacing="2">
+                              <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path Classes="lineIcon" Data="{StaticResource PauseIconGeometry}" MaxWidth="11" MaxHeight="11" VerticalAlignment="Center" />
+                                <TextBlock Text="Pause" Classes="muted" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                              </StackPanel>
+                              <local:ScrollSafeTextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource Text}" />
+                              <local:TouchButton Name="PauseResumeButton" Content="Resume" Classes="primary" FontSize="12" Padding="10,5" HorizontalAlignment="Left" Command="{Binding $parent[local:HomeView].DataContext.Active.Chat.ResumeCommand}">
+                                <local:TouchButton.IsVisible>
+                                  <MultiBinding Converter="{x:Static local:MessageConverters.IsPauseNote}">
+                                    <Binding />
+                                    <Binding Path="$parent[local:HomeView].DataContext.Active.Chat.PauseNote" />
+                                  </MultiBinding>
+                                </local:TouchButton.IsVisible>
+                              </local:TouchButton>
+                              <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}"
+                                         ToolTip.Tip="{Binding Time, Converter={x:Static local:MessageConverters.FullTime}}" IsVisible="{Binding Time, Converter={x:Static local:MessageConverters.HasTime}}" />
+                            </StackPanel>
+                          </Border>
+                        </Panel>
+                      </DataTemplate>
+                    </local:ChatMessageTemplate.Pause>
+                    <local:ChatMessageTemplate.Resume>
+                      <DataTemplate>
+                        <Panel Margin="0,8">
+                          <Border Name="ResumeEntry" BorderBrush="{DynamicResource Finished}" BorderThickness="3,0,0,0" Padding="10,2">
+                            <StackPanel Spacing="2">
+                              <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path Classes="lineIcon" Data="{StaticResource ResumeIconGeometry}" MaxWidth="11" MaxHeight="11" VerticalAlignment="Center" />
+                                <TextBlock Text="Resume" Classes="muted" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                              </StackPanel>
+                              <local:ScrollSafeTextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource Text}" />
+                              <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}"
+                                         ToolTip.Tip="{Binding Time, Converter={x:Static local:MessageConverters.FullTime}}" IsVisible="{Binding Time, Converter={x:Static local:MessageConverters.HasTime}}" />
+                            </StackPanel>
+                          </Border>
+                        </Panel>
+                      </DataTemplate>
+                    </local:ChatMessageTemplate.Resume>
                     <local:ChatMessageTemplate.Notice>
                       <DataTemplate>
                         <Panel Margin="0,8">
@@ -508,13 +550,13 @@
                     </Flyout>
                   </Button.Flyout>
                 </local:TouchButton>
-                <local:TouchButton Classes="primary" Command="{Binding PauseCommand}" ToolTip.Tip="Pause: ask the AI to pause its current work" ToolTip.Placement="Top"
+                <local:TouchButton Classes="primary" Command="{Binding PauseCommand}" ToolTip.Tip="Pause the AI and the queue" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowPauseButton, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource PauseIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
-                <local:TouchButton Classes="primary" Command="{Binding ResumeCommand}" ToolTip.Tip="Resume: ask the AI to resume its unfinished work" ToolTip.Placement="Top"
+                <local:TouchButton Classes="primary" Command="{Binding ResumeCommand}" ToolTip.Tip="Resume the AI and the queue" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowResumeButton, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">

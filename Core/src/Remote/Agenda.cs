@@ -21,6 +21,11 @@ public sealed record Agenda
     public bool IsStopped { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the user paused the workspace, which holds the work that runs by itself like a stop until it is resumed.
+    /// </summary>
+    public bool IsPaused { get; init; }
+
+    /// <summary>
     /// Gets the error that paused the work, or <see langword="null" /> when no error did.
     /// </summary>
     public string? Error { get; init; }

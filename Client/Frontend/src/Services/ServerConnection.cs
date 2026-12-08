@@ -922,7 +922,15 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<SavedInput>> QueueInput(Guid id, string text, bool autoCommit, CancellationToken cancellation);
 
     /// <summary>
-    /// Lets the work of a workspace that runs by itself go on after it was stopped.
+    /// Pauses a workspace: the AI is told to pause its work and what runs by itself waits until it is resumed.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task PauseWorkspace(Guid id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Lets the work of a workspace that runs by itself go on after it was paused or stopped, and an AI told to pause resume its work.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="cancellation">Cancels the wait.</param>
@@ -1603,6 +1611,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedInput>> QueueInput(Guid id, string text, bool autoCommit, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.QueueInput, WorkspaceId = id, Text = text, AutoCommit = autoCommit }, cancellation)).SavedInputs ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task PauseWorkspace(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.PauseWorkspace, WorkspaceId = id }, cancellation);
 
     /// <inheritdoc />
     public async Task ResumeAutomation(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.ResumeAutomation, WorkspaceId = id }, cancellation);

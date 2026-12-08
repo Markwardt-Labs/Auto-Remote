@@ -111,37 +111,63 @@ public sealed class ChatViewModelTests
         Assert.Contains(nameof(ChatViewModel.HasContent), changed);
     }
 
-    [Theory]
-    [InlineData(true, "pause current work")]
-    [InlineData(false, "resume unfinished work")]
-    public async Task PauseAndResume_SendTheirFixedPromptAsTheUsersMessageAndAreOfferedOnlyWhileNothingIsTyped(bool pause, string expected)
+    [Fact]
+    public async Task Pause_AsksTheServerToPauseTheWorkspaceAndIsOfferedOnlyWhileNothingIsTypedAndItIsNotPaused()
     {
-        string? sent = null;
-        connection.Setup(x => x.Prompt(workspaceId, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => sent = text).Returns(Task.CompletedTask);
-        AsyncCommand command = pause ? chat.PauseCommand : chat.ResumeCommand;
+        connection.Setup(x => x.PauseWorkspace(workspaceId, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        History(false);
+        await chat.Start();
 
         chat.Input = "typed";
-        bool whileTyped = command.CanExecute(null);
+        bool whileTyped = chat.PauseCommand.CanExecute(null);
         chat.Input = string.Empty;
-        bool whenEmpty = command.CanExecute(null);
-        command.Execute(null);
-        for (int attempt = 0; attempt < 100 && sent is null; attempt++)
-        {
-            await Task.Delay(10);
-        }
+        bool whenEmpty = chat.PauseCommand.CanExecute(null);
+        chat.PauseCommand.Execute(null);
+        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.PauseWorkspace)));
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspaceId, Agenda = new Agenda { IsStopped = true, IsPaused = true, Status = "Paused" } });
 
-        Assert.Equal((false, true, expected), (whileTyped, whenEmpty, sent));
-        Assert.Equal(("pause current work", "resume unfinished work"), (chat.PausePrompt, chat.ResumePrompt));
+        Assert.Equal((false, true), (whileTyped, whenEmpty));
+        Assert.Equal((true, false, true), (chat.IsPaused, chat.PauseCommand.CanExecute(null), chat.ResumeCommand.CanExecute(null)));
+        connection.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public void Pause_IsUnavailableWhileSomethingBlocksTheAi()
+    public async Task Resume_IsOfferedOnlyWhilePausedAndAsksTheServerToResume()
+    {
+        connection.Setup(x => x.ResumeAutomation(workspaceId, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        History(false);
+        await chat.Start();
+        Assert.False(chat.ResumeCommand.CanExecute(null));
+
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspaceId, Agenda = new Agenda { IsStopped = true, IsPaused = true } });
+        chat.ResumeCommand.Execute(null);
+        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.ResumeAutomation)));
+
+        connection.Verify(x => x.ResumeAutomation(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task PauseNote_IsTheLatestPauseNoteWhileThePausedStateLasts()
+    {
+        History(false);
+        await chat.Start();
+        ChatMessage first = new() { Role = MessageRole.Assistant, Text = "Paused by you.", IsNotice = true, IsPause = true, Time = DateTimeOffset.UtcNow };
+        ChatMessage second = first with { Time = DateTimeOffset.UtcNow.AddMinutes(1) };
+        chat.Messages.Add(first);
+        chat.Messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = "Resumed by you.", IsNotice = true, IsResume = true });
+        chat.Messages.Add(second);
+        Assert.Null(chat.PauseNote);
+
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspaceId, Agenda = new Agenda { IsStopped = true, IsPaused = true } });
+
+        Assert.Same(second, chat.PauseNote);
+    }
+
+    [Fact]
+    public void Pause_IsAvailableWhateverBlocksTheAiSinceTheServerOnlyHoldsWhatRunsByItself()
     {
         chat.BlockReason = "Git is working, wait for it to finish";
 
-        Assert.False(chat.PauseCommand.CanExecute(null));
-
-        chat.BlockReason = null;
         Assert.True(chat.PauseCommand.CanExecute(null));
     }
 
@@ -1362,19 +1388,6 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
-    public async Task TheButtonsThatSendAFixedPromptAskToo()
-    {
-        Refuse("resume unfinished work");
-
-        chat.ResumeCommand.Execute(null);
-        await Until(() => chat.IsAskingOverLimit);
-        chat.ConfirmOverLimitCommand.Execute(null);
-        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.PromptOverLimit)));
-
-        connection.Verify(x => x.PromptOverLimit(workspaceId, "resume unfinished work", It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
     public async Task ARefusalThatIsNotAboutTheMaximumShowsAsAnErrorWithoutAsking()
     {
         connection.Setup(x => x.Prompt(workspaceId, "go", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The workspace is stopping."));
@@ -1592,6 +1605,21 @@ public sealed class ChatViewModelTests
         }
 
         ChatMessage? message = chat.FindEntry(new ActivityEntry { Id = Guid.NewGuid(), Source = source, Title = "t", StartedAt = start.AddMinutes(minute) });
+
+        Assert.Equal(found, message!.Text);
+    }
+
+    [Theory]
+    [InlineData(ActivitySource.UserPause, 31, "paused")]
+    [InlineData(ActivitySource.UserResume, 5, "resumed")]
+    public void FindEntry_TakesThePauseOrResumeNoteOfTheUserForItsActivityEntry(ActivitySource source, int minute, string found)
+    {
+        DateTimeOffset start = new(2026, 11, 4, 12, 0, 0, TimeSpan.Zero);
+        chat.Messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = "auto", Time = start.AddMinutes(30), IsNotice = true, IsAutoPause = true });
+        chat.Messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = "paused", Time = start.AddMinutes(30), IsNotice = true, IsPause = true });
+        chat.Messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = "resumed", Time = start.AddMinutes(31), IsNotice = true, IsResume = true });
+
+        ChatMessage? message = chat.FindEntry(new ActivityEntry { Id = Guid.NewGuid(), Source = source, Title = "t", StartedAt = start.AddMinutes(minute + 25) });
 
         Assert.Equal(found, message!.Text);
     }

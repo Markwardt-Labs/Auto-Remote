@@ -53,6 +53,14 @@ internal interface IPromptService
     void NoteAuto(Guid id, bool resumed, string text);
 
     /// <summary>
+    /// Adds the note that the user paused or resumed a workspace to the chat and tells the clients of it.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="resumed">Whether it went on rather than paused.</param>
+    /// <param name="text">What happened.</param>
+    void NoteUser(Guid id, bool resumed, string text);
+
+    /// <summary>
     /// Says that the next prompt of a workspace with the given text is the server's own doing, so the chat shows what <paramref name="shown" /> adds to it instead of the text as input of the user.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -417,6 +425,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     /// <inheritdoc />
     public void NoteAuto(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsAutoPause = !resumed, IsAutoResume = resumed });
+
+    /// <inheritdoc />
+    public void NoteUser(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsPause = !resumed, IsResume = resumed });
 
     /// <inheritdoc />
     public void ShowAs(Guid id, string text, Action shown) => replaced[(id, text)] = shown;

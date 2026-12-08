@@ -72,6 +72,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
             if (args.PropertyName == nameof(ChatViewModel.Agenda))
             {
+                Raise(nameof(ShowPauseButton));
+                Raise(nameof(ShowResumeButton));
                 Raise(nameof(IsHeldBack));
                 Raise(nameof(HasMoreToCome));
                 Raise(nameof(LoopNext));
@@ -488,14 +490,14 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public string LoopNext => DescribeNext(DateTimeOffset.UtcNow);
 
     /// <summary>
-    /// Gets a value indicating whether the message box shows the pause button: nothing is typed and the AI is working.
+    /// Gets a value indicating whether the message box shows the pause button: nothing is typed, the workspace is not paused or stopped, and the AI works or has something queued.
     /// </summary>
-    public bool ShowPauseButton => State == WorkspaceState.Working && !Chat.HasContent;
+    public bool ShowPauseButton => !Chat.IsPaused && !Chat.IsStopped && !Chat.HasContent && (State == WorkspaceState.Working || State == WorkspaceState.Ready && Chat.Agenda.Items.Count > 0);
 
     /// <summary>
-    /// Gets a value indicating whether the message box shows the resume button: nothing is typed and the workspace is ready.
+    /// Gets a value indicating whether the message box shows the resume button: nothing is typed and the user paused the workspace.
     /// </summary>
-    public bool ShowResumeButton => State == WorkspaceState.Ready && !Chat.HasContent;
+    public bool ShowResumeButton => Chat.IsPaused && !Chat.HasContent;
 
     /// <summary>
     /// Gets a value indicating whether the message box shows the button that cancels the loop, whatever else it shows.

@@ -29,7 +29,13 @@ An error says something is wrong that more work would only run into again, using
 
 ## Pause and resume notes
 
-What the server does to pause or go on is not input of the user, so it never shows as one: the chat gets a note marked as an automatic pause or resume in its place (the AI is still sent "pause current work" or "resume unfinished work", or the work again), and the activity an entry of its own (source `Pause` or `Resume`). This covers the usage limit (also when nothing was under way, and going on past it by Continue), server updates, a pause after an error, and work sent again whose text the chat already has. The pause and resume buttons beside the message box send ordinary messages of the user.
+What the server does to pause or go on is not input of the user, so it never shows as one: the chat gets a note marked as an automatic pause or resume in its place (the AI is still sent "pause current work" or "resume unfinished work", or the work again), and the activity an entry of its own (source `Pause` or `Resume`). This covers the usage limit (also when nothing was under way, and going on past it by Continue), server updates, a pause after an error, and work sent again whose text the chat already has. The user's own pause and resume have notes of their own in the same way (see below), marked `isPause` and `isResume` with the activity sources `UserPause` and `UserResume`.
+
+## Pause by the user
+
+`PauseWorkspace` holds the chat like a stop does (`isStopped`, so no queued input, loop run, retry or bring-in starts) and marks it as paused by the user (`isPaused` in the agenda, kept in `automation.json`). A working AI is told "pause current work", steered into its work; an idle workspace is only marked. Its work is then not over: like work paused at the usage limit it is not committed and its activity entry waits, and what the AI says it could not finish does not count. Sending a message or queuing an input does not resume it.
+
+`ResumeAutomation` on such a chat tells an AI that was told to pause "resume unfinished work" (the local AI's taking its turn in its queue), which continues the same activity entry, and then lets everything go on; the commit follows once the work ended. When the AI cannot be told, the chat stays paused. The chat's Resume buttons all call it, and on a chat that is only stopped or paused by an error it changes nothing but the hold. The pause and resume leave a Pause and a Resume note in the chat (the Pause note offers the Resume button while it is the latest pause and the chat is paused) and an entry in the activity, in place of the prompts sent to the AI. A delegated task's workspace cannot be paused.
 
 ## What the AI is told
 

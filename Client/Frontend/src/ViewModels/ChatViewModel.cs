@@ -19,8 +19,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         this.workspaceId = workspaceId;
         this.drafts = drafts;
         SendCommand = new AsyncCommand(_ => Send(false), () => blockReason is null && HasContent);
-        PauseCommand = new AsyncCommand(_ => Deliver(PausePrompt, [], null), () => blockReason is null && !HasContent);
-        ResumeCommand = new AsyncCommand(_ => Deliver(ResumePrompt, [], null), () => blockReason is null && !HasContent);
+        PauseCommand = new AsyncCommand(_ => Attempt(() => connection.PauseWorkspace(workspaceId, CancellationToken.None)), () => !isDelegated && !IsPaused && !HasContent);
+        ResumeCommand = new AsyncCommand(_ => ResumeAutomation(), () => !isDelegated && IsPaused);
+        Messages.CollectionChanged += (_, _) => Raise(nameof(PauseNote));
         ConfirmOverLimitCommand = new AsyncCommand(_ => ConfirmOverLimit());
         QueueOverLimitCommand = new AsyncCommand(_ => QueueOverLimit());
         CancelOverLimitCommand = new AsyncCommand(_ =>
@@ -449,7 +450,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets what the list of queued inputs says while they are held.
     /// </summary>
-    public string QueueStoppedText => IsPausedByError ? "Paused after an error" : "Stopped";
+    public string QueueStoppedText => IsPaused ? "Paused" : IsPausedByError ? "Paused after an error" : "Stopped";
 
     /// <summary>
     /// Gets a value indicating whether the status line shows above the conversation.
@@ -934,16 +935,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public int MaxAttachment { get; } = 20 * 1024 * 1024;
 
     /// <summary>
-    /// Gets the prompt the pause command sends.
-    /// </summary>
-    public string PausePrompt { get; } = "pause current work";
-
-    /// <summary>
-    /// Gets the prompt the resume command sends.
-    /// </summary>
-    public string ResumePrompt { get; } = "resume unfinished work";
-
-    /// <summary>
     /// Gets a value indicating whether there is anything to send: text in the message box or a file waiting to go with it. The message box offers the saved prompts only without it.
     /// </summary>
     public bool HasContent => !string.IsNullOrWhiteSpace(input) || Attachments.Count > 0;
@@ -969,14 +960,24 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public AsyncCommand SendCommand { get; }
 
     /// <summary>
-    /// Gets the command that asks the AI to pause its current work by sending <see cref="PausePrompt" />; it is available while nothing is typed and the AI can be sent a prompt at once.
+    /// Gets the command that pauses the workspace: the AI is told to pause its work and what runs by itself waits; it is available while nothing is typed and the workspace is not paused.
     /// </summary>
     public AsyncCommand PauseCommand { get; }
 
     /// <summary>
-    /// Gets the command that asks the AI to pick up the work it left unfinished by sending <see cref="ResumePrompt" />; it is available while nothing is typed and the AI can be sent a prompt at once.
+    /// Gets the command that resumes a workspace the user paused: the AI picks up its unfinished work and what runs by itself goes on; it is available while the workspace is paused.
     /// </summary>
     public AsyncCommand ResumeCommand { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the user paused the workspace and did not resume it.
+    /// </summary>
+    public bool IsPaused => agenda.IsPaused;
+
+    /// <summary>
+    /// Gets the note of the latest pause in the loaded messages while the workspace is paused, which is the one that offers to resume it, or <see langword="null" />.
+    /// </summary>
+    public ChatMessage? PauseNote => IsPaused ? Messages.LastOrDefault(message => message.IsPause) : null;
 
     /// <summary>
     /// Gets or sets a note under the conversation that is not a failure, such as why a loop ended by itself; it goes away when the next prompt is sent.
@@ -1108,9 +1109,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// <returns>The message, or <see langword="null" /> when none is loaded.</returns>
     public ChatMessage? FindEntry(ActivityEntry entry)
     {
-        if (entry.Source is ActivitySource.Pause or ActivitySource.Resume)
+        if (entry.Source is ActivitySource.Pause or ActivitySource.Resume or ActivitySource.UserPause or ActivitySource.UserResume)
         {
-            return Messages.Where(message => (entry.Source == ActivitySource.Pause ? message.IsAutoPause : message.IsAutoResume) && message.Time is not null).MinBy(message => (message.Time!.Value - entry.StartedAt).Duration())
+            return Messages.Where(message => entry.Source switch { ActivitySource.Pause => message.IsAutoPause, ActivitySource.Resume => message.IsAutoResume, ActivitySource.UserPause => message.IsPause, _ => message.IsResume } && message.Time is not null).MinBy(message => (message.Time!.Value - entry.StartedAt).Duration())
                 ?? Messages.FirstOrDefault(message => message.Time >= entry.StartedAt - TimeSpan.FromSeconds(5))
                 ?? Messages.LastOrDefault();
         }
@@ -1603,8 +1604,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         agenda = next;
         ArrangeRows();
         Raise(nameof(IsStopped));
+        Raise(nameof(IsPaused));
+        Raise(nameof(PauseNote));
         Raise(nameof(IsPausedByError));
         Raise(nameof(QueueStoppedText));
+        RefreshQuick();
         RaiseStatus();
         Raise(nameof(Agenda));
     }

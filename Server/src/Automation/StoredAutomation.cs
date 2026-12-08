@@ -11,6 +11,16 @@ internal sealed record StoredAutomation
     public bool IsStopped { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the user paused it, which is a stop that is resumed with the AI told to go on.
+    /// </summary>
+    public bool IsPaused { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the AI was told to pause, so it is told to resume.
+    /// </summary>
+    public bool IsPausedAi { get; init; }
+
+    /// <summary>
     /// Gets the error that paused it, or <see langword="null" />.
     /// </summary>
     public string? Error { get; init; }

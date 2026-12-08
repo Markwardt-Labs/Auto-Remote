@@ -139,7 +139,7 @@ Exactly one payload property is set on success (commands whose response column b
 
 ### Commands
 
-While a workspace runs a delegated task, `Prompt`, `QueueInput`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `SetSavedInputAutoCommit`, `MoveQueuedInput`, `EditQueuedInput`, `UploadAttachment`, `StartLoop`, `UpdateLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
+While a workspace runs a delegated task, `Prompt`, `QueueInput`, `PauseWorkspace`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `SetSavedInputAutoCommit`, `MoveQueuedInput`, `EditQueuedInput`, `UploadAttachment`, `StartLoop`, `UpdateLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
 
 A missing required property fails with a message that starts `The request needs` and names it (usually `a <field>.`; `workspaceId` reports `a workspace` and `groupId` reports `a group`).
 
@@ -193,7 +193,8 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `SetSavedInputAutoCommit` | `workspaceId`, `inputId`, `enabled` | `savedInputs` | Sets whether the work a saved or queued input starts is committed. Turning it on for a queued input also commits the work under way before it, as queuing it that way does. A commit that only queuing turned on for the current work goes off again once nothing queued is to be committed. Refused once the input is gone. Every client gets a `SavedInputsChanged` event. |
 | `MoveQueuedInput` | `workspaceId`, `inputId`, `offset` | `savedInputs` | Moves a queued input that many places in the queue, which is the order they are sent in; it stops at either end. Refused once the input is no longer queued. Every client gets a `SavedInputsChanged` event. |
 | `EditQueuedInput` | `workspaceId`, `inputId`, `text` | `savedInputs` | Replaces the text of a queued input, which keeps its place, time and commit setting. Refused once the input is no longer queued, and for an empty text or one longer than 100000 characters. Every client gets a `SavedInputsChanged` event. |
-| `ResumeAutomation` | `workspaceId` | none | Lets a stopped or paused chat go on: failed work, queued inputs, the loop and bring-ins. Changes nothing when it was not held. |
+| `PauseWorkspace` | `workspaceId` | none | Pauses the chat: a working AI is told to pause, and queued inputs, the loop, retries and bring-ins wait until `ResumeAutomation`. Refused unless the workspace is ready or working; changes nothing when it is paused already; fails, leaving the chat as it was, when the AI cannot be told. |
+| `ResumeAutomation` | `workspaceId` | none | Lets a paused, stopped or error paused chat go on: an AI told to pause is told to resume, and failed work, queued inputs, the loop and bring-ins follow. Fails, keeping the chat paused, when the AI cannot be told. Changes nothing when it was not held. |
 | `SetBringInCommit` | `workspaceId` (the chat brought into), `inputId`, `enabled` | none | Whether the changes are committed after the bring-in that `inputId` names (an agenda item of kind `BringIn`). |
 | `GetAgenda` | `workspaceId` | `agenda` | What the chat is going to run by itself and why it waits. |
 | `MarkOpened` | `workspaceId` (a workspace or a side session of it) | none | A client has the workspace on screen, so it no longer counts as finished for any client. Does nothing for one that is not among `finished`; one whose work is not over yet still counts as finished once it is. |
@@ -508,6 +509,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | `isCommit` | bool, optional | `true` for the note the server adds to the chat for an Auto Commit, its own or that of a `GitCommit` with `autoCommit`: `role` is `Assistant`, though the AI did not write it, and `text` is the commit message. It is published and stored once the commit is made, and is never work, so it shows whether or not the workspace shows its work. Omitted for everything else. |
 | `isNotice` | bool, optional | `true` for a note the server adds to the chat about what it did by itself, such as that it stopped a loop that made no changes: `role` is `Assistant`, though the AI did not write it, and `text` is the note. It is published and stored like any message, and is never work. Omitted for everything else. |
 | `isAutoPause`, `isAutoResume` | bool, optional | `true` for the note of an automatic pause or resume, which shows in place of what the server sent the AI; `isNotice` is `true` too. |
+| `isPause`, `isResume` | bool, optional | `true` for the note of a pause or resume the user made, which shows in place of what the server sent the AI; `isNotice` is `true` too. |
 | `time` | string, optional | When the message was written, ISO 8601 UTC; the time the server published it (a message taken over from an older server's conversation has the time the conversation tool stored, absent when it stored none). |
 
 **files** (`ListFiles`)
@@ -716,7 +718,8 @@ The server pushes events to every authenticated connection, as responses with `i
 | --- | --- | --- |
 | `items` | array of agenda item | What the chat runs by itself, in order. |
 | `status` | string, optional | The one line clients show above the chat, saying what it waits for; omitted when there is nothing to explain. |
-| `isStopped` | bool | `true` while what runs by itself is held, after the user stopped it or an error paused it, until `ResumeAutomation`. |
+| `isStopped` | bool | `true` while what runs by itself is held, after the user stopped it, paused it or an error paused it, until `ResumeAutomation`. |
+| `isPaused` | bool | `true` while the user's pause holds the chat (`isStopped` is `true` too). |
 | `error` | string, optional | The error that paused it; omitted when no error did. |
 
 **agenda item**
@@ -738,7 +741,7 @@ The server pushes events to every authenticated connection, as responses with `i
 | --- | --- | --- |
 | `id` | GUID | The entry. |
 | `startedAt`, `endedAt` | string | When the work started and ended; `endedAt` is omitted while it has not. |
-| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, in `title`. |
+| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, and `UserPause` or `UserResume` for the user's own pause or resume, in `title`. |
 | `title`, `text` | string | A short line naming the work, and what the AI was asked, cut when long. |
 | `outcome` | string | `Running`, `Waiting`, `Done`, `Unfinished`, `Failed` or `Stopped`. |
 | `reason` | string, optional | Why it did not end well or waits. |

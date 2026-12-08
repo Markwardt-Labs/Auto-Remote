@@ -14,4 +14,5 @@ namespace Markwardt.AutoRemote.Server;
 /// <param name="HoldUntil">Until when the queued inputs wait after what was to follow the work could not be done.</param>
 /// <param name="HoldReason">Why they wait.</param>
 /// <param name="Error">The error that paused it, or <see langword="null" />.</param>
-internal sealed record FollowState(bool IsCommitting, bool IsCommitDue, bool IsStopped, bool IsAwaited, WorkStep? Step, WorkStep? Retry, DateTimeOffset? RetryAt, string? RetryReason, DateTimeOffset? HoldUntil, string? HoldReason, string? Error = null);
+/// <param name="IsPaused">Whether the user paused it.</param>
+internal sealed record FollowState(bool IsCommitting, bool IsCommitDue, bool IsStopped, bool IsAwaited, WorkStep? Step, WorkStep? Retry, DateTimeOffset? RetryAt, string? RetryReason, DateTimeOffset? HoldUntil, string? HoldReason, string? Error = null, bool IsPaused = false);

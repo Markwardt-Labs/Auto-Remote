@@ -448,10 +448,10 @@ public sealed class ScriptsViewModelTests
     }
 
     [Fact]
-    public async Task Workspace_OffersPauseOnlyWhileTheAiWorksAndResumeOnlyWhileReadyAndOnlyWhileNothingIsTyped()
+    public async Task Workspace_OffersPauseWhileTheAiWorksAndResumeOnlyWhilePausedAndOnlyWhileNothingIsTyped()
     {
         WorkspaceViewModel model = await StartedWorkspace(true);
-        Assert.Equal((false, true), (model.ShowPauseButton, model.ShowResumeButton));
+        Assert.Equal((false, false), (model.ShowPauseButton, model.ShowResumeButton));
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
         Assert.Equal((true, false), (model.ShowPauseButton, model.ShowResumeButton));
@@ -462,9 +462,12 @@ public sealed class ScriptsViewModelTests
         model.Chat.Input = string.Empty;
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = false });
         connection.Raise(x => x.EventReceived += null, Changed(Run("a.cs", ScriptState.Running)));
+        Assert.Equal((false, false), (model.ShowPauseButton, model.ShowResumeButton));
+
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspace.Id, Agenda = new Agenda { IsStopped = true, IsPaused = true } });
         Assert.Equal((false, true), (model.ShowPauseButton, model.ShowResumeButton));
 
-        Server(WorkspaceState.Canceling);
+        model.Chat.Input = "typed";
         Assert.Equal((false, false), (model.ShowPauseButton, model.ShowResumeButton));
     }
 

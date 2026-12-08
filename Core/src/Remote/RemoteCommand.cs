@@ -522,7 +522,12 @@ public enum RemoteCommand
     SetSavedInputAutoCommit,
 
     /// <summary>
-    /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was stopped or an error paused it: work that failed, queued inputs, the loop and what is to be brought in. Changes nothing when it was not held.
+    /// Pauses <see cref="RemoteRequest.WorkspaceId" />: the AI is told to pause its work when it has any, and queued inputs, loop runs, retries and bring-ins wait until <see cref="ResumeAutomation" />. Changes nothing when it is paused already.
+    /// </summary>
+    PauseWorkspace,
+
+    /// <summary>
+    /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was paused, stopped or an error paused it: work that failed, queued inputs, the loop and what is to be brought in. An AI that was told to pause is told to resume its unfinished work. Changes nothing when it was not held.
     /// </summary>
     ResumeAutomation,
 

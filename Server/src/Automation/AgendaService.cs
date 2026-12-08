@@ -88,7 +88,7 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
             items.Add(new AgendaItem { Kind = AgendaKind.LocalAi, Title = Title(local.Text), Waiting = $"Waiting for the local AI, position {local.Position}" });
         }
 
-        return new Agenda { Items = items, IsStopped = state.IsStopped, Error = state.IsStopped ? state.Error : null, Status = Status(id, state, items, local, now, loop) };
+        return new Agenda { Items = items, IsStopped = state.IsStopped, IsPaused = state.IsPaused, Error = state.IsStopped ? state.Error : null, Status = Status(id, state, items, local, now, loop) };
     }
 
     private string? Status(Guid id, FollowState state, IReadOnlyList<AgendaItem> items, QueueStatus? local, DateTimeOffset now, LoopInfo? loop)
@@ -99,6 +99,11 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
         if (items.Any(item => item.Kind == AgendaKind.Resume))
         {
             return $"{(activity.Get(id) == WorkspaceState.Working ? "Pausing" : "Paused")} for a server update{more}";
+        }
+
+        if (state.IsPaused)
+        {
+            return $"{(activity.Get(id) == WorkspaceState.Working ? "Pausing" : "Paused")}{more}";
         }
 
         if (state is { IsStopped: true, Error: { } error })

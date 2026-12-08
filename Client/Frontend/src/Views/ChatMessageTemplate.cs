@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// Builds the view of a chat message from the template of its kind (the user's prompt, the work the AI did on the way, the note of an Auto Commit, of an automatic pause or resume, a note of the server, or what the AI said), so only the view that is shown is ever created: a template that held them all and hid all but one would render the formatted text of every message, user prompts and work included.
+/// Builds the view of a chat message from the template of its kind (the user's prompt, the work the AI did on the way, the note of an Auto Commit, of an automatic or user's pause or resume, a note of the server, or what the AI said), so only the view that is shown is ever created: a template that held them all and hid all but one would render the formatted text of every message, user prompts and work included.
 /// </summary>
 public sealed class ChatMessageTemplate : IDataTemplate
 {
@@ -31,6 +31,16 @@ public sealed class ChatMessageTemplate : IDataTemplate
     public DataTemplate? AutoResume { get; set; }
 
     /// <summary>
+    /// Gets or sets the template of the note that the user paused the workspace, which offers to resume it while it is paused.
+    /// </summary>
+    public DataTemplate? Pause { get; set; }
+
+    /// <summary>
+    /// Gets or sets the template of the note that the user resumed what they paused.
+    /// </summary>
+    public DataTemplate? Resume { get; set; }
+
+    /// <summary>
     /// Gets or sets the template of a note of the server about what it did by itself.
     /// </summary>
     public DataTemplate? Notice { get; set; }
@@ -53,6 +63,8 @@ public sealed class ChatMessageTemplate : IDataTemplate
         { IsCommit: true } => Commit,
         { IsAutoPause: true } => AutoPause,
         { IsAutoResume: true } => AutoResume,
+        { IsPause: true } => Pause,
+        { IsResume: true } => Resume,
         { IsNotice: true } => Notice,
         _ => Answer
     };

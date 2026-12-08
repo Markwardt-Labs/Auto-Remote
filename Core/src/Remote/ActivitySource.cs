@@ -39,5 +39,15 @@ public enum ActivitySource
     /// <summary>
     /// No work: what was paused went on, or work was sent again.
     /// </summary>
-    Resume
+    Resume,
+
+    /// <summary>
+    /// No work: the user paused the workspace.
+    /// </summary>
+    UserPause,
+
+    /// <summary>
+    /// No work: the user resumed what they paused.
+    /// </summary>
+    UserResume
 }

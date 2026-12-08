@@ -121,6 +121,31 @@ internal interface IFollowUps : IWorkCompletion
     void Pause(Guid id);
 
     /// <summary>
+    /// Pauses a workspace at the user's request: everything that runs by itself is held until it is resumed, and an AI that works is told to pause its work. Changes nothing when it is paused already.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>A task that completes once the AI was told.</returns>
+    /// <exception cref="RequestException">The AI could not be told.</exception>
+    Task PauseByUser(Guid id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Checks whether the user paused a workspace and it was not resumed.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns><see langword="true" /> if it is.</returns>
+    bool IsPausedByUser(Guid id);
+
+    /// <summary>
+    /// Resumes a workspace the user paused: an AI that was told to pause is told to resume its unfinished work, and what runs by itself goes on.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>A task that completes once the AI was told.</returns>
+    /// <exception cref="RequestException">The AI could not be told, so the workspace stays paused.</exception>
+    Task ResumeByUser(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Checks whether what runs by itself is held until resumed, since the user stopped it or an error paused it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -248,6 +273,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
     private readonly string unattended = "This work runs unattended: nobody may be there to answer, so make reasonable decisions yourself and say in your final reply what you assumed. If you cannot finish it, call report_unfinished with the reason.";
 
+    private readonly string pausePrompt = "pause current work";
+
+    private readonly string resumePrompt = "resume unfinished work";
+
     private readonly string restarted = "The server restarted while you were working on this. Check what was already done, including commands you ran and tasks you delegated, so nothing is repeated, and then finish it.";
 
     private CancellationToken stopping;
@@ -372,7 +401,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     /// <inheritdoc />
     public void SetAutoCommit(Guid id, bool enabled)
     {
-        bool suspended = guard.IsSuspended(id);
+        bool suspended = Suspended(id);
         bool waiting = queue.Get(id) is not null;
 
         activity.Together(() =>
@@ -558,6 +587,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             Following entry = Entry(id);
             entry.IsStopped = false;
+            entry.IsPaused = false;
+            entry.IsPausedAi = false;
             entry.IsMarked = false;
             entry.Error = null;
             entry.HoldUntil = null;
@@ -571,6 +602,134 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         Keep();
         Wake();
+    }
+
+    /// <inheritdoc />
+    public async Task PauseByUser(Guid id, CancellationToken cancellation)
+    {
+        bool working = activity.Get(id) == WorkspaceState.Working || prompts.IsBusy(id);
+        bool wasStopped;
+
+        lock (gate)
+        {
+            Following entry = Entry(id);
+
+            if (entry.IsPaused)
+            {
+                return;
+            }
+
+            wasStopped = entry.IsStopped;
+            entry.IsPaused = true;
+            entry.IsPausedAi = working;
+            entry.IsStopped = true;
+        }
+
+        Keep();
+        Wake();
+
+        if (!working)
+        {
+            MarkUser(id, false, "Paused by you.");
+            return;
+        }
+
+        prompts.ShowAs(id, pausePrompt, () => MarkUser(id, false, "Paused by you."));
+
+        try
+        {
+            await prompts.Prompt(id, pausePrompt, false, cancellation);
+        }
+        catch (Exception exception) when (exception is RequestException or IOException)
+        {
+            prompts.Forget(id, pausePrompt);
+
+            lock (gate)
+            {
+                Following entry = Entry(id);
+                entry.IsPaused = false;
+                entry.IsPausedAi = false;
+                entry.IsStopped = wasStopped;
+            }
+
+            Keep();
+            Wake();
+            throw;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool IsPausedByUser(Guid id)
+    {
+        lock (gate)
+        {
+            return following.TryGetValue(id, out Following? entry) && entry.IsPaused;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task ResumeByUser(Guid id, CancellationToken cancellation)
+    {
+        bool tell;
+
+        lock (gate)
+        {
+            tell = following.TryGetValue(id, out Following? entry) && entry.IsPaused && entry.IsPausedAi;
+        }
+
+        if (!IsPausedByUser(id))
+        {
+            Resume(id);
+            return;
+        }
+
+        if (tell && await Find(id) is { } workspace)
+        {
+            // The work goes on from here, so it is no longer paused work.
+            lock (gate)
+            {
+                Entry(id).IsPausedAi = false;
+            }
+
+            prompts.ShowAs(id, resumePrompt, () => MarkUser(id, true, "Resumed by you."));
+
+            try
+            {
+                // Work of the local AI takes its turn like any other.
+                if (workspace.Service == AiService.Local)
+                {
+                    await queue.SubmitWhenFree(id, resumePrompt, WorkSource.Direct, () => { }, cancellation);
+                }
+                else
+                {
+                    await prompts.Prompt(id, resumePrompt, false, cancellation);
+                }
+            }
+            catch (Exception exception) when (exception is RequestException or IOException)
+            {
+                prompts.Forget(id, resumePrompt);
+
+                lock (gate)
+                {
+                    Entry(id).IsPausedAi = true;
+                }
+
+                throw;
+            }
+        }
+        else
+        {
+            MarkUser(id, true, "Resumed by you.");
+        }
+
+        Resume(id);
+    }
+
+    private void MarkUser(Guid id, bool resumed, string text)
+    {
+        prompts.NoteUser(id, resumed, text);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.UserResume : ActivitySource.UserPause, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
     }
 
     /// <inheritdoc />
@@ -754,7 +913,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
         }
 
-        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && !loops.IsRunning(id) && queue.Get(id) is null && !queue.IsStarting(id) && !guard.IsSuspended(id);
+        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && !loops.IsRunning(id) && queue.Get(id) is null && !queue.IsStarting(id) && !Suspended(id);
     }
 
     /// <inheritdoc />
@@ -1123,7 +1282,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     public string Unfinished(Guid id, string reason)
     {
         string why = string.IsNullOrWhiteSpace(reason) ? "No reason was given." : Cut(reason.Trim(), 1000);
-        bool paused = guard.IsSuspended(id);
+        bool paused = Suspended(id);
 
         lock (gate)
         {
@@ -1193,7 +1352,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             return following.TryGetValue(id, out Following? entry)
-                ? new FollowState(entry.IsCommitting, entry.IsDue, entry.IsStopped, entry.IsAwaited, entry.Step, entry.Retry, entry.RetryAt, entry.RetryReason, entry.HoldUntil, entry.HoldReason, entry.Error)
+                ? new FollowState(entry.IsCommitting, entry.IsDue, entry.IsStopped, entry.IsAwaited, entry.Step, entry.Retry, entry.RetryAt, entry.RetryReason, entry.HoldUntil, entry.HoldReason, entry.Error, entry.IsPaused)
                 : new FollowState(false, false, false, false, null, null, null, null, null, null);
         }
     }
@@ -1262,7 +1421,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
     private void ArmForQueue(Guid id)
     {
-        bool suspended = guard.IsSuspended(id);
+        bool suspended = Suspended(id);
         bool waiting = queue.Get(id) is not null;
 
         activity.Together(() =>
@@ -1388,11 +1547,22 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         Wake();
     }
 
+    // Work whose AI was told to pause by the user, which waits to be resumed like work paused at the usage limit.
+    private bool IsPausedWork(Guid id)
+    {
+        lock (gate)
+        {
+            return following.TryGetValue(id, out Following? entry) && entry is { IsPaused: true, IsPausedAi: true };
+        }
+    }
+
+    private bool Suspended(Guid id) => guard.IsSuspended(id) || IsPausedWork(id);
+
     // Decides what becomes of work that ended without being stopped.
     private bool Settle(Guid id, WorkResult result)
     {
-        bool suspended = guard.IsSuspended(id);
-        string pausedFor = updating?.Invoke(id) == true ? "Paused for a server update." : "Paused at the usage limit.";
+        bool suspended = Suspended(id);
+        string pausedFor = updating?.Invoke(id) == true ? "Paused for a server update." : IsPausedWork(id) ? "Paused by you." : "Paused at the usage limit.";
         WorkStep? step;
 
         lock (gate)
@@ -1795,6 +1965,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             Following entry = Entry(id);
             entry.IsStopped |= state.IsStopped;
+            entry.IsPaused = state.IsPaused;
+            entry.IsPausedAi = state.IsPausedAi;
             entry.Error = state.Error;
             entry.Retry = state.Retry;
             entry.Backlog.AddRange(state.Backlog);
@@ -1905,6 +2077,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             return following.Select(pair => (pair.Key, State: new StoredAutomation
             {
                 IsStopped = pair.Value.IsStopped,
+                IsPaused = pair.Value.IsPaused,
+                IsPausedAi = pair.Value.IsPausedAi,
                 Error = pair.Value.Error,
                 IsArmed = pair.Value.IsArmed,
                 // Work paused at the usage limit is not over, so after a restart it is gone on with rather than committed.
@@ -2095,7 +2269,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
 
         // Asked last: a pause that seems over because the server is shutting down starts no commit.
-        if (guard.IsSuspended(id) || loops.IsRunning(id) || activity.Get(id) != WorkspaceState.Ready || stopping.IsCancellationRequested)
+        if (Suspended(id) || loops.IsRunning(id) || activity.Get(id) != WorkspaceState.Ready || stopping.IsCancellationRequested)
         {
             return;
         }
@@ -2153,7 +2327,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             return null;
         }
 
-        if (workspace.Side is { State: not SideSessionState.Ready } || guard.IsSuspended(id) || await guard.Hold(id, workspace.Service, stopping) || !IsFree(id, isRetry) || !wanted())
+        if (workspace.Side is { State: not SideSessionState.Ready } || Suspended(id) || await guard.Hold(id, workspace.Service, stopping) || !IsFree(id, isRetry) || !wanted())
         {
             return null;
         }
@@ -2405,6 +2579,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public bool IsCommitStopped { get; set; }
 
         public bool IsStopped { get; set; }
+
+        public bool IsPaused { get; set; }
+
+        public bool IsPausedAi { get; set; }
 
         public string? Error { get; set; }
 

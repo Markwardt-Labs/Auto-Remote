@@ -97,6 +97,20 @@ public sealed class AgendaServiceTests
     }
 
     [Fact]
+    public async Task AChatThatTheUserPaused_SaysSoAndKeepsWhatWaitsHeld()
+    {
+        state = state with { IsStopped = true, IsPaused = true };
+        inputs = [Queued("first")];
+
+        Agenda current = await Get();
+
+        Assert.True(current.IsPaused);
+        Assert.True(current.IsStopped);
+        Assert.False(current.IsPending);
+        Assert.Equal("Paused · 1 up next", current.Status);
+    }
+
+    [Fact]
     public async Task AChatPausedByAnError_SaysTheErrorAndKeepsWhatWaitsInOrder()
     {
         state = state with { IsStopped = true, Error = "Failed to authenticate", Retry = new WorkStep { Source = ActivitySource.Queue, Text = "again" }, RetryAt = DateTimeOffset.UtcNow, RetryReason = "Failed to authenticate" };

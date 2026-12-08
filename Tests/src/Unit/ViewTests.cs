@@ -777,6 +777,50 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData(360, true, true)]
+    [InlineData(1280, true, false)]
+    [InlineData(1280, false, false)]
+    public async Task HomeView_ShowsThePauseOfTheUserAsAnEntryThatOffersToResumeOnlyWhileTheWorkspaceIsPaused(int width, bool paused, bool resumeNoteToo)
+    {
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetAgenda(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new Agenda { IsStopped = paused, IsPaused = paused });
+        List<ChatMessage> messages = [new ChatMessage { Role = MessageRole.Assistant, Text = "Paused by you.", IsNotice = true, IsPause = true, Time = DateTimeOffset.UtcNow }];
+
+        if (resumeNoteToo)
+        {
+            messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = "Resumed by you.", IsNotice = true, IsResume = true, Time = DateTimeOffset.UtcNow });
+            messages.Add(new ChatMessage { Role = MessageRole.Assistant, Text = "Paused by you.", IsNotice = true, IsPause = true, Time = DateTimeOffset.UtcNow.AddSeconds(1) });
+        }
+
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = messages });
+
+        (string[] visible, int pauses, int resumes, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+
+            for (int attempt = 0; attempt < 100 && screen.Window.GetVisualDescendants().OfType<Border>().Count(border => border.Name == "PauseEntry") < messages.Count(message => message.IsPause); attempt++)
+            {
+                screen.Settle();
+                Thread.Sleep(10);
+            }
+
+            screen.Settle();
+            TouchButton[] buttons = [.. screen.Window.GetVisualDescendants().OfType<TouchButton>().Where(button => button.Name == "PauseResumeButton")];
+            Border first = screen.Window.GetVisualDescendants().OfType<Border>().First(border => border.Name == "PauseEntry");
+            string[] shown = [.. first.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+            return (shown, buttons.Count(button => button.IsEffectivelyVisible), screen.Window.GetVisualDescendants().OfType<Border>().Count(border => border.Name == "ResumeEntry"), screen.Misplaced(first));
+        });
+
+        Assert.Contains("Pause", visible);
+        Assert.Contains("Paused by you.", visible);
+        Assert.Equal(paused ? 1 : 0, pauses);
+        Assert.Equal(resumeNoteToo ? 1 : 0, resumes);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
     [InlineData(360, false)]
     [InlineData(1280, true)]
     public async Task HomeView_ShowsAnAutoCommitInTheChatAsAnEntryOfItsOwnWithItsWholeMessage(int width, bool showWork)
@@ -2596,7 +2640,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Window window = screen.Window;
             TouchButton? Find(string tip) => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && ToolTip.GetTip(button)?.ToString()?.StartsWith(tip, StringComparison.Ordinal) == true);
             bool Indicator() => window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(path => path.Name == "LoopIndicator" && path.IsEffectivelyVisible);
-            bool[] idle = [Find("Saved Prompts") is not null && Find("Resume: ask") is not null && Find("Pause: ask") is null, Find("Loop: send") is not null, Find("Send Options") is not null, Find("Cancel the loop") is not null, Indicator()];
+            bool[] idle = [Find("Saved Prompts") is not null && Find("Resume the") is null && Find("Pause the") is null, Find("Loop: send") is not null, Find("Send Options") is not null, Find("Cancel the loop") is not null, Indicator()];
 
             TouchButton review = OpenPrompts(screen)[0];
             RightClick(WindowOf(review), review);
@@ -2629,7 +2673,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id });
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
             screen.Settle();
-            bool[] working = [Find("Stop the work") is not null, Find("Saved Prompts") is not null, Find("Pause: ask") is { } pause && pause.Classes.Contains("primary"), Find("Resume: ask") is not null];
+            bool[] working = [Find("Stop the work") is not null, Find("Saved Prompts") is not null, Find("Pause the") is { } pause && pause.Classes.Contains("primary"), Find("Resume the") is not null];
             return (idle, conditions, fields, looping, repeat, working);
         });
 
@@ -4650,7 +4694,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (shown, problems, box, above, across);
         });
 
-        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Resume"];
+        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton"];
         Assert.Equal(expected, shown);
         Assert.Empty(problems);
         Assert.True(box >= 70, $"The message box is {box} wide.");
