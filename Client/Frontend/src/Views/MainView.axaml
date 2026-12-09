@@ -10,6 +10,9 @@
         <DataTemplate DataType="local:OfflineViewModel">
           <local:OfflineView />
         </DataTemplate>
+        <DataTemplate DataType="local:SharedViewModel">
+          <local:SharedView />
+        </DataTemplate>
         <DataTemplate DataType="local:HomeViewModel">
           <local:HomeView />
         </DataTemplate>
@@ -34,7 +37,16 @@
       </ContentControl.DataTemplates>
     </ContentControl>
     <Border Background="{DynamicResource Background}" IsVisible="{Binding HasDialog}">
-      <local:ConnectView DataContext="{Binding Dialog}" />
+      <ContentControl Content="{Binding Dialog}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+        <ContentControl.DataTemplates>
+          <DataTemplate DataType="local:ConnectViewModel">
+            <local:ConnectView />
+          </DataTemplate>
+          <DataTemplate DataType="local:SharedDialogViewModel">
+            <local:SharedDialogView />
+          </DataTemplate>
+        </ContentControl.DataTemplates>
+      </ContentControl>
     </Border>
     </Panel>
   </Border>

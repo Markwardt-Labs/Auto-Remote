@@ -299,6 +299,11 @@ internal sealed class SettingsViewModel : ViewModelBase
 
     private async Task Load()
     {
+        if (connection.Guest is not null)
+        {
+            return;
+        }
+
         WorkspaceSettings? read = null;
         int before = edits;
 

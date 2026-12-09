@@ -21,6 +21,12 @@ internal sealed record ConnectionSettings
     public required string AccessKey { get; init; }
 
     /// <summary>
+    /// Gets the guest key to connect with in place of the access key, which then stays empty: the connection reaches the one workspace the key opens, or <see langword="null" /> for the owner's connection.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GuestKey { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the server is one on this machine that is asked for its port and access key through its local channel every time the app connects; <see cref="Port" /> then says which server, and the key is not kept.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

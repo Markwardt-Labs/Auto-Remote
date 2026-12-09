@@ -59,7 +59,8 @@ public sealed class MultiServerTests : IDisposable
         await model.Start();
 
         Assert.Equal(["Work", "Home"], model.Servers.Select(server => server.Name).ToList());
-        Assert.Equal(model.Servers, model.Switcher.Servers);
+        Assert.Equal(model.Servers, model.Switcher.Servers.OfType<ServerSession>());
+        Assert.Same(model.Shared, model.Switcher.Servers[^1]);
         Assert.Same(model.Servers[1], model.Selected);
         Assert.Same(model.Servers[1], model.Switcher.Selected);
         Assert.All(model.Servers, server => Assert.Equal(ServerState.Connected, server.State));
@@ -154,7 +155,7 @@ public sealed class MultiServerTests : IDisposable
         model.Switcher.AddCommand.Execute(null);
 
         Assert.True(model.HasDialog);
-        model.Dialog!.CancelCommand.Execute(null);
+        ((ConnectViewModel)model.Dialog!).CancelCommand.Execute(null);
 
         Assert.Null(model.Dialog);
         Assert.False(model.HasDialog);
@@ -200,14 +201,14 @@ public sealed class MultiServerTests : IDisposable
         await WaitFor(() => model.Servers.Count == 1);
 
         Assert.Null(model.Dialog);
-        Assert.Equal(["Work"], model.Switcher.Servers.Select(server => server.Name).ToList());
+        Assert.Equal(["Work"], model.Switcher.Servers.OfType<ServerSession>().Select(server => server.Name).ToList());
         Assert.Same(model.Servers[0].Home, model.Current);
         secondConnection.Verify(x => x.DisposeAsync(), Times.Once);
         await WaitFor(() => store.Invocations.Any(call => call.Method.Name == nameof(ISettingsStore.Save) && call.Arguments[0] is ClientSettings { Servers.Count: 1 }));
 
         model.Switcher.EditCommand.Execute(null);
-        model.Dialog!.RemoveCommand.Execute(null);
-        model.Dialog!.ConfirmRemoveCommand.Execute(null);
+        ((ConnectViewModel)model.Dialog!).RemoveCommand.Execute(null);
+        ((ConnectViewModel)model.Dialog!).ConfirmRemoveCommand.Execute(null);
         await WaitFor(() => model.Servers.Count == 0);
 
         OfflineViewModel empty = Assert.IsType<OfflineViewModel>(model.Current);

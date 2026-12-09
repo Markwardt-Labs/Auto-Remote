@@ -54,6 +54,9 @@ body { background: var(--background); color: var(--text); font: 15px/1.4 system-
 .dialog-host:empty { display: none; }
 .server-dialog { position: absolute; inset: 0; z-index: 60; background: var(--background); }
 .offline-screen { flex: 1; min-height: 0; display: flex; }
+.guest-key { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.shared-row { display: flex; gap: 6px; margin-bottom: 6px; }
+.shared-row .open { flex: 1; display: flex; justify-content: space-between; text-align: left; }
 .offline-screen .drawer { position: static; width: min(340px, 100%); flex: none; border-right: 1px solid var(--border); }
 .drawer-head .switcher { flex: 1; min-width: 0; margin-right: 8px; }
 .drawer-head .server-switcher { font-size: 18px; }
@@ -1903,6 +1906,8 @@ class Connection {
     this.listeners = new Set();
     this.onclose = null;
     this.closed = false;
+    this.guest = null;
+    this.address = "";
     socket.onmessage = message => this.receive(message.data);
     socket.onclose = () => this.fail();
     socket.onerror = () => this.fail();
@@ -1941,7 +1946,7 @@ class Connection {
       socket.onopen = () => {
         opened = true;
         log(`WebSocket and TLS established with ${url}`);
-        socket.send(JSON.stringify({ accessKey: settings.accessKey }));
+        socket.send(JSON.stringify(settings.guestKey ? { accessKey: "", guestKey: settings.guestKey } : { accessKey: settings.accessKey }));
       };
       socket.onerror = () => finish(reject, new Error(`Could not connect to ${url}. If the server uses a self-signed certificate, open https://${url.slice(6)} once and accept it.`));
       socket.onclose = () => finish(reject, new Error(`The server at ${url} closed the connection.`));
@@ -1954,11 +1959,14 @@ class Connection {
         }
 
         if (reply && reply.accepted === true) {
-          finish(resolve, new Connection(socket));
+          const connection = new Connection(socket);
+          connection.guest = reply.guest ?? null;
+          connection.address = `${settings.host}:${settings.port}`;
+          finish(resolve, connection);
         } else {
           socket.onclose = null;
           socket.close();
-          finish(reject, new Error("The server refused the access key."));
+          finish(reject, new Error(settings.guestKey ? "The server refused the guest key." : "The server refused the access key."));
         }
       };
     });
@@ -2054,6 +2062,9 @@ class Connection {
   moveWorkspaceToFolder(workspaceId, path) { return this.request("MoveWorkspaceToFolder", { workspaceId, path }).then(r => r.workspace); }
   getUsage(service) { return this.request("GetUsage", { service }).then(r => r.usage); }
   getResources() { return this.request("GetResources", {}).then(r => r.resources); }
+  listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
+  createGuestKey(workspaceId, name, expiresAt, limit, force) { return this.request("CreateGuestKey", { workspaceId, name, expiresAt: expiresAt ?? undefined, limit: limit ?? undefined, force }); }
+  revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
   updateLoop(workspaceId, loop, loopStartedAt) { return this.request("UpdateLoop", { workspaceId, loop, loopStartedAt }); }
   cancelLoop(workspaceId, loopStartedAt) { return this.request("CancelLoop", { workspaceId, loopStartedAt }); }
@@ -2384,6 +2395,10 @@ class ResourceFeed {
 
   async refresh() {
     const run = this.run;
+
+    if (this.connection().guest) {
+      return;
+    }
 
     try {
       const report = await this.connection().getResources();
@@ -3570,7 +3585,7 @@ class WorkspaceView {
     this.versionMessage = h("div", { class: "message" });
     this.versionHash = h("div", { class: "hash" });
     this.versionStar = h("span", { class: "star", title: "Uncommitted changes", hidden: true }, "*");
-    this.versionButton = h("button", { class: "version", onclick: event => { event.stopPropagation(); this.versionMenu.hidden = !this.versionMenu.hidden; } }, this.versionStar, this.versionTitle, this.versionTag, this.versionMessage, this.versionHash);
+    this.versionButton = h("button", { class: "version", onclick: event => { event.stopPropagation(); if (!this.connection.guest) { this.versionMenu.hidden = !this.versionMenu.hidden; } } }, this.versionStar, this.versionTitle, this.versionTag, this.versionMessage, this.versionHash);
     const choose = kind => () => { this.versionMenu.hidden = true; this.beginGit(kind); };
     this.versionMenu = h("div", { class: "menu-list", hidden: true },
       h("button", { onclick: choose("commit") }, "Commit"),
@@ -3683,10 +3698,12 @@ class WorkspaceView {
       this.relocateButton,
       h("button", { class: "block danger", onclick: () => this.home.beginDelete() }, "Delete Workspace"));
     workspaceSection.hidden = !!this.sideInfo;
+    this.guestKeys = new GuestKeysPanel(this.connection, this.info.id);
     this.settingsPane = h("div", { class: "pane settings" },
       h("div", { class: "inner stack tight" },
         this.lockedNote,
         ...lockedSections,
+        this.guestKeys.section,
         this.resourcesSection,
         this.detailsSection,
         this.errorsSection,
@@ -3774,6 +3791,10 @@ class WorkspaceView {
   }
 
   async syncSettings() {
+    if (this.connection.guest) {
+      return;
+    }
+
     this.providerLabel.textContent = services[this.info.service]?.label ?? this.info.service;
     const edits = this.settingsEdits;
     const result = await attempt(() => this.connection.getWorkspaceSettings(this.info.id), this.settingsError);
@@ -3883,6 +3904,7 @@ class WorkspaceView {
 
     if (this.settingsOpen) {
       this.loadErrors();
+      this.guestKeys.load();
     }
 
     this.settingsPane.hidden = !this.settingsOpen;
@@ -8717,11 +8739,11 @@ class Home {
     this.titleText = h("span", { class: "name" }, "Auto Remote");
     this.sideMarker = h("span", { class: "side-marker", hidden: true, title: "A side session" }, icon("session"), "Side");
     this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker);
-    this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => this.showLoopEditor() }, icon("loop"));
+    this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => !this.connection.guest && this.showLoopEditor() }, icon("loop"));
     this.limitIndicator = h("button", { class: "flat icon loop-indicator limit-indicator", hidden: true, onclick: () => this.showLimitPause() }, icon("pause"));
     this.notifyButton = h("button", { class: "flat icon loop-indicator notify", hidden: true, onclick: () => this.toggleNotify() }, icon("bell"));
     this.title = h("div", { class: "title serif" }, this.sessionsButton, this.loopIndicator, this.limitIndicator, this.notifyButton);
-    this.gearButton = h("button", { class: "flat gear", title: "Workspace settings", onclick: () => this.active?.toggleSettings() }, "\u2699\uFE0E");
+    this.gearButton = h("button", { class: "flat gear", title: "Workspace settings", hidden: !!this.connection.guest, onclick: () => this.active?.toggleSettings() }, "\u2699\uFE0E");
     this.usageButton = h("button", { class: "flat usage", title: "AI usage limits", onclick: () => this.toggleUsage() });
     this.usageButton.innerHTML = '<svg viewBox="0 0 16 16" width="18" height="18"><path d="M3,13 L3,8 M8,13 L8,3 M13,13 L13,10" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>';
     this.tools = h("div", { class: "tools", hidden: true }, this.usageButton, this.gearButton);
@@ -8755,13 +8777,13 @@ class Home {
     this.topSections = h("div", { class: "top-sections", hidden: true }, this.completedSection, this.runningSection);
     this.serverSwitcher = this.app.manager.switcher();
     this.drawer = h("div", { class: "drawer", hidden: true },
-      h("div", { class: "drawer-head" }, this.serverSwitcher.element, h("button", { class: "flat gear", title: "AI environment settings", onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
+      h("div", { class: "drawer-head" }, this.serverSwitcher.element, h("button", { class: "flat gear", title: "AI environment settings", hidden: !!this.connection.guest, onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
       this.filterInput,
       h("div", { class: "drawer-lists" }, this.topSections, this.drawerList),
       h("div", { class: "actions" },
-        h("button", { class: "block", onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
-        h("button", { class: "block", onclick: () => this.beginNewGroup() }, "New Group"),
-        h("button", { class: "block", onclick: () => this.app.changeServer() }, "Edit Server"),
+        h("button", { class: "block", hidden: !!this.connection.guest, onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
+        h("button", { class: "block", hidden: !!this.connection.guest, onclick: () => this.beginNewGroup() }, "New Group"),
+        h("button", { class: "block", hidden: !!this.connection.guest, onclick: () => this.app.changeServer() }, "Edit Server"),
         h("button", { class: "block", onclick: () => this.app.addServer() }, "Add Server")));
     this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
     this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
@@ -8927,7 +8949,7 @@ class Home {
   updateTitle() {
     const info = this.selected ? this.known(this.activeId) ?? this.selected : null;
     this.titleText.textContent = info ? workspaceName(info) : "Auto Remote";
-    this.sessionsButton.disabled = !info;
+    this.sessionsButton.disabled = !info || !!this.connection.guest;
     this.sideMarker.hidden = !info?.side;
   }
 
@@ -9188,6 +9210,10 @@ class Home {
   }
 
   async refreshSwarm() {
+    if (this.connection.guest) {
+      return;
+    }
+
     if (this.refreshingSwarm) {
       this.refreshSwarmAgain = true;
       return;
@@ -9993,7 +10019,7 @@ class Home {
       }
 
       const workspace = entry.workspace;
-      return this.workspaceRow(workspace, indent, false, h("button", { class: "flat", title: "Move to a group", onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
+      return this.workspaceRow(workspace, indent, false, h("button", { class: "flat", title: "Move to a group", hidden: !!this.connection.guest, onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
     }));
   }
 
@@ -11714,6 +11740,150 @@ class SwarmSettings {
   }
 }
 
+function parseInvitation(text) {
+  const match = /^arguest:\/\/(\[[^\]\s]+\]|[^:\/\s]+):(\d+)\/(ar1\.[^\s\/]+)$/.exec(text.trim());
+  const port = match ? Number.parseInt(match[2], 10) : 0;
+  return match && port >= 1 && port <= 65535 ? { host: match[1].replace(/^\[|\]$/g, ""), port, key: match[3] } : null;
+}
+
+function formatInvitation(host, port, key) {
+  return `arguest://${host.includes(":") ? `[${host}]` : host}:${port}/${key}`;
+}
+
+// The guest keys of one workspace, as its owner sees them in its settings. A new key shows once, as an invitation to copy, because the server keeps only a hash of it.
+class GuestKeysPanel {
+  constructor(connection, workspaceId) {
+    this.connection = connection;
+    this.workspaceId = workspaceId;
+    this.error = new ErrorLine();
+    this.list = h("div", { class: "stack tight" });
+    this.label = h("input", { type: "text", placeholder: "Label" });
+    this.days = h("input", { type: "text", inputMode: "numeric", placeholder: "Days Until Expiry" });
+    this.uses = h("input", { type: "text", inputMode: "numeric", placeholder: "Use Limit" });
+    this.warning = h("div", { class: "error" });
+    this.warningBox = h("div", { class: "stack tight", hidden: true },
+      this.warning,
+      h("button", { class: "block danger", onclick: () => this.create(true) }, "Create Key Anyway"),
+      h("button", { class: "block", onclick: () => this.warn(null) }, "Cancel"));
+    this.invitation = h("textarea", { rows: 3, readOnly: true });
+    this.invitationBox = h("div", { class: "stack tight", hidden: true },
+      this.invitation,
+      h("button", { class: "block", onclick: () => navigator.clipboard?.writeText(this.invitation.value) }, "Copy Invitation"),
+      h("button", { class: "block", onclick: () => { this.invitationBox.hidden = true; this.invitation.value = ""; } }, "Done"));
+    this.section = section("Guest Keys",
+      this.error.element,
+      this.list,
+      this.label,
+      h("div", { style: "display:flex;gap:8px" }, this.days, this.uses),
+      h("button", { class: "block", onclick: () => this.create(false) }, "Create Key"),
+      this.warningBox,
+      this.invitationBox);
+    this.section.hidden = !!connection.guest;
+  }
+
+  async load() {
+    if (this.connection.guest) {
+      return;
+    }
+
+    const result = await attempt(() => this.connection.listGuestKeys(this.workspaceId), this.error);
+
+    if (result.ok) {
+      this.show(result.value);
+    }
+  }
+
+  show(keys) {
+    const rows = [...keys].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(key => {
+      const expired = key.expiresAt && new Date(key.expiresAt) <= new Date();
+      const parts = [key.isRevoked ? "Revoked" : expired ? "Expired" : "Active", key.maxUses ? `${key.uses} of ${key.maxUses} uses` : `${key.uses} uses`];
+
+      if (key.lastUsedAt) {
+        parts.push(`last used ${new Date(key.lastUsedAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`);
+      }
+
+      if (key.expiresAt) {
+        parts.push(`expires ${new Date(key.expiresAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`);
+      }
+
+      if (key.connections > 0) {
+        parts.push(`${key.connections} connected`);
+      }
+
+      return h("div", { class: "guest-key" },
+        h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, parts.join(", "))),
+        h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke"));
+    });
+    this.list.replaceChildren(...rows);
+  }
+
+  warn(message) {
+    this.warning.textContent = message ?? "";
+    this.warningBox.hidden = !message;
+  }
+
+  async create(confirmed) {
+    const label = this.label.value.trim();
+    let expiresAt = null;
+    let limit = null;
+    this.error.set(null);
+
+    if (!label) {
+      this.error.set("Enter a label for the key.");
+      return;
+    }
+
+    if (this.days.value.trim()) {
+      const days = Number(this.days.value.trim());
+
+      if (!Number.isInteger(days) || days < 1) {
+        this.error.set("The days must be a whole number of at least 1.");
+        return;
+      }
+
+      expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+    }
+
+    if (this.uses.value.trim()) {
+      limit = Number(this.uses.value.trim());
+
+      if (!Number.isInteger(limit) || limit < 1) {
+        this.error.set("The uses must be a whole number of at least 1.");
+        return;
+      }
+    }
+
+    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, expiresAt, limit, confirmed), this.error);
+
+    if (result.ok) {
+      const [host, port] = splitAddress(this.connection.address);
+      this.warn(null);
+      this.show(result.value.guestKeys);
+      this.invitation.value = formatInvitation(host, port, result.value.guestKey);
+      this.invitationBox.hidden = false;
+      this.label.value = "";
+      this.days.value = "";
+      this.uses.value = "";
+    } else if (!confirmed && this.error.element.textContent.startsWith("Guests of this workspace can run commands")) {
+      this.warn(this.error.element.textContent);
+      this.error.set(null);
+    }
+  }
+
+  async revoke(key) {
+    const result = await attempt(() => this.connection.revokeGuestKey(this.workspaceId, key.id), this.error);
+
+    if (result.ok) {
+      this.show(result.value);
+    }
+  }
+}
+
+function splitAddress(address) {
+  const colon = address.lastIndexOf(":");
+  return colon > 0 ? [address.slice(0, colon).replace(/^\[|\]$/g, ""), Number.parseInt(address.slice(colon + 1), 10)] : [address, 0];
+}
+
 class ServerDialog {
   constructor(manager, editing) {
     this.manager = manager;
@@ -11814,12 +11984,91 @@ class OfflineScreen {
         h("div", { class: "drawer-lists" }, connecting ? h("div", { class: "progress" }) : "", status),
         h("div", { class: "actions" },
           h("button", { class: "block", hidden: !server || connecting, onclick: () => server.retry() }, "Retry"),
-          h("button", { class: "block", hidden: !server, onclick: () => manager.edit(server) }, "Edit Server"),
+          h("button", { class: "block", hidden: !server || server.isGuest, onclick: () => manager.edit(server) }, "Edit Server"),
           h("button", { class: "block", onclick: () => manager.add() }, "Add Server"))));
   }
 
   dispose() {
     this.switcher.dispose();
+  }
+}
+
+// The Shared entry of the dropdown: the shared workspaces the client opens with a guest key, each with its own connection, and the way to add one.
+class SharedScreen {
+  constructor(manager) {
+    this.manager = manager;
+    this.switcher = manager.switcher();
+    this.list = h("div", {});
+    this.question = h("div", { class: "stack tight", hidden: true });
+    this.element = h("div", { class: "offline-screen" },
+      h("div", { class: "drawer" },
+        h("div", { class: "drawer-head" }, this.switcher.element),
+        h("div", { class: "drawer-lists" }, this.list, this.question),
+        h("div", { class: "actions" },
+          h("button", { class: "block", onclick: () => manager.addShared() }, "Add Shared Workspace"))));
+    this.refresh();
+  }
+
+  refresh() {
+    this.list.replaceChildren(...this.manager.guests.map(server => h("div", { class: "shared-row" },
+      h("button", { class: "block open", onclick: () => this.manager.select(server) }, h("span", {}, server.name), h("span", { class: "muted small" }, server.detail)),
+      h("button", { onclick: () => this.ask(server) }, "Remove"))));
+  }
+
+  ask(server) {
+    this.question.replaceChildren(
+      h("div", {}, `Remove ${server.name} from this client? The key stays valid until its owner revokes it.`),
+      h("button", { class: "block", onclick: () => { this.question.hidden = true; this.manager.removeShared(server); } }, "Remove Shared Workspace"),
+      h("button", { class: "block", onclick: () => { this.question.hidden = true; } }, "Keep Shared Workspace"));
+    this.question.hidden = false;
+  }
+
+  dispose() {
+    this.switcher.dispose();
+  }
+}
+
+// The dialog that adds a shared workspace: asks for the invitation the owner gave out and a name for it.
+class SharedDialog {
+  constructor(manager) {
+    this.manager = manager;
+    this.error = new ErrorLine();
+    this.progress = h("div", { class: "progress", hidden: true });
+    this.name = h("input", { type: "text", placeholder: "Workspace name", autocapitalize: "off", spellcheck: false });
+    this.key = h("input", { type: "password", placeholder: "arguest://", autocomplete: "off" });
+    this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
+    const submit = event => { if (event.key === "Enter") { this.connect(); } };
+    [this.name, this.key].forEach(box => box.addEventListener("keydown", submit));
+    this.element = h("div", { class: "connect server-dialog" },
+      h("div", { class: "form" },
+        h("h1", { class: "serif" }, "Add Shared Workspace"),
+        h("div", { class: "muted" }, "Name"), this.name,
+        h("div", { class: "muted" }, "Invitation"), this.key,
+        this.error.element,
+        this.button,
+        h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
+        this.progress));
+  }
+
+  async connect() {
+    const invitation = parseInvitation(this.key.value);
+
+    if (!invitation) {
+      this.error.set("Paste the invitation the owner gave you.");
+      return;
+    }
+
+    const saved = { id: newId(), name: this.name.value.trim(), host: invitation.host, port: invitation.port, accessKey: "", guestKey: invitation.key };
+    this.progress.hidden = false;
+    this.button.disabled = true;
+    const result = await attempt(() => Connection.open(saved), this.error);
+    this.progress.hidden = true;
+    this.button.disabled = false;
+
+    if (result.ok) {
+      saved.name ||= result.value.guest?.workspaceName || invitation.host;
+      await this.manager.acceptShared(saved, result.value);
+    }
   }
 }
 
@@ -11839,6 +12088,10 @@ class Server {
 
   get name() {
     return this.saved.name;
+  }
+
+  get isGuest() {
+    return !!this.saved.guestKey;
   }
 
   get detail() {
@@ -11876,7 +12129,7 @@ class Server {
 
   // Whether this page is what the user looks at.
   isInFront() {
-    return this.manager.selected === this && document.visibilityState === "visible" && document.hasFocus();
+    return this.manager.selected === this && !this.manager.showingShared && document.visibilityState === "visible" && document.hasFocus();
   }
 
   async start() {
@@ -12047,6 +12300,9 @@ class App {
   constructor(root) {
     this.root = root;
     this.servers = [];
+    this.guests = [];
+    this.showingShared = false;
+    this.sharedScreen = null;
     this.selected = null;
     this.switchers = new Set();
     this.main = h("div", { class: "main" });
@@ -12065,7 +12321,7 @@ class App {
       } else if (hiddenAt && Date.now() - hiddenAt > 3000) {
         hiddenAt = 0;
 
-        for (const server of this.servers) {
+        for (const server of this.every()) {
           server.connection?.drop();
         }
       }
@@ -12095,35 +12351,45 @@ class App {
     return { servers: [], selected: null };
   }
 
+  every() {
+    return [...this.servers, ...this.guests];
+  }
+
   persist() {
-    localStorage.setItem(serversKey, JSON.stringify({ servers: this.servers.map(server => server.saved), selected: this.selected?.saved.id ?? null }));
+    localStorage.setItem(serversKey, JSON.stringify({ servers: this.servers.map(server => server.saved), shared: this.guests.map(server => server.saved), selected: this.selected?.saved.id ?? null, showShared: this.showingShared }));
   }
 
   async start() {
     const stored = this.load();
     this.servers = stored.servers.map(saved => new Server(this, saved));
-    this.selected = this.servers.find(server => server.saved.id === stored.selected) ?? this.servers[0] ?? null;
+    this.guests = (Array.isArray(stored.shared) ? stored.shared : []).map(saved => new Server(this, saved));
+    this.selected = this.every().find(server => server.saved.id === stored.selected) ?? this.servers[0] ?? null;
+    this.showingShared = !!stored.showShared || (!this.selected && this.guests.length > 0);
     this.render();
 
-    if (this.servers.length === 0) {
+    if (this.every().length === 0) {
       this.add();
       return;
     }
 
-    await Promise.all(this.servers.map(server => server.start()));
+    await Promise.all(this.every().map(server => server.start()));
   }
 
   render() {
     this.empty?.dispose();
     this.empty = null;
+    this.sharedScreen?.dispose();
+    this.sharedScreen = null;
 
-    if (!this.selected) {
+    if (this.showingShared) {
+      this.sharedScreen = new SharedScreen(this);
+    } else if (!this.selected) {
       this.empty = new OfflineScreen(this, null, null);
     }
 
-    this.main.replaceChildren(this.selected?.root ?? this.empty.element);
+    this.main.replaceChildren(this.sharedScreen?.element ?? this.selected?.root ?? this.empty.element);
 
-    for (const server of this.servers) {
+    for (const server of this.every()) {
       server.home?.resources.sync();
     }
 
@@ -12132,10 +12398,11 @@ class App {
   }
 
   select(server) {
-    if (this.selected === server) {
+    if (this.selected === server && !this.showingShared) {
       return;
     }
 
+    this.showingShared = false;
     this.selected = server;
     this.persist();
     this.render();
@@ -12144,18 +12411,19 @@ class App {
   // The dropdown of servers for a sidebar, with a plain title while there is none; it follows the servers until it is disposed.
   switcher() {
     const select = h("select", { class: "server-switcher", title: "Server" });
+    const shared = "shared";
     const title = h("h2", { class: "serif" }, "Workspaces");
     const switcher = {
       element: h("div", { class: "switcher" }, title, select),
       refresh: () => {
-        select.replaceChildren(...this.servers.map(server => h("option", { value: server.saved.id }, server.detail ? `${server.name} (${server.detail})` : server.name)));
-        select.value = this.selected?.saved.id ?? "";
-        select.hidden = this.servers.length === 0;
-        title.hidden = this.servers.length > 0;
+        select.replaceChildren(...this.servers.map(server => h("option", { value: server.saved.id }, server.detail ? `${server.name} (${server.detail})` : server.name)), h("option", { value: shared }, "Shared"));
+        select.value = this.showingShared || this.selected?.isGuest ? shared : this.selected?.saved.id ?? "";
+        select.hidden = false;
+        title.hidden = true;
       },
       dispose: () => this.switchers.delete(switcher)
     };
-    select.addEventListener("change", () => this.select(this.servers.find(server => server.saved.id === select.value)));
+    select.addEventListener("change", () => select.value === shared ? this.showShared() : this.select(this.servers.find(server => server.saved.id === select.value)));
     this.switchers.add(switcher);
     switcher.refresh();
     return switcher;
@@ -12165,6 +12433,52 @@ class App {
     for (const switcher of this.switchers) {
       switcher.refresh();
     }
+
+    this.sharedScreen?.refresh();
+  }
+
+  showShared() {
+    if (this.showingShared) {
+      return;
+    }
+
+    this.showingShared = true;
+
+    if (this.selected?.isGuest) {
+      this.selected = this.servers[0] ?? null;
+    }
+
+    this.persist();
+    this.render();
+  }
+
+  addShared() {
+    this.dialogHost.replaceChildren(new SharedDialog(this).element);
+  }
+
+  async acceptShared(saved, connection) {
+    const server = new Server(this, saved);
+    this.guests.push(server);
+    this.closeDialog();
+    this.select(server);
+    await server.open(connection);
+    this.persist();
+  }
+
+  removeShared(server) {
+    if (!this.guests.includes(server)) {
+      return;
+    }
+
+    this.guests = this.guests.filter(item => item !== server);
+    server.dispose();
+
+    if (this.selected === server) {
+      this.selected = this.servers[0] ?? null;
+    }
+
+    this.persist();
+    this.render();
   }
 
   add() {

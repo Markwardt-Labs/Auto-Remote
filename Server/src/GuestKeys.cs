@@ -1,0 +1,356 @@
+namespace Markwardt.AutoRemote.Server;
+
+/// <summary>
+/// The guest keys of the workspaces: made by the owner, checked when a guest connects, and revoked.
+/// </summary>
+internal interface IGuestKeys
+{
+    /// <summary>
+    /// Reads the keys kept in the data folder.
+    /// </summary>
+    /// <param name="dataFolder">The server's data folder.</param>
+    /// <param name="cancellation">Cancels the read.</param>
+    /// <returns>A task that completes once the keys are known.</returns>
+    Task Open(string dataFolder, CancellationToken cancellation);
+
+    /// <summary>
+    /// Makes a key for a workspace.
+    /// </summary>
+    /// <param name="workspaceId">The workspace the key opens.</param>
+    /// <param name="label">Who the key is for.</param>
+    /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
+    /// <param name="maxUses">How many connections the key allows in all, or <see langword="null" /> for any number.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns>The key as listed and its secret, which is not kept and cannot be asked for again.</returns>
+    /// <exception cref="RequestException">The label is empty or too long, the expiry has passed or the limit is below one.</exception>
+    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation);
+
+    /// <summary>
+    /// Lists the keys of a workspace, the newest first.
+    /// </summary>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <returns>The keys.</returns>
+    IReadOnlyList<GuestKeyInfo> List(Guid workspaceId);
+
+    /// <summary>
+    /// Revokes a key and drops the guests connected with it.
+    /// </summary>
+    /// <param name="workspaceId">The workspace the key must belong to.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns><see langword="true" /> if the key exists for that workspace.</returns>
+    Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation);
+
+    /// <summary>
+    /// Revokes every key of a workspace that is gone.
+    /// </summary>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns>A task that completes once the keys are revoked.</returns>
+    Task Forget(Guid workspaceId, CancellationToken cancellation);
+
+    /// <summary>
+    /// Checks the secret a guest presents without using the key up.
+    /// </summary>
+    /// <param name="secret">The key a guest sent.</param>
+    /// <returns>What the key opens, or <see langword="null" /> when it is not a key, was revoked, expired or is used up.</returns>
+    GuestGrant? Find(string secret);
+
+    /// <summary>
+    /// Counts a connection against a key and watches it, so that revoking the key drops it.
+    /// </summary>
+    /// <param name="grant">What <see cref="Find" /> returned.</param>
+    /// <param name="drop">Closes the connection.</param>
+    /// <returns>What ends the watch when the connection ends, or <see langword="null" /> when the key cannot take another connection.</returns>
+    IDisposable? Admit(GuestGrant grant, Action drop);
+}
+
+/// <inheritdoc />
+internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
+{
+    private readonly object gate = new();
+
+    private readonly SemaphoreSlim writing = new(1, 1);
+
+    private readonly List<StoredGuestKey> keys = [];
+
+    private readonly Dictionary<Guid, List<Action>> live = [];
+
+    private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
+
+    private readonly int maxLabel = 80;
+
+    private string path = string.Empty;
+
+    /// <inheritdoc />
+    public async Task Open(string dataFolder, CancellationToken cancellation)
+    {
+        path = Path.Combine(dataFolder, "guestkeys.json");
+
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        List<StoredGuestKey>? read;
+
+        try
+        {
+            read = JsonSerializer.Deserialize<List<StoredGuestKey>>(await File.ReadAllTextAsync(path, cancellation), options);
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"The file '{path}' is not valid JSON: {exception.Message}", exception);
+        }
+
+        lock (gate)
+        {
+            keys.Clear();
+            keys.AddRange(read ?? []);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation)
+    {
+        string trimmed = label.Trim();
+
+        if (trimmed.Length == 0 || trimmed.Length > maxLabel)
+        {
+            throw new RequestException($"The label must be 1 to {maxLabel} characters.");
+        }
+
+        if (expiresAt is { } end && end <= time.GetUtcNow())
+        {
+            throw new RequestException("The expiry must be in the future.");
+        }
+
+        if (maxUses is < 1)
+        {
+            throw new RequestException("The number of connections must be at least 1.");
+        }
+
+        Guid id = Guid.NewGuid();
+        string secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, MaxUses = maxUses, Hash = Hash(secret) };
+
+        lock (gate)
+        {
+            keys.Add(stored);
+        }
+
+        await Save(cancellation);
+        return (Describe(stored), $"ar1.{id:N}.{secret}");
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<GuestKeyInfo> List(Guid workspaceId)
+    {
+        lock (gate)
+        {
+            return [.. keys.Where(key => key.WorkspaceId == workspaceId).OrderByDescending(key => key.CreatedAt).Select(Describe)];
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation)
+    {
+        List<Action> drops;
+
+        lock (gate)
+        {
+            if (keys.FirstOrDefault(key => key.Id == keyId && key.WorkspaceId == workspaceId) is not { } found)
+            {
+                return false;
+            }
+
+            found.IsRevoked = true;
+            drops = Take(keyId);
+        }
+
+        Drop(drops);
+        await Save(cancellation);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task Forget(Guid workspaceId, CancellationToken cancellation)
+    {
+        List<Action> drops = [];
+
+        lock (gate)
+        {
+            foreach (StoredGuestKey key in keys.Where(key => key.WorkspaceId == workspaceId))
+            {
+                key.IsRevoked = true;
+                drops.AddRange(Take(key.Id));
+            }
+        }
+
+        Drop(drops);
+        await Save(cancellation);
+    }
+
+    /// <inheritdoc />
+    public GuestGrant? Find(string secret)
+    {
+        string[] parts = secret.Split('.');
+
+        if (parts.Length != 3 || parts[0] != "ar1" || !Guid.TryParseExact(parts[1], "N", out Guid id))
+        {
+            return null;
+        }
+
+        lock (gate)
+        {
+            if (keys.FirstOrDefault(key => key.Id == id) is not { } found || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Hash(parts[2])), Encoding.UTF8.GetBytes(found.Hash)) || !IsUsable(found))
+            {
+                return null;
+            }
+
+            return new GuestGrant(found.Id, found.WorkspaceId, found.Label);
+        }
+    }
+
+    /// <inheritdoc />
+    public IDisposable? Admit(GuestGrant grant, Action drop)
+    {
+        lock (gate)
+        {
+            if (keys.FirstOrDefault(key => key.Id == grant.KeyId) is not { } found || !IsUsable(found))
+            {
+                return null;
+            }
+
+            found.Uses++;
+            found.LastUsedAt = time.GetUtcNow();
+
+            if (!live.TryGetValue(found.Id, out List<Action>? connections))
+            {
+                live[found.Id] = connections = [];
+            }
+
+            connections.Add(drop);
+        }
+
+        _ = Save(CancellationToken.None);
+        return new Watch(() =>
+        {
+            lock (gate)
+            {
+                if (live.TryGetValue(grant.KeyId, out List<Action>? connections))
+                {
+                    connections.Remove(drop);
+                }
+            }
+        });
+    }
+
+    private string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+
+    private bool IsUsable(StoredGuestKey key) => !key.IsRevoked && (key.ExpiresAt is not { } end || end > time.GetUtcNow()) && (key.MaxUses is not { } max || key.Uses < max);
+
+    private List<Action> Take(Guid keyId)
+    {
+        if (!live.Remove(keyId, out List<Action>? connections))
+        {
+            return [];
+        }
+
+        return connections;
+    }
+
+    private void Drop(List<Action> drops)
+    {
+        foreach (Action drop in drops)
+        {
+            try
+            {
+                drop();
+            }
+            catch (Exception exception) when (exception is IOException or ObjectDisposedException or SocketException)
+            {
+            }
+        }
+    }
+
+    private GuestKeyInfo Describe(StoredGuestKey key) => new()
+    {
+        Id = key.Id,
+        WorkspaceId = key.WorkspaceId,
+        Label = key.Label,
+        CreatedAt = key.CreatedAt,
+        ExpiresAt = key.ExpiresAt,
+        MaxUses = key.MaxUses,
+        Uses = key.Uses,
+        LastUsedAt = key.LastUsedAt,
+        IsRevoked = key.IsRevoked,
+        Connections = live.TryGetValue(key.Id, out List<Action>? connections) ? connections.Count : 0
+    };
+
+    private async Task Save(CancellationToken cancellation)
+    {
+        if (path.Length == 0)
+        {
+            return;
+        }
+
+        await writing.WaitAsync(cancellation);
+
+        try
+        {
+            string text;
+
+            lock (gate)
+            {
+                text = JsonSerializer.Serialize(keys, options);
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            string temporary = path + ".tmp";
+            await File.WriteAllTextAsync(temporary, text, cancellation);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            File.Move(temporary, path, true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+        finally
+        {
+            writing.Release();
+        }
+    }
+
+    private sealed class Watch(Action end) : IDisposable
+    {
+        public void Dispose() => end();
+    }
+
+    private sealed class StoredGuestKey
+    {
+        public Guid Id { get; init; }
+
+        public Guid WorkspaceId { get; init; }
+
+        public string Label { get; init; } = string.Empty;
+
+        public DateTimeOffset CreatedAt { get; init; }
+
+        public DateTimeOffset? ExpiresAt { get; init; }
+
+        public int? MaxUses { get; init; }
+
+        public int Uses { get; set; }
+
+        public DateTimeOffset? LastUsedAt { get; set; }
+
+        public bool IsRevoked { get; set; }
+
+        public string Hash { get; init; } = string.Empty;
+    }
+}

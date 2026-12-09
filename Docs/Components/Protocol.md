@@ -19,8 +19,10 @@ The client opens the WebSocket connection and sends one JSON line (at most 1024 
 | Direction | Property | Type | Meaning |
 | --- | --- | --- | --- |
 | Client to server | `accessKey` | string | The access key the client was configured with; empty for a paired server. |
+| Client to server | `guestKey` | string, optional | A guest key, sent with an empty `accessKey` to connect as a guest; see Guest keys. |
 | Client to server | `peer` | bool, optional | `true` for a paired server of the swarm. |
 | Server to client | `accepted` | bool | `true` if the key was correct. |
+| Server to client | `guest` | object, optional | Sent with the acceptance of a guest key: `workspaceId`, `workspaceName` and the key's `label`. |
 | Server to client | `version` | string | The server's version (`major.minor.patch`), sent only with an acceptance and left out by a server that predates version checks. The Avalonia clients compare it with their own on every connect and reconnect. |
 
 ```json
@@ -29,6 +31,12 @@ The client opens the WebSocket connection and sends one JSON line (at most 1024 
 ```
 
 A paired server of the swarm connects to the same port with `peer: true` and an empty `accessKey`; the server answers `accepted: true` without a version. Such a connection gets no events and takes no requests: what follows are the swarm's own frames, in which a peer pairs with a one-time code or, after a signed hello, exchanges sealed packages.
+
+## Guest keys
+
+A guest key (`ar1.<id>.<secret>`) opens exactly one workspace. The owner creates it with `CreateGuestKey`, which answers the key in `guestKey` once; the server keeps only its SHA-256 hash, with the label, expiry, use limit, use count, last use and the live connections, and lists them with `ListGuestKeys` for auditing. A key that is revoked, expired or used up is rejected like a wrong key, each accepted handshake counts as one use, and `RevokeGuestKey` closes the connections that opened with the key. An invitation is the text `arguest://host:port/key` that clients take in place of address and key. Deleting the workspace removes its keys.
+
+Every connection has a role, owner or guest, and the server checks it on every request before the command runs. A permission table assigns each `RemoteCommand` to exactly one of three sets: scoped to the guest's workspace (prompting, stopping, pausing and resuming, the queue and saved inputs, files, git status and changes, scripts, errors and activity), allowed without a workspace (`ListWorkspaces`, answered with only the guest's workspace, `GetUsage`, `RenderDiagram`), or refused (workspace settings, creating, renaming, moving or deleting workspaces and groups, loops, git history and every git action that changes the repository, side sessions, the swarm, the AI environment, updates and key management). A test fails when a command has no entry or has two. A request for another workspace is refused, and events of other workspaces are not sent to a guest. A guest cannot create keys, so a guest cannot hand the access on. Creating a key for a workspace that is not isolated needs `force`: the server answers an error that says guests can run commands on the whole machine and use the server's AI account until the client sends the request again with `force`, and the `guestKeysWithoutIsolation` setting can turn such keys off.
 
 ## Message formats
 
@@ -204,6 +212,9 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `SetShowWork` | `workspaceId`, `showWork` | `workspace` | Sets whether the chat of the workspace shows the AI's work, for every client: the server keeps it with the workspace (it starts as the `showWork` of `newWorkspaces`) and sends a `ShowWorkChanged` event when it changed. Nothing happens when it already is so. |
 | `GetErrors` | `workspaceId` | `errors` | The errors the AI of the workspace ended with in the last 30 days, the newest first. Entries older than that are removed by the server, when it starts, every 12 hours and whenever the list is read or an error is added. Only the errors of the workspace named are listed. |
 | `TakeSavedInput` | `workspaceId`, `inputId` | `savedInput` | Removes the saved input and answers it, so only one client gets it; refused once it is gone, and for an entry that is still being converted or has an `error`. Every client gets a `SavedInputsChanged` event. |
+| `CreateGuestKey` | `workspaceId`, `name` (label, 1 to 80 characters), optional `expiresAt`, optional `limit` (number of uses), optional `force` | `guestKey`, `guestKeys` | Owner only. Creates a guest key for the workspace; `guestKey` is the only time the key is shown. |
+| `ListGuestKeys` | `workspaceId` | `guestKeys` | Owner only. The keys of the workspace with their use. |
+| `RevokeGuestKey` | `workspaceId`, `keyId` | `guestKeys` | Owner only. Revokes the key and closes the connections made with it. |
 | `UpdateServer` | none | none | Makes the server look for the newest release on GitHub, download its server executable and restart with it, which closes every connection. It then pauses the AI work of every workspace and resumes it after the restart; meanwhile `Prompt`, `ContinueLimitPause`, `CreateSideSession`, `IntegrateSideSession`, `GenerateCommitMessage`, `CloneWorkspace` and the git commands that change or fetch are refused. Answers once the download is complete and the work is paused, which can take minutes, a second before the restart. Refused when there is no newer release, GitHub cannot be reached, the server does not run from an installed executable or the folder is not writable. Not tied to a workspace and allowed in any state. |
 | `ListFiles` | `workspaceId`, optional `path` (relative to the workspace folder; empty or omitted for the folder itself), optional `showHidden` | `files` | Entries matched by a `.filehide` file are left out unless `showHidden` is true. |
 | `ReadFile` | `workspaceId`, `path` (relative to the workspace folder), optional `knownVersion` | `content` | A text file, cut off after 256 KiB, or a whole image file of up to 20 MB (a larger one is refused, except an SVG, which is then read as text). PNG, JPEG, GIF, WebP, BMP and ICO files are told by how their content starts; an SVG by the end of its name. Any other file with a zero byte near its start is refused. |

@@ -89,7 +89,7 @@ public sealed class ServerConnectionTests
         await using ServerConnection connection = new(new ClientWebSocket(), first.Object, null, _ =>
         {
             opened++;
-            return Task.FromResult((new ClientWebSocket(), second.Object, (string?)null));
+            return Task.FromResult((new ClientWebSocket(), second.Object, (string?)null, (GuestIdentity?)null));
         }, Mock.Of<ILog>(), "box:1");
         Guid workspace = Guid.NewGuid();
 
@@ -127,7 +127,7 @@ public sealed class ServerConnectionTests
         await using ServerConnection connection = new(new ClientWebSocket(), first.Object, null, _ =>
         {
             opened++;
-            return Task.FromResult((new ClientWebSocket(), second.Object, (string?)null));
+            return Task.FromResult((new ClientWebSocket(), second.Object, (string?)null, (GuestIdentity?)null));
         }, Mock.Of<ILog>(), "box:1");
         connection.Lost += () => lost++;
         connection.Reconnected += () => reconnected.TrySetResult();
@@ -159,7 +159,7 @@ public sealed class ServerConnectionTests
         Mock<IMessageChannel> first = Channel([], out Channel<RemoteResponse> firstReplies);
         Mock<IMessageChannel> second = Channel([], out _);
         TaskCompletionSource reconnected = new();
-        await using ServerConnection connection = new(new ClientWebSocket(), first.Object, "1.2.3", _ => Task.FromResult((new ClientWebSocket(), second.Object, (string?)"1.3.0")), Mock.Of<ILog>(), "box:1");
+        await using ServerConnection connection = new(new ClientWebSocket(), first.Object, "1.2.3", _ => Task.FromResult((new ClientWebSocket(), second.Object, (string?)"1.3.0", (GuestIdentity?)null)), Mock.Of<ILog>(), "box:1");
         connection.Reconnected += () => reconnected.TrySetResult();
 
         Assert.Equal("1.2.3", connection.ServerVersion);
@@ -181,7 +181,7 @@ public sealed class ServerConnectionTests
         await using ServerConnection connection = new(new ClientWebSocket(), first.Object, null, _ =>
         {
             opened++;
-            return Task.FromResult((new ClientWebSocket(), second.Object, (string?)null));
+            return Task.FromResult((new ClientWebSocket(), second.Object, (string?)null, (GuestIdentity?)null));
         }, Mock.Of<ILog>(), "box:1");
         connection.Reconnected += () => reconnected++;
 

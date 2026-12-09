@@ -16,7 +16,7 @@
         </StackPanel>
         <StackPanel Grid.Row="2" Spacing="8" Margin="0,8,0,0">
           <local:TouchButton Content="Retry" Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-          <local:TouchButton Content="Edit Server" Command="{Binding Switcher.EditCommand}" IsVisible="{Binding HasServer}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <local:TouchButton Content="Edit Server" Command="{Binding Switcher.EditCommand}" IsVisible="{Binding CanEdit}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           <local:TouchButton Content="Add Server" Command="{Binding Switcher.AddCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
         </StackPanel>
       </Grid>

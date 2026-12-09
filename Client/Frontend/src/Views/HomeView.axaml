@@ -39,7 +39,7 @@
             </local:TouchButton>
           </StackPanel>
           <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="4" VerticalAlignment="Center" HorizontalAlignment="Center">
-            <local:TouchButton Name="SessionsButton" Classes="flat sessions" VerticalAlignment="Center" ToolTip.Tip="Sessions of this workspace" Command="{Binding Sessions.ToggleCommand}" IsVisible="{Binding HasSelection}">
+            <local:TouchButton Name="SessionsButton" Classes="flat sessions" VerticalAlignment="Center" ToolTip.Tip="Sessions of this workspace" Command="{Binding Sessions.ToggleCommand}" IsVisible="{Binding HasSessionsButton}">
               <!-- The room beside the marker is its own margin, so the words stand in the middle of the button where there is none. -->
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Name="TitleText" Text="{Binding Title}" Classes="serif" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -87,7 +87,7 @@
                   <Path Name="UsageIcon" Classes="usageIcon" Data="M3,13 L3,8 M8,13 L8,3 M13,13 L13,10" MaxWidth="18" MaxHeight="18" />
                 </Border>
               </local:TouchButton>
-              <local:TouchButton Content="&#x2699;&#xFE0E;" Classes="flat toolbar" FontSize="20" ToolTip.Tip="Workspace settings" Command="{Binding Active.ToggleSettingsCommand}" />
+              <local:TouchButton Content="&#x2699;&#xFE0E;" Classes="flat toolbar" FontSize="20" ToolTip.Tip="Workspace settings" Command="{Binding Active.ToggleSettingsCommand}" IsVisible="{Binding CanManage}" />
             </StackPanel>
             <local:WindowControlsView IsVisible="{Binding IsDesktop}" VerticalAlignment="Center" />
           </StackPanel>
@@ -103,7 +103,7 @@
           <Panel Grid.Column="0" Grid.ColumnSpan="{Binding Span}" MinWidth="120" Background="{DynamicResource Surface}" IsVisible="{Binding ShowFilesPanel, FallbackValue=False}">
            <Grid DataContext="{Binding Files}" RowDefinitions="Auto,Auto,Auto,*">
             <Grid Grid.Row="0" DataContext="{Binding Git}" IsVisible="{Binding IsRepo}">
-              <local:TouchButton Classes="versionSection" Classes.pending="{Binding HasChanges}">
+              <local:TouchButton Classes="versionSection" Classes.pending="{Binding HasChanges}" IsEnabled="{Binding $parent[local:HomeView].DataContext.CanManage}">
                 <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedLeft">
                     <MenuItem Header="Commit" Command="{Binding CommitCommand}" />
@@ -1111,6 +1111,40 @@
                 </StackPanel>
               </Expander>
               <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
+              <Expander Classes="section" Header="Guest Keys" IsExpanded="False" IsVisible="{Binding HasSessionSettings}" DataContext="{Binding $parent[ScrollViewer].DataContext.GuestKeys}">
+                <StackPanel Spacing="8" Margin="0,4,0,8">
+                  <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
+                  <ItemsControl ItemsSource="{Binding Keys}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate>
+                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                          <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Summary}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+                          </StackPanel>
+                          <local:TouchButton Grid.Column="1" Content="Revoke" Classes="danger" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.RevokeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBox Text="{Binding Label}" PlaceholderText="Label" />
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <TextBox Grid.Column="0" Text="{Binding Days}" PlaceholderText="Days Until Expiry" />
+                    <TextBox Grid.Column="1" Text="{Binding Uses}" PlaceholderText="Use Limit" />
+                  </Grid>
+                  <local:TouchButton Content="Create Key" Command="{Binding CreateCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <StackPanel Spacing="8" IsVisible="{Binding HasWarning}">
+                    <TextBlock Text="{Binding Warning}" Classes="error" TextWrapping="Wrap" />
+                    <local:TouchButton Content="Create Key Anyway" Command="{Binding ConfirmCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <local:TouchButton Content="Cancel" Command="{Binding DeclineCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </StackPanel>
+                  <StackPanel Spacing="8" IsVisible="{Binding HasInvitation}">
+                    <TextBox Name="InvitationBox" Text="{Binding Invitation, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" />
+                    <local:TouchButton Content="Copy Invitation" Click="OnCopyInvitationClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <local:TouchButton Content="Done" Command="{Binding DismissCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+              </Expander>
               <Expander Classes="section" Header="Workspace" IsExpanded="False" IsVisible="{Binding HasSessionSettings}">
                 <StackPanel Spacing="8" Margin="0,4,0,8">
                   <local:TouchButton Content="Rename Workspace" Command="{Binding $parent[UserControl].DataContext.BeginRenameCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
@@ -1386,7 +1420,7 @@
           <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,4,0,8">
             <TextBlock Grid.Column="0" Text="Workspaces" Classes="serif" FontSize="22" VerticalAlignment="Center" IsVisible="{Binding !HasSwitcher}" />
             <local:ServerSwitcherView Grid.Column="0" DataContext="{Binding Switcher}" IsVisible="{Binding $parent[Grid].DataContext.HasSwitcher}" VerticalAlignment="Center" Margin="0,0,8,0" />
-            <local:TouchButton Grid.Column="1" Content="&#x2699;&#xFE0E;" Classes="flat" FontSize="20" ToolTip.Tip="AI environment settings" Command="{Binding EnvironmentCommand}" VerticalAlignment="Center" />
+            <local:TouchButton Grid.Column="1" Content="&#x2699;&#xFE0E;" Classes="flat" FontSize="20" ToolTip.Tip="AI environment settings" Command="{Binding EnvironmentCommand}" IsVisible="{Binding CanManage}" VerticalAlignment="Center" />
           </Grid>
           <TextBox Grid.Row="1" Text="{Binding Filter}" PlaceholderText="Filter workspaces" Margin="0,0,0,8" />
           <Grid Name="DrawerLists" Grid.Row="2" RowDefinitions="Auto,*">
@@ -1433,7 +1467,7 @@
                       <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
                       <TextBlock Name="ResourceBadge" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <local:TouchButton Grid.Column="1" Content="↪" Classes="flat" Padding="8,4" ToolTip.Tip="Move to a group" Command="{Binding $parent[ListBox].DataContext.BeginMoveWorkspaceCommand}" CommandParameter="{Binding Workspace}" />
+                    <local:TouchButton Grid.Column="1" Content="↪" Classes="flat" Padding="8,4" ToolTip.Tip="Move to a group" IsVisible="{Binding $parent[ListBox].DataContext.CanManage}" Command="{Binding $parent[ListBox].DataContext.BeginMoveWorkspaceCommand}" CommandParameter="{Binding Workspace}" />
                   </Grid>
                 </Panel>
               </DataTemplate>
@@ -1441,9 +1475,9 @@
           </ListBox>
           </Grid>
           <StackPanel Grid.Row="3" Spacing="8" Margin="0,8,0,0">
-            <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <local:TouchButton Content="New Group" Command="{Binding BeginNewGroupCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <local:TouchButton Content="Edit Server" Command="{Binding ChangeServerCommand}" IsVisible="{Binding HasSwitcher}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" IsVisible="{Binding CanManage}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="New Group" Command="{Binding BeginNewGroupCommand}" IsVisible="{Binding CanManage}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="Edit Server" Command="{Binding ChangeServerCommand}" IsVisible="{Binding CanChangeServer}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
             <local:TouchButton Content="Add Server" Command="{Binding Switcher.AddCommand}" IsVisible="{Binding HasSwitcher}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>
         </Grid>

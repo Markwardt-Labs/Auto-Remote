@@ -26,6 +26,11 @@ internal enum HandshakeOutcome
     Peer,
 
     /// <summary>
+    /// A guest key was accepted.
+    /// </summary>
+    Guest,
+
+    /// <summary>
     /// No complete handshake line arrived in time.
     /// </summary>
     TimedOut

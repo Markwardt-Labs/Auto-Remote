@@ -11,8 +11,10 @@ internal sealed class OfflineViewModel : ViewModelBase
     /// <param name="switcher">The dropdown of servers shown in the sidebar.</param>
     /// <param name="hasServer">Whether the screen stands for a saved server, which can be tried again, rather than for none.</param>
     /// <param name="layout">How a focused workspace lays out its conversation and files.</param>
-    public OfflineViewModel(ServerSwitcherViewModel switcher, bool hasServer, ClientLayout layout)
+    /// <param name="canEdit">Whether the saved server can be changed, which a shared workspace cannot.</param>
+    public OfflineViewModel(ServerSwitcherViewModel switcher, bool hasServer, ClientLayout layout, bool canEdit = true)
     {
+        CanEdit = hasServer && canEdit;
         Switcher = switcher;
         HasServer = hasServer;
         IsDesktop = layout == ClientLayout.Panels;
@@ -43,6 +45,11 @@ internal sealed class OfflineViewModel : ViewModelBase
     /// Gets a value indicating whether the screen stands for a saved server.
     /// </summary>
     public bool HasServer { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the button that changes the saved server shows.
+    /// </summary>
+    public bool CanEdit { get; }
 
     /// <summary>
     /// Gets a value indicating whether the client is a desktop one, whose sidebar sits beside the content rather than covering it.

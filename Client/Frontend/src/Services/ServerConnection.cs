@@ -26,6 +26,16 @@ internal interface IServerConnection : IAsyncDisposable
     string? ServerVersion { get; }
 
     /// <summary>
+    /// Gets who the server took this connection for when it was made with a guest key, which may only reach one workspace, or <see langword="null" /> for the owner.
+    /// </summary>
+    GuestIdentity? Guest { get; }
+
+    /// <summary>
+    /// Gets the address the connection reaches the server at, as <c>host:port</c>.
+    /// </summary>
+    string? Address { get; }
+
+    /// <summary>
     /// Drops the connection and opens a new one, for a connection that may have died silently, such as when the app was in the background; <see cref="Reconnected" /> is raised once it is open.
     /// </summary>
     /// <param name="cancellation">Cancels the wait.</param>
@@ -947,6 +957,38 @@ internal interface IServerConnection : IAsyncDisposable
     Task<Agenda> GetAgenda(Guid id, CancellationToken cancellation);
 
     /// <summary>
+    /// Lists the guest keys of a workspace, the newest first. Only the owner may.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The keys.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IReadOnlyList<GuestKeyInfo>> ListGuestKeys(Guid id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Creates a guest key for a workspace. Only the owner may.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="label">Who the key is for.</param>
+    /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
+    /// <param name="maxUses">How many connections the key allows in all, or <see langword="null" /> for any number.</param>
+    /// <param name="confirmed">Whether the owner confirmed the warning that a guest of a workspace that is not isolated can run commands on the whole machine.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The secret of the new key, which cannot be asked for again, and the keys of the workspace.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys)> CreateGuestKey(Guid id, string label, DateTimeOffset? expiresAt, int? maxUses, bool confirmed, CancellationToken cancellation);
+
+    /// <summary>
+    /// Revokes a guest key, which drops the guests connected with it. Only the owner may.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The keys of the workspace.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation);
+
+    /// <summary>
     /// Reads a page of the activity of a workspace, the newest first.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1146,8 +1188,8 @@ internal interface IServerConnection : IAsyncDisposable
         public async Task<IServerConnection> Connect(ConnectionSettings settings, CancellationToken cancellation)
         {
             ConnectionSettings resolved = await Resolve(settings, cancellation);
-            (ClientWebSocket socket, IMessageChannel channel, string? version) = await Open(resolved, cancellation);
-            return new ServerConnection(socket, channel, version, async token => await Open(await Resolve(settings, token), token), log, $"{resolved.Host}:{resolved.Port}", environment);
+            (ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest) = await Open(resolved, cancellation);
+            return new ServerConnection(socket, channel, version, async token => await Open(await Resolve(settings, token), token), log, $"{resolved.Host}:{resolved.Port}", environment, guest);
         }
 
         private async Task<ConnectionSettings> Resolve(ConnectionSettings settings, CancellationToken cancellation)
@@ -1161,7 +1203,7 @@ internal interface IServerConnection : IAsyncDisposable
             return settings with { Host = handover.Host, Port = handover.Port, AccessKey = handover.Key, Fingerprint = handover.Fingerprint };
         }
 
-        private async Task<(ClientWebSocket socket, IMessageChannel channel, string? version)> Open(ConnectionSettings settings, CancellationToken cancellation)
+        private async Task<(ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest)> Open(ConnectionSettings settings, CancellationToken cancellation)
         {
             ClientWebSocket socket = new();
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -1210,7 +1252,7 @@ internal interface IServerConnection : IAsyncDisposable
                 log.Write($"WebSocket and TLS established with {server} (certificate SHA-256 {fingerprint})");
                 stage = "the key handshake";
                 IMessageChannel channel = channels.Create(new WebSocketLineStream(socket));
-                await channel.Send(new HandshakeRequest { AccessKey = settings.AccessKey }, limit.Token);
+                await channel.Send(new HandshakeRequest { AccessKey = settings.GuestKey is null ? settings.AccessKey : string.Empty, GuestKey = settings.GuestKey }, limit.Token);
                 HandshakeResponse? reply = await channel.Receive<HandshakeResponse>(limit.Token);
 
                 if (reply is null)
@@ -1220,11 +1262,11 @@ internal interface IServerConnection : IAsyncDisposable
 
                 if (!reply.Accepted)
                 {
-                    throw new UnauthorizedAccessException("The server rejected the access key.");
+                    throw new UnauthorizedAccessException(settings.GuestKey is null ? "The server rejected the access key." : "The server rejected the guest key.");
                 }
 
                 log.Write($"Connected to {server}");
-                return (socket, channel, reply.Version);
+                return (socket, channel, reply.Version, reply.Guest);
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             {
@@ -1255,7 +1297,8 @@ internal sealed class ServerConnection : IServerConnection
     /// <param name="log">Receives a line when the connection is lost.</param>
     /// <param name="server">The host and port, for the log.</param>
     /// <param name="environment">Reads an environment variable of this machine, or <see langword="null" /> to read the process's own.</param>
-    public ServerConnection(ClientWebSocket socket, IMessageChannel channel, string? version, Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version)>> reopen, ILog log, string server, Func<string, string?>? environment = null)
+    /// <param name="guest">Who the server took the connection for when it was made with a guest key, or <see langword="null" /> for the owner.</param>
+    public ServerConnection(ClientWebSocket socket, IMessageChannel channel, string? version, Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest)>> reopen, ILog log, string server, Func<string, string?>? environment = null, GuestIdentity? guest = null)
     {
         this.environment = environment ?? Environment.GetEnvironmentVariable;
         this.log = log;
@@ -1263,6 +1306,7 @@ internal sealed class ServerConnection : IServerConnection
         this.socket = socket;
         this.channel = channel;
         ServerVersion = version;
+        Guest = guest;
         this.reopen = reopen;
         reading = Read(channel);
     }
@@ -1273,7 +1317,7 @@ internal sealed class ServerConnection : IServerConnection
 
     private readonly string server;
 
-    private readonly Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version)>> reopen;
+    private readonly Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest)>> reopen;
 
     private readonly SynchronizationContext? context = SynchronizationContext.Current;
 
@@ -1308,6 +1352,12 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public string? ServerVersion { get; private set; }
+
+    /// <inheritdoc />
+    public GuestIdentity? Guest { get; private set; }
+
+    /// <inheritdoc />
+    public string? Address => server;
 
     /// <inheritdoc />
     public async Task Reconnect(CancellationToken cancellation)
@@ -1622,6 +1672,19 @@ internal sealed class ServerConnection : IServerConnection
     public async Task<Agenda> GetAgenda(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetAgenda, WorkspaceId = id }, cancellation)).Agenda ?? throw Malformed();
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<GuestKeyInfo>> ListGuestKeys(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ListGuestKeys, WorkspaceId = id }, cancellation)).GuestKeys ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys)> CreateGuestKey(Guid id, string label, DateTimeOffset? expiresAt, int? maxUses, bool confirmed, CancellationToken cancellation)
+    {
+        RemoteResponse response = await Send(new() { Id = 0, Command = RemoteCommand.CreateGuestKey, WorkspaceId = id, Name = label, ExpiresAt = expiresAt, Limit = maxUses, Force = confirmed }, cancellation);
+        return (response.GuestKey ?? throw Malformed(), response.GuestKeys ?? throw Malformed());
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RevokeGuestKey, WorkspaceId = id, KeyId = keyId }, cancellation)).GuestKeys ?? throw Malformed();
+
+    /// <inheritdoc />
     public async Task<ActivityPage> GetActivity(Guid id, string? before, int limit, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetActivity, WorkspaceId = id, Before = before, Limit = limit }, cancellation)).Activity ?? throw Malformed();
 
     /// <inheritdoc />
@@ -1725,11 +1788,12 @@ internal sealed class ServerConnection : IServerConnection
 
             await reading;
             log.Write($"Reconnecting to {server}");
-            (ClientWebSocket opened, IMessageChannel openedChannel, string? openedVersion) = await reopen(cancellation);
+            (ClientWebSocket opened, IMessageChannel openedChannel, string? openedVersion, GuestIdentity? openedGuest) = await reopen(cancellation);
             socket.Dispose();
             socket = opened;
             channel = openedChannel;
             ServerVersion = openedVersion;
+            Guest = openedGuest;
             lost = false;
             reading = Read(openedChannel);
             Post(Reconnected);

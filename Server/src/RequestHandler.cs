@@ -23,6 +23,13 @@ internal interface IRequestHandler
     Task<RemoteResponse> Handle(RemoteRequest request, object owner, CancellationToken cancellation);
 
     /// <summary>
+    /// Makes a connection a guest, who from then on may only do what <see cref="IGuestPermissions" /> allows, about the one workspace its key opens.
+    /// </summary>
+    /// <param name="owner">The connection.</param>
+    /// <param name="grant">What its key opens.</param>
+    void Admit(object owner, GuestGrant grant);
+
+    /// <summary>
     /// Releases what a connection holds once it ends.
     /// </summary>
     /// <param name="owner">Identifies the connection.</param>
@@ -30,9 +37,15 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
+
+    private readonly ConcurrentDictionary<object, GuestGrant> admitted = new();
+
+    private readonly IGuestPermissions allowed = permissions ?? new GuestPermissions();
+
+    private bool guestKeysWithoutIsolation = true;
 
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
@@ -67,6 +80,13 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     /// <inheritdoc />
     public async Task Open(ServerConfig config, CancellationToken cancellation)
     {
+        guestKeysWithoutIsolation = config.GuestKeysWithoutIsolation;
+
+        if (guests is not null)
+        {
+            await guests.Open(config.DataFolder, cancellation);
+        }
+
         await host.Configure(config, cancellation);
         prompts.Configure(cancellation);
         scripts.Configure(config, cancellation);
@@ -101,11 +121,19 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     }
 
     /// <inheritdoc />
+    public void Admit(object owner, GuestGrant grant) => admitted[owner] = grant;
+
     public async Task<RemoteResponse> Handle(RemoteRequest request, object owner, CancellationToken cancellation)
     {
         try
         {
-            return await Dispatch(request, owner, cancellation) with { Id = request.Id };
+            if (admitted.TryGetValue(owner, out GuestGrant? guest) && allowed.Refusal(request, guest.WorkspaceId) is { } refusal)
+            {
+                throw new RequestException(refusal);
+            }
+
+            RemoteResponse answer = await Dispatch(request, owner, cancellation);
+            return (guest is not null && answer.Catalog is { } catalog ? answer with { Catalog = allowed.Narrow(catalog, guest.WorkspaceId) } : answer) with { Id = request.Id };
         }
         catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
         {
@@ -296,6 +324,12 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await queue.Cancel(deleting.Id);
                 await loops.Cancel(deleting.Id);
                 await workspaces.Delete(deleting.Id, request.DeleteFolder, cancellation);
+
+                if (guests is not null)
+                {
+                    await guests.Forget(deleting.Id, cancellation);
+                }
+
                 journal.Delete(deleting.Id);
                 await prompts.Forget(deleting, request.DeleteFolder);
                 return new RemoteResponse { Id = 0 };
@@ -384,6 +418,38 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.ContinueLimitPause:
                 await guard.Continue(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0 };
+            case RemoteCommand.CreateGuestKey:
+                IGuestKeys store = Guests();
+                Guid shared = RequireWorkspace(request);
+                await workspaces.Get(shared, cancellation);
+
+                if (workspaces.GetSide(shared) is not null)
+                {
+                    throw new RequestException("A side session cannot have guest keys. Create the key for its workspace.");
+                }
+
+                if (!guestKeysWithoutIsolation)
+                {
+                    throw new RequestException("This server only allows guest keys for isolated workspaces.");
+                }
+
+                if (request.Force != true)
+                {
+                    throw new RequestException("Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to create the key anyway.");
+                }
+
+                (GuestKeyInfo _, string secret) = await store.Create(shared, Require(request.Name, "label"), request.ExpiresAt, request.Limit, cancellation);
+                return new RemoteResponse { Id = 0, GuestKey = secret, GuestKeys = store.List(shared) };
+            case RemoteCommand.ListGuestKeys:
+                await workspaces.Get(RequireWorkspace(request), cancellation);
+                return new RemoteResponse { Id = 0, GuestKeys = Guests().List(RequireWorkspace(request)) };
+            case RemoteCommand.RevokeGuestKey:
+                if (!await Guests().Revoke(RequireWorkspace(request), request.KeyId ?? throw new RequestException("The request needs a key."), cancellation))
+                {
+                    throw new RequestException("The guest key no longer exists.");
+                }
+
+                return new RemoteResponse { Id = 0, GuestKeys = Guests().List(RequireWorkspace(request)) };
             case RemoteCommand.GetErrors:
                 return new RemoteResponse { Id = 0, Errors = await errors.List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.GetSwarm:
@@ -550,6 +616,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     /// <inheritdoc />
     public void Disconnect(object owner)
     {
+        admitted.TryRemove(owner, out _);
+
         if (watches.TryRemove(owner, out IReadOnlyList<IDisposable>? watching))
         {
             Stop(watching);
@@ -861,6 +929,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     }
 
     private Guid RequireWorkspace(RemoteRequest request) => request.WorkspaceId ?? throw new RequestException("The request needs a workspace.");
+
+    private IGuestKeys Guests() => guests ?? throw new RequestException("This server does not offer guest keys.");
 
     private string Require(string? value, string field) => value ?? throw new RequestException($"The request needs a {field}.");
 }

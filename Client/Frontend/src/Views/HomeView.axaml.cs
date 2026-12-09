@@ -758,6 +758,14 @@ public sealed partial class HomeView : UserControl
         }
     }
 
+    private async void OnCopyInvitationClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if ((sender as Control)?.DataContext is GuestKeysViewModel { Invitation: { } invitation } && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(invitation);
+        }
+    }
+
     private async void OnCopyNameClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
         if (NodeOf(sender) is { } node && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)

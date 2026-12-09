@@ -189,4 +189,14 @@ public sealed record RemoteResponse
     /// Gets a page of activity, answering <see cref="RemoteCommand.GetActivity" />.
     /// </summary>
     public ActivityPage? Activity { get; init; }
+
+    /// <summary>
+    /// Gets the guest keys of a workspace, answering <see cref="RemoteCommand.ListGuestKeys" />, <see cref="RemoteCommand.CreateGuestKey" /> and <see cref="RemoteCommand.RevokeGuestKey" />.
+    /// </summary>
+    public IReadOnlyList<GuestKeyInfo>? GuestKeys { get; init; }
+
+    /// <summary>
+    /// Gets the secret of the key that <see cref="RemoteCommand.CreateGuestKey" /> made, which is shown only once.
+    /// </summary>
+    public string? GuestKey { get; init; }
 }

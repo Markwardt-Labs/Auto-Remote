@@ -14,4 +14,9 @@ public sealed record HandshakeResponse
     /// Gets the version of the server, sent only with an acceptance; it is <see langword="null" /> from a server that predates the update system.
     /// </summary>
     public string? Version { get; init; }
+
+    /// <summary>
+    /// Gets who the server took the connection for when a guest key was accepted, or <see langword="null" /> for the owner.
+    /// </summary>
+    public GuestIdentity? Guest { get; init; }
 }

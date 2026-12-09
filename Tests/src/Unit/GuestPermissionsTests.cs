@@ -1,0 +1,94 @@
+namespace Markwardt.AutoRemote.Tests.Unit;
+
+public sealed class GuestPermissionsTests
+{
+    private readonly GuestPermissions permissions = new();
+
+    private readonly Guid workspaceId = Guid.NewGuid();
+
+    [Fact]
+    public void EveryCommandHasExactlyOneDecision()
+    {
+        foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>())
+        {
+            int decisions = new[] { permissions.Scoped.Contains(command), permissions.Unscoped.Contains(command), permissions.Denied.Contains(command) }.Count(decided => decided);
+
+            Assert.True(decisions == 1, $"{command} has {decisions} decisions in the guest permission table; every command needs exactly one.");
+        }
+    }
+
+    [Theory]
+    [InlineData(RemoteCommand.SetWorkspaceSettings)]
+    [InlineData(RemoteCommand.GetWorkspaceSettings)]
+    [InlineData(RemoteCommand.SetAiEnvironment)]
+    [InlineData(RemoteCommand.GetAiEnvironment)]
+    [InlineData(RemoteCommand.CreateWorkspace)]
+    [InlineData(RemoteCommand.DeleteWorkspace)]
+    [InlineData(RemoteCommand.RenameWorkspace)]
+    [InlineData(RemoteCommand.ListFolders)]
+    [InlineData(RemoteCommand.UpdateServer)]
+    [InlineData(RemoteCommand.GetSwarm)]
+    [InlineData(RemoteCommand.GitCommit)]
+    [InlineData(RemoteCommand.CreateGuestKey)]
+    [InlineData(RemoteCommand.ListGuestKeys)]
+    [InlineData(RemoteCommand.RevokeGuestKey)]
+    [InlineData(RemoteCommand.GetResources)]
+    [InlineData(RemoteCommand.CreateSideSession)]
+    public void SettingsOtherWorkspacesAccountsUpdatesAndKeyManagementAreRefusedEvenForTheGuestsWorkspace(RemoteCommand command) => Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId));
+
+    [Theory]
+    [InlineData(RemoteCommand.Prompt)]
+    [InlineData(RemoteCommand.StopWorkspace)]
+    [InlineData(RemoteCommand.PauseWorkspace)]
+    [InlineData(RemoteCommand.ResumeAutomation)]
+    [InlineData(RemoteCommand.QueueInput)]
+    [InlineData(RemoteCommand.SaveInput)]
+    [InlineData(RemoteCommand.ReadFile)]
+    [InlineData(RemoteCommand.RunScript)]
+    [InlineData(RemoteCommand.GetGitStatus)]
+    public void ThePromptingStoppingQueueDraftFileScriptAndGitStatusCommandsAreAllowedForTheGuestsWorkspaceOnly(RemoteCommand command)
+    {
+        Assert.Null(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId));
+        Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = Guid.NewGuid() }, workspaceId));
+        Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command }, workspaceId));
+    }
+
+    [Fact]
+    public void ListingWorkspacesNeedsNoWorkspaceAndTheAnswerIsNarrowedToTheGuestsOne()
+    {
+        Guid other = Guid.NewGuid();
+        WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "G" };
+        WorkspaceCatalog catalog = new()
+        {
+            Groups = [group],
+            Workspaces = [new WorkspaceInfo { Id = workspaceId, Folder = "/a", GroupId = group.Id }, new WorkspaceInfo { Id = other, Folder = "/b" }],
+            Sessions = [new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/c" }],
+            Busy = [workspaceId, other],
+            Looping = [other],
+            Queued = [workspaceId],
+            Finished = [new FinishedWorkspace { WorkspaceId = other, At = DateTimeOffset.UtcNow }, new FinishedWorkspace { WorkspaceId = workspaceId, At = DateTimeOffset.UtcNow }],
+            Delegations = [new WorkspaceDelegation { WorkspaceId = other, From = "x", Title = "t" }]
+        };
+
+        WorkspaceCatalog narrowed = permissions.Narrow(catalog, workspaceId);
+
+        Assert.Null(permissions.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.ListWorkspaces }, workspaceId));
+        Assert.Empty(narrowed.Groups);
+        Assert.Equal(workspaceId, Assert.Single(narrowed.Workspaces).Id);
+        Assert.Null(narrowed.Workspaces[0].GroupId);
+        Assert.Empty(narrowed.Sessions);
+        Assert.Equal([workspaceId], narrowed.Busy);
+        Assert.Empty(narrowed.Looping);
+        Assert.Equal([workspaceId], narrowed.Queued);
+        Assert.Equal(workspaceId, Assert.Single(narrowed.Finished).WorkspaceId);
+        Assert.Empty(narrowed.Delegations);
+    }
+
+    [Fact]
+    public void AGuestOnlySeesTheEventsOfItsWorkspace()
+    {
+        Assert.True(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = workspaceId }, workspaceId));
+        Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = Guid.NewGuid() }, workspaceId));
+        Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.SwarmChanged, WorkspaceId = Guid.Empty }, workspaceId));
+    }
+}

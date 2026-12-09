@@ -1,0 +1,257 @@
+namespace Markwardt.AutoRemote.Client;
+
+/// <summary>
+/// The guest keys of one workspace, as the owner sees them in its settings: the keys with their use, creating a key and revoking one. A new key is shown once, as an invitation to copy, because the server keeps only a hash of it.
+/// </summary>
+internal sealed class GuestKeysViewModel : ViewModelBase
+{
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GuestKeysViewModel" /> class.
+    /// </summary>
+    /// <param name="connection">The server connection.</param>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <param name="time">The clock that tells the day an expiry is counted from.</param>
+    public GuestKeysViewModel(IServerConnection connection, Guid workspaceId, TimeProvider? time = null)
+    {
+        this.connection = connection;
+        this.workspaceId = workspaceId;
+        this.time = time ?? TimeProvider.System;
+        CanManage = connection.Guest is null;
+        CreateCommand = new AsyncCommand(_ => Create(false));
+        ConfirmCommand = new AsyncCommand(_ => Create(true));
+        DeclineCommand = new AsyncCommand(_ =>
+        {
+            Warning = null;
+            return Task.CompletedTask;
+        });
+        RevokeCommand = new AsyncCommand(key => Revoke(key as GuestKeyRow));
+        DismissCommand = new AsyncCommand(_ =>
+        {
+            Invitation = null;
+            return Task.CompletedTask;
+        });
+    }
+
+    private readonly IServerConnection connection;
+
+    private readonly Guid workspaceId;
+
+    private readonly TimeProvider time;
+
+    private readonly string confirmation = "Guests of this workspace can run commands";
+
+    private string label = string.Empty;
+
+    private string days = string.Empty;
+
+    private string uses = string.Empty;
+
+    private string? warning;
+
+    private string? invitation;
+
+    /// <summary>
+    /// Gets a value indicating whether the keys can be managed, which a guest's connection cannot.
+    /// </summary>
+    public bool CanManage { get; }
+
+    /// <summary>
+    /// Gets the keys of the workspace, newest first.
+    /// </summary>
+    public ObservableCollection<GuestKeyRow> Keys { get; } = [];
+
+    /// <summary>
+    /// Gets or sets the label of the key to create, which says who it is for.
+    /// </summary>
+    public string Label
+    {
+        get => label;
+        set => Set(ref label, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the number of days the key to create works for, or empty for a key that does not expire.
+    /// </summary>
+    public string Days
+    {
+        get => days;
+        set => Set(ref days, value);
+    }
+
+    /// <summary>
+    /// Gets or sets how many times the key to create may be used to connect, or empty for no limit.
+    /// </summary>
+    public string Uses
+    {
+        get => uses;
+        set => Set(ref uses, value);
+    }
+
+    /// <summary>
+    /// Gets the warning the owner has to confirm before the key is created, or <see langword="null" /> when there is none.
+    /// </summary>
+    public string? Warning
+    {
+        get => warning;
+        private set
+        {
+            if (Set(ref warning, value))
+            {
+                Raise(nameof(HasWarning));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether a warning waits for confirmation.
+    /// </summary>
+    public bool HasWarning => warning is not null;
+
+    /// <summary>
+    /// Gets the invitation of the key that was just created, or <see langword="null" /> once it was dismissed.
+    /// </summary>
+    public string? Invitation
+    {
+        get => invitation;
+        private set
+        {
+            if (Set(ref invitation, value))
+            {
+                Raise(nameof(HasInvitation));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the invitation of a new key shows.
+    /// </summary>
+    public bool HasInvitation => invitation is not null;
+
+    /// <summary>
+    /// Gets the command that creates a key.
+    /// </summary>
+    public AsyncCommand CreateCommand { get; }
+
+    /// <summary>
+    /// Gets the command that creates the key after the warning.
+    /// </summary>
+    public AsyncCommand ConfirmCommand { get; }
+
+    /// <summary>
+    /// Gets the command that drops the warning and creates nothing.
+    /// </summary>
+    public AsyncCommand DeclineCommand { get; }
+
+    /// <summary>
+    /// Gets the command that revokes the key given as its parameter.
+    /// </summary>
+    public AsyncCommand RevokeCommand { get; }
+
+    /// <summary>
+    /// Gets the command that hides the invitation of the new key.
+    /// </summary>
+    public AsyncCommand DismissCommand { get; }
+
+    /// <summary>
+    /// Reads the keys of the workspace.
+    /// </summary>
+    /// <returns>A task that completes once they are listed.</returns>
+    public async Task Load()
+    {
+        if (!CanManage)
+        {
+            return;
+        }
+
+        IReadOnlyList<GuestKeyInfo>? read = null;
+
+        if (await Attempt(async () => read = await connection.ListGuestKeys(workspaceId, CancellationToken.None)) && read is not null)
+        {
+            Show(read);
+        }
+    }
+
+    private void Show(IReadOnlyList<GuestKeyInfo> keys)
+    {
+        Keys.Clear();
+
+        foreach (GuestKeyInfo key in keys.OrderByDescending(key => key.CreatedAt))
+        {
+            Keys.Add(new GuestKeyRow(key));
+        }
+    }
+
+    private async Task Create(bool confirmed)
+    {
+        int? limit = null;
+        DateTimeOffset? expires = null;
+
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            Error = "Enter a label for the key.";
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(days))
+        {
+            if (!int.TryParse(days, out int count) || count < 1)
+            {
+                Error = "The days must be a whole number of at least 1.";
+                return;
+            }
+
+            expires = time.GetUtcNow().AddDays(count);
+        }
+
+        if (!string.IsNullOrWhiteSpace(uses))
+        {
+            if (!int.TryParse(uses, out int count) || count < 1)
+            {
+                Error = "The uses must be a whole number of at least 1.";
+                return;
+            }
+
+            limit = count;
+        }
+
+        (string Secret, IReadOnlyList<GuestKeyInfo> Keys)? made = null;
+
+        try
+        {
+            if (await Attempt(async () => made = await connection.CreateGuestKey(workspaceId, label.Trim(), expires, limit, confirmed, CancellationToken.None)) && made is { } result)
+            {
+                Warning = null;
+                Show(result.Keys);
+                (string host, int port) = Split(connection.Address);
+                Invitation = new Invitation(host, port, result.Secret).ToString();
+                Label = string.Empty;
+                Days = string.Empty;
+                Uses = string.Empty;
+            }
+        }
+        finally
+        {
+            if (!confirmed && Error is { } message && message.StartsWith(confirmation, StringComparison.Ordinal))
+            {
+                Warning = message;
+                Error = null;
+            }
+        }
+    }
+
+    private async Task Revoke(GuestKeyRow? key)
+    {
+        IReadOnlyList<GuestKeyInfo>? read = null;
+
+        if (key is not null && await Attempt(async () => read = await connection.RevokeGuestKey(workspaceId, key.Id, CancellationToken.None)) && read is not null)
+        {
+            Show(read);
+        }
+    }
+
+    private (string Host, int Port) Split(string? address)
+    {
+        int colon = address?.LastIndexOf(':') ?? -1;
+        return colon > 0 && int.TryParse(address![(colon + 1)..], out int port) ? (address[..colon], port) : (address ?? string.Empty, 0);
+    }
+}

@@ -46,9 +46,14 @@ internal sealed class MainViewModel : ViewModelBase
             Preferences = preferences
         };
         empty = new OfflineViewModel(Switcher, false, layout);
+        shared = new SharedViewModel(Switcher, layout);
+        Switcher.Servers.Add(shared);
         current = empty;
-        Switcher.Chosen += server => _ = Select(server);
+        Switcher.Chosen += choice => _ = Choose(choice);
         Switcher.AddRequested += () => ShowDialog(null);
+        shared.AddRequested += ShowSharedDialog;
+        shared.Opened += session => _ = Select(session);
+        shared.RemoveRequested += session => _ = RemoveShared(session);
         Switcher.EditRequested += () =>
         {
             if (selected is not null)
@@ -62,11 +67,17 @@ internal sealed class MainViewModel : ViewModelBase
 
     private readonly OfflineViewModel empty;
 
+    private readonly SharedViewModel shared;
+
     private readonly List<ServerSession> sessions = [];
+
+    private readonly List<ServerSession> guests = [];
+
+    private bool showingShared;
 
     private ServerSession? selected;
 
-    private ConnectViewModel? dialog;
+    private ViewModelBase? dialog;
 
     private Guid? requested;
 
@@ -90,9 +101,14 @@ internal sealed class MainViewModel : ViewModelBase
     public ServerSession? Selected => selected;
 
     /// <summary>
-    /// Gets the dialog that adds or changes a server, or <see langword="null" /> when none is open.
+    /// Gets the shared workspaces entry of the dropdown and its screen.
     /// </summary>
-    public ConnectViewModel? Dialog
+    public SharedViewModel Shared => shared;
+
+    /// <summary>
+    /// Gets the dialog that adds or changes a server, or adds a shared workspace, or <see langword="null" /> when none is open.
+    /// </summary>
+    public ViewModelBase? Dialog
     {
         get => dialog;
         private set
@@ -102,7 +118,7 @@ internal sealed class MainViewModel : ViewModelBase
                 return;
             }
 
-            dialog?.Stop();
+            (dialog as ConnectViewModel)?.Stop();
 
             if (Set(ref dialog, value))
             {
@@ -180,7 +196,13 @@ internal sealed class MainViewModel : ViewModelBase
             Attach(server);
         }
 
-        Choose(sessions.FirstOrDefault(session => session.Id == saved.Selected) ?? sessions.FirstOrDefault());
+        foreach (SavedServer server in saved.Shared)
+        {
+            Attach(server);
+        }
+
+        ServerSession? chosen = sessions.Concat(guests).FirstOrDefault(session => session.Id == saved.Selected) ?? sessions.FirstOrDefault();
+        Place(chosen, saved.ShowShared || (chosen is null && guests.Count > 0));
 
         if (requested is { } wanted)
         {
@@ -192,13 +214,13 @@ internal sealed class MainViewModel : ViewModelBase
             }
         }
 
-        if (sessions.Count == 0)
+        if (sessions.Count == 0 && guests.Count == 0)
         {
             ShowDialog(null);
             return;
         }
 
-        await Task.WhenAll(sessions.Select(session => session.Start()));
+        await Task.WhenAll(sessions.Concat(guests).Select(session => session.Start()));
     }
 
     /// <summary>
@@ -208,7 +230,7 @@ internal sealed class MainViewModel : ViewModelBase
     /// <returns>A task that completes once the workspace is shown, or at once when the request is left waiting.</returns>
     public async Task Focus(Guid workspaceId)
     {
-        ServerSession? owner = sessions.FirstOrDefault(session => session.Home?.Knows(workspaceId) == true) ?? selected;
+        ServerSession? owner = sessions.Concat(guests).FirstOrDefault(session => session.Home?.Knows(workspaceId) == true) ?? selected;
 
         if (owner is null)
         {
@@ -228,7 +250,7 @@ internal sealed class MainViewModel : ViewModelBase
     /// Replaces every connection with a fresh one after the app was away for a while, since a connection that was open then may have died without telling, and the screens read what they missed.
     /// </summary>
     /// <returns>A task that completes once the new connections are open or their servers cannot be reached.</returns>
-    public Task Resume() => Task.WhenAll(sessions.Select(session => session.Resume()));
+    public Task Resume() => Task.WhenAll(sessions.Concat(guests).Select(session => session.Resume()));
 
     private void HomeChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -249,35 +271,61 @@ internal sealed class MainViewModel : ViewModelBase
             }
         };
         session.ChangeServerRequested += () => ShowDialog(session);
-        sessions.Add(session);
-        Switcher.Servers.Add(session);
+
+        if (session.IsGuest)
+        {
+            guests.Add(session);
+            shared.Workspaces.Add(session);
+        }
+        else
+        {
+            sessions.Add(session);
+            Switcher.Add(session);
+        }
+
         return session;
     }
 
-    private void Choose(ServerSession? session)
+    private void Choose(ServerSession? session) => Place(session, false);
+
+    private void Place(ServerSession? session, bool listing)
     {
         selected = session;
-        Switcher.Show(session);
+        showingShared = listing;
+        Switcher.Show(listing || session?.IsGuest == true ? shared : session);
         Place();
         Show();
     }
 
+    private async Task Choose(ServerChoice choice)
+    {
+        if (choice is SharedViewModel)
+        {
+            Place(selected is { IsGuest: true } ? sessions.FirstOrDefault() : selected, true);
+            await Persist();
+        }
+        else if (choice is ServerSession session)
+        {
+            await Select(session);
+        }
+    }
+
     private async Task Select(ServerSession session)
     {
-        if (sessions.Contains(session))
+        if (sessions.Contains(session) || guests.Contains(session))
         {
             Choose(session);
             await Persist();
         }
     }
 
-    private void Show() => Current = selected?.Screen ?? empty;
+    private void Show() => Current = showingShared ? shared : selected?.Screen ?? empty;
 
     private void Place()
     {
-        foreach (ServerSession session in sessions)
+        foreach (ServerSession session in sessions.Concat(guests))
         {
-            session.IsInFront = isInFront && ReferenceEquals(session, selected);
+            session.IsInFront = isInFront && !showingShared && ReferenceEquals(session, selected);
         }
     }
 
@@ -285,7 +333,7 @@ internal sealed class MainViewModel : ViewModelBase
     {
         try
         {
-            await services.Store.Save(new ClientSettings { Servers = [.. sessions.Select(session => session.Saved)], Selected = selected?.Id }, CancellationToken.None);
+            await services.Store.Save(new ClientSettings { Servers = [.. sessions.Select(session => session.Saved)], Shared = [.. guests.Select(session => session.Saved)], Selected = selected?.Id, ShowShared = showingShared }, CancellationToken.None);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -300,6 +348,39 @@ internal sealed class MainViewModel : ViewModelBase
         connect.Removed += async () => await Remove(editing);
         Dialog = connect;
         _ = connect.Watch();
+    }
+
+    private void ShowSharedDialog()
+    {
+        SharedDialogViewModel adding = new(services.Factory, $"{services.Info.Name} {services.Info.Version}");
+        adding.Connected += async (opened, server) =>
+        {
+            ServerSession session = Attach(server);
+            Choose(session);
+            Dialog = null;
+            await session.Replace(server, opened);
+            await Persist();
+        };
+        adding.Cancelled += () => Dialog = null;
+        Dialog = adding;
+    }
+
+    private async Task RemoveShared(ServerSession session)
+    {
+        if (!guests.Remove(session))
+        {
+            return;
+        }
+
+        shared.Workspaces.Remove(session);
+
+        if (ReferenceEquals(selected, session))
+        {
+            Place(sessions.FirstOrDefault(), true);
+        }
+
+        await session.DisposeAsync();
+        await Persist();
     }
 
     private async Task Accept(ServerSession? editing, IServerConnection opened, SavedServer server)
@@ -332,7 +413,7 @@ internal sealed class MainViewModel : ViewModelBase
 
         if (ReferenceEquals(selected, session))
         {
-            Choose(sessions.FirstOrDefault());
+            Place(sessions.FirstOrDefault(), showingShared);
         }
 
         await session.DisposeAsync();

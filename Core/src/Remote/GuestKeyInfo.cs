@@ -1,0 +1,57 @@
+namespace Markwardt.AutoRemote;
+
+/// <summary>
+/// A guest key of a workspace as its owner sees it; the secret is never part of it.
+/// </summary>
+public sealed record GuestKeyInfo
+{
+    /// <summary>
+    /// Gets the identifier of the key.
+    /// </summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>
+    /// Gets the workspace the key opens.
+    /// </summary>
+    public required Guid WorkspaceId { get; init; }
+
+    /// <summary>
+    /// Gets the label that tells who the key is for.
+    /// </summary>
+    public required string Label { get; init; }
+
+    /// <summary>
+    /// Gets when the key was created.
+    /// </summary>
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>
+    /// Gets when the key stops working, or <see langword="null" /> when it does not expire.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>
+    /// Gets how many connections the key allows in all, or <see langword="null" /> for any number.
+    /// </summary>
+    public int? MaxUses { get; init; }
+
+    /// <summary>
+    /// Gets how many connections were made with the key.
+    /// </summary>
+    public int Uses { get; init; }
+
+    /// <summary>
+    /// Gets when a guest last connected with the key, or <see langword="null" /> if none did.
+    /// </summary>
+    public DateTimeOffset? LastUsedAt { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the key was revoked.
+    /// </summary>
+    public bool IsRevoked { get; init; }
+
+    /// <summary>
+    /// Gets how many guests are connected with the key now.
+    /// </summary>
+    public int Connections { get; init; }
+}

@@ -22,15 +22,15 @@ internal sealed class ServerSwitcherViewModel : ViewModelBase
                 EditRequested?.Invoke();
                 return Task.CompletedTask;
             },
-            () => selected is not null);
+            () => selected is ServerSession);
     }
 
-    private ServerSession? selected;
+    private ServerChoice? selected;
 
     /// <summary>
-    /// Raised when the user picks a server in the dropdown.
+    /// Raised when the user picks an entry in the dropdown.
     /// </summary>
-    public event Action<ServerSession>? Chosen;
+    public event Action<ServerChoice>? Chosen;
 
     /// <summary>
     /// Raised when the user asks to add a server.
@@ -43,9 +43,9 @@ internal sealed class ServerSwitcherViewModel : ViewModelBase
     public event Action? EditRequested;
 
     /// <summary>
-    /// Gets the servers, in the order they were added.
+    /// Gets the entries: the servers in the order they were added, then the Shared entry.
     /// </summary>
-    public ObservableCollection<ServerSession> Servers { get; } = [];
+    public ObservableCollection<ServerChoice> Servers { get; } = [];
 
     /// <summary>
     /// Gets a value indicating whether there is a server to switch to.
@@ -53,9 +53,9 @@ internal sealed class ServerSwitcherViewModel : ViewModelBase
     public bool HasServers => Servers.Count > 0;
 
     /// <summary>
-    /// Gets or sets the server shown; setting it from the dropdown switches to it.
+    /// Gets or sets the entry shown; setting it from the dropdown switches to it.
     /// </summary>
-    public ServerSession? Selected
+    public ServerChoice? Selected
     {
         get => selected;
         set
@@ -79,10 +79,16 @@ internal sealed class ServerSwitcherViewModel : ViewModelBase
     public AsyncCommand EditCommand { get; }
 
     /// <summary>
-    /// Marks a server as the shown one without switching to it.
+    /// Adds a server before the Shared entry.
     /// </summary>
-    /// <param name="server">The server, or <see langword="null" /> for none.</param>
-    public void Show(ServerSession? server)
+    /// <param name="server">The server.</param>
+    public void Add(ServerSession server) => Servers.Insert(Servers.Count > 0 && Servers[^1] is SharedViewModel ? Servers.Count - 1 : Servers.Count, server);
+
+    /// <summary>
+    /// Marks an entry as the shown one without switching to it.
+    /// </summary>
+    /// <param name="server">The entry, or <see langword="null" /> for none.</param>
+    public void Show(ServerChoice? server)
     {
         if (Set(ref selected, server, nameof(Selected)))
         {

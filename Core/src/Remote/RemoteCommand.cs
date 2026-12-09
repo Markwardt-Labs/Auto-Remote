@@ -569,5 +569,20 @@ public enum RemoteCommand
     /// <summary>
     /// Replaces the text of the queued input <see cref="RemoteRequest.InputId" /> of <see cref="RemoteRequest.WorkspaceId" /> with <see cref="RemoteRequest.Text" />, leaving it queued where it is. Answered in <see cref="RemoteResponse.SavedInputs" />.
     /// </summary>
-    EditQueuedInput
+    EditQueuedInput,
+
+    /// <summary>
+    /// Creates a guest key for a workspace; owner only.
+    /// </summary>
+    CreateGuestKey,
+
+    /// <summary>
+    /// Lists the guest keys of a workspace; owner only.
+    /// </summary>
+    ListGuestKeys,
+
+    /// <summary>
+    /// Revokes a guest key and drops the guests connected with it; owner only.
+    /// </summary>
+    RevokeGuestKey
 }

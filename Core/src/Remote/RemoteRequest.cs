@@ -229,4 +229,14 @@ public sealed record RemoteRequest
     /// Gets for <see cref="RemoteCommand.CreateSideSession" /> whether the session is brought into the main one by itself once its work is done; when omitted, it is when a first task is given.
     /// </summary>
     public bool? BringIn { get; init; }
+
+    /// <summary>
+    /// Gets for <see cref="RemoteCommand.RevokeGuestKey" /> the key to revoke.
+    /// </summary>
+    public Guid? KeyId { get; init; }
+
+    /// <summary>
+    /// Gets for <see cref="RemoteCommand.CreateGuestKey" /> when the key stops working; it does not expire when omitted. The label is <see cref="Name" /> and the number of connections it allows <see cref="Limit" />, and <see cref="Force" /> confirms creating it for a workspace that is not isolated.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
 }

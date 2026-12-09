@@ -1,0 +1,15 @@
+# Guest keys
+
+A guest key lets another person prompt one workspace without the access key of the server. The wire side (handshake, commands, the permission table) is in the protocol document; this is how the server holds it together.
+
+## Keys
+
+`GuestKeys` stores `guestkeys.json` in the data folder: per key an identifier, the workspace, the label, creation, optional expiry and use limit, the use count, the last use, whether it was revoked, and the SHA-256 hash of the secret. The secret exists only in the answer to `CreateGuestKey`. The handshake finds the key by the identifier inside the token and compares hashes in constant time, so a wrong secret and an unknown key look the same. Admitting a connection counts a use and registers a callback that drops the connection, which `Revoke` calls; the count of those callbacks is the live connections shown in the list.
+
+## Roles
+
+A connection is an owner's unless the handshake produced a `GuestGrant`. `ConnectionServer` hands the grant to `RequestHandler` keyed by the connection's `TcpClient`, and the handler asks `GuestPermissions` before dispatching every request of an admitted connection. The table is three sets (scoped to the granted workspace, allowed without a workspace, refused) and a test enumerates `RemoteCommand` so that adding a command without deciding who may use it fails the build. A command that names a workspace other than the granted one is refused for a guest, `ListWorkspaces` is narrowed to the granted workspace, and the event queue of a guest connection drops events of other workspaces.
+
+## Isolation policy
+
+No workspace is isolated yet, so `guestKeysWithoutIsolation` (default on) is the only policy: with it on, creating a key needs the client to confirm the warning (`force`); with it off, creation is refused. A future isolation feature makes isolated workspaces the ones that need no confirmation and can flip the default.

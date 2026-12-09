@@ -1,0 +1,19 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Markwardt.AutoRemote.Client.SharedDialogView"
+             x:CompileBindings="False">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel MaxWidth="440" Margin="24,48" Spacing="14" VerticalAlignment="Center">
+      <TextBlock Text="Add Shared Workspace" Classes="serif" FontSize="34" HorizontalAlignment="Center" Margin="0,0,0,18" />
+      <TextBlock Text="Name" Classes="muted" />
+      <TextBox Text="{Binding Name}" PlaceholderText="Workspace name" />
+      <TextBlock Text="Invitation" Classes="muted" />
+      <TextBox Text="{Binding Key}" PasswordChar="•" PlaceholderText="arguest://" />
+      <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
+      <Button Content="Connect" Command="{Binding ConnectCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,0,0" />
+      <Button Content="Cancel" Command="{Binding CancelCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+      <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Foreground="{DynamicResource Accent}" />
+      <TextBlock Text="{Binding Version}" Classes="muted" FontSize="12" HorizontalAlignment="Center" Margin="0,16,0,0" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

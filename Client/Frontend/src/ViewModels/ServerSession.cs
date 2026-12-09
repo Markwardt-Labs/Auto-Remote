@@ -3,7 +3,7 @@ namespace Markwardt.AutoRemote.Client;
 /// <summary>
 /// One server the client keeps a connection to: owns the connection, its main screen and the screens that replace it, and keeps trying to reach the server while it is down.
 /// </summary>
-internal sealed class ServerSession : ViewModelBase, IAsyncDisposable
+internal sealed class ServerSession : ServerChoice, IAsyncDisposable
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="ServerSession" /> class.
@@ -16,7 +16,7 @@ internal sealed class ServerSession : ViewModelBase, IAsyncDisposable
         Saved = saved;
         this.services = services;
         this.switcher = switcher;
-        offline = new OfflineViewModel(switcher, true, services.Layout);
+        offline = new OfflineViewModel(switcher, true, services.Layout, saved.Connection.GuestKey is null);
         offline.RetryRequested += () => _ = RetryNow();
         offline.Begin();
         screen = offline;
@@ -72,6 +72,11 @@ internal sealed class ServerSession : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
+    /// Gets a value indicating whether the session is a shared workspace, reached with a guest key, rather than a server.
+    /// </summary>
+    public bool IsGuest => saved.Connection.GuestKey is not null;
+
+    /// <summary>
     /// Gets the identifier of the server.
     /// </summary>
     public Guid Id => saved.Id;
@@ -79,7 +84,7 @@ internal sealed class ServerSession : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// Gets the name the server is listed under.
     /// </summary>
-    public string Name => saved.Name;
+    public override string Name => saved.Name;
 
     /// <summary>
     /// Gets how the connection stands.
@@ -99,7 +104,7 @@ internal sealed class ServerSession : ViewModelBase, IAsyncDisposable
     /// <summary>
     /// Gets a short note on the connection for the dropdown: empty while the server is connected.
     /// </summary>
-    public string Detail => state switch
+    public override string Detail => state switch
     {
         ServerState.Connecting => "Connecting…",
         ServerState.Offline => "Offline",
@@ -416,9 +421,17 @@ internal sealed class ServerSession : ViewModelBase, IAsyncDisposable
 
         connection = opened;
         State = ServerState.Connected;
-        UpdateViewModel updating = update ??= Track(opened);
 
-        if (IsMismatched(opened))
+        if (IsGuest && IsMismatched(opened))
+        {
+            await Close();
+            GoOffline("The server runs another version of Auto Remote than this app.");
+            return;
+        }
+
+        UpdateViewModel? updating = IsGuest ? null : update ??= Track(opened);
+
+        if (updating is not null && IsMismatched(opened))
         {
             VersionMismatchViewModel mismatch = new(services.Info, opened, updating);
             mismatch.ChangeServerRequested += () => ChangeServerRequested?.Invoke();

@@ -40,4 +40,59 @@ public sealed class HandshakeTests
 
         Assert.Equal(HandshakeOutcome.Invalid, outcome);
     }
+
+    private async Task<(HandshakeOutcome outcome, string reply, GuestGrant? granted)> RunGuest(string sent, bool workspaceExists = true)
+    {
+        Guid workspaceId = Guid.NewGuid();
+        GuestGrant grant = new(Guid.NewGuid(), workspaceId, "Ada");
+        Mock<IGuestKeys> guests = new();
+        guests.Setup(x => x.Find("ar1.good")).Returns(grant);
+        Mock<IWorkspaceManager> workspaces = new();
+        workspaces.Setup(x => x.Get(workspaceId, It.IsAny<CancellationToken>())).Returns(workspaceExists ? Task.FromResult(new WorkspaceInfo { Id = workspaceId, Folder = "/work/app" }) : Task.FromException<WorkspaceInfo>(new RequestException("gone")));
+        using DuplexStream stream = new(Encoding.UTF8.GetBytes(sent));
+        GuestGrant? granted = null;
+        HandshakeOutcome outcome = await new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), guests.Object, workspaces.Object).Perform(stream, "secret", CancellationToken.None, found => granted = found);
+        return (outcome, Encoding.UTF8.GetString(stream.Written.ToArray()), granted);
+    }
+
+    [Fact]
+    public async Task Perform_AcceptsAGuestKeyAndTellsTheGuestWhichWorkspaceItOpens()
+    {
+        (HandshakeOutcome outcome, string reply, GuestGrant? granted) = await RunGuest("{\"accessKey\":\"\",\"guestKey\":\"ar1.good\"}\n");
+
+        Assert.Equal(HandshakeOutcome.Guest, outcome);
+        Assert.NotNull(granted);
+        Assert.Contains("\"accepted\":true", reply);
+        Assert.Contains("\"version\":\"1.2.3\"", reply);
+        Assert.Contains($"\"workspaceId\":\"{granted!.WorkspaceId}\",\"workspaceName\":\"app\",\"label\":\"Ada\"", reply);
+    }
+
+    [Theory]
+    [InlineData("{\"accessKey\":\"\",\"guestKey\":\"ar1.bad\"}\n")]
+    [InlineData("{\"accessKey\":\"secret\",\"guestKey\":\"ar1.bad\"}\n")]
+    public async Task Perform_DeniesAnUnknownGuestKeyEvenWithTheOwnersKey(string sent)
+    {
+        (HandshakeOutcome outcome, string reply, GuestGrant? granted) = await RunGuest(sent);
+
+        Assert.Equal(HandshakeOutcome.WrongKey, outcome);
+        Assert.Null(granted);
+        Assert.Equal("{\"accepted\":false}\n", reply);
+    }
+
+    [Fact]
+    public async Task Perform_DeniesAGuestKeyWhoseWorkspaceIsGone()
+    {
+        (HandshakeOutcome outcome, string reply, _) = await RunGuest("{\"accessKey\":\"\",\"guestKey\":\"ar1.good\"}\n", false);
+
+        Assert.Equal(HandshakeOutcome.WrongKey, outcome);
+        Assert.Equal("{\"accepted\":false}\n", reply);
+    }
+
+    [Fact]
+    public async Task Perform_DeniesAGuestKeyOnAServerWithoutGuestKeys()
+    {
+        (HandshakeOutcome outcome, _) = await Run("{\"accessKey\":\"\",\"guestKey\":\"ar1.good\"}\n", "secret");
+
+        Assert.Equal(HandshakeOutcome.WrongKey, outcome);
+    }
 }

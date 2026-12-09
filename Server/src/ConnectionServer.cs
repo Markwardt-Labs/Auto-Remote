@@ -25,7 +25,7 @@ internal interface IConnectionServer
 }
 
 /// <inheritdoc />
-internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IPeerListener? peers = null) : IConnectionServer
+internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IPeerListener? peers = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null) : IConnectionServer
 {
     private readonly TimeSpan timeout = TimeSpan.FromSeconds(5);
 
@@ -97,10 +97,12 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                     return;
                 }
 
-                HandshakeOutcome outcome = await handshake.Perform(stream, accessKey, cancellation);
+                GuestGrant? grant = null;
+                HandshakeOutcome outcome = await handshake.Perform(stream, accessKey, cancellation, found => grant = found);
                 log.Write(outcome switch
                 {
                     HandshakeOutcome.Accepted => $"Accepted {remote}",
+                    HandshakeOutcome.Guest => $"Accepted guest {remote}",
                     HandshakeOutcome.Peer => $"Swarm connection from {remote}",
                     HandshakeOutcome.WrongKey => $"Refused {remote}: wrong key",
                     HandshakeOutcome.TimedOut => $"Refused {remote}: no handshake line within {timeout.TotalSeconds:0} seconds, connection closed without a reply",
@@ -118,13 +120,37 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                     }, remote, cancellation);
                 }
 
-                if (outcome == HandshakeOutcome.Accepted)
+                IDisposable? admission = null;
+
+                if (outcome == HandshakeOutcome.Guest)
+                {
+                    admission = grant is null ? null : guests?.Admit(grant, client.Close);
+
+                    if (admission is null)
+                    {
+                        log.Write($"Dropped guest {remote}: the key cannot take another connection");
+                        return;
+                    }
+
+                    handler.Admit(client, grant!);
+                }
+
+                using IDisposable? watching = admission;
+
+                if (outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest)
                 {
                     DateTime connected = DateTime.UtcNow;
                     IMessageChannel channel = channels.Create(stream);
                     SemaphoreSlim writing = new(1, 1);
                     Channel<RemoteEvent> queue = Channel.CreateUnbounded<RemoteEvent>();
-                    using IDisposable subscription = events.Subscribe(remoteEvent => queue.Writer.TryWrite(remoteEvent));
+                    IGuestPermissions allowed = permissions ?? new GuestPermissions();
+                    using IDisposable subscription = events.Subscribe(remoteEvent =>
+                    {
+                        if (grant is null || allowed.Sees(remoteEvent, grant.WorkspaceId))
+                        {
+                            queue.Writer.TryWrite(remoteEvent);
+                        }
+                    });
                     Task pushing = Push(channel, writing, queue.Reader, cancellation);
 
                     try

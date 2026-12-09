@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.SharedView"
+             x:CompileBindings="False">
+  <Grid ColumnDefinitions="Auto,*">
+    <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0" Width="340" Padding="12">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <Panel Grid.Row="0" Margin="8,4,0,8">
+          <local:ServerSwitcherView DataContext="{Binding Switcher}" />
+        </Panel>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+          <StackPanel Spacing="8" Margin="8,4">
+            <ItemsControl ItemsSource="{Binding Workspaces}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                    <local:TouchButton Grid.Column="0" Command="{Binding $parent[ItemsControl].DataContext.OpenCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" />
+                      </Grid>
+                    </local:TouchButton>
+                    <local:TouchButton Grid.Column="1" Content="Remove" Command="{Binding $parent[ItemsControl].DataContext.RemoveCommand}" CommandParameter="{Binding}" Margin="6,0,0,0" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <StackPanel Spacing="8" IsVisible="{Binding IsRemoving}">
+              <TextBlock Text="{Binding RemoveQuestion}" TextWrapping="Wrap" />
+              <local:TouchButton Content="Remove Shared Workspace" Command="{Binding ConfirmRemoveCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <local:TouchButton Content="Keep Shared Workspace" Command="{Binding KeepCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Spacing="8" Margin="0,8,0,0">
+          <local:TouchButton Content="Add Shared Workspace" Command="{Binding AddCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

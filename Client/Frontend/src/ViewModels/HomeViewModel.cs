@@ -366,6 +366,26 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool HasSwitcher => Switcher is not null;
 
     /// <summary>
+    /// Gets a value indicating whether the connection is a guest's, which reaches one workspace and shows none of the controls that change settings, workspaces, servers or keys.
+    /// </summary>
+    public bool IsGuest => connection.Guest is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether the controls that manage workspaces and settings show, which they do not for a guest.
+    /// </summary>
+    public bool CanManage => connection.Guest is null;
+
+    /// <summary>
+    /// Gets a value indicating whether the button for the sessions of the workspace shows.
+    /// </summary>
+    public bool HasSessionsButton => HasSelection && CanManage;
+
+    /// <summary>
+    /// Gets a value indicating whether the drawer offers to change the shown server, which a shared workspace has none to change.
+    /// </summary>
+    public bool CanChangeServer => HasSwitcher && CanManage;
+
+    /// <summary>
     /// Gets what the workspaces take of the server's computer, which the workspace settings show for the focused workspace and the workspace list for the working ones.
     /// </summary>
     public ResourcesViewModel Resources { get; }
@@ -436,6 +456,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             _ = Usage.Show(value?.Service);
 
             Raise(nameof(HasSelection));
+            Raise(nameof(HasSessionsButton));
             RaiseSession();
             RefreshSessions();
 
@@ -1237,6 +1258,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private async Task RefreshSwarm()
     {
+        if (IsGuest)
+        {
+            return;
+        }
+
         if (refreshingSwarm)
         {
             refreshSwarmAgain = true;

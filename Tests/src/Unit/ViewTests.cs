@@ -5575,7 +5575,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (workspaceSections, workspaceOpen, workspaceWidth, globalSections, globalOpen, globalWidth, opens);
         });
 
-        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Workspace"], workspaceSections);
+        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Guest Keys", "Workspace"], workspaceSections);
         Assert.All(workspaceOpen, open => Assert.False(open));
         Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation", "Swarm"], globalSections);
         Assert.All(globalOpen, open => Assert.False(open));
