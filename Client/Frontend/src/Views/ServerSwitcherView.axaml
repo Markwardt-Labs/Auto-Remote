@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Markwardt.AutoRemote.Client.ServerSwitcherView"
+             x:CompileBindings="False">
+  <ComboBox Name="ServerList" ItemsSource="{Binding Servers}" SelectedItem="{Binding Selected, Mode=TwoWay}" HorizontalAlignment="Stretch" FontSize="18">
+    <ComboBox.ItemTemplate>
+      <DataTemplate>
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Grid.Column="0" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="muted" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" />
+        </Grid>
+      </DataTemplate>
+    </ComboBox.ItemTemplate>
+  </ComboBox>
+</UserControl>

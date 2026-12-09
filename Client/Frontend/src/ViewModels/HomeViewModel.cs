@@ -356,6 +356,16 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public UsageViewModel Usage { get; }
 
     /// <summary>
+    /// Gets the dropdown that switches between servers, shown in the drawer, or <see langword="null" /> when the client keeps a single connection.
+    /// </summary>
+    public ServerSwitcherViewModel? Switcher { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the drawer shows the dropdown of servers.
+    /// </summary>
+    public bool HasSwitcher => Switcher is not null;
+
+    /// <summary>
     /// Gets what the workspaces take of the server's computer, which the workspace settings show for the focused workspace and the workspace list for the working ones.
     /// </summary>
     public ResourcesViewModel Resources { get; }
@@ -408,6 +418,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             }
 
             IsDrawerOpen = false;
+            Raise(nameof(IsDrawerOpen));
+            Resources.IsListed = IsDrawerOpen;
             IsUsageOpen = false;
             EditMode = EditMode.None;
             _ = active?.Settings.Apply();
@@ -557,11 +569,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public string Title => (selected is null ? "Auto Remote" : sideSessions.FirstOrDefault(session => session.Id == active?.Workspace.Id)?.Name ?? selected.Name) + (isOffline ? " (reconnecting…)" : string.Empty);
 
     /// <summary>
-    /// Gets or sets a value indicating whether the workspace list drawer is open.
+    /// Gets or sets a value indicating whether the workspace list drawer is open. It is always open while no workspace is.
     /// </summary>
     public bool IsDrawerOpen
     {
-        get => isDrawerOpen;
+        get => isDrawerOpen || selected is null;
         set
         {
             if (Set(ref isDrawerOpen, value))
@@ -847,6 +859,13 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets the command that closes the showing dialog.
     /// </summary>
     public AsyncCommand CancelEditCommand { get; }
+
+    /// <summary>
+    /// Tells whether the server of this screen has a workspace or side session.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns><see langword="true" /> if the workspace is known.</returns>
+    public bool Knows(Guid id) => Workspace(id) is not null;
 
     /// <summary>
     /// Brings a workspace to the front, as opening its notification does: it is focused with the drawer and any dialog closed, and the workspaces are read again when it is not known yet.

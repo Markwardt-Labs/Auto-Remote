@@ -52,20 +52,63 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Null(await new SettingsStore(path).LoadUpdateStart(CancellationToken.None));
     }
 
+    private static SavedServer Server(string name, ConnectionSettings connection) => new() { Id = Guid.NewGuid(), Name = name, Connection = connection };
+
     [Fact]
-    public async Task Save_WritesAnOrdinaryConnectionWithoutTheLocalFieldsAndKeepsALocalOneWithoutAKey()
+    public async Task Load_IsEmptyWithoutAFile()
+    {
+        ClientSettings settings = await new SettingsStore(temp.Combine("settings.json")).Load(CancellationToken.None);
+
+        Assert.Empty(settings.Servers);
+        Assert.Null(settings.Selected);
+    }
+
+    [Fact]
+    public async Task Save_KeepsEveryServerAndTheSelectedOneAndWritesAnOrdinaryConnectionWithoutTheLocalFieldsAndKeepsALocalOneWithoutAKey()
     {
         string path = temp.Combine("settings.json");
         SettingsStore store = new(path);
+        SavedServer ordinary = Server("Work", new ConnectionSettings { Host = "box", Port = 5, AccessKey = "k" });
+        SavedServer local = Server("Local Server", new ConnectionSettings { Host = "127.0.0.1", Port = 6, AccessKey = string.Empty, Local = true });
 
-        await store.Save(new ConnectionSettings { Host = "box", Port = 5, AccessKey = "k" }, CancellationToken.None);
-        string ordinary = await File.ReadAllTextAsync(path);
-        await store.Save(new ConnectionSettings { Host = "127.0.0.1", Port = 6, AccessKey = string.Empty, Local = true }, CancellationToken.None);
-        ConnectionSettings? local = await store.Load(CancellationToken.None);
+        await store.Save(new ClientSettings { Servers = [ordinary] }, CancellationToken.None);
+        string written = await File.ReadAllTextAsync(path);
+        await store.Save(new ClientSettings { Servers = [ordinary, local], Selected = local.Id }, CancellationToken.None);
+        ClientSettings loaded = await new SettingsStore(path).Load(CancellationToken.None);
 
-        Assert.DoesNotContain("local", ordinary);
-        Assert.DoesNotContain("fingerprint", ordinary);
-        Assert.Equal(new ConnectionSettings { Host = "127.0.0.1", Port = 6, AccessKey = string.Empty, Local = true }, local);
+        Assert.DoesNotContain("local", written);
+        Assert.DoesNotContain("fingerprint", written);
+        Assert.Equal([ordinary, local], loaded.Servers);
+        Assert.Equal(local.Id, loaded.Selected);
         Assert.DoesNotContain("fingerprint", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task Load_ReadsAFileOfASingleServerAsAListOfThatServerAndKeepsItsIdentifierAcrossLoads()
+    {
+        string path = temp.Combine("settings.json");
+        await File.WriteAllTextAsync(path, """{ "host": "box", "port": 5, "accessKey": "k" }""");
+        SettingsStore store = new(path);
+
+        ClientSettings first = await store.Load(CancellationToken.None);
+        ClientSettings second = await store.Load(CancellationToken.None);
+
+        SavedServer server = Assert.Single(first.Servers);
+        Assert.Equal(("box", new ConnectionSettings { Host = "box", Port = 5, AccessKey = "k" }), (server.Name, server.Connection));
+        Assert.Equal(server.Id, first.Selected);
+        Assert.Equal(first.Servers[0].Id, second.Servers[0].Id);
+    }
+
+    [Fact]
+    public async Task Load_NamesALegacyLocalServerAndIgnoresAnUnreadableFile()
+    {
+        string path = temp.Combine("settings.json");
+        await File.WriteAllTextAsync(path, """{ "host": "127.0.0.1", "port": 5, "accessKey": "", "local": true }""");
+
+        Assert.Equal("Local Server", Assert.Single((await new SettingsStore(path).Load(CancellationToken.None)).Servers).Name);
+
+        await File.WriteAllTextAsync(path, "not json");
+
+        Assert.Empty((await new SettingsStore(path).Load(CancellationToken.None)).Servers);
     }
 }

@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Connect screen.
+/// The dialog that adds a server or changes a saved one.
 /// </summary>
 public sealed partial class ConnectView : UserControl
 {

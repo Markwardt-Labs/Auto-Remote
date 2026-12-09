@@ -1,47 +1,120 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The app's root: decides which screen shows and owns the server connection.
+/// The app's root: keeps a session for every server, decides which screen shows and owns the dialog that adds or changes a server.
 /// </summary>
-/// <param name="info">What is known about the app, such as its version.</param>
-/// <param name="factory">Makes the connections to servers.</param>
-/// <param name="store">Where the connection settings are kept.</param>
-/// <param name="layout">How a focused workspace lays out its conversation and files.</param>
-/// <param name="drafts">Where the text typed in each workspace's message box is kept, or <see langword="null" /> to keep none.</param>
-/// <param name="chime">Plays the ding when a workspace becomes ready again, or <see langword="null" /> for silence.</param>
-/// <param name="notifier">Tells the user outside the app that a workspace they gave work to is ready, or <see langword="null" /> for no notifications.</param>
-/// <param name="keeper">Keeps the app alive while work this client gave a workspace runs, or <see langword="null" /> when the app is not stopped in the background.</param>
-/// <param name="recorder">Records speech for voice input, or <see langword="null" /> when this client cannot record.</param>
-/// <param name="newWindow">Opens another window of the app as a process of its own, or <see langword="null" /> when this client cannot.</param>
-/// <param name="feed">Tells which releases there are to update to, or <see langword="null" /> when no update is offered.</param>
-/// <param name="updater">Installs a release in place of the app, or <see langword="null" /> when no update is offered.</param>
-/// <param name="retryInterval">How long to wait between attempts to connect again, or <see langword="null" /> for the default.</param>
-/// <param name="updateWait">How long to wait for an update, or <see langword="null" /> for the default.</param>
-/// <param name="locals">Finds the servers on this machine, or <see langword="null" /> when this client does not offer to connect to one.</param>
-/// <param name="preferences">Where display choices such as numbered markdown sections are kept, or <see langword="null" /> to keep none.</param>
-internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory factory, ISettingsStore store, ClientLayout layout = ClientLayout.Tabs, IDraftStore? drafts = null, IChime? chime = null, IReadyNotifier? notifier = null, IWorkKeeper? keeper = null, IVoiceRecorder? recorder = null, INewWindow? newWindow = null, IReleaseFeed? feed = null, IClientUpdater? updater = null, TimeSpan? retryInterval = null, TimeSpan? updateWait = null, ILocalServers? locals = null, IViewPreferences? preferences = null) : ViewModelBase
+internal sealed class MainViewModel : ViewModelBase
 {
-    private IServerConnection? connection;
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MainViewModel" /> class.
+    /// </summary>
+    /// <param name="info">What is known about the app, such as its version.</param>
+    /// <param name="factory">Makes the connections to servers.</param>
+    /// <param name="store">Where the servers are kept.</param>
+    /// <param name="layout">How a focused workspace lays out its conversation and files.</param>
+    /// <param name="drafts">Where the text typed in each workspace's message box is kept, or <see langword="null" /> to keep none.</param>
+    /// <param name="chime">Plays the ding when a workspace becomes ready again, or <see langword="null" /> for silence.</param>
+    /// <param name="notifier">Tells the user outside the app that a workspace they gave work to is ready, or <see langword="null" /> for no notifications.</param>
+    /// <param name="keeper">Keeps the app alive while work this client gave a workspace runs, or <see langword="null" /> when the app is not stopped in the background.</param>
+    /// <param name="recorder">Records speech for voice input, or <see langword="null" /> when this client cannot record.</param>
+    /// <param name="newWindow">Opens another window of the app as a process of its own, or <see langword="null" /> when this client cannot.</param>
+    /// <param name="feed">Tells which releases there are to update to, or <see langword="null" /> when no update is offered.</param>
+    /// <param name="updater">Installs a release in place of the app, or <see langword="null" /> when no update is offered.</param>
+    /// <param name="retryInterval">How long to wait between attempts to connect again, or <see langword="null" /> for the default.</param>
+    /// <param name="updateWait">How long to wait for an update, or <see langword="null" /> for the default.</param>
+    /// <param name="locals">Finds the servers on this machine, or <see langword="null" /> when this client does not offer to connect to one.</param>
+    /// <param name="preferences">Where display choices such as numbered markdown sections are kept, or <see langword="null" /> to keep none.</param>
+    public MainViewModel(IAppInfo info, IServerConnection.IFactory factory, ISettingsStore store, ClientLayout layout = ClientLayout.Tabs, IDraftStore? drafts = null, IChime? chime = null, IReadyNotifier? notifier = null, IWorkKeeper? keeper = null, IVoiceRecorder? recorder = null, INewWindow? newWindow = null, IReleaseFeed? feed = null, IClientUpdater? updater = null, TimeSpan? retryInterval = null, TimeSpan? updateWait = null, ILocalServers? locals = null, IViewPreferences? preferences = null)
+    {
+        services = new ClientServices
+        {
+            Info = info,
+            Factory = factory,
+            Store = store,
+            Layout = layout,
+            Drafts = drafts,
+            Chime = chime,
+            Notifier = notifier,
+            Keeper = keeper,
+            Recorder = recorder,
+            NewWindow = newWindow,
+            Feed = feed,
+            Updater = updater,
+            RetryEvery = retryInterval ?? TimeSpan.FromSeconds(3),
+            UpdateWait = updateWait ?? TimeSpan.FromMinutes(10),
+            Locals = locals,
+            Preferences = preferences
+        };
+        empty = new OfflineViewModel(Switcher, false, layout);
+        current = empty;
+        Switcher.Chosen += server => _ = Select(server);
+        Switcher.AddRequested += () => ShowDialog(null);
+        Switcher.EditRequested += () =>
+        {
+            if (selected is not null)
+            {
+                ShowDialog(selected);
+            }
+        };
+    }
 
-    private HomeViewModel? home;
+    private readonly ClientServices services;
 
-    private UpdateViewModel? update;
+    private readonly OfflineViewModel empty;
 
-    private object? beforeUpdate;
+    private readonly List<ServerSession> sessions = [];
 
-    private readonly TimeSpan retryEvery = retryInterval ?? TimeSpan.FromSeconds(3);
+    private ServerSession? selected;
 
-    private readonly TimeSpan retryFor = TimeSpan.FromMinutes(2);
-
-    private readonly TimeSpan updateWaitFor = updateWait ?? TimeSpan.FromMinutes(10);
-
-    private int waitingRun;
+    private ConnectViewModel? dialog;
 
     private Guid? requested;
 
     private object? current;
 
     private bool isInFront = true;
+
+    /// <summary>
+    /// Gets the dropdown that switches between the servers.
+    /// </summary>
+    public ServerSwitcherViewModel Switcher { get; } = new();
+
+    /// <summary>
+    /// Gets the servers the client keeps connections to.
+    /// </summary>
+    public IReadOnlyList<ServerSession> Servers => sessions;
+
+    /// <summary>
+    /// Gets the server whose workspaces show, or <see langword="null" /> when there is none.
+    /// </summary>
+    public ServerSession? Selected => selected;
+
+    /// <summary>
+    /// Gets the dialog that adds or changes a server, or <see langword="null" /> when none is open.
+    /// </summary>
+    public ConnectViewModel? Dialog
+    {
+        get => dialog;
+        private set
+        {
+            if (ReferenceEquals(dialog, value))
+            {
+                return;
+            }
+
+            dialog?.Stop();
+
+            if (Set(ref dialog, value))
+            {
+                Raise(nameof(HasDialog));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether a dialog that adds or changes a server is open.
+    /// </summary>
+    public bool HasDialog => dialog is not null;
 
     /// <summary>
     /// Gets or sets a value indicating whether the app is the one the user looks at: its window is the active one, or on a phone it is in front.
@@ -52,7 +125,7 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
         set
         {
             isInFront = value;
-            home?.IsInFront = value;
+            Place();
         }
     }
 
@@ -72,11 +145,6 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
             if (current is HomeViewModel previous)
             {
                 previous.PropertyChanged -= HomeChanged;
-            }
-
-            if (current is ConnectViewModel leaving)
-            {
-                leaving.Stop();
             }
 
             SetOnScreen(current, false);
@@ -100,102 +168,67 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
     public string WindowTitle => current is HomeViewModel home ? home.Title : "Auto Remote";
 
     /// <summary>
-    /// Opens the app: reconnects to the saved server, or asks for one when none is saved or it cannot be reached. A server that cannot be reached yet, such as one that is restarting after an update, is tried again in the background for a while, and the app opens by itself once it answers unless the user has begun to use the connect screen.
+    /// Opens the app: connects to every saved server at once and shows the one that showed last. With no saved server the add server dialog opens over the empty workspace list. A server that cannot be reached yet, such as one that is restarting after an update, is tried again in the background for a while.
     /// </summary>
-    /// <returns>A task that completes once the first screen is showing.</returns>
+    /// <returns>A task that completes once every server answered or failed.</returns>
     public async Task Start()
     {
-        ConnectionSettings? saved = await store.Load(CancellationToken.None);
+        ClientSettings saved = await services.Store.Load(CancellationToken.None);
 
-        if (saved is null)
+        foreach (SavedServer server in saved.Servers)
         {
-            ShowConnect(null, null);
+            Attach(server);
+        }
+
+        Choose(sessions.FirstOrDefault(session => session.Id == saved.Selected) ?? sessions.FirstOrDefault());
+
+        if (requested is { } wanted)
+        {
+            requested = null;
+
+            if (selected is not null)
+            {
+                selected.Requested = wanted;
+            }
+        }
+
+        if (sessions.Count == 0)
+        {
+            ShowDialog(null);
             return;
         }
 
-        DateTime? updateStart = await store.LoadUpdateStart(CancellationToken.None);
-
-        try
-        {
-            IServerConnection opened = await factory.Connect(saved, CancellationToken.None);
-
-            if (updateStart is not null)
-            {
-                await store.SaveUpdateStart(null, CancellationToken.None);
-            }
-
-            await Open(opened, null);
-        }
-        catch (Exception exception) when (exception is IOException or SocketException or UnauthorizedAccessException)
-        {
-            if (updateStart is { } started && exception is not UnauthorizedAccessException && DateTime.UtcNow - started < updateWaitFor)
-            {
-                _ = WaitForUpdate(saved, exception.Message, started + updateWaitFor);
-                return;
-            }
-
-            if (updateStart is not null)
-            {
-                await store.SaveUpdateStart(null, CancellationToken.None);
-            }
-
-            ConnectViewModel connect = ShowConnect(saved, exception.Message);
-
-            if (exception is not UnauthorizedAccessException)
-            {
-                _ = Retry(connect, saved);
-            }
-        }
+        await Task.WhenAll(sessions.Select(session => session.Start()));
     }
 
     /// <summary>
-    /// Brings a workspace to the front, as opening its notification does. Before the app is connected, which is when it was started by the notification, the request waits and is carried out as soon as the workspaces are shown.
+    /// Brings a workspace to the front, as opening its notification does, on the server that has it. Before the app is connected, which is when it was started by the notification, the request waits and is carried out as soon as the workspaces are shown.
     /// </summary>
     /// <param name="workspaceId">The workspace identifier.</param>
     /// <returns>A task that completes once the workspace is shown, or at once when the request is left waiting.</returns>
     public async Task Focus(Guid workspaceId)
     {
-        if (home is { } shown && connection is not null && update is not { IsUpdating: true })
-        {
-            // Leaving a settings screen this way sends its edits as closing it would, and it stays when they are refused.
-            if (current is EnvironmentViewModel environment)
-            {
-                if (!await environment.Leave())
-                {
-                    return;
-                }
+        ServerSession? owner = sessions.FirstOrDefault(session => session.Home?.Knows(workspaceId) == true) ?? selected;
 
-                environment.Dispose();
-            }
-
-            Current = shown;
-            await shown.Show(workspaceId);
-        }
-        else
+        if (owner is null)
         {
             requested = workspaceId;
-        }
-    }
-
-    /// <summary>
-    /// Replaces the connection with a fresh one after the app was away for a while, since a connection that was open then may have died without telling, and the screens read what they missed.
-    /// </summary>
-    /// <returns>A task that completes once the new connection is open or the server cannot be reached.</returns>
-    public async Task Resume()
-    {
-        if (connection is not { } current)
-        {
             return;
         }
 
-        try
+        if (!ReferenceEquals(owner, selected) && owner.Home is not null)
         {
-            await current.Reconnect(CancellationToken.None);
+            await Select(owner);
         }
-        catch (Exception exception) when (exception is IOException or SocketException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
-        {
-        }
+
+        await owner.Focus(workspaceId);
     }
+
+    /// <summary>
+    /// Replaces every connection with a fresh one after the app was away for a while, since a connection that was open then may have died without telling, and the screens read what they missed.
+    /// </summary>
+    /// <returns>A task that completes once the new connections are open or their servers cannot be reached.</returns>
+    public Task Resume() => Task.WhenAll(sessions.Select(session => session.Resume()));
 
     private void HomeChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -205,283 +238,105 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
         }
     }
 
-    private async Task WaitForUpdate(ConnectionSettings saved, string error, DateTime end)
+    private ServerSession Attach(SavedServer server)
     {
-        UpdateWaitViewModel waiting = new();
-        string last = error;
-        waiting.Closed += async () => await GiveUp(waiting, saved, last);
-        Current = waiting;
-
-        while (ReferenceEquals(current, waiting) && DateTime.UtcNow < end)
+        ServerSession session = new(server, services, Switcher);
+        session.ScreenChanged += () =>
         {
-            await Task.Delay(retryEvery);
-
-            if (!ReferenceEquals(current, waiting))
+            if (ReferenceEquals(session, selected))
             {
-                return;
+                Show();
             }
-
-            IServerConnection opened;
-
-            try
-            {
-                opened = await factory.Connect(saved, CancellationToken.None);
-            }
-            catch (UnauthorizedAccessException exception)
-            {
-                await GiveUp(waiting, saved, exception.Message, false);
-                return;
-            }
-            catch (Exception exception) when (exception is IOException or SocketException)
-            {
-                last = exception.Message;
-                continue;
-            }
-
-            if (ReferenceEquals(current, waiting))
-            {
-                await store.SaveUpdateStart(null, CancellationToken.None);
-                await Open(opened, null);
-            }
-            else
-            {
-                await opened.DisposeAsync();
-            }
-
-            return;
-        }
-
-        await GiveUp(waiting, saved, last);
-    }
-
-    private async Task GiveUp(UpdateWaitViewModel waiting, ConnectionSettings saved, string error, bool retry = true)
-    {
-        if (!ReferenceEquals(current, waiting))
-        {
-            return;
-        }
-
-        await store.SaveUpdateStart(null, CancellationToken.None);
-        ConnectViewModel connect = ShowConnect(saved, error);
-
-        if (retry)
-        {
-            _ = Retry(connect, saved);
-        }
-    }
-
-    private async Task WaitForServer(UpdateViewModel updating)
-    {
-        int run = ++waitingRun;
-        await Task.Delay(updateWaitFor);
-
-        if (run != waitingRun || !ReferenceEquals(update, updating) || updating.Phase != UpdatePhase.Waiting)
-        {
-            return;
-        }
-
-        ConnectionSettings? saved = await store.Load(CancellationToken.None);
-        await store.SaveUpdateStart(null, CancellationToken.None);
-        await Close();
-        ConnectViewModel connect = ShowConnect(saved, "The server did not come back after the update.");
-
-        if (saved is not null)
-        {
-            _ = Retry(connect, saved);
-        }
-    }
-
-    private async Task Retry(ConnectViewModel connect, ConnectionSettings saved)
-    {
-        DateTime end = DateTime.UtcNow + retryFor;
-
-        while (DateTime.UtcNow < end)
-        {
-            await Task.Delay(retryEvery);
-
-            if (!ReferenceEquals(current, connect) || connect.IsBusy || connect.Host != saved.Host || connect.Port != saved.Port.ToString() || connect.AccessKey != saved.AccessKey)
-            {
-                return;
-            }
-
-            IServerConnection opened;
-
-            try
-            {
-                opened = await factory.Connect(saved, CancellationToken.None);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return;
-            }
-            catch (Exception exception) when (exception is IOException or SocketException)
-            {
-                continue;
-            }
-
-            if (ReferenceEquals(current, connect) && !connect.IsBusy)
-            {
-                await Open(opened, null);
-            }
-            else
-            {
-                await opened.DisposeAsync();
-            }
-
-            return;
-        }
-    }
-
-    private ConnectViewModel ShowConnect(ConnectionSettings? settings, string? error)
-    {
-        ConnectViewModel connect = new(factory, settings, $"{info.Name} {info.Version}", locals, retryEvery);
-        connect.Connected += async (opened, used) =>
-        {
-            await store.Save(used, CancellationToken.None);
-            await Open(opened, null);
         };
+        session.ChangeServerRequested += () => ShowDialog(session);
+        sessions.Add(session);
+        Switcher.Servers.Add(session);
+        return session;
+    }
 
-        if (error is not null)
+    private void Choose(ServerSession? session)
+    {
+        selected = session;
+        Switcher.Show(session);
+        Place();
+        Show();
+    }
+
+    private async Task Select(ServerSession session)
+    {
+        if (sessions.Contains(session))
         {
-            connect.Fail(error);
+            Choose(session);
+            await Persist();
         }
+    }
 
-        Current = connect;
+    private void Show() => Current = selected?.Screen ?? empty;
+
+    private void Place()
+    {
+        foreach (ServerSession session in sessions)
+        {
+            session.IsInFront = isInFront && ReferenceEquals(session, selected);
+        }
+    }
+
+    private async Task Persist()
+    {
+        try
+        {
+            await services.Store.Save(new ClientSettings { Servers = [.. sessions.Select(session => session.Saved)], Selected = selected?.Id }, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void ShowDialog(ServerSession? editing)
+    {
+        ConnectViewModel connect = new(services.Factory, editing?.Saved, $"{services.Info.Name} {services.Info.Version}", services.Locals, services.RetryEvery);
+        connect.Connected += async (opened, server) => await Accept(editing, opened, server);
+        connect.Cancelled += () => Dialog = null;
+        connect.Removed += async () => await Remove(editing);
+        Dialog = connect;
         _ = connect.Watch();
-        return connect;
     }
 
-    private async Task Open(IServerConnection opened, Guid? focus)
+    private async Task Accept(ServerSession? editing, IServerConnection opened, SavedServer server)
     {
-        if (!ReferenceEquals(connection, opened))
+        if (editing is not null && sessions.Contains(editing))
         {
-            await Close();
-        }
-
-        connection = opened;
-        UpdateViewModel updating = update ??= Track(opened);
-
-        if (IsMismatched(opened))
-        {
-            VersionMismatchViewModel mismatch = new(info, opened, updating);
-            mismatch.ChangeServerRequested += () => _ = ChangeServer();
-            Current = mismatch;
-            home?.Dispose();
-            home = null;
+            await editing.Replace(server, opened);
+            Dialog = null;
+            await Persist();
             return;
         }
 
-        // The same connection keeps its main screen: another one would follow the server beside it and know nothing of the work it waits for.
-        if (home is { } kept)
-        {
-            Current = kept;
-            await kept.Start(Target(focus), false);
-            return;
-        }
-
-        HomeViewModel opening = new(opened, layout, drafts, chime, null, notifier, keeper, recorder, newWindow, updating, preferences);
-        home = opening;
-        opening.IsInFront = isInFront;
-        opening.ChangeServerRequested += () => _ = ChangeServer();
-        opening.NewWorkspaceRequested += async () =>
-        {
-            NewWorkspaceViewModel creating = new(opened);
-            creating.Created += async workspace => await Open(opened, workspace.Id);
-            creating.Cancelled += () => Current = opening;
-            Current = creating;
-            await creating.Open();
-        };
-        opening.MoveWorkspaceRequested += async workspace =>
-        {
-            MoveWorkspaceViewModel moving = new(opened, workspace);
-            moving.Moved += async moved => await Open(opened, moved.Id);
-            moving.Cancelled += () => Current = opening;
-            Current = moving;
-            await moving.Open();
-        };
-        opening.EnvironmentRequested += async () =>
-        {
-            EnvironmentViewModel configuring = new(opened, update);
-            configuring.Closed += () =>
-            {
-                configuring.Dispose();
-                Current = opening;
-            };
-            Current = configuring;
-            await configuring.Load();
-        };
-        Current = opening;
-        await opening.Start(Target(focus), false);
+        ServerSession session = Attach(server);
+        Choose(session);
+        Dialog = null;
+        await session.Replace(server, opened);
+        await Persist();
     }
 
-    private Guid? Target(Guid? focus)
+    private async Task Remove(ServerSession? session)
     {
-        Guid? target = requested ?? focus;
-        requested = null;
-        return target;
-    }
+        Dialog = null;
 
-    private UpdateViewModel Track(IServerConnection opened)
-    {
-        UpdateViewModel tracking = new(info, opened, feed, updater, null, store);
-        tracking.ServerReconnected += () => _ = Recheck();
-        tracking.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName == nameof(UpdateViewModel.Phase))
-            {
-                ShowUpdate(tracking);
-            }
-        };
-        _ = tracking.Watch();
-        return tracking;
-    }
-
-    private bool IsMismatched(IServerConnection opened) => opened.ServerVersion != info.Version;
-
-    private async Task ChangeServer()
-    {
-        ConnectionSettings? saved = await store.Load(CancellationToken.None);
-        await Close();
-        ShowConnect(saved, null);
-    }
-
-    private void ShowUpdate(UpdateViewModel updating)
-    {
-        if (updating.Phase == UpdatePhase.Waiting)
-        {
-            _ = WaitForServer(updating);
-        }
-
-        if (updating.IsUpdating && current is not UpdateViewModel)
-        {
-            beforeUpdate = current;
-            Current = updating;
-        }
-        else if (!updating.IsUpdating && current is UpdateViewModel)
-        {
-            Current = beforeUpdate;
-            beforeUpdate = null;
-        }
-    }
-
-    private async Task Recheck()
-    {
-        if (connection is not { } opened || update is not { IsInstalling: false })
+        if (session is null || !sessions.Remove(session))
         {
             return;
         }
 
-        if (IsMismatched(opened))
+        Switcher.Servers.Remove(session);
+
+        if (ReferenceEquals(selected, session))
         {
-            if (current is HomeViewModel)
-            {
-                await Open(opened, null);
-            }
+            Choose(sessions.FirstOrDefault());
         }
-        else if (current is VersionMismatchViewModel)
-        {
-            await Open(opened, null);
-        }
+
+        await session.DisposeAsync();
+        await Persist();
     }
 
     // Only the screen that is showing reads the resources of the server.
@@ -493,20 +348,6 @@ internal sealed class MainViewModel(IAppInfo info, IServerConnection.IFactory fa
         if (screen is HomeViewModel covered)
         {
             covered.IsOnScreen = isOnScreen;
-        }
-    }
-
-    private async Task Close()
-    {
-        if (connection is { } old)
-        {
-            connection = null;
-            home?.Dispose();
-            home = null;
-            beforeUpdate = null;
-            update?.Dispose();
-            update = null;
-            await old.DisposeAsync();
         }
     }
 }

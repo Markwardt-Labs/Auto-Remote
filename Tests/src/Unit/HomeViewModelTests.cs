@@ -125,6 +125,43 @@ public sealed class HomeViewModelTests
     }
 
     [Fact]
+    public async Task TheDrawer_CannotBeClosedWhileNoWorkspaceIsOpen()
+    {
+        await model.Start(focusFirst: false);
+
+        Assert.Null(model.Selected);
+        Assert.True(model.IsDrawerOpen);
+
+        model.IsDrawerOpen = false;
+        model.ToggleDrawerCommand.Execute(null);
+        model.ToggleDrawerCommand.Execute(null);
+
+        Assert.True(model.IsDrawerOpen);
+
+        model.Selected = first;
+
+        Assert.False(model.IsDrawerOpen);
+
+        model.ToggleDrawerCommand.Execute(null);
+
+        Assert.True(model.IsDrawerOpen);
+
+        model.Selected = null;
+        model.IsDrawerOpen = false;
+
+        Assert.True(model.IsDrawerOpen);
+    }
+
+    [Fact]
+    public async Task Knows_TellsWhetherTheServerHasTheWorkspace()
+    {
+        await model.Start();
+
+        Assert.True(model.Knows(first.Id));
+        Assert.False(model.Knows(Guid.NewGuid()));
+    }
+
+    [Fact]
     public async Task Running_MarksTheFocusedWorkspaceAndTappingARowFocusesItAndClosesTheDrawer()
     {
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Busy = [first.Id, second.Id] });

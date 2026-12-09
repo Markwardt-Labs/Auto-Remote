@@ -1,23 +1,23 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// Remembers the server the client last connected to.
+/// Remembers the servers the client keeps connections to and which one it showed last.
 /// </summary>
 internal interface ISettingsStore
 {
     /// <summary>
-    /// Reads the saved connection settings.
+    /// Reads the saved servers. A file written when the client knew a single server is read as a list of that one server.
     /// </summary>
     /// <param name="cancellation">Cancels the read.</param>
-    /// <returns>The settings, or <see langword="null" /> if none were saved or the file is unreadable.</returns>
-    Task<ConnectionSettings?> Load(CancellationToken cancellation);
+    /// <returns>The settings, with no servers if none were saved or the file is unreadable.</returns>
+    Task<ClientSettings> Load(CancellationToken cancellation);
 
     /// <summary>
-    /// Saves the connection settings.
+    /// Saves the servers and which one shows.
     /// </summary>
     /// <param name="settings">The settings to remember.</param>
     /// <param name="cancellation">Cancels the write.</param>
-    Task Save(ConnectionSettings settings, CancellationToken cancellation);
+    Task Save(ClientSettings settings, CancellationToken cancellation);
 
     /// <summary>
     /// Reads when the downloads of an update were completed, which is how a client that its own update restarted knows that its server is probably still restarting.
@@ -40,26 +40,40 @@ internal sealed class SettingsStore(string path) : ISettingsStore
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
 
     /// <inheritdoc />
-    public async Task<ConnectionSettings?> Load(CancellationToken cancellation)
+    public async Task<ClientSettings> Load(CancellationToken cancellation)
     {
         if (!File.Exists(path))
         {
-            return null;
+            return new ClientSettings();
         }
 
         try
         {
-            await using FileStream stream = File.OpenRead(path);
-            return await JsonSerializer.DeserializeAsync<ConnectionSettings>(stream, options, cancellation);
+            using JsonDocument document = JsonDocument.Parse(await File.ReadAllTextAsync(path, cancellation));
+
+            if (document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("host", out _))
+            {
+                ConnectionSettings? legacy = document.RootElement.Deserialize<ConnectionSettings>(options);
+
+                if (legacy is null)
+                {
+                    return new ClientSettings();
+                }
+
+                SavedServer kept = new() { Id = new Guid(MD5.HashData(Encoding.UTF8.GetBytes($"{legacy.Host}:{legacy.Port}"))), Name = legacy.Local ? "Local Server" : legacy.Host, Connection = legacy };
+                return new ClientSettings { Servers = [kept], Selected = kept.Id };
+            }
+
+            return document.RootElement.Deserialize<ClientSettings>(options) ?? new ClientSettings();
         }
         catch (Exception exception) when (exception is JsonException or IOException)
         {
-            return null;
+            return new ClientSettings();
         }
     }
 
     /// <inheritdoc />
-    public async Task Save(ConnectionSettings settings, CancellationToken cancellation)
+    public async Task Save(ClientSettings settings, CancellationToken cancellation)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(settings, options), cancellation);

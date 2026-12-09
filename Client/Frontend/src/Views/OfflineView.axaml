@@ -1,0 +1,25 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.OfflineView"
+             x:CompileBindings="False">
+  <Grid ColumnDefinitions="Auto,*">
+    <Border Grid.Column="0" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0" Width="340" Padding="12">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <Panel Grid.Row="0" Margin="8,4,0,8">
+          <TextBlock Text="Workspaces" Classes="serif" FontSize="22" VerticalAlignment="Center" IsVisible="{Binding !Switcher.HasServers}" />
+          <local:ServerSwitcherView DataContext="{Binding Switcher}" IsVisible="{Binding HasServers}" />
+        </Panel>
+        <StackPanel Grid.Row="1" Spacing="10" Margin="8,4">
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsConnecting}" Foreground="{DynamicResource Accent}" />
+          <TextBlock Text="{Binding Status}" IsVisible="{Binding HasStatus}" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+        <StackPanel Grid.Row="2" Spacing="8" Margin="0,8,0,0">
+          <local:TouchButton Content="Retry" Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <local:TouchButton Content="Edit Server" Command="{Binding Switcher.EditCommand}" IsVisible="{Binding HasServer}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          <local:TouchButton Content="Add Server" Command="{Binding Switcher.AddCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

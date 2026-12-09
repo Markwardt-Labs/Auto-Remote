@@ -49,7 +49,14 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--background); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-#app { height: 100dvh; display: flex; flex-direction: column; }
+#app { height: 100dvh; display: flex; flex-direction: column; position: relative; }
+#app .main, .server { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dialog-host:empty { display: none; }
+.server-dialog { position: absolute; inset: 0; z-index: 60; background: var(--background); }
+.offline-screen { flex: 1; min-height: 0; display: flex; }
+.offline-screen .drawer { position: static; width: min(340px, 100%); flex: none; border-right: 1px solid var(--border); }
+.drawer-head .switcher { flex: 1; min-width: 0; margin-right: 8px; }
+.drawer-head .server-switcher { font-size: 18px; }
 .serif { font-weight: 600; margin: 0; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); overflow-wrap: anywhere; }
@@ -638,6 +645,7 @@ details.section > .stack { padding: 4px 0 12px; }
 "use strict";
 
 const storageKey = "autoRemote.connection";
+const serversKey = "autoRemote.servers";
 const numberedKey = "autoRemote.numbered.";
 
 function readNumbered(workspaceId) {
@@ -998,7 +1006,7 @@ function offerOnHold(button, offer) {
 function notify(home, workspaceId, title, tag) {
   try {
     if ("Notification" in window && Notification.permission === "granted") {
-      const note = new Notification(title, tag ? { tag } : {});
+      const note = new Notification(home.app.manager.servers.length > 1 ? `${home.app.name}: ${title}` : title, tag ? { tag } : {});
       note.onclick = () => {
         window.focus();
         home.app.showWorkspace(home, workspaceId);
@@ -8745,14 +8753,16 @@ class Home {
     this.runningList = h("div", { class: "top-list" });
     this.runningSection = topSection("Running", this.runningList);
     this.topSections = h("div", { class: "top-sections", hidden: true }, this.completedSection, this.runningSection);
+    this.serverSwitcher = this.app.manager.switcher();
     this.drawer = h("div", { class: "drawer", hidden: true },
-      h("div", { class: "drawer-head" }, h("h2", { class: "serif" }, "Workspaces"), h("button", { class: "flat gear", title: "AI environment settings", onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
+      h("div", { class: "drawer-head" }, this.serverSwitcher.element, h("button", { class: "flat gear", title: "AI environment settings", onclick: () => this.app.showEnvironment(this.connection, this) }, "\u2699\uFE0E")),
       this.filterInput,
       h("div", { class: "drawer-lists" }, this.topSections, this.drawerList),
       h("div", { class: "actions" },
         h("button", { class: "block", onclick: () => this.app.showNewWorkspace(this.connection, this) }, "New Workspace"),
         h("button", { class: "block", onclick: () => this.beginNewGroup() }, "New Group"),
-        h("button", { class: "block", onclick: () => this.app.changeServer() }, "Change Server")));
+        h("button", { class: "block", onclick: () => this.app.changeServer() }, "Edit Server"),
+        h("button", { class: "block", onclick: () => this.app.addServer() }, "Add Server")));
     this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
     this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
     this.overHost = h("div", { class: "dialog-wrap over", hidden: true });
@@ -9345,6 +9355,7 @@ class Home {
   }
 
   setDrawer(open) {
+    open = open || this.selected === null;
     this.drawerOpen = open;
     this.drawer.hidden = !open;
     this.scrim.hidden = !open;
@@ -10288,6 +10299,7 @@ class Home {
 
   dispose() {
     this.resources.dispose();
+    this.serverSwitcher.dispose();
     document.removeEventListener("keydown", this.dialogKeyListener);
     this.connection.listeners.delete(this.catalogListener);
 
@@ -11702,12 +11714,14 @@ class SwarmSettings {
   }
 }
 
-class ConnectScreen {
-  constructor(app, saved, error) {
-    this.app = app;
+class ServerDialog {
+  constructor(manager, editing) {
+    this.manager = manager;
+    this.editing = editing;
     this.error = new ErrorLine();
     this.progress = h("div", { class: "progress", hidden: true });
-    const defaults = saved ?? { host: ["localhost", "127.0.0.1"].includes(location.hostname) ? location.hostname : "", port: "52679", accessKey: "" };
+    const defaults = editing?.saved ?? { name: "", host: ["localhost", "127.0.0.1"].includes(location.hostname) ? location.hostname : "", port: "52679", accessKey: "" };
+    this.name = h("input", { type: "text", placeholder: "Host name", value: defaults.name ?? "", autocapitalize: "off", spellcheck: false });
     this.host = h("input", { type: "text", placeholder: "192.168.1.20", value: defaults.host, autocapitalize: "off", spellcheck: false });
     this.port = h("input", { type: "text", placeholder: "52679", value: String(defaults.port ?? ""), inputMode: "numeric" });
     this.key = h("input", { type: "password", value: defaults.accessKey ?? "", autocomplete: "current-password" });
@@ -11722,21 +11736,34 @@ class ConnectScreen {
       this.trust.textContent = address;
     };
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
+    this.removeButton = h("button", { class: "block", hidden: !editing, onclick: () => this.askRemove(true) }, "Remove Server");
+    this.removeQuestion = h("div", { hidden: true },
+      h("div", {}, `Remove ${editing?.name ?? ""} from this client?`),
+      h("button", { class: "block", style: "margin-top:8px", onclick: () => manager.remove(editing) }, "Remove Server"),
+      h("button", { class: "block", style: "margin-top:8px", onclick: () => this.askRemove(false) }, "Keep Server"));
     const submit = event => { if (event.key === "Enter") { this.connect(); } };
-    [this.host, this.port, this.key].forEach(box => box.addEventListener("keydown", submit));
+    [this.name, this.host, this.port, this.key].forEach(box => box.addEventListener("keydown", submit));
     [this.host, this.port].forEach(box => box.addEventListener("input", this.updateTrust));
-    this.element = h("div", { class: "connect" },
+    this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
-        h("h1", { class: "serif" }, "Auto Remote"),
+        h("h1", { class: "serif" }, editing ? "Edit Server" : "Add Server"),
+        h("div", { class: "muted" }, "Name"), this.name,
         h("div", { class: "muted" }, "Host"), this.host,
         h("div", { class: "muted" }, "Port"), this.port,
         h("div", { class: "muted" }, "Access key"), this.key,
         this.error.element,
         this.button,
+        h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
+        this.removeButton,
+        this.removeQuestion,
         this.progress,
         trustLine));
     this.updateTrust();
-    this.error.set(error);
+  }
+
+  askRemove(asking) {
+    this.removeButton.hidden = asking || !this.editing;
+    this.removeQuestion.hidden = !asking;
   }
 
   async connect() {
@@ -11758,40 +11785,72 @@ class ConnectScreen {
       return;
     }
 
-    const settings = { host, port, accessKey: this.key.value };
+    const saved = { id: this.editing?.saved.id ?? newId(), name: this.name.value.trim() || host, host, port, accessKey: this.key.value };
     this.progress.hidden = false;
     this.button.disabled = true;
-    const result = await attempt(() => Connection.open(settings), this.error);
+    const result = await attempt(() => Connection.open(saved), this.error);
     this.progress.hidden = true;
     this.button.disabled = false;
 
     if (result.ok) {
-      localStorage.setItem(storageKey, JSON.stringify(settings));
-      this.app.open(result.value);
+      await this.manager.accept(this.editing, saved, result.value);
     }
   }
 }
 
-class App {
-  constructor(root) {
-    this.root = root;
+function newId() {
+  return crypto.randomUUID?.() ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+}
+
+// The workspace sidebar of a server that is not connected, or of no server: nothing to list, and what the connection is doing.
+class OfflineScreen {
+  constructor(manager, server, message) {
+    this.switcher = manager.switcher();
+    const connecting = server?.state === "connecting";
+    const status = h("div", { class: message ? "error" : "muted", hidden: !connecting && !message }, connecting ? "Connecting…" : message ?? "");
+    this.element = h("div", { class: "offline-screen" },
+      h("div", { class: "drawer" },
+        h("div", { class: "drawer-head" }, this.switcher.element),
+        h("div", { class: "drawer-lists" }, connecting ? h("div", { class: "progress" }) : "", status),
+        h("div", { class: "actions" },
+          h("button", { class: "block", hidden: !server || connecting, onclick: () => server.retry() }, "Retry"),
+          h("button", { class: "block", hidden: !server, onclick: () => manager.edit(server) }, "Edit Server"),
+          h("button", { class: "block", onclick: () => manager.add() }, "Add Server"))));
+  }
+
+  dispose() {
+    this.switcher.dispose();
+  }
+}
+
+// One server the client keeps a connection to. It stands in as the app for the main screen and the screens that cover it.
+class Server {
+  constructor(manager, saved) {
+    this.manager = manager;
+    this.saved = saved;
+    this.root = h("div", { class: "server" });
     this.connection = null;
     this.home = null;
     this.screen = null;
-    let hiddenAt = 0;
+    this.offline = null;
+    this.state = "connecting";
+    this.showOffline(null);
+  }
 
-    for (const [target, name] of [[window, "focus"], [window, "blur"], [document, "visibilitychange"]]) {
-      target.addEventListener(name, () => this.home?.lookAtFocused());
+  get name() {
+    return this.saved.name;
+  }
+
+  get detail() {
+    if (this.state === "connecting") {
+      return "Connecting…";
     }
 
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAt = Date.now();
-      } else if (hiddenAt && Date.now() - hiddenAt > 3000) {
-        hiddenAt = 0;
-        this.connection?.drop();
-      }
-    });
+    if (this.state === "offline") {
+      return "Offline";
+    }
+
+    return this.home?.topbar.classList.contains("offline") ? "Reconnecting…" : "";
   }
 
   // A screen that covers the main one is told of a new connection, so it stays through a reconnect as the main one does.
@@ -11809,44 +11868,47 @@ class App {
     this.home?.lookAtFocused();
   }
 
-  // Whether this page is what the user looks at.
-  isInFront() {
-    return document.visibilityState === "visible" && document.hasFocus();
+  showOffline(message) {
+    this.offline?.dispose();
+    this.offline = new OfflineScreen(this.manager, this, message);
+    this.show(this.offline.element);
   }
 
-  saved() {
-    try {
-      return JSON.parse(localStorage.getItem(storageKey));
-    } catch (exception) {
-      return null;
-    }
+  // Whether this page is what the user looks at.
+  isInFront() {
+    return this.manager.selected === this && document.visibilityState === "visible" && document.hasFocus();
   }
 
   async start() {
-    const saved = this.saved();
-
-    if (!saved) {
-      this.showConnect(null, null);
-      return;
-    }
-
     try {
-      await this.open(await Connection.open(saved));
+      await this.open(await Connection.open(this.saved));
     } catch (exception) {
-      this.showConnect(saved, exception.message);
+      this.goOffline(exception.message);
     }
   }
 
-  showConnect(saved, error) {
-    this.show(new ConnectScreen(this, saved, error).element);
+  async retry() {
+    this.state = "connecting";
+    this.showOffline(null);
+    this.manager.changed();
+    await this.start();
+  }
+
+  goOffline(message) {
+    this.close();
+    this.state = "offline";
+    this.showOffline(message);
+    this.manager.changed();
   }
 
   async open(connection) {
     this.close();
     this.connection = connection;
+    this.state = "connected";
     this.home = new Home(this, connection);
     this.watch(connection);
     this.show(this.home.element);
+    this.manager.changed();
     await this.home.start(null, false);
   }
 
@@ -11858,17 +11920,15 @@ class App {
 
       if (this.home && (this.screen || this.root.firstChild === this.home.element)) {
         this.home.setOffline(true);
+        this.manager.changed();
         this.recover(connection);
       } else {
-        this.close();
-        this.showConnect(this.saved(), "The connection to the server was lost.");
+        this.goOffline("The connection to the server was lost.");
       }
     };
   }
 
   async recover(lost) {
-    const saved = this.saved();
-
     for (let attempt = 0; this.connection === lost; attempt++) {
       await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 15000)));
 
@@ -11877,7 +11937,7 @@ class App {
       }
 
       try {
-        const fresh = await Connection.open(saved);
+        const fresh = await Connection.open(this.saved);
 
         if (this.connection !== lost) {
           fresh.close();
@@ -11888,11 +11948,11 @@ class App {
         this.watch(fresh);
         this.home.reconnected(fresh);
         this.screen?.reconnected(fresh);
+        this.manager.changed();
         return;
       } catch (exception) {
         if (/refused/.test(exception.message)) {
-          this.close();
-          this.showConnect(saved, exception.message);
+          this.goOffline(exception.message);
           return;
         }
       }
@@ -11918,6 +11978,7 @@ class App {
       return;
     }
 
+    this.manager.select(this);
     const screen = this.screen;
 
     // Edits are sent as closing the screen would send them, and it stays when that fails.
@@ -11956,8 +12017,11 @@ class App {
   }
 
   changeServer() {
-    this.close();
-    this.showConnect(this.saved(), null);
+    this.manager.edit(this);
+  }
+
+  addServer() {
+    this.manager.add();
   }
 
   close() {
@@ -11969,6 +12033,193 @@ class App {
       this.connection = null;
       old.close();
     }
+  }
+
+  dispose() {
+    this.close();
+    this.offline?.dispose();
+    this.screen?.dispose?.();
+  }
+}
+
+// The client: keeps a server object for every saved server, shows the selected one and owns the dialog that adds or changes a server.
+class App {
+  constructor(root) {
+    this.root = root;
+    this.servers = [];
+    this.selected = null;
+    this.switchers = new Set();
+    this.main = h("div", { class: "main" });
+    this.dialogHost = h("div", { class: "dialog-host" });
+    this.root.append(this.main, this.dialogHost);
+    this.empty = null;
+    let hiddenAt = 0;
+
+    for (const [target, name] of [[window, "focus"], [window, "blur"], [document, "visibilitychange"]]) {
+      target.addEventListener(name, () => this.selected?.home?.lookAtFocused());
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+      } else if (hiddenAt && Date.now() - hiddenAt > 3000) {
+        hiddenAt = 0;
+
+        for (const server of this.servers) {
+          server.connection?.drop();
+        }
+      }
+    });
+  }
+
+  load() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(serversKey));
+
+      if (Array.isArray(stored?.servers)) {
+        return stored;
+      }
+    } catch (exception) {
+    }
+
+    try {
+      const legacy = JSON.parse(localStorage.getItem(storageKey));
+
+      if (legacy?.host) {
+        const server = { id: newId(), name: legacy.host, host: legacy.host, port: legacy.port, accessKey: legacy.accessKey };
+        return { servers: [server], selected: server.id };
+      }
+    } catch (exception) {
+    }
+
+    return { servers: [], selected: null };
+  }
+
+  persist() {
+    localStorage.setItem(serversKey, JSON.stringify({ servers: this.servers.map(server => server.saved), selected: this.selected?.saved.id ?? null }));
+  }
+
+  async start() {
+    const stored = this.load();
+    this.servers = stored.servers.map(saved => new Server(this, saved));
+    this.selected = this.servers.find(server => server.saved.id === stored.selected) ?? this.servers[0] ?? null;
+    this.render();
+
+    if (this.servers.length === 0) {
+      this.add();
+      return;
+    }
+
+    await Promise.all(this.servers.map(server => server.start()));
+  }
+
+  render() {
+    this.empty?.dispose();
+    this.empty = null;
+
+    if (!this.selected) {
+      this.empty = new OfflineScreen(this, null, null);
+    }
+
+    this.main.replaceChildren(this.selected?.root ?? this.empty.element);
+
+    for (const server of this.servers) {
+      server.home?.resources.sync();
+    }
+
+    this.selected?.home?.lookAtFocused();
+    this.changed();
+  }
+
+  select(server) {
+    if (this.selected === server) {
+      return;
+    }
+
+    this.selected = server;
+    this.persist();
+    this.render();
+  }
+
+  // The dropdown of servers for a sidebar, with a plain title while there is none; it follows the servers until it is disposed.
+  switcher() {
+    const select = h("select", { class: "server-switcher", title: "Server" });
+    const title = h("h2", { class: "serif" }, "Workspaces");
+    const switcher = {
+      element: h("div", { class: "switcher" }, title, select),
+      refresh: () => {
+        select.replaceChildren(...this.servers.map(server => h("option", { value: server.saved.id }, server.detail ? `${server.name} (${server.detail})` : server.name)));
+        select.value = this.selected?.saved.id ?? "";
+        select.hidden = this.servers.length === 0;
+        title.hidden = this.servers.length > 0;
+      },
+      dispose: () => this.switchers.delete(switcher)
+    };
+    select.addEventListener("change", () => this.select(this.servers.find(server => server.saved.id === select.value)));
+    this.switchers.add(switcher);
+    switcher.refresh();
+    return switcher;
+  }
+
+  changed() {
+    for (const switcher of this.switchers) {
+      switcher.refresh();
+    }
+  }
+
+  add() {
+    this.showDialog(null);
+  }
+
+  edit(server) {
+    if (server) {
+      this.showDialog(server);
+    }
+  }
+
+  showDialog(editing) {
+    this.dialogHost.replaceChildren(new ServerDialog(this, editing).element);
+  }
+
+  closeDialog() {
+    this.dialogHost.replaceChildren();
+  }
+
+  async accept(editing, saved, connection) {
+    if (editing && this.servers.includes(editing)) {
+      editing.saved = saved;
+      this.closeDialog();
+      this.persist();
+      this.changed();
+      await editing.open(connection);
+      return;
+    }
+
+    const server = new Server(this, saved);
+    this.servers.push(server);
+    this.closeDialog();
+    this.select(server);
+    await server.open(connection);
+    this.persist();
+  }
+
+  remove(server) {
+    this.closeDialog();
+
+    if (!server || !this.servers.includes(server)) {
+      return;
+    }
+
+    this.servers = this.servers.filter(item => item !== server);
+    server.dispose();
+
+    if (this.selected === server) {
+      this.selected = this.servers[0] ?? null;
+      this.render();
+    }
+
+    this.persist();
+    this.changed();
   }
 }
 

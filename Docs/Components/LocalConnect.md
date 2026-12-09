@@ -1,6 +1,6 @@
 # Local connect
 
-A desktop client offers a button on its connect screen for each server on the same machine that allows the account running the client, so nobody types a port and key for a server on their own machine. It works the same when the server is a service.
+A desktop client offers a button in its Add Server dialog for each server on the same machine that allows the account running the client, so nobody types a port and key for a server on their own machine. It works the same when the server is a service.
 
 ## Why a channel and not a shortcut
 
@@ -28,7 +28,7 @@ The list is read at startup like the rest of the config.
 
 ## The client
 
-`ILocalServers` looks in the folders (or the pipe namespace) for servers and asks each one; those that answer are offered, one button each (`Connect to Local Server`, with the port when there are several). The connect screen looks again every few seconds so that a server that starts later shows up, and stops when another screen replaces it.
+`ILocalServers` looks in the folders (or the pipe namespace) for servers and asks each one; those that answer are offered, one button each (`Connect to Local Server`, with the port when there are several). The dialog looks again every few seconds so that a server that starts later shows up, and stops when it closes.
 
 A local connection is saved as a marker (`local`, with the port saying which server) and no key. Every connect, including the retries after a restart, the wait during an update and every reconnect of a lost connection, resolves it again: `IServerConnection.Factory` asks the channel, then makes the ordinary connection with the key it was just given and refuses a server whose certificate is not the announced fingerprint. So a rotated key or a changed certificate needs nothing from the user, and removing an account from `localUsers` stops it at its next start. A refusal is shown as "not allowed" and is not retried; a missing channel is retried like an unreachable server.
 

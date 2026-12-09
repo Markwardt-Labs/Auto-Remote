@@ -1384,7 +1384,8 @@
       <Border Background="{DynamicResource Surface}" Width="340" HorizontalAlignment="Left" Padding="12">
         <Grid RowDefinitions="Auto,Auto,*,Auto">
           <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="8,4,0,8">
-            <TextBlock Grid.Column="0" Text="Workspaces" Classes="serif" FontSize="22" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="0" Text="Workspaces" Classes="serif" FontSize="22" VerticalAlignment="Center" IsVisible="{Binding !HasSwitcher}" />
+            <local:ServerSwitcherView Grid.Column="0" DataContext="{Binding Switcher}" IsVisible="{Binding $parent[Grid].DataContext.HasSwitcher}" VerticalAlignment="Center" Margin="0,0,8,0" />
             <local:TouchButton Grid.Column="1" Content="&#x2699;&#xFE0E;" Classes="flat" FontSize="20" ToolTip.Tip="AI environment settings" Command="{Binding EnvironmentCommand}" VerticalAlignment="Center" />
           </Grid>
           <TextBox Grid.Row="1" Text="{Binding Filter}" PlaceholderText="Filter workspaces" Margin="0,0,0,8" />
@@ -1442,7 +1443,8 @@
           <StackPanel Grid.Row="3" Spacing="8" Margin="0,8,0,0">
             <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
             <local:TouchButton Content="New Group" Command="{Binding BeginNewGroupCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <local:TouchButton Content="Change Server" Command="{Binding ChangeServerCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="Edit Server" Command="{Binding ChangeServerCommand}" IsVisible="{Binding HasSwitcher}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="Add Server" Command="{Binding Switcher.AddCommand}" IsVisible="{Binding HasSwitcher}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>
         </Grid>
       </Border>

@@ -7,10 +7,76 @@ public sealed class ConnectViewModelTests
     [Fact]
     public void Constructor_PrefillsSavedSettings()
     {
-        ConnectViewModel model = new(factory.Object, new ConnectionSettings { Host = "h", Port = 9, AccessKey = "k" }, "v");
+        ConnectViewModel model = new(factory.Object, new SavedServer { Id = Guid.NewGuid(), Name = "Home", Connection = new ConnectionSettings { Host = "h", Port = 9, AccessKey = "k" } }, "v");
 
-        Assert.Equal(("h", "9", "k"), (model.Host, model.Port, model.AccessKey));
+        Assert.Equal(("Home", "h", "9", "k"), (model.Name, model.Host, model.Port, model.AccessKey));
+        Assert.True(model.IsEditing);
+        Assert.Equal("Edit Server", model.Title);
     }
+
+    [Fact]
+    public async Task Connect_ReportsTheNamedServerAndFallsBackToTheHostWhenTheNameIsEmpty()
+    {
+        Mock<IServerConnection> connection = new();
+        factory.Setup(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
+        ConnectViewModel model = new(factory.Object, null, "v") { Host = " box ", AccessKey = "k" };
+        List<SavedServer> connected = [];
+        model.Connected += (_, server) => connected.Add(server);
+
+        model.ConnectCommand.Execute(null);
+        await WaitFor(() => connected.Count == 1);
+        model.Name = " Work ";
+        model.ConnectCommand.Execute(null);
+        await WaitFor(() => connected.Count == 2);
+
+        Assert.Equal(["box", "Work"], connected.Select(server => server.Name).ToList());
+        Assert.Equal("Add Server", model.Title);
+        Assert.NotEqual(connected[0].Id, connected[1].Id);
+    }
+
+    [Fact]
+    public async Task Connect_KeepsTheIdentifierOfAChangedServer()
+    {
+        Guid id = Guid.NewGuid();
+        factory.Setup(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Mock<IServerConnection>().Object);
+        ConnectViewModel model = new(factory.Object, new SavedServer { Id = id, Name = "Home", Connection = new ConnectionSettings { Host = "h", Port = 9, AccessKey = "k" } }, "v") { Host = "other" };
+        List<SavedServer> connected = [];
+        model.Connected += (_, server) => connected.Add(server);
+
+        model.ConnectCommand.Execute(null);
+        await WaitFor(() => connected.Count == 1);
+
+        Assert.Equal((id, "Home", "other"), (connected[0].Id, connected[0].Name, connected[0].Connection.Host));
+    }
+
+    [Fact]
+    public void Remove_AsksFirstAndOnlyConfirmingRemovesWhileKeepingGoesBack()
+    {
+        ConnectViewModel model = new(factory.Object, new SavedServer { Id = Guid.NewGuid(), Name = "Home", Connection = new ConnectionSettings { Host = "h", Port = 9, AccessKey = "k" } }, "v");
+        int removed = 0;
+        int cancelled = 0;
+        model.Removed += () => removed++;
+        model.Cancelled += () => cancelled++;
+        Assert.True(model.CanRemove);
+
+        model.RemoveCommand.Execute(null);
+
+        Assert.Equal((true, false, "Remove Home from this client?", 0), (model.IsConfirmingRemove, model.CanRemove, model.RemoveQuestion, removed));
+
+        model.KeepCommand.Execute(null);
+
+        Assert.False(model.IsConfirmingRemove);
+        Assert.Equal(0, removed);
+
+        model.RemoveCommand.Execute(null);
+        model.ConfirmRemoveCommand.Execute(null);
+        model.CancelCommand.Execute(null);
+
+        Assert.Equal((1, 1), (removed, cancelled));
+    }
+
+    [Fact]
+    public void AddingAServer_CannotBeRemoved() => Assert.False(new ConnectViewModel(factory.Object, null, "v").CanRemove);
 
     [Fact]
     public void Constructor_DefaultsThePortWithoutSavedSettings() => Assert.Equal("52679", new ConnectViewModel(factory.Object, null, "v").Port);
@@ -93,18 +159,19 @@ public sealed class ConnectViewModelTests
         Mock<IServerConnection> connection = new();
         factory.Setup(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         ConnectViewModel model = new(factory.Object, null, "v", locals.Object);
-        List<(IServerConnection Connection, ConnectionSettings Settings)> connected = [];
-        model.Connected += (opened, settings) => connected.Add((opened, settings));
+        List<(IServerConnection Connection, SavedServer Server)> connected = [];
+        model.Connected += (opened, server) => connected.Add((opened, server));
         Task watching = model.Watch();
         await WaitFor(() => model.HasLocalServers);
 
         model.LocalServers[0].Command.Execute(null);
         await WaitFor(() => connected.Count > 0);
 
-        (IServerConnection Connection, ConnectionSettings Settings) result = Assert.Single(connected);
+        (IServerConnection Connection, SavedServer Server) result = Assert.Single(connected);
         Assert.Same(connection.Object, result.Connection);
-        Assert.Equal(new ConnectionSettings { Host = "127.0.0.1", Port = 5000, AccessKey = string.Empty, Local = true }, result.Settings);
-        factory.Verify(x => x.Connect(result.Settings, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(new ConnectionSettings { Host = "127.0.0.1", Port = 5000, AccessKey = string.Empty, Local = true }, result.Server.Connection);
+        Assert.Equal("Local Server", result.Server.Name);
+        factory.Verify(x => x.Connect(result.Server.Connection, It.IsAny<CancellationToken>()), Times.Once);
         model.Stop();
         await watching;
     }

@@ -470,8 +470,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
         model.Stop();
         await watching;
 
-        Assert.Equal(["Connect to Local Server", "Connect"], withLocal);
-        Assert.Equal(["Connect"], without);
+        Assert.Equal(["Connect to Local Server", "Connect", "Cancel"], withLocal);
+        Assert.Equal(["Connect", "Cancel"], without);
     }
 
     private string[] ConnectButtons(ConnectViewModel model)
@@ -479,9 +479,81 @@ public sealed class ViewTests(HeadlessFixture fixture)
         ConnectView view = new() { DataContext = model };
         Window window = new() { Width = 390, Height = 800, Content = view };
         window.Show();
-        string[] buttons = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsVisible).Select(button => $"{button.Content}")];
+        string[] buttons = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => $"{button.Content}")];
         window.Close();
         return buttons;
+    }
+
+    [Fact]
+    public async Task OfflineView_ShowsTheSidebarWithTheServerDropdownOrAnEmptyTitleAndTheButtonsThatApply()
+    {
+        (string[] none, string[] failed, string[] connecting) = await fixture.Run(() =>
+        {
+            ServerSwitcherViewModel switcher = new();
+            string[] Buttons(OfflineViewModel model, bool addServer)
+            {
+                if (addServer)
+                {
+                    switcher.Servers.Add(new ServerSession(new SavedServer { Id = Guid.NewGuid(), Name = "Work", Connection = new ConnectionSettings { Host = "work", Port = 1, AccessKey = "k" } }, new ClientServices { Info = new Mock<IAppInfo>().Object, Factory = new Mock<IServerConnection.IFactory>().Object, Store = new Mock<ISettingsStore>().Object }, switcher));
+                }
+
+                OfflineView view = new() { DataContext = model };
+                Window window = new() { Width = 900, Height = 700, Content = view };
+                window.Show();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                string[] buttons = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => $"{button.Content}")];
+                bool dropdown = window.GetVisualDescendants().OfType<ComboBox>().Any(box => box.IsEffectivelyVisible);
+                window.Close();
+                return [.. buttons, dropdown ? "dropdown" : "no dropdown"];
+            }
+
+            OfflineViewModel none = new(switcher, false, ClientLayout.Panels);
+            OfflineViewModel failed = new(switcher, true, ClientLayout.Panels);
+            failed.Fail("refused");
+            OfflineViewModel connecting = new(switcher, true, ClientLayout.Panels);
+            connecting.Begin();
+            return (Buttons(none, false), Buttons(failed, true), Buttons(connecting, false));
+        });
+
+        Assert.Equal(["Add Server", "no dropdown"], none);
+        Assert.Equal(["Retry", "Edit Server", "Add Server", "dropdown"], failed);
+        Assert.Equal(["Edit Server", "Add Server", "dropdown"], connecting);
+    }
+
+    [Fact]
+    public async Task HomeView_ListsTheServersInTheDrawerDropdownInPlaceOfTheTitle()
+    {
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+
+        (bool titleWithout, bool dropdownWith, string[] items) = await fixture.Run(() =>
+        {
+            ServerSwitcherViewModel switcher = new();
+            ClientServices services = new() { Info = new Mock<IAppInfo>().Object, Factory = new Mock<IServerConnection.IFactory>().Object, Store = new Mock<ISettingsStore>().Object };
+            switcher.Servers.Add(new ServerSession(new SavedServer { Id = Guid.NewGuid(), Name = "Work", Connection = new ConnectionSettings { Host = "w", Port = 1, AccessKey = "k" } }, services, switcher));
+            switcher.Servers.Add(new ServerSession(new SavedServer { Id = Guid.NewGuid(), Name = "Home", Connection = new ConnectionSettings { Host = "h", Port = 2, AccessKey = "k" } }, services, switcher));
+            (bool, bool, string[]) Check(HomeViewModel model)
+            {
+                model.Start(focusFirst: false).GetAwaiter().GetResult();
+                HomeView view = new() { DataContext = model };
+                Window window = new() { Width = 900, Height = 900, Content = view };
+                window.Show();
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                bool title = window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Workspaces" && text.IsEffectivelyVisible);
+                ComboBox? box = window.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault(candidate => candidate.IsEffectivelyVisible && ReferenceEquals(candidate.ItemsSource, switcher.Servers));
+                string[] items = box is null ? [] : [.. box.Items.OfType<ServerSession>().Select(server => server.Name)];
+                window.Close();
+                return (title, box is not null, items);
+            }
+
+            (bool titleWithout, _, _) = Check(new HomeViewModel(connection.Object));
+            (_, bool dropdownWith, string[] items) = Check(new HomeViewModel(connection.Object) { Switcher = switcher });
+            return (titleWithout, dropdownWith, items);
+        });
+
+        Assert.True(titleWithout);
+        Assert.True(dropdownWith);
+        Assert.Equal(["Work", "Home"], items);
     }
 
     [Fact]
@@ -1049,7 +1121,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task VersionMismatchView_OffersUpdateWhenOneExistsAndAlwaysChangeServer()
+    public async Task VersionMismatchView_OffersUpdateWhenOneExistsAndAlwaysEditServer()
     {
         connection.SetupGet(x => x.ServerVersion).Returns("1.2.0");
         Mock<IAppInfo> info = new();
@@ -1075,8 +1147,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (before, after);
         });
 
-        Assert.Equal(["Change Server"], before);
-        Assert.Equal(["Update", "Change Server"], after);
+        Assert.Equal(["Edit Server"], before);
+        Assert.Equal(["Update", "Edit Server"], after);
     }
 
     [Fact]
@@ -3641,6 +3713,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         info.SetupGet(x => x.Name).Returns("Auto Remote");
         info.SetupGet(x => x.Version).Returns("1.0.0");
         Mock<ISettingsStore> store = new();
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new ClientSettings());
         MainViewModel model = new(info.Object, new Mock<IServerConnection.IFactory>().Object, store.Object);
 
         Assert.True(await fixture.Run(() =>
@@ -3656,7 +3729,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Mock<IAppInfo> info = new();
         info.SetupGet(x => x.Name).Returns("Auto Remote");
         info.SetupGet(x => x.Version).Returns("1.0.0");
-        MainViewModel model = new(info.Object, new Mock<IServerConnection.IFactory>().Object, new Mock<ISettingsStore>().Object);
+        Mock<ISettingsStore> store = new();
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new ClientSettings());
+        MainViewModel model = new(info.Object, new Mock<IServerConnection.IFactory>().Object, store.Object);
 
         (bool rebuilt, bool sameTexts, bool stillBound) = await fixture.Run(() =>
         {
@@ -3664,18 +3739,17 @@ public sealed class ViewTests(HeadlessFixture fixture)
             MainView view = new() { DataContext = model };
             Window window = new() { Width = 390, Height = 800, Content = view };
             window.Show();
-            ConnectView before = window.GetVisualDescendants().OfType<ConnectView>().Single();
+            OfflineView before = window.GetVisualDescendants().OfType<OfflineView>().Single();
             string[] textsBefore = [.. before.GetVisualDescendants().OfType<TouchButton>().Select(button => $"{button.Content}")];
 
             view.Redraw();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-            ConnectView after = window.GetVisualDescendants().OfType<ConnectView>().Single();
+            OfflineView after = window.GetVisualDescendants().OfType<OfflineView>().Single();
             string[] textsAfter = [.. after.GetVisualDescendants().OfType<TouchButton>().Select(button => $"{button.Content}")];
             bool rebuilt = !ReferenceEquals(before, after);
-            model.Start().GetAwaiter().GetResult();
             window.Close();
-            return (rebuilt, textsBefore.SequenceEqual(textsAfter), model.Current is ConnectViewModel);
+            return (rebuilt, textsBefore.SequenceEqual(textsAfter), model.Current is OfflineViewModel);
         });
 
         Assert.True(rebuilt);
@@ -3796,7 +3870,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         (bool gearAtTop, bool gearPlain, string[] bottom, bool bottomAlike, string[] groupButtons, string[] workspaceButtons, bool updateButton, bool cloneButton) = await fixture.Run(() =>
         {
-            HomeViewModel model = new(connection.Object);
+            HomeViewModel model = new(connection.Object) { Switcher = new ServerSwitcherViewModel() };
             model.Start().GetAwaiter().GetResult();
             model.SelectedEntry = model.Entries.First(entry => entry.Group == group);
             model.IsDrawerOpen = true;
@@ -3810,7 +3884,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Assert.DoesNotContain(buttons, button => button.Content?.ToString() == "Swarm");
             bool gearAtTop = gearAt.Y < 60 && gearAt.X > 200 && gearAt.X < 340;
             bool gearPlain = gear.Classes.Contains("flat") && !gear.Classes.Contains("primary");
-            Button[] bottom = [.. new[] { "New Workspace", "New Group", "Change Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
+            Button[] bottom = [.. new[] { "New Workspace", "New Group", "Edit Server", "Add Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
             bool bottomAlike = bottom.All(button => button.Classes.SequenceEqual(bottom[0].Classes) && button.HorizontalAlignment == Avalonia.Layout.HorizontalAlignment.Stretch) && !bottom.Any(button => button.Classes.Contains("primary"));
             DrawerEntry groupEntry = model.Entries.First(entry => entry.Group == group);
             string[] groupButtons = [.. window.GetVisualDescendants().OfType<Grid>().Where(grid => ReferenceEquals(grid.DataContext, groupEntry) && grid.IsEffectivelyVisible).SelectMany(grid => grid.GetVisualDescendants().OfType<Button>()).Select(button => button.Content?.ToString() ?? string.Empty)];
@@ -3824,7 +3898,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.True(gearAtTop);
         Assert.True(gearPlain);
-        Assert.Equal(["New Workspace", "New Group", "Change Server"], bottom);
+        Assert.Equal(["New Workspace", "New Group", "Edit Server", "Add Server"], bottom);
         Assert.False(cloneButton);
         Assert.True(bottomAlike);
         Assert.DoesNotContain("+", groupButtons);

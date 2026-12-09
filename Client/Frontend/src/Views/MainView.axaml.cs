@@ -26,7 +26,7 @@ public sealed partial class MainView : UserControl
     /// </summary>
     public void Redraw()
     {
-        if (this.FindControl<Border>("Root")?.Child is ContentControl host && host.Content is { } shown)
+        if (this.FindControl<ContentControl>("Screen") is { Content: { } shown } host)
         {
             host.SetCurrentValue(ContentControl.ContentProperty, null);
             host.SetCurrentValue(ContentControl.ContentProperty, shown);
