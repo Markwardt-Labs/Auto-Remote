@@ -29,3 +29,5 @@ global using Markwardt.LiveAi;
 global using Markwardt.LiveAi.Testing;
 global using System.Globalization;
 global using System.IO.Compression;
+global using System.Reflection;
+global using System.Net.NetworkInformation;

@@ -411,6 +411,21 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool HasSideSessions => selected is not null && sideSessions.Any(session => session.Side!.ParentId == selected.Id);
 
     /// <summary>
+    /// Gets a value indicating whether the selected workspace runs in its own virtual machine.
+    /// </summary>
+    public bool IsIsolated => selected?.IsIsolated == true;
+
+    /// <summary>
+    /// Gets a value indicating whether the selected workspace can be renamed, moved, sandboxed or given side sessions, which an isolated one cannot.
+    /// </summary>
+    public bool CanRelocate => !IsIsolated;
+
+    /// <summary>
+    /// Gets a value indicating whether the server cannot fully sandbox an AI.
+    /// </summary>
+    public bool IsSandboxPartial { get; private set; }
+
+    /// <summary>
     /// Gets the command that shows or hides the usage limits.
     /// </summary>
     public AsyncCommand ToggleUsageCommand { get; }
@@ -1018,6 +1033,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Raise(nameof(IsSideSession));
         Raise(nameof(IsMainSession));
         Raise(nameof(HasSideSessions));
+        Raise(nameof(IsIsolated));
+        Raise(nameof(CanRelocate));
         BeginRenameCommand.Refresh();
         MoveWorkspaceToFolderCommand.Refresh();
         BeginDeleteCommand.Refresh();
@@ -1462,6 +1479,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private void Fill(WorkspaceCatalog catalog)
     {
+        IsSandboxPartial = catalog.IsSandboxPartial;
+        Raise(nameof(IsSandboxPartial));
         workspaces.Clear();
         workspaces.AddRange(catalog.Workspaces);
         Dictionary<Guid, string> named = sideSessions.ToDictionary(session => session.Id, session => session.Side!.Name);

@@ -45,6 +45,16 @@ public sealed class SwarmViewModelTests
     }
 
     [Fact]
+    public async Task TheServerThatCannotFullySandboxIsKnownFromItsWorkspaces()
+    {
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [app], IsSandboxPartial = true });
+
+        SwarmViewModel model = await Loaded();
+
+        Assert.True(model.IsSandboxPartial);
+    }
+
+    [Fact]
     public async Task ARefusedSwitchOfAcceptingWorkShowsWhatTheServerStillHas()
     {
         SwarmViewModel model = await Loaded();

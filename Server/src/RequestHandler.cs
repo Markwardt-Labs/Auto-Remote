@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -45,7 +45,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private readonly IGuestPermissions allowed = permissions ?? new GuestPermissions();
 
-    private bool guestKeysWithoutIsolation = true;
+    private bool guestKeysWithoutIsolation;
 
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
@@ -81,6 +81,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     public async Task Open(ServerConfig config, CancellationToken cancellation)
     {
         guestKeysWithoutIsolation = config.GuestKeysWithoutIsolation;
+        isolation?.Open(config);
+        configurator?.Open(config);
 
         if (guests is not null)
         {
@@ -93,6 +95,15 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         speech.Configure(config);
         folders.Configure(config.DefaultFolder);
         await workspaces.Open(Path.Combine(config.DataFolder, "workspaces.json"), cancellation);
+
+        if (isolation is not null)
+        {
+            foreach ((Guid isolatedId, IsolatedWorkspace isolated) in workspaces.Isolations())
+            {
+                isolation.Attach(isolatedId, isolated);
+            }
+        }
+
         await errors.Open(cancellation);
         guard.Open(cancellation);
         await queue.Open(config.DataFolder, cancellation);
@@ -141,8 +152,148 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
     }
 
-    private Task<WorkspaceInfo> CreateWorkspace(string folder, RemoteRequest request, CancellationToken cancellation)
-        => workspaces.Create(folder, request.Service ?? host.DefaultService, request.ApiKey, request.GroupId, cancellation);
+    private async Task<WorkspaceInfo> CreateWorkspace(string folder, RemoteRequest request, CancellationToken cancellation)
+    {
+        if (request.Isolated == true)
+        {
+            await RequireIsolation(cancellation);
+        }
+
+        AiService service = request.Service ?? host.DefaultService;
+
+        if (request.Isolated == true)
+        {
+            RequireIsolatable(service);
+        }
+
+        WorkspaceInfo created = await workspaces.Create(folder, service, request.ApiKey, request.GroupId, cancellation);
+
+        if (request.Isolated != true)
+        {
+            return created;
+        }
+
+        try
+        {
+            return await Isolate(created.Id, cancellation);
+        }
+        catch
+        {
+            // Asked for isolated, so no workspace without isolation is left behind.
+            await workspaces.Delete(created.Id, false, CancellationToken.None);
+            throw;
+        }
+    }
+
+    // Only these engines can be started so that nothing on the server's computer is within reach of them but what the machine holds.
+    private void RequireIsolatable(AiService service)
+    {
+        if (service is not (AiService.ClaudeCode or AiService.Codex))
+        {
+            throw new RequestException("Isolated workspaces work with Claude Code and OpenAI Codex only.");
+        }
+    }
+
+    private async Task<WorkspaceInfo> CloneIsolated(RemoteRequest request, CancellationToken cancellation)
+    {
+        await RequireIsolation(cancellation);
+        RequireIsolatable(request.Service ?? host.DefaultService);
+        string target = Path.Combine(Require(request.Path, "path"), git.FolderName(Require(request.Url, "URL"), request.Name));
+
+        if (Directory.Exists(target) || File.Exists(target))
+        {
+            throw new RequestException($"'{Path.GetFileName(target)}' already exists in '{request.Path}'.");
+        }
+
+        Directory.CreateDirectory(target);
+        WorkspaceInfo? created = null;
+
+        try
+        {
+            created = await workspaces.Create(target, request.Service ?? host.DefaultService, request.ApiKey, request.GroupId, cancellation);
+            WorkspaceInfo isolated = await Isolate(created.Id, cancellation);
+            (int exitCode, string output) = await RequiredIsolation().Run(created.Id, "/work", $"git clone -- '{request.Url!.Replace("'", "'\\''")}' .", cancellation);
+
+            if (exitCode != 0)
+            {
+                throw new RequestException(output.Trim());
+            }
+
+            return isolated;
+        }
+        catch
+        {
+            if (created is not null)
+            {
+                await workspaces.Delete(created.Id, false, CancellationToken.None);
+                await RequiredIsolation().Delete(created.Id, CancellationToken.None);
+            }
+
+            try
+            {
+                Directory.Delete(target, true);
+            }
+            catch (IOException)
+            {
+            }
+
+            throw;
+        }
+    }
+
+    private IIsolation RequiredIsolation() => isolation ?? throw new RequestException("This server does not offer isolated workspaces.");
+
+    private async Task RequireIsolation(CancellationToken cancellation)
+    {
+        if ((await RequiredIsolation().Status(null, cancellation)).Notice is { } notice)
+        {
+            throw new RequestException(notice);
+        }
+    }
+
+    private async Task<WorkspaceInfo> Isolate(Guid id, CancellationToken cancellation)
+    {
+        WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
+
+        if (workspaces.GetSide(id) is not null || workspaces.Sides(id).Count > 0)
+        {
+            throw new RequestException("A workspace with side sessions cannot be isolated, and a side session cannot be.");
+        }
+
+        if (workspace.IsIsolated)
+        {
+            return workspace;
+        }
+
+        RequireIsolatable(workspace.Service);
+        await RequireIdle(new RemoteRequest { Id = 0, Command = RemoteCommand.MakeIsolated, WorkspaceId = id });
+        return await WhileBusy(id, async () =>
+        {
+            // A session that stayed open would go on working in the server's folder.
+            await prompts.Reopen(id);
+            watcher.Forget(id);
+            IsolatedWorkspace made = await RequiredIsolation().Make(id, workspace.Folder, cancellation);
+            return await workspaces.SetIsolated(id, made, cancellation);
+        });
+    }
+
+    // Keeps work from starting while the files move or are set back, which takes minutes.
+    private async Task<T> WhileBusy<T>(Guid id, Func<Task<T>> action)
+    {
+        if (!activity.TryEnter(id, WorkspaceState.Managing))
+        {
+            throw new RequestException(activity.Describe(id));
+        }
+
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            activity.Leave(id, WorkspaceState.Managing);
+        }
+    }
 
     private async Task<RemoteResponse> Dispatch(RemoteRequest request, object owner, CancellationToken cancellation)
     {
@@ -214,6 +365,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         switch (request.Command)
         {
             case RemoteCommand.CreateSideSession:
+                if (workspaces.GetIsolated(RequireWorkspace(request)) is not null)
+                {
+                    throw new RequestException("An isolated workspace takes no side sessions.");
+                }
+
                 return new RemoteResponse { Id = 0, Workspace = await sideSessions.Create(RequireWorkspace(request), Require(request.Name, "name"), request.Start ?? throw new RequestException("The request needs what the session starts from."), request.Text, request.BringIn ?? !string.IsNullOrWhiteSpace(request.Text), cancellation) };
             case RemoteCommand.RenameSideSession:
                 return new RemoteResponse { Id = 0, Workspace = await sideSessions.Rename(RequireWorkspace(request), Require(request.Name, "name"), cancellation) };
@@ -240,6 +396,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.CreateWorkspace:
                 return new RemoteResponse { Id = 0, Workspace = await CreateWorkspace(Require(request.Path, "path"), request, cancellation) };
             case RemoteCommand.RenameWorkspace:
+                RequireNotIsolated(RequireWorkspace(request));
                 RequireNoIntegration(RequireWorkspace(request));
                 await RequireIdle(request);
                 watcher.Forget(RequireWorkspace(request));
@@ -247,6 +404,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await FollowMove(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, Workspace = renamed };
             case RemoteCommand.MoveWorkspaceToFolder:
+                RequireNotIsolated(RequireWorkspace(request));
                 RequireNoIntegration(RequireWorkspace(request));
                 await RequireIdle(request);
                 await sideSessions.RequireSameRepository(RequireWorkspace(request), Require(request.Path, "path"), cancellation);
@@ -306,11 +464,45 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.ShiftGroup:
                 await workspaces.ShiftGroup(RequireGroup(request), request.Offset ?? throw new RequestException("The request needs an offset."), cancellation);
                 return new RemoteResponse { Id = 0 };
+            case RemoteCommand.GetIsolation:
+                return new RemoteResponse { Id = 0, Isolation = await RequiredIsolation().Status(request.WorkspaceId, cancellation) };
+            case RemoteCommand.GetIsolationSetup:
+                return new RemoteResponse { Id = 0, IsolationSetup = await (configurator ?? throw new RequestException("This server does not offer isolated workspaces.")).Diagnose(cancellation) };
+            case RemoteCommand.ConfigureIsolation:
+                return new RemoteResponse { Id = 0, IsolationSetup = await (configurator ?? throw new RequestException("This server does not offer isolated workspaces.")).Configure(cancellation) };
+            case RemoteCommand.GetIsolationInstructions:
+                return new RemoteResponse { Id = 0, IsolationSetup = await (configurator ?? throw new RequestException("This server does not offer isolated workspaces.")).Instructions(cancellation) };
+            case RemoteCommand.MakeIsolated:
+                await RequireIsolation(cancellation);
+                return new RemoteResponse { Id = 0, Workspace = await Isolate(RequireWorkspace(request), cancellation) };
+            case RemoteCommand.CreateSnapshot:
+                await RequireIsolatedWorkspace(request);
+                await RequiredIsolation().Snapshot(RequireWorkspace(request), Require(request.Name, "name"), cancellation);
+                return new RemoteResponse { Id = 0, Isolation = await RequiredIsolation().Status(request.WorkspaceId, cancellation) };
+            case RemoteCommand.ResetToSnapshot:
+                await RequireIsolatedWorkspace(request);
+                await RequireIdle(request);
+                string snapshot = Require(request.Name, "name");
+                await WhileBusy(RequireWorkspace(request), async () =>
+                {
+                    await RequiredIsolation().Reset(RequireWorkspace(request), snapshot, cancellation);
+                    return true;
+                });
+                return new RemoteResponse { Id = 0, Isolation = await RequiredIsolation().Status(request.WorkspaceId, cancellation) };
+            case RemoteCommand.DeleteSnapshot:
+                await RequireIsolatedWorkspace(request);
+                await RequiredIsolation().DeleteSnapshot(RequireWorkspace(request), Require(request.Name, "name"), cancellation);
+                return new RemoteResponse { Id = 0, Isolation = await RequiredIsolation().Status(request.WorkspaceId, cancellation) };
+            case RemoteCommand.SetGitCredential:
+                await RequireIsolatedWorkspace(request);
+                await RequiredIsolation().SetGitCredential(RequireWorkspace(request), Require(request.Url, "host"), Require(request.Name, "user"), Require(request.Text, "secret"), cancellation);
+                return new RemoteResponse { Id = 0 };
             case RemoteCommand.DeleteWorkspace:
                 await RequireIdle(request);
                 WorkspaceInfo deleting = await workspaces.Get(RequireWorkspace(request), cancellation);
+                bool wasIsolated = deleting.IsIsolated;
                 // Checked before any side session goes, so a deletion that is refused removes nothing.
-                await workspaces.RequireDeletable(deleting.Id, request.DeleteFolder, cancellation);
+                await workspaces.RequireDeletable(deleting.Id, request.DeleteFolder && !wasIsolated, cancellation);
                 await integrations.Forget(deleting.Id);
 
                 foreach ((Guid session, StoredSideSession _) in workspaces.Sides(deleting.Id))
@@ -323,7 +515,14 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await swarm.Forget(deleting.Id);
                 await queue.Cancel(deleting.Id);
                 await loops.Cancel(deleting.Id);
-                await workspaces.Delete(deleting.Id, request.DeleteFolder, cancellation);
+                // The machine goes first: when it cannot be deleted the workspace stays, rather than leaving a machine nothing knows of.
+                if (wasIsolated)
+                {
+                    await RequiredIsolation().Delete(deleting.Id, cancellation);
+                }
+
+                await workspaces.Delete(deleting.Id, request.DeleteFolder && !wasIsolated, cancellation);
+
 
                 if (guests is not null)
                 {
@@ -389,7 +588,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 Watch(owner, await workspaces.Get(RequireWorkspace(request), cancellation));
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CloneWorkspace:
-                return new RemoteResponse { Id = 0, Workspace = await CreateWorkspace(await git.Clone(Require(request.Path, "path"), Require(request.Url, "URL"), request.Name, cancellation), request, cancellation) };
+                return new RemoteResponse { Id = 0, Workspace = request.Isolated == true ? await CloneIsolated(request, cancellation) : await CreateWorkspace(await git.Clone(Require(request.Path, "path"), Require(request.Url, "URL"), request.Name, cancellation), request, cancellation) };
             case RemoteCommand.GetGitStatus:
                 return new RemoteResponse { Id = 0, Git = NameSession(RequireWorkspace(request), await git.Status(await FolderOf(request, cancellation), cancellation)) with { Busy = versioning.IsBusy(RequireWorkspace(request)) } };
             case RemoteCommand.GetGitChanges:
@@ -428,12 +627,18 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     throw new RequestException("A side session cannot have guest keys. Create the key for its workspace.");
                 }
 
-                if (!guestKeysWithoutIsolation)
+                if (request.Isolated == true)
                 {
-                    throw new RequestException("This server only allows guest keys for isolated workspaces.");
+                    await RequireIsolation(cancellation);
+                    await Isolate(shared, cancellation);
                 }
 
-                if (request.Force != true)
+                if (!(await workspaces.Get(shared, cancellation)).IsIsolated && !guestKeysWithoutIsolation)
+                {
+                    throw new RequestException("Guest keys need an isolated workspace. Make the workspace isolated first.");
+                }
+
+                if (!(await workspaces.Get(shared, cancellation)).IsIsolated && request.Force != true)
                 {
                     throw new RequestException("Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to create the key anyway.");
                 }
@@ -475,6 +680,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.SyncDrive:
                 return await Swarm(async () => await swarm.SyncDrive(cancellation), cancellation);
             case RemoteCommand.DelegateTask:
+                RequireNotIsolated(RequireWorkspace(request));
                 return await Swarm(() => swarm.Delegate(RequireWorkspace(request), request.Task ?? throw new RequestException("The request needs a task."), cancellation), cancellation);
             case RemoteCommand.GetSwarmTask:
                 return new RemoteResponse { Id = 0, SwarmTask = await swarm.Detail(RequireTask(request), cancellation) };
@@ -929,6 +1135,22 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     }
 
     private Guid RequireWorkspace(RemoteRequest request) => request.WorkspaceId ?? throw new RequestException("The request needs a workspace.");
+
+    private void RequireNotIsolated(Guid id)
+    {
+        if (workspaces.GetIsolated(id) is not null)
+        {
+            throw new RequestException("An isolated workspace cannot be renamed, moved or delegate tasks.");
+        }
+    }
+
+    private async Task RequireIsolatedWorkspace(RemoteRequest request)
+    {
+        if (!(await workspaces.Get(RequireWorkspace(request), CancellationToken.None)).IsIsolated)
+        {
+            throw new RequestException("The workspace is not isolated.");
+        }
+    }
 
     private IGuestKeys Guests() => guests ?? throw new RequestException("This server does not offer guest keys.");
 

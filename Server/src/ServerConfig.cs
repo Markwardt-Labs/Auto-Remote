@@ -61,9 +61,19 @@ internal sealed record ServerConfig
     public IReadOnlyList<string> SpeechArguments { get; init; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether an owner may create guest keys for a workspace that is not isolated, where a guest runs commands with the rights of the user the server runs as. It still takes a confirmation of the owner.
+    /// Gets a value indicating whether an owner may create guest keys for a workspace that is not isolated, where a guest runs commands with the rights of the user the server runs as. It is off: a key then needs the workspace to be isolated (the owner is offered to make it so), and with the setting on the owner still has to confirm a warning.
     /// </summary>
-    public bool GuestKeysWithoutIsolation { get; init; } = true;
+    public bool GuestKeysWithoutIsolation { get; init; }
+
+    /// <summary>
+    /// Gets the Incus command that runs isolated workspaces.
+    /// </summary>
+    public string IncusCommand { get; init; } = "incus";
+
+    /// <summary>
+    /// Gets how an isolated workspace's virtual machine is made: the image, the processors, the memory and the size of its own disk.
+    /// </summary>
+    public IsolationLimits Isolation { get; init; } = new();
 
     /// <summary>
     /// Gets the accounts of this machine that a desktop client running as them may ask for the port and access key, so that its connect screen can offer one button for this server. Not set (the default) allows every regular user account, which leaves out the accounts of the system and its services; an empty list turns the local channel off; otherwise exactly the named accounts are allowed.

@@ -989,6 +989,116 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation);
 
     /// <summary>
+    /// Asks what the server can do about isolated workspaces and, for a workspace, the state of its machine.
+    /// </summary>
+    /// <param name="id">The workspace, or <see langword="null" /> to ask only what the server offers.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The status, whose notice says what is missing when the server cannot isolate.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationStatus> GetIsolation(Guid? id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Moves a workspace into its own virtual machine.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The workspace as it is now.</returns>
+    /// <exception cref="RemoteException">The server refused, for instance because it cannot run machines.</exception>
+    Task<WorkspaceInfo> MakeIsolated(Guid id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Adds a folder as a workspace that runs in its own virtual machine; when the machine cannot be made, no workspace is added.
+    /// </summary>
+    /// <param name="folder">The folder on the server.</param>
+    /// <param name="service">The AI service the workspace runs on for good, or <see langword="null" /> for the default of the server's environment.</param>
+    /// <param name="apiKey">An API key for just this workspace's session, or <see langword="null" />.</param>
+    /// <param name="groupId">The group to file the workspace in, or <see langword="null" /> for the top level.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The new workspace.</returns>
+    /// <exception cref="RemoteException">The server refused or the machine could not be made.</exception>
+    Task<WorkspaceInfo> CreateIsolatedWorkspace(string folder, AiService? service, string? apiKey, Guid? groupId, CancellationToken cancellation);
+
+    /// <summary>
+    /// Clones a repository straight into a new isolated workspace, so the clone never touches the server's own disk.
+    /// </summary>
+    /// <param name="url">The repository URL.</param>
+    /// <param name="parent">The existing folder on the server to create the clone's folder in.</param>
+    /// <param name="name">The new folder's name, or <see langword="null" /> to name it after the repository.</param>
+    /// <param name="service">The AI service the workspace runs on for good, or <see langword="null" /> for the default of the server's environment.</param>
+    /// <param name="apiKey">An API key for just this workspace's session, or <see langword="null" />.</param>
+    /// <param name="groupId">The group to file the workspace in, or <see langword="null" /> for the top level.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The new workspace.</returns>
+    /// <exception cref="RemoteException">The server refused or the clone failed.</exception>
+    Task<WorkspaceInfo> CloneIsolatedWorkspace(string url, string parent, string? name, AiService? service, string? apiKey, Guid? groupId, CancellationToken cancellation);
+
+    /// <summary>
+    /// Takes a snapshot of the machine of an isolated workspace.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="name">The snapshot's name.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The status with the snapshots.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationStatus> CreateSnapshot(Guid id, string name, CancellationToken cancellation);
+
+    /// <summary>
+    /// Sets the machine of an isolated workspace back to a snapshot.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="name">The snapshot's name.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The status with the snapshots.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationStatus> ResetToSnapshot(Guid id, string name, CancellationToken cancellation);
+
+    /// <summary>
+    /// Deletes a snapshot of the machine of an isolated workspace.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="name">The snapshot's name.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The status with the snapshots.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationStatus> DeleteSnapshot(Guid id, string name, CancellationToken cancellation);
+
+    /// <summary>
+    /// Stores a git login for one host in the machine of an isolated workspace only.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="host">The git host, such as github.com.</param>
+    /// <param name="user">The user name.</param>
+    /// <param name="secret">The password or token.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>A task that completes once it is stored.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task SetGitCredential(Guid id, string host, string user, string secret, CancellationToken cancellation);
+
+    /// <summary>
+    /// Checks what the server's computer needs for isolated workspaces without changing anything.
+    /// </summary>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The requirements and whether each is met.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationSetup> GetIsolationSetup(CancellationToken cancellation);
+
+    /// <summary>
+    /// Has the server install and configure what isolated workspaces need on its computer, which can take minutes.
+    /// </summary>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>What was done, the state afterwards and, when the server could not get administrator rights, the command to run by hand.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationSetup> ConfigureIsolation(CancellationToken cancellation);
+
+    /// <summary>
+    /// Asks for the steps to configure the server's computer by hand.
+    /// </summary>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The state with the script as the output and the command that runs it.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<IsolationSetup> GetIsolationInstructions(CancellationToken cancellation);
+
+    /// <summary>
     /// Reads a page of the activity of a workspace, the newest first.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1683,6 +1793,39 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RevokeGuestKey, WorkspaceId = id, KeyId = keyId }, cancellation)).GuestKeys ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IsolationStatus> GetIsolation(Guid? id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetIsolation, WorkspaceId = id }, cancellation)).Isolation ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> MakeIsolated(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.MakeIsolated, WorkspaceId = id }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> CreateIsolatedWorkspace(string folder, AiService? service, string? apiKey, Guid? groupId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.CreateWorkspace, Path = folder, Service = service, ApiKey = apiKey, GroupId = groupId, Isolated = true }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> CloneIsolatedWorkspace(string url, string parent, string? name, AiService? service, string? apiKey, Guid? groupId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.CloneWorkspace, Url = url, Path = parent, Name = name, Service = service, ApiKey = apiKey, GroupId = groupId, Isolated = true }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IsolationStatus> CreateSnapshot(Guid id, string name, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.CreateSnapshot, WorkspaceId = id, Name = name }, cancellation)).Isolation ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IsolationStatus> ResetToSnapshot(Guid id, string name, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ResetToSnapshot, WorkspaceId = id, Name = name }, cancellation)).Isolation ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IsolationStatus> DeleteSnapshot(Guid id, string name, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.DeleteSnapshot, WorkspaceId = id, Name = name }, cancellation)).Isolation ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task SetGitCredential(Guid id, string host, string user, string secret, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.SetGitCredential, WorkspaceId = id, Url = host, Name = user, Text = secret }, cancellation);
+
+    /// <inheritdoc />
+    public async Task<IsolationSetup> GetIsolationSetup(CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetIsolationSetup }, cancellation)).IsolationSetup ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IsolationSetup> ConfigureIsolation(CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ConfigureIsolation }, cancellation)).IsolationSetup ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<IsolationSetup> GetIsolationInstructions(CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetIsolationInstructions }, cancellation)).IsolationSetup ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<ActivityPage> GetActivity(Guid id, string? before, int limit, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetActivity, WorkspaceId = id, Before = before, Limit = limit }, cancellation)).Activity ?? throw Malformed();

@@ -63,6 +63,8 @@ body { background: var(--background); color: var(--text); font: 15px/1.4 system-
 .serif { font-weight: 600; margin: 0; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); overflow-wrap: anywhere; }
+.sandbox-warning { color: var(--warning); font-size: 12px; overflow-wrap: anywhere; }
+.check:not(:has(input:checked)) + .sandbox-warning { display: none; }
 .small { font-size: 12px; }
 
 button, input, textarea, select { font: inherit; color: inherit; }
@@ -796,6 +798,7 @@ const capabilities = ["Fast", "Balanced", "Strong", "Max"];
 const efforts = ["Low", "Medium", "High", "Max"];
 const imageKinds = { None: "None", OpenAi: "OpenAI", Local: "Local Stable Diffusion server" };
 const sandboxTip = "No shell, and no files outside the workspace except what Auto Remote shares.";
+const sandboxWarning = home => h("div", { class: "sandbox-warning", hidden: !home.sandboxPartial }, "Windows cannot fully sandbox the AI, which may still reach the rest of the server.");
 const activityPage = 50;
 // A session made from an input is named by its first words, with a number when that name is taken.
 function sessionName(text, taken) {
@@ -2062,6 +2065,17 @@ class Connection {
   moveWorkspaceToFolder(workspaceId, path) { return this.request("MoveWorkspaceToFolder", { workspaceId, path }).then(r => r.workspace); }
   getUsage(service) { return this.request("GetUsage", { service }).then(r => r.usage); }
   getResources() { return this.request("GetResources", {}).then(r => r.resources); }
+  getIsolation(workspaceId) { return this.request("GetIsolation", { workspaceId: workspaceId ?? undefined }).then(r => r.isolation); }
+  makeIsolated(workspaceId) { return this.request("MakeIsolated", { workspaceId }).then(r => r.workspace); }
+  createIsolatedWorkspace(path, service, apiKey, groupId) { return this.request("CreateWorkspace", { isolated: true, path, service, apiKey: apiKey || undefined, groupId }).then(r => r.workspace); }
+  cloneIsolatedWorkspace(url, path, name, service, apiKey, groupId) { return this.request("CloneWorkspace", { url, path, name: name || undefined, service, apiKey: apiKey || undefined, groupId, isolated: true }).then(r => r.workspace); }
+  createSnapshot(workspaceId, name) { return this.request("CreateSnapshot", { workspaceId, name }).then(r => r.isolation); }
+  resetToSnapshot(workspaceId, name) { return this.request("ResetToSnapshot", { workspaceId, name }).then(r => r.isolation); }
+  deleteSnapshot(workspaceId, name) { return this.request("DeleteSnapshot", { workspaceId, name }).then(r => r.isolation); }
+  setGitCredential(workspaceId, host, user, secret) { return this.request("SetGitCredential", { workspaceId, url: host, name: user, text: secret }); }
+  getIsolationSetup() { return this.request("GetIsolationSetup", {}).then(r => r.isolationSetup); }
+  getIsolationInstructions() { return this.request("GetIsolationInstructions", {}).then(r => r.isolationSetup); }
+  configureIsolation() { return this.request("ConfigureIsolation", {}).then(r => r.isolationSetup); }
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
   createGuestKey(workspaceId, name, expiresAt, limit, force) { return this.request("CreateGuestKey", { workspaceId, name, expiresAt: expiresAt ?? undefined, limit: limit ?? undefined, force }); }
   revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
@@ -3670,6 +3684,7 @@ class WorkspaceView {
         h("div", { class: "muted", style: "margin-top:8px" }, "Effort"), this.effortSelect),
       section("Access",
         switchRow("isSandboxed", "Sandbox", sandboxTip),
+        sandboxWarning(this.home),
         switchRow("isWebAllowed", "Use the web"),
         switchRow("isImageGenerationAllowed", "Generate images"),
         switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task.")),
@@ -3687,7 +3702,7 @@ class WorkspaceView {
     const sessionSection = section("Side sessions",
       h("div", { class: "muted", style: "margin-top:8px" }, "Files to copy into new sessions (one path per line)"), this.sessionFilesBox,
       h("div", { class: "muted", style: "margin-top:8px" }, "Setup script run in new sessions"), this.setupScriptBox);
-    sessionSection.hidden = !!this.sideInfo;
+    sessionSection.hidden = !!this.sideInfo || !!this.info.isIsolated;
     lockedSections.push(sessionSection);
     this.lockedControls = lockedSections.flatMap(item => [...item.querySelectorAll("input, select, textarea, button")]);
     this.lockedNote = h("div", { class: "muted", hidden: true }, "This workspace runs a task delegated by another server, so its settings cannot be changed.");
@@ -3698,11 +3713,16 @@ class WorkspaceView {
       this.relocateButton,
       h("button", { class: "block danger", onclick: () => this.home.beginDelete() }, "Delete Workspace"));
     workspaceSection.hidden = !!this.sideInfo;
+    this.switches.isSandboxed.parentElement.hidden = !!this.info.isIsolated;
+    this.renameButton.hidden = !!this.info.isIsolated;
+    this.relocateButton.hidden = !!this.info.isIsolated;
+    this.isolation = new IsolationPanel(this.connection, this.info.id);
     this.guestKeys = new GuestKeysPanel(this.connection, this.info.id);
     this.settingsPane = h("div", { class: "pane settings" },
       h("div", { class: "inner stack tight" },
         this.lockedNote,
         ...lockedSections,
+        this.isolation.section,
         this.guestKeys.section,
         this.resourcesSection,
         this.detailsSection,
@@ -3904,6 +3924,7 @@ class WorkspaceView {
 
     if (this.settingsOpen) {
       this.loadErrors();
+      this.isolation.load();
       this.guestKeys.load();
     }
 
@@ -9287,6 +9308,7 @@ class Home {
   applyCatalog(catalog) {
     const before = this.selected;
     const named = new Map(this.sideSessions.map(session => [session.id, session.side.name]));
+    this.sandboxPartial = !!catalog.isSandboxPartial;
     this.workspaces = catalog.workspaces;
     this.sideSessions = (catalog.sessions ?? []).filter(session => session.side);
 
@@ -9955,7 +9977,7 @@ class Home {
     const detail = [done ? "Completed" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
     const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
     return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : done ? " finished" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
-      h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
+      h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), ...(workspace.isIsolated ? [h("small", {}, "Isolated")] : []), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
       ...actions);
   }
 
@@ -10254,8 +10276,8 @@ class Home {
     const folder = h("input", { type: "checkbox", checked: true });
     this.dialog("Delete workspace?", `${folderName(workspace.folder)} will be removed from the server.`,
       ...(this.sideSessions.some(session => session.side.parentId === workspace.id) ? [h("div", { class: "muted" }, "Its side sessions and their changes are permanently deleted too.")] : []),
-      h("label", { class: "check" }, folder, "Also delete the workspace folder and everything in it"),
-      h("button", { class: "danger block", onclick: () => this.submit(() => this.connection.deleteWorkspace(workspace.id, folder.checked), () => this.start()) }, "Delete"));
+      ...(workspace.isIsolated ? [h("div", { class: "muted" }, "Its virtual machine and everything in it are permanently deleted.")] : [h("label", { class: "check" }, folder, "Also delete the workspace folder and everything in it")]),
+      h("button", { class: "danger block", onclick: () => this.submit(() => this.connection.deleteWorkspace(workspace.id, !workspace.isIsolated && folder.checked), () => this.start()) }, "Delete"));
   }
 
   beginNewGroup() {
@@ -10597,10 +10619,26 @@ class NewWorkspace {
     this.error = new ErrorLine();
     this.provider = providerPicker(() => this.connection);
     this.group = groupPicker(home.groups);
+    this.isolationNotice = null;
     this.build();
     this.choose(this.source);
     this.provider.load();
     this.open(null);
+    this.loadIsolation();
+  }
+
+  async loadIsolation() {
+    const result = await attempt(() => this.connection.getIsolation(null), this.error);
+
+    if (result.ok && result.value) {
+      this.isolationNotice = result.value.notice ?? null;
+      this.showNotice();
+    }
+  }
+
+  showNotice() {
+    this.noticeLine.textContent = this.isolationNotice ?? "";
+    this.noticeLine.hidden = !(this.isolated.checked && this.isolationNotice);
   }
 
   reconnected(connection) {
@@ -10639,6 +10677,8 @@ class NewWorkspace {
     this.progress = h("div", { class: "muted", hidden: true }, "Cloning…");
     this.target = h("div", { class: "target", hidden: true });
     this.submitButton = h("button", { class: "primary block", disabled: true, onclick: () => this.submit() });
+    this.isolated = h("input", { type: "checkbox", title: "Runs the workspace in its own virtual machine, so the AI cannot affect the rest of the computer.", onchange: () => this.showNotice() });
+    this.noticeLine = h("div", { class: "error", hidden: true });
     this.element = h("div", { class: "create-screen" },
       h("header", {}, h("h1", { class: "serif" }, "New workspace"), h("button", { class: "flat", onclick: () => this.app.showHome(this.home) }, "Cancel")),
       h("div", { class: "scroll" }, h("div", { class: "column" },
@@ -10652,7 +10692,9 @@ class NewWorkspace {
             this.folders,
             this.folderError.element)),
         h("div", { class: "pair" }, this.provider.element, field("Group", this.group.select)),
-        this.provider.keyElement)),
+        this.provider.keyElement,
+        h("label", { class: "check" }, this.isolated, "Isolated"),
+        this.noticeLine)),
       h("footer", {}, h("div", {}, this.error.element, this.progress, this.target, this.submitButton)));
   }
 
@@ -10776,22 +10818,32 @@ class NewWorkspace {
       return;
     }
 
+    if (this.isolated.checked && this.isolationNotice) {
+      this.error.set(this.isolationNotice);
+      return;
+    }
+
     const source = this.source;
     const parent = this.listing.path;
     const name = this.nameBox.value.trim();
+    const isolated = this.isolated.checked;
     let made = null;
     this.submitting = true;
     this.update();
     const result = await attempt(async () => {
       if (source === "Repository") {
-        return this.connection.cloneWorkspace(this.urlBox.value.trim(), parent, name, this.provider.service(), this.provider.key(), this.group.value());
+        return isolated
+          ? this.connection.cloneIsolatedWorkspace(this.urlBox.value.trim(), parent, name, this.provider.service(), this.provider.key(), this.group.value())
+          : this.connection.cloneWorkspace(this.urlBox.value.trim(), parent, name, this.provider.service(), this.provider.key(), this.group.value());
       }
 
       if (source === "NewFolder") {
         made = await this.connection.createFolder(parent, name);
       }
 
-      return this.connection.createWorkspace(made?.path ?? parent, this.provider.service(), this.provider.key(), this.group.value());
+      return isolated
+        ? this.connection.createIsolatedWorkspace(made?.path ?? parent, this.provider.service(), this.provider.key(), this.group.value())
+        : this.connection.createWorkspace(made?.path ?? parent, this.provider.service(), this.provider.key(), this.group.value());
     }, this.error);
     this.submitting = false;
     this.update();
@@ -10925,6 +10977,7 @@ class AiEnvironmentScreen {
     this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.resourcesSection.open, () => this.resources.render(this.resourcesBox, null));
     this.resourcesSection.addEventListener("toggle", () => this.resources.sync());
     this.resources.render(this.resourcesBox, null);
+    this.isolationSetup = new IsolationSetupPanel(connection);
     this.swarm = new SwarmSettings(connection, home, shown => {
       this.header.hidden = shown;
       this.sections.hidden = shown;
@@ -10963,6 +11016,7 @@ class AiEnvironmentScreen {
   // A screen that could not be read gets another try.
   reconnected(connection) {
     this.connection = connection;
+    this.isolationSetup.connection = connection;
     this.swarm.reconnected(connection);
 
     if (this.baseline === null) {
@@ -11017,6 +11071,7 @@ class AiEnvironmentScreen {
           this.field("Capability", this.newCapability),
           this.field("Effort", this.newEffort),
           newSwitch("isSandboxed", "Sandbox", sandboxTip),
+          sandboxWarning(this.home),
           newSwitch("isWebAllowed", "Use the web"),
           newSwitch("isImageGenerationAllowed", "Generate images"),
           newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
@@ -11051,6 +11106,7 @@ class AiEnvironmentScreen {
           this.imageBox,
           this.localNames,
           this.imageNames),
+        this.isolationSetup.section,
         section("Swarm", this.swarm.element)));
     this.element = h("div", { class: "newws" },
       this.header,
@@ -11162,6 +11218,7 @@ class AiEnvironmentScreen {
   }
 
   async load() {
+    this.isolationSetup.load();
     const result = await attempt(() => this.connection.getAiEnvironment(), this.error);
 
     if (result.ok) {
@@ -11548,7 +11605,7 @@ class SwarmSettings {
       card.state, card.problem, card.models, card.print, card.send.element, card.accept.element,
       this.field("Delivery mode", card.mode), card.addressBox,
       h("h3", { class: "serif" }, "Permissions"),
-      card.isSandboxed.element, card.isWebAllowed.element, card.isImageGenerationAllowed.element,
+      card.isSandboxed.element, sandboxWarning(this.home), card.isWebAllowed.element, card.isImageGenerationAllowed.element,
       h("button", { class: "danger block", onclick: () => this.askRevoke(card.peer) }, "Revoke Server")));
     card.element.open = true;
     card.update = next => {
@@ -11750,6 +11807,161 @@ function formatInvitation(host, port, key) {
   return `arguest://${host.includes(":") ? `[${host}]` : host}:${port}/${key}`;
 }
 
+// The isolation of one workspace, as its owner sees it in its settings.
+class IsolationPanel {
+  constructor(connection, workspaceId) {
+    this.connection = connection;
+    this.workspaceId = workspaceId;
+    this.error = new ErrorLine();
+    this.notice = h("div", { class: "error", hidden: true });
+    this.makeButton = h("button", { class: "block", hidden: true, onclick: () => this.make() }, "Make Isolated");
+    this.list = h("div", { class: "stack tight" });
+    this.progress = h("div", { class: "muted", hidden: true }, "Making the virtual machine, which takes several minutes…");
+    this.question = h("div", { class: "error" });
+    this.questionBox = h("div", { class: "stack tight", hidden: true },
+      this.question,
+      h("button", { class: "block danger", onclick: () => { const action = this.pending; this.ask(null); this.change(action); } }, "Confirm"),
+      h("button", { class: "block", onclick: () => this.ask(null) }, "Cancel"));
+    this.snapshotName = h("input", { type: "text", placeholder: "Snapshot Name", autocapitalize: "off", spellcheck: false });
+    this.host = h("input", { type: "text", placeholder: "Git Host", autocapitalize: "off", spellcheck: false });
+    this.user = h("input", { type: "text", placeholder: "Git User", autocapitalize: "off", spellcheck: false });
+    this.secret = h("input", { type: "password", placeholder: "Git Token", autocapitalize: "off", spellcheck: false });
+    this.machine = h("div", { class: "stack tight", hidden: true },
+      this.list,
+      h("div", { style: "display:flex;gap:8px" }, this.snapshotName, h("button", { onclick: () => this.snapshot() }, "Take Snapshot")),
+      this.host,
+      this.user,
+      this.secret,
+      h("button", { class: "block", onclick: () => this.saveCredential() }, "Save Git Login"));
+    this.section = section("Isolation", this.error.element, this.notice, this.makeButton, this.progress, this.questionBox, this.machine);
+    this.section.hidden = !!connection.guest;
+  }
+
+  async load() {
+    if (this.connection.guest) {
+      return;
+    }
+
+    const result = await attempt(() => this.connection.getIsolation(this.workspaceId), this.error);
+
+    if (result.ok && result.value) {
+      this.show(result.value);
+    }
+  }
+
+  show(status) {
+    this.notice.textContent = status.notice ?? "";
+    this.notice.hidden = !status.notice;
+    this.makeButton.hidden = status.isIsolated || !!status.notice;
+    this.machine.hidden = !status.isIsolated;
+    this.list.replaceChildren(...(status.snapshots ?? []).map(name => h("div", { style: "display:flex;gap:8px;align-items:center" },
+      h("div", { style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis" }, name),
+      h("button", { onclick: () => this.ask(`Reset to '${name}'? Everything changed in the machine since then is lost.`, () => this.connection.resetToSnapshot(this.workspaceId, name)) }, "Reset"),
+      h("button", { class: "danger", onclick: () => this.ask(`Delete the snapshot '${name}'?`, () => this.connection.deleteSnapshot(this.workspaceId, name)) }, "Delete"))));
+  }
+
+  async change(action) {
+    const result = await attempt(action, this.error);
+
+    if (result.ok && result.value) {
+      this.show(result.value);
+    }
+  }
+
+  ask(question, action) {
+    this.pending = action;
+    this.question.textContent = question ?? "";
+    this.questionBox.hidden = !question;
+  }
+
+  async make() {
+    this.makeButton.disabled = true;
+    this.progress.hidden = false;
+    const result = await attempt(() => this.connection.makeIsolated(this.workspaceId), this.error);
+    this.makeButton.disabled = false;
+    this.progress.hidden = true;
+
+    if (result.ok) {
+      await this.load();
+    }
+  }
+
+  async snapshot() {
+    const name = this.snapshotName.value.trim();
+
+    if (!name) {
+      this.error.set("Enter a name for the snapshot.");
+      return;
+    }
+
+    const result = await attempt(() => this.connection.createSnapshot(this.workspaceId, name), this.error);
+
+    if (result.ok) {
+      this.snapshotName.value = "";
+      this.show(result.value);
+    }
+  }
+
+  async saveCredential() {
+    const host = this.host.value.trim();
+    const user = this.user.value.trim();
+
+    if (!host || !user || !this.secret.value) {
+      this.error.set("Enter the host, user and token.");
+      return;
+    }
+
+    const result = await attempt(() => this.connection.setGitCredential(this.workspaceId, host, user, this.secret.value), this.error);
+
+    if (result.ok) {
+      this.secret.value = "";
+    }
+  }
+}
+
+class IsolationSetupPanel {
+  constructor(connection) {
+    this.connection = connection;
+    this.error = new ErrorLine();
+    this.checks = h("div", { class: "stack tight" });
+    this.configureButton = h("button", { class: "block", onclick: () => this.run(() => this.connection.configureIsolation()) }, "Configure Automatically");
+    this.instructionsButton = h("button", { class: "block", onclick: () => this.run(() => this.connection.getIsolationInstructions()) }, "Show Manual Steps");
+    this.manual = h("textarea", { rows: 2, readOnly: true, hidden: true });
+    this.output = h("pre", { class: "muted small", style: "white-space:pre-wrap;margin:0", hidden: true });
+    this.section = section("Isolation",
+      this.error.element,
+      this.checks,
+      this.configureButton,
+      this.instructionsButton,
+      h("button", { class: "block", onclick: () => this.run(() => this.connection.getIsolationSetup()) }, "Check Again"),
+      this.manual,
+      this.output);
+  }
+
+  async run(action) {
+    this.error.set(null);
+    const result = await attempt(action, this.error);
+
+    if (result.ok && result.value) {
+      this.show(result.value);
+    }
+  }
+
+  load() {
+    return this.run(() => this.connection.getIsolationSetup());
+  }
+
+  show(setup) {
+    this.configureButton.hidden = !setup.isSupported;
+    this.instructionsButton.hidden = !setup.isSupported;
+    this.manual.hidden = !setup.manualCommand;
+    this.manual.value = setup.manualCommand ?? "";
+    this.output.hidden = !setup.output;
+    this.output.textContent = setup.output ?? "";
+    this.checks.replaceChildren(...(setup.checks ?? []).map(check => h("div", { class: check.isMet ? "" : "error" }, `${check.isMet ? "✓" : "✗"} ${check.name}${check.detail ? `: ${check.detail}` : ""}`)));
+  }
+}
+
 // The guest keys of one workspace, as its owner sees them in its settings. A new key shows once, as an invitation to copy, because the server keeps only a hash of it.
 class GuestKeysPanel {
   constructor(connection, workspaceId) {
@@ -11770,11 +11982,14 @@ class GuestKeysPanel {
       this.invitation,
       h("button", { class: "block", onclick: () => navigator.clipboard?.writeText(this.invitation.value) }, "Copy Invitation"),
       h("button", { class: "block", onclick: () => { this.invitationBox.hidden = true; this.invitation.value = ""; } }, "Done"));
+    this.isolate = h("input", { type: "checkbox" });
+    this.isolateRow = h("label", { class: "check", hidden: true }, this.isolate, "Make Isolated");
     this.section = section("Guest Keys",
       this.error.element,
       this.list,
       this.label,
       h("div", { style: "display:flex;gap:8px" }, this.days, this.uses),
+      this.isolateRow,
       h("button", { class: "block", onclick: () => this.create(false) }, "Create Key"),
       this.warningBox,
       this.invitationBox);
@@ -11790,6 +12005,16 @@ class GuestKeysPanel {
 
     if (result.ok) {
       this.show(result.value);
+    }
+
+    const status = await attempt(() => this.connection.getIsolation(this.workspaceId), this.error);
+
+    if (status.ok && status.value) {
+      this.isolateRow.hidden = !status.value.available || status.value.isIsolated;
+
+      if (this.isolateRow.hidden) {
+        this.isolate.checked = false;
+      }
     }
   }
 
@@ -11853,7 +12078,15 @@ class GuestKeysPanel {
       }
     }
 
-    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, expiresAt, limit, confirmed), this.error);
+    const result = await attempt(async () => {
+      if (this.isolate.checked && !this.isolateRow.hidden) {
+        await this.connection.makeIsolated(this.workspaceId);
+        this.isolateRow.hidden = true;
+        this.isolate.checked = false;
+      }
+
+      return this.connection.createGuestKey(this.workspaceId, label, expiresAt, limit, confirmed);
+    }, this.error);
 
     if (result.ok) {
       const [host, port] = splitAddress(this.connection.address);

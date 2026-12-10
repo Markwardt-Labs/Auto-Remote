@@ -12,4 +12,4 @@ A connection is an owner's unless the handshake produced a `GuestGrant`. `Connec
 
 ## Isolation policy
 
-No workspace is isolated yet, so `guestKeysWithoutIsolation` (default on) is the only policy: with it on, creating a key needs the client to confirm the warning (`force`); with it off, creation is refused. A future isolation feature makes isolated workspaces the ones that need no confirmation and can flip the default.
+A key needs an isolated workspace: creation is refused otherwise, and a request with `isolated` makes the workspace isolated first (clients offer Make Isolated beside the key's fields). An isolated workspace needs no confirmation. The owner can opt out with `guestKeysWithoutIsolation` (default off); keys for a non-isolated workspace then need the client to confirm the warning (`force`).

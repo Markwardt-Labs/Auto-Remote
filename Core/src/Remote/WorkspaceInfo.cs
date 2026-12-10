@@ -74,6 +74,12 @@ public sealed record WorkspaceInfo
     public bool IsSandboxed { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the workspace runs in its own virtual machine: its files are on the machine's disk, and the AI's commands, git and scripts run inside it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsIsolated { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the AI of the workspace may delegate tasks to paired servers.
     /// </summary>
     public bool AllowDelegation { get; init; }

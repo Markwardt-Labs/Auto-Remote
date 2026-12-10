@@ -9,6 +9,8 @@ internal sealed class SwarmTestServer : IAsyncDisposable
 
     private Task running = Task.CompletedTask;
 
+    private Isolation? isolation;
+
     private PromptService prompts = null!;
 
     private PrompterHost host = null!;
@@ -51,9 +53,14 @@ internal sealed class SwarmTestServer : IAsyncDisposable
     /// </summary>
     public string? DotnetCommand { get; init; }
 
-    public static async Task<SwarmTestServer> Start(string root, string name, string? dotnetCommand = null)
+    /// <summary>
+    /// Gets the Incus command that makes the server offer isolated workspaces, or <see langword="null" /> for a server without them.
+    /// </summary>
+    public string? IncusCommand { get; init; }
+
+    public static async Task<SwarmTestServer> Start(string root, string name, string? dotnetCommand = null, string? incusCommand = null)
     {
-        SwarmTestServer server = new() { Data = Path.Combine(root, name), DotnetCommand = dotnetCommand };
+        SwarmTestServer server = new() { Data = Path.Combine(root, name), DotnetCommand = dotnetCommand, IncusCommand = incusCommand };
         await server.Open(name);
         return server;
     }
@@ -105,6 +112,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         // As the server itself does when it stops.
         await flush();
         await host.DisposeAsync();
+        isolation?.Dispose();
         await System.Threading.Tasks.Task.Delay(100);
         stopping.Dispose();
     }
@@ -113,6 +121,11 @@ internal sealed class SwarmTestServer : IAsyncDisposable
     {
         ServerConfig config = new() { Port = 0, Key = "secret", DataFolder = Data };
         Directory.CreateDirectory(Data);
+
+        if (IncusCommand is not null)
+        {
+            config = config with { IncusCommand = IncusCommand };
+        }
 
         if (DotnetCommand is not null)
         {
@@ -144,10 +157,12 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         };
         IEventHub events = new EventHub();
         Mock<IOllamaService> ollama = new();
-        host = new PrompterHost(_ => Prompter, null, null, ollama.Object);
+        CommandRunner runner = new();
+        isolation = IncusCommand is null ? null : new Isolation(settings => new Incus(runner, new IsolationLimits { Cpus = 1, Memory = "2GiB", Disk = "10GiB" }, settings.IncusCommand), runner, Mock.Of<ILog>());
+        host = new PrompterHost(_ => Prompter, null, null, ollama.Object, isolation);
         FolderBrowser folders = new();
         WorkspaceStore store = new();
-        GitService git = new();
+        GitService git = new(isolation);
         WorkspaceActivity activity = new(events);
         WorkspaceSnapshots snapshots = new(git);
         Snapshots = snapshots;
@@ -163,7 +178,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         SavedInputs savedInputs = new(store, workspaces, events, speech);
         Queue = new WorkQueue(workspaces, prompts, host, activity, savedInputs, events, () => followUps);
         WorkspaceVersioning versioning = new(git, prompts, events, activity, Queue);
-        ScriptRunner scripts = new(events);
+        ScriptRunner scripts = new(events, isolation);
         WindowGuard guard = new(workspaces, prompts, usage, host, events);
         WorkspaceLoops loops = new(workspaces, prompts, activity, usage, events, TimeSpan.FromMilliseconds(20), null, guard, Queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps);
         SwarmBook book = new(events, new ISwarmIdentity.Factory());
@@ -193,7 +208,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
             await journal.Flush();
             await finishedWork.Flush();
         };
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, swarm, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork);
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, swarm, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, null, null, isolation);
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, link);
         TaskCompletionSource<int> listening = new();

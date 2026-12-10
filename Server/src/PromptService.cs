@@ -184,6 +184,13 @@ internal interface IPromptService
     Task Release(Guid id);
 
     /// <summary>
+    /// Closes the open AI session of a workspace that is not working, a held one too, so that the next work opens it anew, such as after the workspace moved into a virtual machine.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns>A task that completes once the session is closed.</returns>
+    Task Reopen(Guid id);
+
+    /// <summary>
     /// Stops a workspace's AI at once, whatever it is doing, and forgets the prompts steered into the work or waiting behind it; the conversation stays, so the next prompt carries on from what the AI had done. Does nothing when the AI is not working.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -245,7 +252,7 @@ internal interface IPromptService
 }
 
 /// <inheritdoc />
-internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null) : IPromptService
+internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null) : IPromptService
 {
     private readonly ConcurrentDictionary<Guid, Live> lives = new();
 
@@ -294,6 +301,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     private readonly string compactionMarker = "This session is being continued from a previous conversation";
 
     private readonly string attachedPrefix = "Attached file: ";
+
+    private readonly string attachmentFolder = ".auto-remote-attachments";
 
     private readonly string steeringNote = "You were sent this message while you were working and it may have been missed. If you already acted on it, say so briefly instead of doing it again; otherwise do it now.";
 
@@ -530,7 +539,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             }
 
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkspacesChanged, WorkspaceId = Guid.Empty });
-            PromptSendOptions options = await Options(text, cancellation);
+            PromptSendOptions options = await Options(text, workspace, cancellation);
 
             if (onlyWhenIdle && (live.Working || session.State != PromptSessionState.Waiting))
             {
@@ -772,13 +781,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
             try
             {
-                Apply(configuration, settings, note);
+                Apply(configuration, settings, note, workspace.IsIsolated);
             }
             catch (Exception exception) when (exception is PromptSessionException or ArgumentException)
             {
                 try
                 {
-                    Apply(configuration, before, note);
+                    Apply(configuration, before, note, workspace.IsIsolated);
                 }
                 catch (Exception restoring) when (restoring is PromptSessionException or ArgumentException)
                 {
@@ -796,7 +805,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 overridden = await workspaces.SetSessionSetup(id, settings.SessionFiles, settings.SessionSetupScript, cancellation);
             }
 
-            if (overridden.IsSandboxed != settings.IsSandboxed)
+            // An isolated workspace has no sandbox: its machine is what holds the AI.
+            if (!overridden.IsIsolated && overridden.IsSandboxed != settings.IsSandboxed)
             {
                 overridden = await workspaces.SetSandbox(id, settings.IsSandboxed, cancellation);
             }
@@ -1004,6 +1014,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         string path = await store.SaveAttachment(id, name, bytes.AsMemory(0, length), cancellation);
 
+        if ((await workspaces.Get(id, cancellation)).IsIsolated)
+        {
+            path = await IntoMachine(id, path, cancellation);
+        }
+
         // The first attachment may be sent into work that is already running.
         if (lives.TryGetValue(id, out Live? live))
         {
@@ -1011,6 +1026,29 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         }
 
         return path;
+    }
+
+    /// <inheritdoc />
+    public async Task Reopen(Guid id)
+    {
+        if (!lives.TryGetValue(id, out Live? live))
+        {
+            return;
+        }
+
+        await live.Gate.WaitAsync(stopping);
+
+        try
+        {
+            if (!live.Working && Detach(live) is { } session)
+            {
+                await session.DisposeAsync();
+            }
+        }
+        finally
+        {
+            live.Gate.Release();
+        }
     }
 
     /// <inheritdoc />
@@ -1157,27 +1195,31 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         }
     }
 
-    private void Apply(IPromptSessionConfiguration configuration, WorkspaceSettings settings, string? note)
+    private void Apply(IPromptSessionConfiguration configuration, WorkspaceSettings settings, string? note, bool isolated)
     {
         configuration.Capability = Enum.Parse<PromptCapability>(settings.Capability.ToString());
         configuration.Effort = Enum.Parse<PromptEffort>(settings.Effort.ToString());
-        Confine(configuration, settings.IsSandboxed);
+        Confine(configuration, settings.IsSandboxed, isolated);
         configuration.IsWebAllowed = settings.IsWebAllowed;
         configuration.IsImageGenerationAllowed = settings.IsImageGenerationAllowed;
         configuration.Instructions = host.ComposeInstructions(settings.Instructions, settings.StatusMinutes, note);
     }
 
-    // The sandbox is the one switch for what reaches beyond the workspace: the shell, which can reach anything, and files outside it.
-    private void Confine(IPromptSessionConfiguration configuration, bool sandboxed)
+    // The sandbox is the one switch for what reaches beyond the workspace: the shell, which can reach anything, and files outside it. An isolated workspace has no files outside it and a shell that stays in its machine, so it always has one.
+    private void Confine(IPromptSessionConfiguration configuration, bool sandboxed, bool isolated)
     {
-        if (configuration.IsShellAllowed == sandboxed)
+        bool shell = isolated || !sandboxed;
+
+        if (configuration.IsShellAllowed != shell)
         {
-            configuration.IsShellAllowed = !sandboxed;
+            configuration.IsShellAllowed = shell;
         }
 
-        if (configuration.IsSystemAccessAllowed == sandboxed)
+        bool systemAccess = !sandboxed && !isolated;
+
+        if (configuration.IsSystemAccessAllowed != systemAccess)
         {
-            configuration.IsSystemAccessAllowed = !sandboxed;
+            configuration.IsSystemAccessAllowed = systemAccess;
         }
     }
 
@@ -1206,7 +1248,21 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         };
     }
 
-    private async Task<PromptSendOptions> Options(string text, CancellationToken cancellation)
+    // The AI of an isolated workspace may only be handed files that are in the workspace, or a prompt could name any file of the host.
+    private bool IsAttached(string path, WorkspaceInfo workspace) => Path.GetFullPath(path).StartsWith(Path.Combine(workspace.Folder, attachmentFolder) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    // An attachment is copied into the workspace, since the machine cannot see the server's own folders; git is told to leave it alone.
+    private async Task<string> IntoMachine(Guid id, string path, CancellationToken cancellation)
+    {
+        string folder = Path.Combine((await workspaces.Get(id, cancellation)).Folder, attachmentFolder);
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, ".gitignore"), "*\n", cancellation);
+        string copy = Path.Combine(folder, Path.GetFileName(path));
+        await File.WriteAllBytesAsync(copy, await File.ReadAllBytesAsync(path, cancellation), cancellation);
+        return copy;
+    }
+
+    private async Task<PromptSendOptions> Options(string text, WorkspaceInfo workspace, CancellationToken cancellation)
     {
         List<PromptAttachment> attachments = [];
 
@@ -1214,7 +1270,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             string path = line[attachedPrefix.Length..].Trim();
 
-            if (images.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) && File.Exists(path))
+            if (images.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) && File.Exists(path) && (!workspace.IsIsolated || IsAttached(path, workspace)))
             {
                 try
                 {
@@ -1231,6 +1287,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private async Task<IPromptSession> Session(Guid id, WorkspaceInfo workspace, Live live, CancellationToken cancellation)
     {
+        if (workspace.IsIsolated && isolation is not null && !isolation.IsReady(id))
+        {
+            throw new RequestException("The workspace's virtual machine is not up yet.");
+        }
+
         IPromptSession session = live.Session ??= await Open(id, workspace, live, cancellation);
         Grant(id, live);
         return session;
@@ -1314,7 +1375,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             string? note = await SideNote(workspace, cancellation);
             session = await Obtain(workspace, cancellation);
-            Confine(session.Configuration, workspace.IsSandboxed);
+            Confine(session.Configuration, workspace.IsSandboxed, workspace.IsIsolated);
             string wanted = host.ComposeInstructions(host.UserInstructions(session.Configuration.Instructions), workspace.StatusMinutes, note);
 
             if (session.Configuration.Instructions != wanted)

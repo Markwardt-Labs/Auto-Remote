@@ -141,6 +141,29 @@ internal interface IWorkspaceManager
     Task<WorkspaceInfo> SetShowWork(Guid id, bool show, CancellationToken cancellation);
 
     /// <summary>
+    /// Records that a workspace now lives in a virtual machine: its folder becomes the mount of the machine's files, the AI session is told, and the workspace is no longer sandboxed, since its commands run inside the machine.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="isolated">Where the workspace lives.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>The workspace as it now is.</returns>
+    /// <exception cref="RequestException">No such workspace exists.</exception>
+    Task<WorkspaceInfo> SetIsolated(Guid id, IsolatedWorkspace isolated, CancellationToken cancellation);
+
+    /// <summary>
+    /// Gets where an isolated workspace lives.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns>Where it lives, or <see langword="null" /> when it is not isolated.</returns>
+    IsolatedWorkspace? GetIsolated(Guid id);
+
+    /// <summary>
+    /// Lists the isolated workspaces.
+    /// </summary>
+    /// <returns>Each isolated workspace with where it lives.</returns>
+    IReadOnlyList<(Guid Id, IsolatedWorkspace Isolated)> Isolations();
+
+    /// <summary>
     /// Sets whether the AI of a workspace is sandboxed.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -251,6 +274,8 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     // Read without the lock where the answer only has to be as new as the last change.
     private readonly ConcurrentDictionary<Guid, StoredSideSession> sides = new();
 
+    private readonly ConcurrentDictionary<Guid, IsolatedWorkspace> isolations = new();
+
     private (Guid Id, StoredSideSession Side)[] ordered = [];
 
     private readonly HashSet<Guid> adopting = [];
@@ -304,6 +329,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             workspaces.Clear();
             unresolved.Clear();
             sides.Clear();
+            isolations.Clear();
             adopting.Clear();
             groups.Clear();
             groups.AddRange(loaded.Groups);
@@ -318,7 +344,12 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 }
                 else if (stored.SessionId is { } sessionId && sessions.TryGetValue(sessionId, out PromptSessionInfo? info) && info.WorkspacePath is { } folder)
                 {
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+
+                    if (stored.Isolation is { } isolated)
+                    {
+                        isolations[stored.Id] = isolated;
+                    }
 
                     if (stored.Adopt)
                     {
@@ -526,6 +557,32 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             return updated;
         }
     }
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetIsolated(Guid id, IsolatedWorkspace isolated, CancellationToken cancellation)
+    {
+        using (await Lock(cancellation))
+        {
+            WorkspaceInfo workspace = Find(id);
+
+            if (workspace.SessionId is { } sessionId)
+            {
+                await host.MoveSession(sessionId, isolated.MountFolder, cancellation);
+            }
+
+            isolations[id] = isolated;
+            WorkspaceInfo moved = workspace with { Folder = isolated.MountFolder, IsIsolated = true, IsSandboxed = false };
+            workspaces[workspaces.IndexOf(workspace)] = moved;
+            await Save(cancellation);
+            return Present(moved);
+        }
+    }
+
+    /// <inheritdoc />
+    public IsolatedWorkspace? GetIsolated(Guid id) => isolations.GetValueOrDefault(id);
+
+    /// <inheritdoc />
+    public IReadOnlyList<(Guid Id, IsolatedWorkspace Isolated)> Isolations() => [.. isolations.Select(pair => (pair.Key, pair.Value))];
 
     /// <inheritdoc />
     public async Task<WorkspaceInfo> SetSandbox(Guid id, bool sandboxed, CancellationToken cancellation)
@@ -790,6 +847,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
             workspaces.Remove(workspace);
             sides.TryRemove(id, out _);
+            isolations.TryRemove(id, out _);
             Order();
             await Save(cancellation);
             store.DeleteAttachments(id);
@@ -876,7 +934,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     // Called with the lock held, so that listing the side sessions needs none.
     private void Order() => Volatile.Write(ref ordered, [.. workspaces.Where(workspace => sides.ContainsKey(workspace.Id)).Select(workspace => (workspace.Id, sides[workspace.Id]))]);
 
-    private WorkspaceCatalog Snapshot() => new() { Groups = [.. groups], Workspaces = [.. workspaces.Where(workspace => !sides.ContainsKey(workspace.Id))], Sessions = [.. workspaces.Where(workspace => sides.ContainsKey(workspace.Id)).Select(Present)] };
+    private WorkspaceCatalog Snapshot() => new() { IsSandboxPartial = OperatingSystem.IsWindows(), Groups = [.. groups], Workspaces = [.. workspaces.Where(workspace => !sides.ContainsKey(workspace.Id))], Sessions = [.. workspaces.Where(workspace => sides.ContainsKey(workspace.Id)).Select(Present)] };
 
     private WorkspaceInfo Present(WorkspaceInfo workspace)
         => sides.TryGetValue(workspace.Id, out StoredSideSession? side)
@@ -916,7 +974,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

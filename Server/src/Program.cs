@@ -34,9 +34,10 @@ internal static class Program
         IFolderBrowser folders = new FolderBrowser();
         IWorkspaceStore store = new WorkspaceStore();
         IEventHub events = new EventHub();
-        IPrompterHost host = new PrompterHost();
+        IIsolation isolation = new Isolation(settings => new Incus(new CommandRunner(), settings.Isolation, settings.IncusCommand), new CommandRunner(), log);
+        IPrompterHost host = new PrompterHost(null, null, null, null, isolation);
         IWorkspaceManager workspaces = new WorkspaceManager(store, folders, events, host);
-        IGitService git = new GitService();
+        IGitService git = new GitService(isolation);
         IWorkspaceActivity activity = new WorkspaceActivity(events);
         IWorkspaceSnapshots snapshots = new WorkspaceSnapshots(git);
         IUsageService usage = new UsageService(host);
@@ -45,12 +46,12 @@ internal static class Program
         ISwarmBringIns? bringIns = null;
         IFollowUps? followUps = null;
         IShellCommandLog shellCommands = new ShellCommandLog();
-        IPromptService prompts = new PromptService(workspaces, store, host, events, activity, snapshots, usage, () => tools, shellCommands, () => followUps);
+        IPromptService prompts = new PromptService(workspaces, store, host, events, activity, snapshots, usage, () => tools, shellCommands, () => followUps, isolation);
         ISpeechService speech = new SpeechService(new WhisperEngine());
         ISavedInputs savedInputs = new SavedInputs(store, workspaces, events, speech);
         IWorkQueue queue = new WorkQueue(workspaces, prompts, host, activity, savedInputs, events, () => followUps);
         IWorkspaceVersioning versioning = new WorkspaceVersioning(git, prompts, events, activity, queue);
-        IScriptRunner scripts = new ScriptRunner(events);
+        IScriptRunner scripts = new ScriptRunner(events, isolation);
         IAgendaService? agenda = null;
         IUpdatePause? updates = null;
         ISwarmWorker? delegatedWork = null;
@@ -61,6 +62,7 @@ internal static class Program
         // Whatever waits for the usage limit waits for an update too.
         IWindowGuard guard = new UpdateGuard(windows, updates);
         IServerUpdater updater = new ServerUpdater(info, feed, installer, restart, updates);
+        IIsolationConfigurator isolationConfigurator = new IsolationConfigurator(new CommandRunner(), isolation, new SetupPlan(), new SystemInfo(), updates, restart);
         IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots);
         ISwarmBook swarmBook = new SwarmBook(events, new ISwarmIdentity.Factory());
         ISwarmCourier courier = new SwarmCourier(swarmBook, new SwarmSealer());
@@ -85,7 +87,7 @@ internal static class Program
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
         IGuestKeys guestKeys = new GuestKeys(TimeProvider.System);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys);
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, null, isolation, isolationConfigurator);
         IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys), Console.Out);
         int code;
 
@@ -102,6 +104,7 @@ internal static class Program
             await finishedWork.Flush();
             Console.WriteLine("Closed the AI sessions");
             await host.DisposeAsync();
+            (isolation as IDisposable)?.Dispose();
         }
 
         if (restart.IsRequested)

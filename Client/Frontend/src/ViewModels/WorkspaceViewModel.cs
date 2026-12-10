@@ -25,6 +25,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Files = new FilesViewModel(connection, workspace.Id, Git, layout == ClientLayout.Panels, null, preferences);
         Scripts = new ScriptsViewModel(connection, workspace.Id);
         Settings = new SettingsViewModel(connection, workspace);
+        Isolation = new IsolationViewModel(connection, workspace.Id);
         GuestKeys = new GuestKeysViewModel(connection, workspace.Id);
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
@@ -214,6 +215,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 beforeSettings = tab;
                 Tab = WorkspaceTab.Settings;
                 _ = Settings.Reload();
+                _ = Isolation.Load();
                 _ = GuestKeys.Load();
                 _ = Errors.Load();
             }
@@ -362,6 +364,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets the guest keys of the workspace.
     /// </summary>
     public GuestKeysViewModel GuestKeys { get; }
+
+    /// <summary>
+    /// Gets the isolation of the workspace.
+    /// </summary>
+    public IsolationViewModel Isolation { get; }
 
     /// <summary>
     /// Gets the errors the AI of the workspace ended with, which the error panel of its settings lists.

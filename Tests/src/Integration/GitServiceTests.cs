@@ -75,6 +75,21 @@ public sealed class GitServiceTests
     }
 
     [Fact]
+    public async Task Status_RunsNothingNamedByAFolderLaidOutAsABareRepository()
+    {
+        using TempFolder temp = new();
+        Write(temp, "HEAD", "ref: refs/heads/main\n");
+        Directory.CreateDirectory(temp.Combine("objects"));
+        Directory.CreateDirectory(temp.Combine("refs/heads"));
+        Write(temp, "config", $"[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"touch '{temp.Combine("ran")}';true\"\n");
+
+        GitStatus status = await git.Status(temp.Path, CancellationToken.None);
+
+        Assert.False(status.IsRepo);
+        Assert.False(File.Exists(temp.Combine("ran")));
+    }
+
+    [Fact]
     public async Task Status_ReportsNotARepositoryForAPlainFolder()
     {
         using TempFolder temp = new();

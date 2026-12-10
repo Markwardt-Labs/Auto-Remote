@@ -176,6 +176,12 @@ public sealed record RemoteRequest
     public bool? Force { get; init; }
 
     /// <summary>
+    /// Gets for <see cref="RemoteCommand.CreateWorkspace" /> and <see cref="RemoteCommand.CloneWorkspace" /> whether the new workspace runs in its own virtual machine, and for <see cref="RemoteCommand.CreateGuestKey" /> whether the workspace is made isolated first, so that the key can be created without a warning. For <see cref="RemoteCommand.SetGitCredential" /> the user name is <see cref="Name" />, the host or repository address <see cref="Url" /> and the password or token <see cref="Text" />; for the snapshot commands the snapshot is <see cref="Name" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Isolated { get; init; }
+
+    /// <summary>
     /// Gets the commit hash for <see cref="RemoteCommand.GetGitCommitChanges" /> or <see cref="RemoteCommand.GetGitDiff" />.
     /// </summary>
     public string? Commit { get; init; }

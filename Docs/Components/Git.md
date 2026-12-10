@@ -4,7 +4,7 @@ Git support lets a client show and drive the git repository of a workspace witho
 
 ## What is a repository
 
-A workspace is a repository only when its folder is the root of one (`git rev-parse` reports an empty prefix inside the work tree). A workspace inside a larger repository, or a folder with no repository, reports `isRepo` false, and so does a server without git installed. `GitSetRemote` is the one way to make a plain folder a repository: it runs `git init` and adds `origin`.
+A workspace is a repository only when its folder is the root of one (`git rev-parse` reports an empty prefix inside the work tree). A workspace inside a larger repository, or a folder with no repository, reports `isRepo` false, and so does a server without git installed. Every command runs with `safe.bareRepository=explicit`: ordinary files laid out as a bare repository, which an AI that only writes files can make, would otherwise let their settings name programs for git to run. `GitSetRemote` is the one way to make a plain folder a repository: it runs `git init` and adds `origin`.
 
 ## Reading state
 

@@ -634,6 +634,43 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.False(statusText);
     }
 
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public async Task HomeView_SettingsWarnThatASandboxIsPartialOnlyWhereItIsAndItIsOn(bool partial, bool sandboxed, bool warned)
+    {
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace], IsSandboxPartial = partial });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { IsSandboxed = sandboxed, Instructions = "be brief" });
+
+        bool shown = await fixture.Run(() =>
+        {
+            HomeViewModel model = new(connection.Object);
+            model.Start().GetAwaiter().GetResult();
+            HomeView view = new() { DataContext = model };
+            Window window = new() { Width = 900, Height = 900, Content = view };
+            window.Show();
+            model.Active!.ToggleSettingsCommand.Execute(null);
+            Expand(window);
+
+            for (int attempt = 0; attempt < 100 && model.Active.Settings.Instructions.Length == 0; attempt++)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                Thread.Sleep(20);
+            }
+
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            bool shown = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Name == "SandboxWarning" && block.IsEffectivelyVisible);
+            window.Close();
+            return shown;
+        });
+
+        Assert.Equal(warned, shown);
+    }
+
     [Fact]
     public async Task HomeView_SettingsShowTheLockedProviderAndOneControlForEachSetting()
     {
@@ -5575,9 +5612,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (workspaceSections, workspaceOpen, workspaceWidth, globalSections, globalOpen, globalWidth, opens);
         });
 
-        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Guest Keys", "Workspace"], workspaceSections);
+        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Isolation", "Guest Keys", "Workspace"], workspaceSections);
         Assert.All(workspaceOpen, open => Assert.False(open));
-        Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation", "Swarm"], globalSections);
+        Assert.Equal(["Resources", "New workspaces", "Status", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation", "Isolation", "Swarm"], globalSections);
         Assert.All(globalOpen, open => Assert.False(open));
         Assert.InRange(workspaceWidth, 600, 640);
         Assert.InRange(globalWidth, 600, 640);

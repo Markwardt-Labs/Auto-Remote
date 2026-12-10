@@ -16,6 +16,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         Update = update;
         Resources = new ResourcesViewModel(connection) { IsOnScreen = false };
         Swarm = new SwarmViewModel(connection);
+        IsolationSetup = new IsolationSetupViewModel(connection);
         selectedDefault = Services[0];
         selectedImage = ImageKinds[0];
         selectedWorkMode = WorkModes[0];
@@ -106,6 +107,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     /// Gets the swarm section: this server in the swarm, the paired servers and the delegated tasks.
     /// </summary>
     public SwarmViewModel Swarm { get; }
+
+    /// <summary>
+    /// Gets the isolation section: what the server's computer needs for isolated workspaces and the button that configures it.
+    /// </summary>
+    public IsolationSetupViewModel IsolationSetup { get; }
 
     /// <summary>
     /// Gets the providers to choose the default from.
@@ -573,7 +579,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     /// Reads the environment and the swarm from the server, and starts following the swarm.
     /// </summary>
     /// <returns>A task that completes once both reads have finished.</returns>
-    public Task Load() => Task.WhenAll(Read(), Swarm.Load());
+    public Task Load() => Task.WhenAll(Read(), Swarm.Load(), IsolationSetup.Load());
 
     /// <summary>
     /// Sends the edits still pending, as is done before the screen gives way to another.

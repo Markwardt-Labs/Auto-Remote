@@ -196,6 +196,16 @@ public sealed record RemoteResponse
     public IReadOnlyList<GuestKeyInfo>? GuestKeys { get; init; }
 
     /// <summary>
+    /// Gets what the server can do about isolation, answering <see cref="RemoteCommand.GetIsolation" />, <see cref="RemoteCommand.CreateSnapshot" />, <see cref="RemoteCommand.ResetToSnapshot" /> and <see cref="RemoteCommand.DeleteSnapshot" />.
+    /// </summary>
+    public IsolationStatus? Isolation { get; init; }
+
+    /// <summary>
+    /// Gets the state of the server's computer for isolated workspaces, answering <see cref="RemoteCommand.GetIsolationSetup" />, <see cref="RemoteCommand.ConfigureIsolation" /> and <see cref="RemoteCommand.GetIsolationInstructions" />.
+    /// </summary>
+    public IsolationSetup? IsolationSetup { get; init; }
+
+    /// <summary>
     /// Gets the secret of the key that <see cref="RemoteCommand.CreateGuestKey" /> made, which is shown only once.
     /// </summary>
     public string? GuestKey { get; init; }

@@ -46,6 +46,10 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
     private string uses = string.Empty;
 
+    private bool isolate;
+
+    private bool canIsolate;
+
     private string? warning;
 
     private string? invitation;
@@ -85,6 +89,24 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     {
         get => uses;
         set => Set(ref uses, value);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the workspace is made isolated before the key is created.
+    /// </summary>
+    public bool Isolate
+    {
+        get => isolate;
+        set => Set(ref isolate, value);
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace can still be made isolated, which is offered with the key.
+    /// </summary>
+    public bool CanIsolate
+    {
+        get => canIsolate;
+        private set => Set(ref canIsolate, value);
     }
 
     /// <summary>
@@ -169,6 +191,18 @@ internal sealed class GuestKeysViewModel : ViewModelBase
         {
             Show(read);
         }
+
+        IsolationStatus? status = null;
+
+        if (await Attempt(async () => status = await connection.GetIsolation(workspaceId, CancellationToken.None)) && status is not null)
+        {
+            CanIsolate = status.Available && !status.IsIsolated;
+
+            if (!CanIsolate)
+            {
+                Isolate = false;
+            }
+        }
     }
 
     private void Show(IReadOnlyList<GuestKeyInfo> keys)
@@ -218,6 +252,19 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
         try
         {
+            if (isolate && canIsolate)
+            {
+                WorkspaceInfo? isolated = null;
+
+                if (!await Attempt(async () => isolated = await connection.MakeIsolated(workspaceId, CancellationToken.None)) || isolated is null)
+                {
+                    return;
+                }
+
+                CanIsolate = false;
+                Isolate = false;
+            }
+
             if (await Attempt(async () => made = await connection.CreateGuestKey(workspaceId, label.Trim(), expires, limit, confirmed, CancellationToken.None)) && made is { } result)
             {
                 Warning = null;

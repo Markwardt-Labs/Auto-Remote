@@ -1028,7 +1028,15 @@
               </Expander>
               <Expander Classes="section" Header="Access" IsExpanded="False">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
-                  <ToggleSwitch IsChecked="{Binding IsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
+                  <ToggleSwitch IsChecked="{Binding IsSandboxed}" IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
+                  <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
+                    <TextBlock.IsVisible>
+                      <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="IsSandboxed" />
+                        <Binding Path="$parent[UserControl].DataContext.IsSandboxPartial" />
+                      </MultiBinding>
+                    </TextBlock.IsVisible>
+                  </TextBlock>
                   <ToggleSwitch IsChecked="{Binding IsWebAllowed}" Content="Use the web" OnContent="" OffContent="" />
                   <ToggleSwitch IsChecked="{Binding IsImageGenerationAllowed}" Content="Generate images" OnContent="" OffContent="" />
                   <ToggleSwitch IsChecked="{Binding IsDelegationAllowed}" Content="Let the AI delegate work" OnContent="" OffContent="" ToolTip.Tip="The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task." />
@@ -1070,6 +1078,7 @@
                   <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
                 </StackPanel>
               </Expander>
+              <Panel IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}">
               <Expander Classes="section" Header="Side sessions" IsExpanded="False" IsVisible="{Binding HasSessionSettings}">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
                   <TextBlock Text="Files to copy into new sessions (one path per line)" Classes="muted" Margin="0,8,0,0" TextWrapping="Wrap" />
@@ -1078,6 +1087,7 @@
                   <TextBox Text="{Binding SessionSetupScript}" PlaceholderText="Scripts/setup.cs" />
                 </StackPanel>
               </Expander>
+              </Panel>
               <Expander Classes="section" Header="Resources" IsExpanded="{Binding IsExpanded, Mode=TwoWay}" DataContext="{Binding $parent[UserControl].DataContext.Resources}">
                 <local:ResourcesView />
               </Expander>
@@ -1111,6 +1121,40 @@
                 </StackPanel>
               </Expander>
               <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
+              <Expander Classes="section" Header="Isolation" IsExpanded="False" IsVisible="{Binding HasSessionSettings}" DataContext="{Binding $parent[ScrollViewer].DataContext.Isolation}">
+                <StackPanel Spacing="8" Margin="0,4,0,8" IsVisible="{Binding CanManage}">
+                  <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Classes="error" TextWrapping="Wrap" />
+                  <local:TouchButton Content="Make Isolated" Command="{Binding MakeCommand}" IsVisible="{Binding CanMake}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <TextBlock Text="{Binding Progress}" IsVisible="{Binding HasProgress}" Classes="muted" TextWrapping="Wrap" />
+                  <StackPanel Spacing="8" IsVisible="{Binding HasWarning}">
+                    <TextBlock Text="{Binding Warning}" Classes="error" TextWrapping="Wrap" />
+                    <local:TouchButton Content="Confirm" Command="{Binding ConfirmCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <local:TouchButton Content="Cancel" Command="{Binding DeclineCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </StackPanel>
+                  <StackPanel Spacing="8" IsVisible="{Binding IsIsolated}">
+                    <ItemsControl ItemsSource="{Binding Snapshots}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="0,0,0,6">
+                            <TextBlock Grid.Column="0" Text="{Binding}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <local:TouchButton Grid.Column="1" Content="Reset" Command="{Binding $parent[ItemsControl].DataContext.ResetCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
+                            <local:TouchButton Grid.Column="2" Content="Delete" Classes="danger" Command="{Binding $parent[ItemsControl].DataContext.DeleteCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <TextBox Grid.Column="0" Text="{Binding SnapshotName}" PlaceholderText="Snapshot Name" />
+                      <local:TouchButton Grid.Column="1" Content="Take Snapshot" Command="{Binding SnapshotCommand}" VerticalAlignment="Stretch" />
+                    </Grid>
+                    <TextBox Text="{Binding GitHost}" PlaceholderText="Git Host" TextInputOptions.AutoCapitalization="False" />
+                    <TextBox Text="{Binding GitUser}" PlaceholderText="Git User" TextInputOptions.AutoCapitalization="False" />
+                    <TextBox Text="{Binding GitSecret}" PasswordChar="•" PlaceholderText="Git Token" TextInputOptions.AutoCapitalization="False" />
+                    <local:TouchButton Content="Save Git Login" Command="{Binding SaveCredentialCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+              </Expander>
               <Expander Classes="section" Header="Guest Keys" IsExpanded="False" IsVisible="{Binding HasSessionSettings}" DataContext="{Binding $parent[ScrollViewer].DataContext.GuestKeys}">
                 <StackPanel Spacing="8" Margin="0,4,0,8">
                   <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
@@ -1132,6 +1176,7 @@
                     <TextBox Grid.Column="0" Text="{Binding Days}" PlaceholderText="Days Until Expiry" />
                     <TextBox Grid.Column="1" Text="{Binding Uses}" PlaceholderText="Use Limit" />
                   </Grid>
+                  <CheckBox Content="Make Isolated" IsChecked="{Binding Isolate}" IsVisible="{Binding CanIsolate}" />
                   <local:TouchButton Content="Create Key" Command="{Binding CreateCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <StackPanel Spacing="8" IsVisible="{Binding HasWarning}">
                     <TextBlock Text="{Binding Warning}" Classes="error" TextWrapping="Wrap" />
@@ -1147,8 +1192,8 @@
               </Expander>
               <Expander Classes="section" Header="Workspace" IsExpanded="False" IsVisible="{Binding HasSessionSettings}">
                 <StackPanel Spacing="8" Margin="0,4,0,8">
-                  <local:TouchButton Content="Rename Workspace" Command="{Binding $parent[UserControl].DataContext.BeginRenameCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <local:TouchButton Content="Move Workspace to Folder" Command="{Binding $parent[UserControl].DataContext.MoveWorkspaceToFolderCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <local:TouchButton Content="Rename Workspace" Command="{Binding $parent[UserControl].DataContext.BeginRenameCommand}" IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <local:TouchButton Content="Move Workspace to Folder" Command="{Binding $parent[UserControl].DataContext.MoveWorkspaceToFolderCommand}" IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <local:TouchButton Content="Delete Workspace" Command="{Binding $parent[UserControl].DataContext.BeginDeleteCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </StackPanel>
               </Expander>
@@ -1463,6 +1508,7 @@
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
+                        <TextBlock Name="IsolatedMark" Text="Isolated" Classes="muted" FontSize="11" VerticalAlignment="Center" IsVisible="{Binding Workspace.IsIsolated, FallbackValue=False}" />
                       </StackPanel>
                       <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
                       <TextBlock Name="ResourceBadge" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
@@ -1560,7 +1606,8 @@
             <TextBlock Text="Delete workspace?" Classes="serif" FontSize="20" />
             <TextBlock Text="{Binding Title, StringFormat='{}{0} will be removed from the server.'}" Classes="muted" TextWrapping="Wrap" />
             <TextBlock Text="Its side sessions and their changes are permanently deleted too." IsVisible="{Binding HasSideSessions}" Classes="muted" TextWrapping="Wrap" />
-            <CheckBox IsChecked="{Binding DeleteFolder}" Content="Also delete the workspace folder and everything in it" />
+            <TextBlock Text="Its virtual machine and everything in it are permanently deleted." IsVisible="{Binding IsIsolated}" Classes="muted" TextWrapping="Wrap" />
+            <CheckBox IsChecked="{Binding DeleteFolder}" IsVisible="{Binding CanRelocate}" Content="Also delete the workspace folder and everything in it" />
             <local:TouchButton Content="Delete" Command="{Binding ConfirmDeleteCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>
           <StackPanel IsVisible="{Binding IsMovingWorkspace}" Spacing="12">

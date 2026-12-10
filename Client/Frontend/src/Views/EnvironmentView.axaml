@@ -44,6 +44,14 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <ToggleSwitch IsChecked="{Binding NewIsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
+            <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
+              <TextBlock.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="NewIsSandboxed" />
+                  <Binding Path="Swarm.IsSandboxPartial" />
+                </MultiBinding>
+              </TextBlock.IsVisible>
+            </TextBlock>
             <ToggleSwitch IsChecked="{Binding NewIsWebAllowed}" Content="Use the web" OnContent="" OffContent="" />
             <ToggleSwitch IsChecked="{Binding NewIsImageGenerationAllowed}" Content="Generate images" OnContent="" OffContent="" />
             <ToggleSwitch IsChecked="{Binding NewIsDelegationAllowed}" Content="Let the AI delegate work" OnContent="" OffContent="" ToolTip.Tip="The AI may send tasks, with the code of the workspace, to the paired servers that receive work." />
@@ -158,6 +166,24 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
+          </StackPanel>
+        </Expander>
+
+        <Expander Classes="section" Header="Isolation" IsExpanded="False" DataContext="{Binding IsolationSetup}">
+          <StackPanel Spacing="8" Margin="0,4,0,8">
+            <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding Checks}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Classes.error="{Binding !IsMet}" Margin="0,0,0,4" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <local:TouchButton Content="Configure Automatically" Command="{Binding ConfigureCommand}" IsVisible="{Binding IsSupported}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="Show Manual Steps" Command="{Binding InstructionsCommand}" IsVisible="{Binding IsSupported}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <local:TouchButton Content="Check Again" Command="{Binding CheckCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <TextBox Text="{Binding ManualCommand, Mode=OneWay}" IsVisible="{Binding HasManualCommand}" IsReadOnly="True" TextWrapping="Wrap" />
+            <SelectableTextBlock Text="{Binding Output}" IsVisible="{Binding HasOutput}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
           </StackPanel>
         </Expander>
 

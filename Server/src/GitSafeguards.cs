@@ -161,7 +161,8 @@ internal sealed class GitSafeguards(IGitService git) : IGitSafeguards
     public async Task<string?> Files(string folder)
     {
         GitOutput index = await git.Run(folder, ["rev-parse", "--path-format=absolute", "--git-path", "index"], CancellationToken.None);
-        string copy = Path.Combine(Path.GetTempPath(), "autoremote-index-" + Guid.NewGuid().ToString("N"));
+        // Git in a virtual machine cannot see the host's temporary folder.
+        string copy = Path.Combine(git.IsIsolated(folder) && index.Output.Trim().Length > 0 ? Path.GetDirectoryName(index.Output.Trim())! : Path.GetTempPath(), "autoremote-index-" + Guid.NewGuid().ToString("N"));
 
         try
         {

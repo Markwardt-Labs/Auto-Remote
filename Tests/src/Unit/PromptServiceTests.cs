@@ -1041,6 +1041,20 @@ public sealed class PromptServiceTests : IDisposable
         Assert.False(Session.Configuration.IsSystemAccessAllowed);
     }
 
+    [Fact]
+    public async Task SetSettings_LeavesAnIsolatedWorkspaceItsShellAsItHasNoSandbox()
+    {
+        Use(workspace with { IsIsolated = true });
+        WorkspaceSettings current = await service.GetSettings(workspace.Id, CancellationToken.None);
+
+        WorkspaceSettings saved = await service.SetSettings(workspace.Id, current with { IsSandboxed = true }, CancellationToken.None);
+
+        Assert.False(saved.IsSandboxed);
+        Assert.True(Session.Configuration.IsShellAllowed);
+        Assert.False(Session.Configuration.IsSystemAccessAllowed);
+        workspaces.Verify(x => x.SetSandbox(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private void Broken(string message) => host.Mock.Setup(x => x.CreateSession(It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException(message));
 
     [Fact]

@@ -15,7 +15,9 @@ The server reads one JSON file at startup (the path passed as the first argument
 | `dotnetCommand` | `dotnet` | .NET executable that runs scripts and tasks with `run --file`; only needed for scripts. |
 | `certificateFile` | none | PFX certificate presented to clients. |
 | `certificatePassword` | none | Password of the PFX certificate, if it has one. |
-| `guestKeysWithoutIsolation` | `true` | Whether guest keys may be created for a workspace that is not isolated; a guest then runs commands as the server's user. The client warns before creating such a key. |
+| `guestKeysWithoutIsolation` | `false` | Opt-out of requiring isolation for guest keys: when on, keys may be created for a workspace that is not isolated (a guest then runs commands as the server's user) after the client confirms a warning. |
+| `incusCommand` | `incus` | Command that runs Incus for isolated workspaces. |
+| `isolation` | `images:ubuntu/24.04`, 4 CPUs, 8GiB memory, 40GiB disk, bridge `armbr0` (`10.77.0.1/24`) | How an isolated workspace's virtual machine is made: `image`, `cpus`, `memory`, `disk`, `bridge`, `bridgeAddress`. |
 | `localUsers` | not set | Accounts a desktop client on the same machine may get the port and key from, for its local connect button: not set allows every regular user account, `[]` turns it off, a list of account names allows exactly those. |
 
 ## Voice input

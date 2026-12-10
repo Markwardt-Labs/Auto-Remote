@@ -15,7 +15,9 @@ public sealed class SwarmRepositoryTests : IDisposable
 
     private async Task<string> Git(string folder, params string[] arguments)
     {
-        GitOutput result = await git.Run(folder, ["-c", "user.name=t", "-c", "user.email=t@t", .. arguments], CancellationToken.None);
+        // The server's git works in a bare repository, such as one of its caches, only when it is named.
+        string[] named = File.Exists(Path.Combine(folder, "HEAD")) ? ["--git-dir=."] : [];
+        GitOutput result = await git.Run(folder, ["-c", "user.name=t", "-c", "user.email=t@t", .. named, .. arguments], CancellationToken.None);
         Assert.True(result.ExitCode == 0, result.Error + result.Output);
         return result.Output.Trim();
     }

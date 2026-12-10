@@ -271,7 +271,8 @@ internal sealed class WorkspaceSnapshots(IGitService git) : IWorkspaceSnapshots
     private async Task<string?> WorkingTree(string folder, CancellationToken cancellation)
     {
         string index = (await Text(folder, ["rev-parse", "--path-format=absolute", "--git-path", "index"], cancellation)) ?? string.Empty;
-        string copy = Path.Combine(Path.GetTempPath(), "autoremote-index-" + Guid.NewGuid().ToString("N"));
+        // Git in a virtual machine cannot see the host's temporary folder.
+        string copy = Path.Combine(git.IsIsolated(folder) && index.Length > 0 ? Path.GetDirectoryName(index)! : Path.GetTempPath(), "autoremote-index-" + Guid.NewGuid().ToString("N"));
 
         try
         {

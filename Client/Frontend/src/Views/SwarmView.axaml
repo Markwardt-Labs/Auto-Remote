@@ -71,6 +71,14 @@
                 </StackPanel>
                 <TextBlock Text="Permissions" Classes="serif" FontSize="15" Margin="0,6,0,0" />
                 <ToggleSwitch IsChecked="{Binding IsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
+                <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
+                  <TextBlock.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="IsSandboxed" />
+                      <Binding Path="$parent[UserControl].DataContext.IsSandboxPartial" />
+                    </MultiBinding>
+                  </TextBlock.IsVisible>
+                </TextBlock>
                 <ToggleSwitch IsChecked="{Binding IsWebAllowed}" Content="Use the web" OnContent="" OffContent="" />
                 <ToggleSwitch IsChecked="{Binding IsImageGenerationAllowed}" Content="Generate images" OnContent="" OffContent="" />
                 <local:TouchButton Content="Revoke Server" Command="{Binding RevokeCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />

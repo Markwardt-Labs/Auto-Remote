@@ -63,7 +63,7 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
         () =>
         {
             string root = Path.TrimEndingDirectorySeparator(workspace.Folder);
-            string full = Resolve(root, path);
+            string full = Resolve(root, path, workspace.IsIsolated);
 
             if (!Directory.Exists(full))
             {
@@ -157,7 +157,7 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
     public async Task<FileContent> Read(WorkspaceInfo workspace, string path, string? knownVersion, CancellationToken cancellation)
     {
         string root = Path.TrimEndingDirectorySeparator(workspace.Folder);
-        string full = Resolve(root, path);
+        string full = Resolve(root, path, workspace.IsIsolated);
 
         if (!File.Exists(full))
         {
@@ -338,7 +338,7 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
         return matched == query.Length ? score : 0;
     }
 
-    private string Resolve(string root, string path)
+    private string Resolve(string root, string path, bool isolated)
     {
         string full = Path.GetFullPath(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar)));
 
@@ -347,7 +347,30 @@ internal sealed class WorkspaceFileBrowser : IWorkspaceFileBrowser
             throw new RequestException("That path is outside the workspace folder.");
         }
 
+        // The mount of an isolated workspace shows what the machine's own AI wrote, and a link it made would resolve on the host.
+        if (isolated && HasLink(root, full))
+        {
+            throw new RequestException("That path goes through a symbolic link, which an isolated workspace does not follow.");
+        }
+
         return full;
+    }
+
+    private bool HasLink(string root, string full)
+    {
+        string current = root;
+
+        foreach (string part in Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+
+            if (part != "." && new FileInfo(current).LinkTarget is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private string Relative(string root, string full) => Path.GetRelativePath(root, full) switch

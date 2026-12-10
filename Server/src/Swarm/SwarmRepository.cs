@@ -242,6 +242,8 @@ internal interface ISwarmRepository
 /// <inheritdoc />
 internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
 {
+    private readonly ConcurrentDictionary<string, bool> caches = new(StringComparer.Ordinal);
+
     private readonly int maxBundle = 256 * 1024 * 1024;
 
     private readonly TimeSpan transferTimeout = TimeSpan.FromMinutes(30);
@@ -265,14 +267,14 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     /// <inheritdoc />
     public async Task<(string Commit, string RepoKey)> Snapshot(string folder, Guid taskId, CancellationToken cancellation)
     {
-        GitOutput top = await git.Run(folder, ["rev-parse", "--show-toplevel"], cancellation);
+        GitOutput top = await Git(folder, ["rev-parse", "--show-toplevel"], cancellation);
 
         if (top.ExitCode != 0 || !SameFolder(top.Output.Trim(), folder))
         {
             throw new RequestException("Delegating needs a workspace that is the root of a git repository.");
         }
 
-        GitOutput current = await git.Run(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cancellation);
+        GitOutput current = await Git(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cancellation);
 
         if (current.ExitCode != 0)
         {
@@ -313,7 +315,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     /// <inheritdoc />
     public async Task<string> Remote(string folder, CancellationToken cancellation)
     {
-        GitOutput result = await git.Run(folder, ["remote", "get-url", "origin"], cancellation);
+        GitOutput result = await Git(folder, ["remote", "get-url", "origin"], cancellation);
 
         if (result.ExitCode != 0 || result.Output.Trim() is not { Length: > 0 } url)
         {
@@ -336,7 +338,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     {
         foreach (string branch in branches)
         {
-            await git.Run(folder, ["push", "origin", $":refs/heads/{branch}"], cancellation, transferTimeout);
+            await Git(folder, ["push", "origin", $":refs/heads/{branch}"], cancellation, transferTimeout);
         }
     }
 
@@ -393,23 +395,24 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
             return;
         }
 
-        await git.Run(folder, ["update-ref", "-d", BaseReference(taskId)], cancellation);
-        await git.Run(folder, ["update-ref", "-d", ResultReference(taskId)], cancellation);
+        await Git(folder, ["update-ref", "-d", BaseReference(taskId)], cancellation);
+        await Git(folder, ["update-ref", "-d", ResultReference(taskId)], cancellation);
 
         foreach (string reference in await References(folder, DependencyReferences(taskId), cancellation))
         {
-            await git.Run(folder, ["update-ref", "-d", reference], cancellation);
+            await Git(folder, ["update-ref", "-d", reference], cancellation);
         }
 
         if (branch is not null && branch.StartsWith("swarm/", StringComparison.Ordinal))
         {
-            await git.Run(folder, ["branch", "-D", branch], cancellation);
+            await Git(folder, ["branch", "-D", branch], cancellation);
         }
     }
 
     /// <inheritdoc />
     public async Task<bool> Receive(string cache, ReadOnlyMemory<byte> bundle, Guid taskId, string baseCommit, IReadOnlyList<SwarmDependency> dependencies, CancellationToken cancellation)
     {
+        Own(cache);
         await Prepare(cache, cancellation);
         List<(string Source, string Target, string Commit)> wanted =
         [
@@ -422,7 +425,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
         {
             using TemporaryFile file = new(".bundle");
             await File.WriteAllBytesAsync(file.Path, bundle, cancellation);
-            GitOutput verified = await git.Run(cache, ["bundle", "verify", file.Path], cancellation);
+            GitOutput verified = await Git(cache, ["bundle", "verify", file.Path], cancellation);
 
             if (verified.ExitCode != 0)
             {
@@ -460,6 +463,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     /// <inheritdoc />
     public async Task FetchBase(string cache, string url, string branch, Guid taskId, string baseCommit, CancellationToken cancellation)
     {
+        Own(cache);
         RequireAllowed(url);
         await Prepare(cache, cancellation);
         await Text(cache, ["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", url, $"+refs/heads/{branch}:{WorkerReference(taskId)}"], null, cancellation, transferTimeout);
@@ -469,6 +473,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     /// <inheritdoc />
     public async Task FetchDependency(string cache, string url, string branch, Guid taskId, Guid dependencyId, string commit, CancellationToken cancellation)
     {
+        Own(cache);
         RequireAllowed(url);
         await Prepare(cache, cancellation);
         string reference = WorkerDependencyReference(taskId, dependencyId);
@@ -497,6 +502,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     /// <inheritdoc />
     public async Task<string?> Collect(string cache, string folder, Guid taskId, string baseCommit, string message, CancellationToken cancellation)
     {
+        Own(cache);
         if (!Directory.Exists(folder))
         {
             throw new RequestException("The folder of the task is gone.");
@@ -536,11 +542,16 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     }
 
     /// <inheritdoc />
-    public Task<ReadOnlyMemory<byte>> BundleResult(string cache, Guid taskId, string baseCommit, CancellationToken cancellation) => Pack(cache, [$"refs/results/{taskId:N}", $"^{Commit(baseCommit)}"], cancellation);
+    public Task<ReadOnlyMemory<byte>> BundleResult(string cache, Guid taskId, string baseCommit, CancellationToken cancellation)
+    {
+        Own(cache);
+        return Pack(cache, [$"refs/results/{taskId:N}", $"^{Commit(baseCommit)}"], cancellation);
+    }
 
     /// <inheritdoc />
     public Task PushResult(string cache, string url, Guid taskId, string branch, CancellationToken cancellation)
     {
+        Own(cache);
         RequireAllowed(url);
         return Push(cache, url, $"refs/results/{taskId:N}", branch, cancellation);
     }
@@ -548,26 +559,42 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     /// <inheritdoc />
     public async Task Forget(string cache, Guid taskId, CancellationToken cancellation)
     {
+        Own(cache);
         if (!Directory.Exists(cache))
         {
             return;
         }
 
-        await git.Run(cache, ["update-ref", "-d", WorkerReference(taskId)], cancellation);
-        await git.Run(cache, ["update-ref", "-d", $"refs/results/{taskId:N}"], cancellation);
+        await Git(cache, ["update-ref", "-d", WorkerReference(taskId)], cancellation);
+        await Git(cache, ["update-ref", "-d", $"refs/results/{taskId:N}"], cancellation);
 
         foreach (string reference in await References(cache, $"refs/task-dependencies/{taskId:N}/", cancellation))
         {
-            await git.Run(cache, ["update-ref", "-d", reference], cancellation);
+            await Git(cache, ["update-ref", "-d", reference], cancellation);
         }
     }
 
     /// <inheritdoc />
-    public async Task<bool> Has(string folder, string commit, CancellationToken cancellation) => hash.IsMatch(commit) && (await git.Run(folder, ["cat-file", "-e", $"{commit}^{{commit}}"], cancellation)).ExitCode == 0;
+    public async Task<bool> Has(string folder, string commit, CancellationToken cancellation) => hash.IsMatch(commit) && (await Git(folder, ["cat-file", "-e", $"{commit}^{{commit}}"], cancellation)).ExitCode == 0;
+
+    private void Own(string cache) => caches[Path.GetFullPath(cache)] = true;
+
+    // The caches are bare repositories, which git is only told to work in by name: a workspace laid out as one is refused.
+    private Task<GitOutput> Git(string folder, IReadOnlyList<string> arguments, CancellationToken cancellation, TimeSpan? limit = null, IReadOnlyDictionary<string, string>? environment = null)
+    {
+        Dictionary<string, string> given = environment is null ? [] : new(environment);
+
+        if (caches.ContainsKey(Path.GetFullPath(folder)))
+        {
+            given.TryAdd("GIT_DIR", Path.GetFullPath(folder));
+        }
+
+        return git.Run(folder, arguments, given, cancellation, limit);
+    }
 
     private async Task<List<string>> References(string folder, string prefix, CancellationToken cancellation)
     {
-        GitOutput listed = await git.Run(folder, ["for-each-ref", "--format=%(refname)", prefix], cancellation);
+        GitOutput listed = await Git(folder, ["for-each-ref", "--format=%(refname)", prefix], cancellation);
         return listed.ExitCode == 0 ? [.. listed.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)] : [];
     }
 
@@ -603,7 +630,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
 
         string name = branch;
 
-        for (int suffix = 2; (await git.Run(folder, ["rev-parse", "--verify", "--quiet", $"refs/heads/{name}"], cancellation)).ExitCode == 0; suffix++)
+        for (int suffix = 2; (await Git(folder, ["rev-parse", "--verify", "--quiet", $"refs/heads/{name}"], cancellation)).ExitCode == 0; suffix++)
         {
             name = $"{branch}-{suffix}";
         }
@@ -623,7 +650,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
     private async Task<ReadOnlyMemory<byte>> Pack(string folder, IReadOnlyList<string> revisions, CancellationToken cancellation)
     {
         using TemporaryFile file = new(".bundle");
-        GitOutput made = await git.Run(folder, ["bundle", "create", file.Path, .. revisions], cancellation, transferTimeout);
+        GitOutput made = await Git(folder, ["bundle", "create", file.Path, .. revisions], cancellation, transferTimeout);
 
         if (made.ExitCode != 0)
         {
@@ -699,7 +726,7 @@ internal sealed class SwarmRepository(IGitService git) : ISwarmRepository
 
     private async Task<string> Text(string folder, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellation, TimeSpan? timeout = null, bool raw = false)
     {
-        GitOutput result = await git.Run(folder, arguments, environment ?? new Dictionary<string, string>(), cancellation, timeout);
+        GitOutput result = await Git(folder, arguments, cancellation, timeout, environment);
 
         if (result.ExitCode != 0)
         {

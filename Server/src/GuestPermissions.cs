@@ -72,7 +72,8 @@ internal sealed class GuestPermissions : IGuestPermissions
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
         RemoteCommand.GetSwarm, RemoteCommand.SetSwarm, RemoteCommand.SetSwarmPeer, RemoteCommand.RevokeSwarmPeer, RemoteCommand.CreatePairingCode, RemoteCommand.PairWithCode, RemoteCommand.WriteDriveInvitation, RemoteCommand.ConfirmDrivePairing, RemoteCommand.SyncDrive, RemoteCommand.DelegateTask, RemoteCommand.GetSwarmTask, RemoteCommand.CancelSwarmTask, RemoteCommand.RetrySwarmTask, RemoteCommand.BringInSwarmTask, RemoteCommand.DiscardSwarmTask, RemoteCommand.SetSwarmTaskBringIn, RemoteCommand.ContinueSwarmTask, RemoteCommand.SetBringInCommit,
         RemoteCommand.CreateSideSession, RemoteCommand.RenameSideSession, RemoteCommand.DeleteSideSession, RemoteCommand.IntegrateSideSession, RemoteCommand.CancelIntegration, RemoteCommand.SetIntegrateWhenFinished, RemoteCommand.GetSessionChanges, RemoteCommand.GetSessionDiff,
-        RemoteCommand.CreateGuestKey, RemoteCommand.ListGuestKeys, RemoteCommand.RevokeGuestKey
+        RemoteCommand.CreateGuestKey, RemoteCommand.ListGuestKeys, RemoteCommand.RevokeGuestKey,
+        RemoteCommand.GetIsolation, RemoteCommand.MakeIsolated, RemoteCommand.CreateSnapshot, RemoteCommand.ResetToSnapshot, RemoteCommand.DeleteSnapshot, RemoteCommand.SetGitCredential, RemoteCommand.GetIsolationSetup, RemoteCommand.ConfigureIsolation, RemoteCommand.GetIsolationInstructions
     };
 
     /// <inheritdoc />
@@ -97,6 +98,7 @@ internal sealed class GuestPermissions : IGuestPermissions
     /// <inheritdoc />
     public WorkspaceCatalog Narrow(WorkspaceCatalog catalog, Guid workspaceId) => new()
     {
+        IsSandboxPartial = catalog.IsSandboxPartial,
         Groups = [],
         Workspaces = [.. catalog.Workspaces.Where(workspace => workspace.Id == workspaceId).Select(workspace => workspace with { GroupId = null })],
         Sessions = [],

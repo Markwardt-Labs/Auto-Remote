@@ -183,6 +183,12 @@ internal sealed class SwarmCoordinator(ISwarmBook book, ISwarmCourier courier, I
     {
         WorkspaceInfo workspace = await workspaces.Get(workspaceId, cancellation);
 
+        // Delegating packs the folder up with git on the server's computer, which an isolated workspace's content never meets.
+        if (workspace.IsIsolated)
+        {
+            throw new RequestException("An isolated workspace cannot delegate tasks.");
+        }
+
         if (tasks.Count == 0)
         {
             throw new RequestException("There is no task to delegate.");

@@ -4,9 +4,9 @@
     "net10.0": {
       "Markwardt.LiveAi": {
         "type": "Direct",
-        "requested": "[2.2.5, )",
-        "resolved": "2.2.5",
-        "contentHash": "2DsuUb8spI+TjtZY+QOa1TlLvsI7siMNSINX/PF5TqW7cl1HHxiVbumN6ydxlvpMysGWmJ2CSCSiwnw5Y77uVA==",
+        "requested": "[2.3.0-dev.12, )",
+        "resolved": "2.3.0-dev.12",
+        "contentHash": "9mIaR4IwlwgVNOxStsdijrp+YdLec3NnceC6JF4KRI8kqvHUbW4+bDLRMSp3Z6w+JV3TxtkMNT7rXy4OgCljPA==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
         }

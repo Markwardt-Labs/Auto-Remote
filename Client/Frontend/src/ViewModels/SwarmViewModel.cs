@@ -110,6 +110,11 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
     public string Fingerprint => $"Fingerprint {server.Fingerprint}";
 
     /// <summary>
+    /// Gets a value indicating whether the server cannot fully sandbox an AI.
+    /// </summary>
+    public bool IsSandboxPartial { get; private set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the server takes delegated work; sent as soon as it changes.
     /// </summary>
     public bool AcceptDelegatedWork
@@ -418,6 +423,8 @@ internal sealed class SwarmViewModel : ViewModelBase, IDisposable
                 sideNames[session.Id] = session.Side!.Name;
             }
 
+            IsSandboxPartial = catalog.IsSandboxPartial;
+            Raise(nameof(IsSandboxPartial));
             loaded = true;
             Show(status!, true);
 

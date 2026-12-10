@@ -46,7 +46,7 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
             if (!entries.TryGetValue(workspace.Id, out Entry? entry) || entry.Folder != workspace.Folder)
             {
                 entry?.Stop();
-                entry = new Entry(workspace.Id, workspace.Folder, this);
+                entry = new Entry(workspace.Id, workspace.Folder, this, workspace.IsIsolated);
                 entries[workspace.Id] = entry;
             }
 
@@ -94,13 +94,19 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
 
     private sealed class Entry
     {
-        public Entry(Guid id, string folder, WorkspaceWatcher owner)
+        public Entry(Guid id, string folder, WorkspaceWatcher owner, bool poll)
         {
             Id = id;
             Folder = folder;
             this.owner = owner;
             root = Path.TrimEndingDirectorySeparator(folder);
             timer = new Timer(_ => Flush());
+
+            if (poll)
+            {
+                // A mount of another machine's disk raises no file system events.
+                polling = new Timer(_ => Overflow(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+            }
 
             try
             {
@@ -130,6 +136,8 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
 
         private readonly Timer timer;
 
+        private readonly Timer? polling;
+
         private readonly FileSystemWatcher? watcher;
 
         private readonly HashSet<string> folders = [];
@@ -158,6 +166,7 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
             }
 
             watcher?.Dispose();
+            polling?.Dispose();
             timer.Dispose();
         }
 

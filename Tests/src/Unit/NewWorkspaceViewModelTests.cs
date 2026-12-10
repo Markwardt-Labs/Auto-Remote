@@ -157,6 +157,19 @@ public sealed class NewWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task Isolated_IsCreatedInOneRequestSoThatNothingIsLeftWithoutIt()
+    {
+        WorkspaceInfo created = new() { Id = Guid.NewGuid(), Folder = "/work", IsIsolated = true };
+        connection.Setup(x => x.CreateIsolatedWorkspace("/home/me", AiService.Codex, null, null, It.IsAny<CancellationToken>())).ReturnsAsync(created);
+        NewWorkspaceViewModel model = await Opened();
+        Choose(model, "ExistingFolder");
+        model.IsIsolated = true;
+
+        Assert.Equal(created, await Submitted(model));
+        connection.Verify(x => x.CreateWorkspace(It.IsAny<string>(), It.IsAny<AiService?>(), It.IsAny<string?>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ExistingFolder_GetsTheWorkspaceWithoutAnyFolderBeingMade()
     {
         WorkspaceInfo created = new() { Id = Guid.NewGuid(), Folder = "/home/me" };

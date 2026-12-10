@@ -172,6 +172,12 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
     private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, CancellationToken cancellation)
     {
+        // A side session copies the files to the server's computer and runs an AI there.
+        if (workspaces.GetIsolated(mainId) is not null)
+        {
+            throw new RequestException("An isolated workspace takes no side sessions.");
+        }
+
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
 
         if (main.Side is not null)

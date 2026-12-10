@@ -92,6 +92,7 @@ public sealed class RequestHandlerGuestTests
     [Fact]
     public async Task CreateGuestKey_NeedsTheConfirmationAndThenReturnsTheSecretAndTheList()
     {
+        await handler.Open(new ServerConfig { Key = "k", DataFolder = Path.Combine(Path.GetTempPath(), "autoremote-" + Guid.NewGuid().ToString("N")), GuestKeysWithoutIsolation = true }, CancellationToken.None).ContinueWith(_ => { });
         GuestKeyInfo info = new() { Id = Guid.NewGuid(), WorkspaceId = workspace.Id, Label = "Ada", CreatedAt = DateTimeOffset.UtcNow };
         guests.Setup(x => x.Create(workspace.Id, "Ada", null, 3, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
         guests.Setup(x => x.List(workspace.Id)).Returns([info]);
@@ -103,16 +104,6 @@ public sealed class RequestHandlerGuestTests
         Assert.Null(confirmed.Error);
         Assert.Equal("ar1.secret", confirmed.GuestKey);
         Assert.Equal(info, Assert.Single(confirmed.GuestKeys!));
-    }
-
-    [Fact]
-    public async Task CreateGuestKey_IsRefusedWhenThePolicyAllowsOnlyIsolatedWorkspaces()
-    {
-        await handler.Open(new ServerConfig { Key = "k", DataFolder = Path.Combine(Path.GetTempPath(), "autoremote-" + Guid.NewGuid().ToString("N")), GuestKeysWithoutIsolation = false }, CancellationToken.None).ContinueWith(_ => { });
-
-        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Force = true }, owner, CancellationToken.None);
-
-        Assert.Equal("This server only allows guest keys for isolated workspaces.", response.Error);
     }
 
     [Fact]

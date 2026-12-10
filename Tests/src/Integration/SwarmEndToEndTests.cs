@@ -619,20 +619,20 @@ public sealed class SwarmEndToEndTests : IAsyncLifetime
 
         SwarmTaskInfo done = await coordinator.Found(task => task.State is SwarmTaskState.Done or SwarmTaskState.Failed);
         Assert.Equal((SwarmTaskState.Done, null), (done.State, done.Error));
-        Assert.Contains("swarm/results/", await Git(origin, "for-each-ref", "--format=%(refname)"));
+        Assert.Contains("swarm/results/", await Git(origin, "--git-dir=.", "for-each-ref", "--format=%(refname)"));
 
         coordinator.FollowUps.Pause(workspace.Id);
         await coordinator.Connection.DelegateTask(workspace.Id, Request("build on it") with { BringIn = false, DependsOn = [done.Id] }, CancellationToken.None);
         SwarmTaskInfo second = await coordinator.Found(task => task.Title == "build on it" && task.State is SwarmTaskState.Done or SwarmTaskState.Failed);
         Assert.Equal((SwarmTaskState.Done, null), (second.State, second.Error));
-        Assert.Contains($"swarm/dependencies/{second.Id:N}/{done.Id:N}", await Git(origin, "for-each-ref", "--format=%(refname)"));
+        Assert.Contains($"swarm/dependencies/{second.Id:N}/{done.Id:N}", await Git(origin, "--git-dir=.", "for-each-ref", "--format=%(refname)"));
         Assert.Contains("Results this task builds on", worker.Asked[^1].Text);
         await coordinator.Connection.DiscardSwarmTask(second.Id, CancellationToken.None);
         coordinator.FollowUps.Resume(workspace.Id);
 
         await coordinator.Connection.BringInSwarmTask(done.Id, CancellationToken.None);
 
-        await Eventually(async () => await Git(origin, "for-each-ref", "refs/heads/swarm") == string.Empty);
+        await Eventually(async () => await Git(origin, "--git-dir=.", "for-each-ref", "refs/heads/swarm") == string.Empty);
         Assert.True(File.Exists(Path.Combine(folder, "done.txt")));
 
         // No bundle ever reached this worker, so it never made the folder for one.
@@ -676,7 +676,7 @@ public sealed class SwarmEndToEndTests : IAsyncLifetime
         SwarmTaskInfo failed = await coordinator.Found(task => task.State == SwarmTaskState.Failed);
         Assert.Contains("delivery mode for you is Git remote", failed.Error);
         Assert.Empty(worker.Asked);
-        Assert.DoesNotContain("swarm/results", await Git(origin, "for-each-ref", "--format=%(refname)"));
+        Assert.DoesNotContain("swarm/results", await Git(origin, "--git-dir=.", "for-each-ref", "--format=%(refname)"));
     }
 
     [Fact]

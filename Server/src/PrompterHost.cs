@@ -119,7 +119,7 @@ internal interface IPrompterHost : IAsyncDisposable
 }
 
 /// <inheritdoc />
-internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listLocalModels = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listImageModels = null, IOllamaService? ollama = null) : IPrompterHost
+internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listLocalModels = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listImageModels = null, IOllamaService? ollama = null, IToolProcessStarter? toolProcesses = null) : IPrompterHost
 {
     private readonly Func<string, IPrompter> create = createPrompter ?? (folder => new Prompter(folder));
 
@@ -419,6 +419,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
             LocalCommand = environment.LocalCommand.Trim(),
             LocalSettings = new PromptServerSettings { Server = Address(environment.LocalServer, "The address of the model server"), Models = models },
             ImageGeneration = images,
+            ToolProcesses = toolProcesses,
             Capability = Enum.Parse<PromptCapability>(environment.NewWorkspaces.Capability.ToString()),
             Effort = Enum.Parse<PromptEffort>(environment.NewWorkspaces.Effort.ToString()),
             IsShellAllowed = !environment.NewWorkspaces.IsSandboxed,

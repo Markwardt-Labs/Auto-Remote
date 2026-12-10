@@ -91,4 +91,10 @@ internal sealed record StoredWorkspace
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AiService? Service { get; init; }
+
+    /// <summary>
+    /// Gets where the workspace lives when it is isolated, or <see langword="null" /> when it is not.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IsolatedWorkspace? Isolation { get; init; }
 }

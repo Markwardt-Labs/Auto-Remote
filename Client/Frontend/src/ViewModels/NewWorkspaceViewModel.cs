@@ -83,6 +83,41 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
     public GroupPickerViewModel Group { get; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the workspace runs in its own virtual machine.
+    /// </summary>
+    public bool IsIsolated
+    {
+        get => isolated;
+        set
+        {
+            if (Set(ref isolated, value))
+            {
+                Raise(nameof(ShowNotice));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets what the user must do before the server can isolate a workspace, or <see langword="null" /> when it can.
+    /// </summary>
+    public string? IsolationNotice
+    {
+        get => notice;
+        private set
+        {
+            if (Set(ref notice, value))
+            {
+                Raise(nameof(ShowNotice));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the notice shows, which is when isolation is wanted but the server cannot do it.
+    /// </summary>
+    public bool ShowNotice => isolated && notice is not null;
+
+    /// <summary>
     /// Gets where the files of the workspace come from.
     /// </summary>
     public WorkspaceSource Source
@@ -264,6 +299,12 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
         await Provider.Load();
         await Group.Load(connection);
         await Browser.Start();
+        IsolationStatus? status = null;
+
+        if (await Attempt(async () => status = await connection.GetIsolation(null, CancellationToken.None)) && status is not null)
+        {
+            IsolationNotice = status.Notice;
+        }
     }
 
     private void Choose(WorkspaceSource chosen)
@@ -282,6 +323,10 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
         SubmitCommand.Refresh();
     }
 
+    private bool isolated;
+
+    private string? notice;
+
     private void SetSubmitting(bool value)
     {
         isSubmitting = value;
@@ -296,6 +341,12 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
             return;
         }
 
+        if (isolated && notice is not null)
+        {
+            Error = notice;
+            return;
+        }
+
         WorkspaceInfo? workspace = null;
         FolderListing? made = null;
         WorkspaceSource chosen = source;
@@ -306,7 +357,10 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
         {
             if (chosen == WorkspaceSource.Repository)
             {
-                workspace = await connection.CloneWorkspace(url.Trim(), parent, string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None);
+                string? folderName = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+                workspace = isolated
+                    ? await connection.CloneIsolatedWorkspace(url.Trim(), parent, folderName, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None)
+                    : await connection.CloneWorkspace(url.Trim(), parent, folderName, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None);
                 return;
             }
 
@@ -315,7 +369,9 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
                 made = await connection.CreateFolder(parent, name.Trim(), CancellationToken.None);
             }
 
-            workspace = await connection.CreateWorkspace(made?.Path ?? parent, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None);
+            workspace = isolated
+                ? await connection.CreateIsolatedWorkspace(made?.Path ?? parent, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None)
+                : await connection.CreateWorkspace(made?.Path ?? parent, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None);
         });
 
         SetSubmitting(false);

@@ -16,6 +16,12 @@ public sealed record WorkspaceCatalog
     public required IReadOnlyList<WorkspaceInfo> Workspaces { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the server's system cannot fully sandbox an AI, which every client warns of where a sandbox is turned on.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSandboxPartial { get; init; }
+
+    /// <summary>
     /// Gets the side sessions of all workspaces in the order they were made. They are not among <see cref="Workspaces" />; <see cref="Busy" />, <see cref="Looping" /> and <see cref="Queued" /> cover them too.
     /// </summary>
     public IReadOnlyList<WorkspaceInfo> Sessions { get; init; } = [];

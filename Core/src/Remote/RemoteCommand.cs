@@ -584,5 +584,50 @@ public enum RemoteCommand
     /// <summary>
     /// Revokes a guest key and drops the guests connected with it; owner only.
     /// </summary>
-    RevokeGuestKey
+    RevokeGuestKey,
+
+    /// <summary>
+    /// Tells whether isolated workspaces can be used on the server and, for a workspace, whether it is isolated and which snapshots it has; owner only.
+    /// </summary>
+    GetIsolation,
+
+    /// <summary>
+    /// Moves a workspace into its own virtual machine; owner only.
+    /// </summary>
+    MakeIsolated,
+
+    /// <summary>
+    /// Takes a snapshot of an isolated workspace's machine; owner only.
+    /// </summary>
+    CreateSnapshot,
+
+    /// <summary>
+    /// Resets an isolated workspace's machine and files to a snapshot; owner only.
+    /// </summary>
+    ResetToSnapshot,
+
+    /// <summary>
+    /// Deletes a snapshot of an isolated workspace; owner only.
+    /// </summary>
+    DeleteSnapshot,
+
+    /// <summary>
+    /// Stores a git credential inside an isolated workspace's machine, where only that workspace can use it; owner only.
+    /// </summary>
+    SetGitCredential,
+
+    /// <summary>
+    /// Checks what the server's computer needs for isolated workspaces and which of it is in place; owner only.
+    /// </summary>
+    GetIsolationSetup,
+
+    /// <summary>
+    /// Installs and configures what isolated workspaces need on the server's computer, which needs administrator rights; owner only.
+    /// </summary>
+    ConfigureIsolation,
+
+    /// <summary>
+    /// Gives the steps to configure the server's computer for isolated workspaces by hand: the script and the command that runs it; owner only.
+    /// </summary>
+    GetIsolationInstructions
 }

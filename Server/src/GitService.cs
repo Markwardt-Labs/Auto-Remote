@@ -177,10 +177,26 @@ internal interface IGitService
     /// <returns>The absolute path of the cloned folder.</returns>
     /// <exception cref="RequestException">The URL is unusable, the parent is missing, the folder exists, or the clone failed.</exception>
     Task<string> Clone(string parent, string url, string? name, CancellationToken cancellation);
+
+    /// <summary>
+    /// Gives the name of the folder a clone of a repository lands in.
+    /// </summary>
+    /// <param name="url">The repository's address.</param>
+    /// <param name="name">The name asked for, or <see langword="null" /> to take it from the address.</param>
+    /// <returns>The folder name.</returns>
+    /// <exception cref="RequestException">The name cannot be a folder name.</exception>
+    string FolderName(string url, string? name);
+
+    /// <summary>
+    /// Tells whether a folder is of an isolated workspace, where git runs in a virtual machine and cannot see files of the host.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns><see langword="true" /> when it is.</returns>
+    bool IsIsolated(string folder);
 }
 
 /// <inheritdoc />
-internal sealed class GitService : IGitService
+internal sealed class GitService(IIsolation? isolation = null) : IGitService
 {
     private readonly int pendingLimit = 30000;
 
@@ -514,12 +530,7 @@ internal sealed class GitService : IGitService
             throw new RequestException($"The folder '{parent}' does not exist.");
         }
 
-        string folderName = string.IsNullOrWhiteSpace(name) ? NameOf(url) : name.Trim();
-
-        if (folderName.Length == 0 || folderName is "." or ".." || folderName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-        {
-            throw new RequestException($"'{folderName}' is not a usable folder name.");
-        }
+        string folderName = FolderName(url, name);
 
         string target = Path.Combine(parent, folderName);
 
@@ -687,6 +698,19 @@ internal sealed class GitService : IGitService
         return refs;
     }
 
+    /// <inheritdoc />
+    public string FolderName(string url, string? name)
+    {
+        string folderName = string.IsNullOrWhiteSpace(name) ? NameOf(url) : name.Trim();
+
+        if (folderName.Length == 0 || folderName is "." or ".." || folderName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            throw new RequestException($"'{folderName}' is not a usable folder name.");
+        }
+
+        return folderName;
+    }
+
     private string NameOf(string url)
     {
         string trimmed = url.Trim().TrimEnd('/', '\\');
@@ -803,6 +827,21 @@ internal sealed class GitService : IGitService
 
     private string Message(GitOutput result) => (result.Error.Trim().Length > 0 ? result.Error : result.Output).Trim() is { Length: > 0 } text ? text : "Git failed.";
 
+    // Git in a virtual machine reports the machine's paths, which the server must not take at their word: one that leads out of the workspace fails the call.
+    private GitOutput OnHost(string folder, IReadOnlyList<string> arguments, GitOutput result)
+    {
+        if (result.ExitCode != 0 || !IsIsolated(folder) || arguments.Count == 0 || arguments[0] != "rev-parse" || !arguments.Any(argument => argument is "--show-toplevel" or "--git-path" or "--git-dir" or "--absolute-git-dir" or "--git-common-dir"))
+        {
+            return result;
+        }
+
+        List<string?> paths = [.. result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => isolation!.FromMachine(folder, line.TrimEnd('\r')))];
+        return paths.Contains(null) ? new GitOutput(1, string.Empty, "Git named a path outside the workspace.") : new GitOutput(0, string.Join('\n', paths) + "\n", result.Error);
+    }
+
+    /// <inheritdoc />
+    public bool IsIsolated(string folder) => isolation?.Contains(folder) == true;
+
     /// <inheritdoc />
     public Task<GitOutput> Run(string folder, IReadOnlyList<string> arguments, CancellationToken cancellation, TimeSpan? limit = null) => Run(folder, arguments, new Dictionary<string, string>(), cancellation, limit);
 
@@ -818,6 +857,10 @@ internal sealed class GitService : IGitService
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+
+        // Ordinary files laid out as a bare repository, which an AI that only writes files can make, would let their settings name programs for git to run.
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("safe.bareRepository=explicit");
 
         foreach (string argument in arguments)
         {
@@ -840,7 +883,7 @@ internal sealed class GitService : IGitService
             start.Environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes";
         }
 
-        using Process process = new() { StartInfo = start };
+        using Process process = new() { StartInfo = isolation?.Place(start) ?? start };
 
         try
         {
@@ -860,7 +903,7 @@ internal sealed class GitService : IGitService
         try
         {
             await process.WaitForExitAsync(timer.Token);
-            return new GitOutput(process.ExitCode, await output, await error);
+            return OnHost(folder, arguments, new GitOutput(process.ExitCode, await output, await error));
         }
         catch (OperationCanceledException)
         {

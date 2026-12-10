@@ -60,6 +60,7 @@ public sealed class GuestPermissionsTests
         WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "G" };
         WorkspaceCatalog catalog = new()
         {
+            IsSandboxPartial = true,
             Groups = [group],
             Workspaces = [new WorkspaceInfo { Id = workspaceId, Folder = "/a", GroupId = group.Id }, new WorkspaceInfo { Id = other, Folder = "/b" }],
             Sessions = [new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/c" }],
@@ -82,6 +83,7 @@ public sealed class GuestPermissionsTests
         Assert.Equal([workspaceId], narrowed.Queued);
         Assert.Equal(workspaceId, Assert.Single(narrowed.Finished).WorkspaceId);
         Assert.Empty(narrowed.Delegations);
+        Assert.True(narrowed.IsSandboxPartial);
     }
 
     [Fact]

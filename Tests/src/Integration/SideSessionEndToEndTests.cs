@@ -330,7 +330,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         Assert.Equal("from the side", await Git(side.Folder, "log", "-1", "--format=%s"));
         Assert.Equal("first", await Git(folder, "log", "-1", "--format=%s"));
-        Assert.DoesNotContain("auto-remote", await Git(remote, "for-each-ref", "--format=%(refname)"));
+        Assert.DoesNotContain("auto-remote", await Git(remote, "--git-dir=.", "for-each-ref", "--format=%(refname)"));
         // Committing changes no file, so the session still has changed nothing since it started.
         Assert.Empty(await Connection.GetSessionChanges(side.Id, CancellationToken.None));
     }

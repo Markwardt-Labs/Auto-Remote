@@ -76,7 +76,7 @@ internal interface IScriptRunner
 }
 
 /// <inheritdoc />
-internal sealed class ScriptRunner(IEventHub events) : IScriptRunner
+internal sealed class ScriptRunner(IEventHub events, IIsolation? isolation = null) : IScriptRunner
 {
     private readonly ConcurrentDictionary<Guid, Workspace> workspaces = new();
 
@@ -501,7 +501,7 @@ internal sealed class ScriptRunner(IEventHub events) : IScriptRunner
             start.Environment[name] = value;
         }
 
-        using Process process = new() { StartInfo = start };
+        using Process process = new() { StartInfo = isolation?.Place(start) ?? start };
 
         try
         {

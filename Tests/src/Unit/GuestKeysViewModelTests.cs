@@ -16,6 +16,16 @@ public sealed class GuestKeysViewModelTests
 
     private GuestKeyInfo Key(string label, bool revoked = false) => new() { Id = Guid.NewGuid(), WorkspaceId = workspaceId, Label = label, CreatedAt = DateTimeOffset.UtcNow, IsRevoked = revoked };
 
+    private async Task Run(AsyncCommand command, object? parameter = null)
+    {
+        command.Execute(parameter);
+
+        for (int attempt = 0; attempt < 250 && !command.CanExecute(null); attempt++)
+        {
+            await Task.Delay(20);
+        }
+    }
+
     private async Task WaitFor(Func<bool> condition)
     {
         for (int attempt = 0; attempt < 250 && !condition(); attempt++)
@@ -137,5 +147,36 @@ public sealed class GuestKeysViewModelTests
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task CreateKey_CanMakeTheWorkspaceIsolatedFirst()
+    {
+        WorkspaceInfo isolated = new() { Id = workspaceId, Folder = "/work", IsIsolated = true };
+        connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = true });
+        connection.Setup(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(isolated);
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Ada", null, null, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.secret", []));
+        await model.Load();
+        model.Label = "Ada";
+        model.Isolate = true;
+
+        Assert.True(model.CanIsolate);
+        await Run(model.CreateCommand);
+
+        connection.Verify(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(model.CanIsolate);
+        Assert.True(model.HasInvitation);
+    }
+
+    [Fact]
+    public async Task Load_OffersNoIsolationWhenTheServerCannotRunMachines()
+    {
+        connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = false, Notice = "Incus is not installed." });
+
+        await model.Load();
+
+        Assert.False(model.CanIsolate);
     }
 }

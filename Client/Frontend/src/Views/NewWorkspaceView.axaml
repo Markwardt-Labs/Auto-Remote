@@ -95,6 +95,11 @@
           </StackPanel>
         </Grid>
 
+        <StackPanel Spacing="6">
+          <CheckBox Name="IsolatedBox" Content="Isolated" IsChecked="{Binding IsIsolated}" ToolTip.Tip="Runs the workspace in its own virtual machine, so the AI cannot affect the rest of the computer." />
+          <TextBlock Name="IsolationNotice" Text="{Binding IsolationNotice}" IsVisible="{Binding ShowNotice}" Classes="error" TextWrapping="Wrap" />
+        </StackPanel>
+
         <StackPanel Spacing="6" DataContext="{Binding Provider}" IsVisible="{Binding TakesApiKey}">
           <TextBlock Text="API Key" Classes="muted" />
           <TextBox Name="ApiKeyBox" Text="{Binding ApiKey}" PasswordChar="•" PlaceholderText="Optional, for this workspace only" TextInputOptions.AutoCapitalization="False" />
