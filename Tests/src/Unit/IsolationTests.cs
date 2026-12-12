@@ -84,9 +84,20 @@ public sealed class IsolationTests
         string run = arguments[3];
         Assert.Equal([run, "incus", "arm-one"], arguments[3..6]);
         List<string> exec = arguments[arguments.LastIndexOf("exec")..];
-        Assert.Equal(["exec", "arm-one", "--cwd", "/work/sub", $"--env=AUTO_REMOTE_RUN={run}", "--", "sh", "-c"], exec[..8]);
-        Assert.Equal(["sh", "git", "status", "/work"], exec[9..]);
+        Assert.Equal(["exec", "arm-one", "--cwd", "/work/work/sub", $"--env=AUTO_REMOTE_RUN={run}", "--", "sh", "-c"], exec[..8]);
+        Assert.Equal(["sh", "git", "status", "/work/work"], exec[9..]);
         Assert.True(placed.RedirectStandardOutput);
+    }
+
+    [Fact]
+    public void TheSessionsOfAnIsolatedWorkspaceSitBesideItInsideTheSameMount()
+    {
+        isolation.Attach(id, machine);
+
+        Assert.Equal("/data/isolated/one/.sessions", machine.Sessions);
+        Assert.Equal("/work/work", machine.Inside);
+        Assert.True(isolation.Contains($"{machine.Sessions}/a/b"));
+        Assert.Equal("/data/isolated/one/.sessions/a", isolation.FromMachine(machine.MountFolder, "/work/.sessions/a"));
     }
 
     [Fact]

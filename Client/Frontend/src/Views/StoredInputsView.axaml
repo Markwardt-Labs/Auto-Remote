@@ -50,7 +50,7 @@
                                  Command="{Binding $parent[local:StoredInputsView].DataContext.ToggleSavedInputAutoCommitCommand}" CommandParameter="{Binding Input}">
                 <local:TouchButton.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
+                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.ShowVersion" FallbackValue="False" />
                     <Binding Path="!Input.HasError" />
                   </MultiBinding>
                 </local:TouchButton.IsVisible>
@@ -60,7 +60,7 @@
                                  Command="{Binding $parent[local:HomeView].DataContext.Active.QueueDraftCommand}" CommandParameter="{Binding Input}">
                 <local:TouchButton.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
+                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.ShowVersion" FallbackValue="False" />
                     <Binding Path="Input.IsReady" />
                     <Binding Path="!Input.IsQueued" />
                   </MultiBinding>
@@ -71,7 +71,7 @@
                                  Command="{Binding $parent[local:HomeView].DataContext.Active.RunInNewSessionCommand}" CommandParameter="{Binding Input}">
                 <local:TouchButton.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
-                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
+                    <Binding Path="$parent[local:HomeView].DataContext.Active.Git.ShowVersion" FallbackValue="False" />
                     <Binding Path="Input.IsReady" />
                   </MultiBinding>
                 </local:TouchButton.IsVisible>
@@ -99,7 +99,7 @@
                                Command="{Binding $parent[local:StoredInputsView].DataContext.ToggleAgendaCommitCommand}" CommandParameter="{Binding}">
               <local:TouchButton.IsVisible>
                 <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="$parent[local:HomeView].DataContext.Active.Git.IsRepo" FallbackValue="False" />
+                  <Binding Path="$parent[local:HomeView].DataContext.Active.Git.ShowVersion" FallbackValue="False" />
                   <Binding Path="HasCommitChoice" />
                 </MultiBinding>
               </local:TouchButton.IsVisible>

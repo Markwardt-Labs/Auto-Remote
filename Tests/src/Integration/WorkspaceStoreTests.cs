@@ -57,7 +57,7 @@ public sealed class WorkspaceStoreTests
         await store.Save(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = Guid.NewGuid(), SessionId = session }] }, CancellationToken.None);
 
         JsonObject workspace = JsonNode.Parse(await File.ReadAllTextAsync(path))!["workspaces"]![0]!.AsObject();
-        Assert.Equal(["id", "sessionId", "groupId"], workspace.Select(pair => pair.Key));
+        Assert.Equal(["id", "sessionId", "groupId", "tracking"], workspace.Select(pair => pair.Key));
         Assert.Equal(session, workspace["sessionId"]!.GetValue<string>());
     }
 

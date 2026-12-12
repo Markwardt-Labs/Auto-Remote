@@ -1232,6 +1232,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             Capability = Enum.Parse<AiCapability>(session.Configuration.Capability.ToString()),
             Effort = Enum.Parse<AiEffort>(session.Configuration.Effort.ToString()),
             IsSandboxed = workspace.IsSandboxed,
+            Tracking = workspace.Tracking,
+            AutoMerge = workspace.AutoMerge,
             IsWebAllowed = session.Configuration.IsWebAllowed,
             IsImageGenerationAllowed = session.Configuration.IsImageGenerationAllowed,
             IsDelegationAllowed = workspace.AllowDelegation,
@@ -1287,7 +1289,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private async Task<IPromptSession> Session(Guid id, WorkspaceInfo workspace, Live live, CancellationToken cancellation)
     {
-        if (workspace.IsIsolated && isolation is not null && !isolation.IsReady(id))
+        if (workspace.IsIsolated && isolation is not null && !isolation.IsReady(workspace.Side?.ParentId ?? id))
         {
             throw new RequestException("The workspace's virtual machine is not up yet.");
         }

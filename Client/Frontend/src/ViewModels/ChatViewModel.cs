@@ -453,6 +453,46 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public string QueueStoppedText => IsPaused ? "Paused" : IsPausedByError ? "Paused after an error" : "Stopped";
 
     /// <summary>
+    /// Gets a value indicating whether no change is focused in a workspace that tracks changes simply, so that no conversation shows and a message starts a change.
+    /// </summary>
+    public bool IsNoChange { get; private set; }
+
+    /// <summary>
+    /// Gets the title of the pending change this conversation belongs to, or <see langword="null" />.
+    /// </summary>
+    public string? ChangeTitle { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether a pending change title shows above the conversation.
+    /// </summary>
+    public bool HasChangeTitle => !string.IsNullOrWhiteSpace(ChangeTitle);
+
+    /// <summary>
+    /// Gets a value indicating whether the conversation shows.
+    /// </summary>
+    public bool ShowsMessages => !IsNoChange;
+
+    /// <summary>
+    /// Takes what the workspace tracks and which change this conversation belongs to.
+    /// </summary>
+    /// <param name="noChange">Whether no change is focused.</param>
+    /// <param name="title">The title of the pending change, or <see langword="null" />.</param>
+    public void ShowChange(bool noChange, string? title)
+    {
+        if (IsNoChange == noChange && ChangeTitle == title)
+        {
+            return;
+        }
+
+        IsNoChange = noChange;
+        ChangeTitle = title;
+        Raise(nameof(IsNoChange));
+        Raise(nameof(ShowsMessages));
+        Raise(nameof(ChangeTitle));
+        Raise(nameof(HasChangeTitle));
+    }
+
+    /// <summary>
     /// Gets a value indicating whether the status line shows above the conversation.
     /// </summary>
     public bool HasStatusLine => agenda.Status is not null || IsStopped || HasLimitPause || IsQueued;
@@ -1026,7 +1066,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Shows a failure that happened outside the conversation, such as a refused stop, where the conversation shows its own.
     /// </summary>
     /// <param name="message">The failure.</param>
-    public void Show(string message) => Error = message;
+    public void Show(string? message) => Error = message;
 
     /// <summary>
     /// Reads what is up next again, for a decision that cannot wait until the server tells of a change; what is known stays when it cannot be read.

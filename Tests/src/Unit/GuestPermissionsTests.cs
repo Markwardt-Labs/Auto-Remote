@@ -93,4 +93,42 @@ public sealed class GuestPermissionsTests
         Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = Guid.NewGuid() }, workspaceId));
         Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.SwarmChanged, WorkspaceId = Guid.Empty }, workspaceId));
     }
+
+    [Fact]
+    public void InSimpleModeAGuestStartsAndCompletesChangesAndReadsTheHistoryButNotInOtherModes()
+    {
+        foreach (RemoteCommand command in new[] { RemoteCommand.StartChange, RemoteCommand.SetChangeComplete, RemoteCommand.GetGitHistory })
+        {
+            RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
+            Assert.Null(permissions.Refusal(request, workspaceId, true));
+            Assert.NotNull(permissions.Refusal(request, workspaceId, false));
+        }
+    }
+
+    [Fact]
+    public void AGuestNeedsMergeAccessToMergeAChange()
+    {
+        RemoteRequest request = new() { Id = 1, Command = RemoteCommand.MergeChange, WorkspaceId = workspaceId };
+
+        Assert.NotNull(permissions.Refusal(request, workspaceId, true, false));
+        Assert.Null(permissions.Refusal(request, workspaceId, true, true));
+        Assert.NotNull(permissions.Refusal(request, workspaceId, false, true));
+    }
+
+    [Fact]
+    public void AGuestReachesTheChangesOfItsWorkspaceAndSeesTheirEventsButNotThoseOfAnother()
+    {
+        Guid change = Guid.NewGuid();
+        Guid foreign = Guid.NewGuid();
+        GuestPermissions scoped = new(id => id == change ? workspaceId : null);
+
+        Assert.Null(scoped.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.Prompt, WorkspaceId = change }, workspaceId, true));
+        Assert.Null(scoped.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.SetChangeComplete, WorkspaceId = change }, workspaceId, true));
+        Assert.NotNull(scoped.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.Prompt, WorkspaceId = foreign }, workspaceId, true));
+        Assert.True(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = change }, workspaceId));
+        Assert.False(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = foreign }, workspaceId));
+    }
+
+    [Fact]
+    public void SettingTheMergeAccessOfAKeyIsForTheOwnerOnly() => Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.SetGuestKeyMerge, WorkspaceId = workspaceId }, workspaceId, true, true));
 }

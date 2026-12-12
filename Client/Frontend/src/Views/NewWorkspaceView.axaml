@@ -96,6 +96,17 @@
         </Grid>
 
         <StackPanel Spacing="6">
+          <TextBlock Text="Tracking" Classes="muted" />
+          <ComboBox Name="TrackingBox" ItemsSource="{Binding Trackings}" SelectedItem="{Binding SelectedTracking}" HorizontalAlignment="Stretch" MinHeight="40" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Name}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+
+        <StackPanel Spacing="6">
           <CheckBox Name="IsolatedBox" Content="Isolated" IsChecked="{Binding IsIsolated}" ToolTip.Tip="Runs the workspace in its own virtual machine, so the AI cannot affect the rest of the computer." />
           <TextBlock Name="IsolationNotice" Text="{Binding IsolationNotice}" IsVisible="{Binding ShowNotice}" Classes="error" TextWrapping="Wrap" />
         </StackPanel>

@@ -435,6 +435,12 @@ button.icon.recording { color: var(--danger); }
 .files .bar .since-toggle { margin-right: auto; }
 .since-title { flex: none; font-size: 12px; padding: 0 8px 4px 12px; }
 .since-title[hidden] { display: none; }
+.change-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--border); }
+.change-bar[hidden] { display: none; }
+.change-bar .title-text { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.change-bar button { flex: none; font-size: 12px; padding: 4px 8px; }
+.no-change { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+.no-change[hidden] { display: none; }
 .side-error[hidden] { display: none; }
 .side-error { flex: none; font-size: 12px; padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--danger); color: var(--danger); white-space: pre-wrap; }
 .dialog textarea { resize: vertical; min-height: 60px; }
@@ -796,6 +802,8 @@ const services = {
 };
 const capabilities = ["Fast", "Balanced", "Strong", "Max"];
 const efforts = ["Low", "Medium", "High", "Max"];
+const trackings = ["None", "Full", "Simple"];
+const autoMerges = ["Off", "Owner", "On"];
 const imageKinds = { None: "None", OpenAi: "OpenAI", Local: "Local Stable Diffusion server" };
 const sandboxTip = "No shell, and no files outside the workspace except what Auto Remote shares.";
 const sandboxWarning = home => h("div", { class: "sandbox-warning", hidden: !home.sandboxPartial }, "Windows cannot fully sandbox the AI, which may still reach the rest of the server.");
@@ -2078,6 +2086,7 @@ class Connection {
   configureIsolation() { return this.request("ConfigureIsolation", {}).then(r => r.isolationSetup); }
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
   createGuestKey(workspaceId, name, expiresAt, limit, force) { return this.request("CreateGuestKey", { workspaceId, name, expiresAt: expiresAt ?? undefined, limit: limit ?? undefined, force }); }
+  setGuestKeyMerge(workspaceId, keyId, enabled) { return this.request("SetGuestKeyMerge", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
   revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
   updateLoop(workspaceId, loop, loopStartedAt) { return this.request("UpdateLoop", { workspaceId, loop, loopStartedAt }); }
@@ -2161,6 +2170,10 @@ class Connection {
   markOpened(workspaceId) { return this.request("MarkOpened", { workspaceId }); }
   createSideSession(workspaceId, name, start, text, bringIn) { return this.request("CreateSideSession", { workspaceId, name, start, text: text || undefined, bringIn }).then(r => r.workspace); }
   renameSideSession(workspaceId, name) { return this.request("RenameSideSession", { workspaceId, name }); }
+  setTracking(workspaceId, tracking) { return this.request("SetTracking", { workspaceId, tracking }).then(r => r.workspace ?? r); }
+  startChange(workspaceId, text) { return this.request("StartChange", { workspaceId, text }).then(r => r.workspace ?? r); }
+  mergeChange(workspaceId) { return this.request("MergeChange", { workspaceId }); }
+  setChangeComplete(workspaceId, enabled) { return this.request("SetChangeComplete", { workspaceId, enabled }).then(r => r.workspace ?? r); }
   deleteSideSession(workspaceId) { return this.request("DeleteSideSession", { workspaceId }); }
   integrateSideSession(workspaceId) { return this.request("IntegrateSideSession", { workspaceId }); }
   cancelIntegration(workspaceId) { return this.request("CancelIntegration", { workspaceId }); }
@@ -3392,6 +3405,7 @@ class WorkspaceView {
     this.errorsError = new ErrorLine();
     this.syncTimer = null;
     this.sideInfo = info.side ?? null;
+    this.trackingMode = info.tracking ?? "Full";
     this.keptTask = null;
     this.missedReconnect = false;
     this.sinceStart = false;
@@ -3492,10 +3506,17 @@ class WorkspaceView {
     this.cancelWaitingButton = h("button", { onclick: () => this.cancelQueued() }, "Cancel Waiting Work");
     this.statusLine = h("div", { class: "status-line", hidden: true }, this.statusText, this.resumeAutomationButton, this.stopRetryingButton, this.cancelPauseButton, this.cancelWaitingButton);
     this.sideErrorBanner = h("div", { class: "side-error", hidden: true });
+    this.changeTitleText = h("div", { class: "title-text" });
+    this.completeButton = h("button", { class: "small", onclick: () => this.toggleComplete() });
+    this.changeBar = h("div", { class: "change-bar", hidden: true }, this.changeTitleText, this.completeButton);
+    this.dirtyText = h("div", { style: "color:var(--warning)", hidden: true }, "The workspace has changes that are not part of a change.");
+    this.discardButton = h("button", { class: "danger", hidden: true, onclick: () => this.beginGit("reset") }, "Discard Changes");
+    this.noChangeText = h("div", { class: "no-change", style: "flex-direction:column;gap:12px", hidden: true }, h("div", { class: "muted" }, "Prompt for a new change."), this.dirtyText, this.discardButton);
     this.chatBody = h("div", { class: "pane-body chat" },
+      this.changeBar,
       this.sideErrorBanner,
       this.statusLine,
-      h("div", { class: "messages-wrap" }, this.scroller, this.previousInputButton, this.workButton, this.chatAutoButton),
+      h("div", { class: "messages-wrap" }, this.scroller, this.noChangeText, this.previousInputButton, this.workButton, this.chatAutoButton),
       this.chatNotice = h("div", { class: "chat-error muted small", hidden: true }),
       h("div", { class: "chat-error" }, this.chatError.element),
       this.grip,
@@ -3503,7 +3524,7 @@ class WorkspaceView {
       h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.storedButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.saveInputButton, this.sendButton, this.stopButton)), this.fileInput));
     this.historyList = h("div", { class: "items" });
     this.historyBody = h("div", { class: "pane-body history", hidden: true },
-      h("div", { class: "head" }, h("div", {}, h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo, onclick: () => this.beginGit("remote") }, icon("remote")), h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo, onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
+      h("div", { class: "head" }, h("div", {}, this.remoteButton = h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo || this.isSimple(), onclick: () => this.beginGit("remote") }, icon("remote")), this.fetchButton = h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo || this.isSimple(), onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
       h("div", { style: "padding:0 16px" }, this.historyError.element),
       this.historyList);
     this.scriptSelect = h("select", { onchange: () => this.selectScript(this.scriptSelect.value) });
@@ -3614,7 +3635,7 @@ class WorkspaceView {
     this.menuListener = () => { this.versionMenu.hidden = true; this.levelMenu.hidden = true; this.outlineMenu.hidden = true; };
     document.addEventListener("click", this.menuListener);
     this.changesToggle = h("button", { class: "flat icon", title: "Toggle changes mode", hidden: true, onclick: () => this.setChangesMode(!this.changesMode || this.sinceStart) }, icon("changes"));
-    this.sinceToggle = h("button", { class: "flat icon since-toggle", title: "Changes Since Session Start", hidden: !this.sideInfo, onclick: () => this.setChangesMode(!this.sinceStart, true) }, icon("session"));
+    this.sinceToggle = h("button", { class: "flat icon since-toggle", title: "Changes Since Session Start", hidden: !this.sideInfo || this.isSimple(), onclick: () => this.setChangesMode(!this.sinceStart, true) }, icon("session"));
     this.hiddenToggle = h("button", { class: "flat icon", title: "See hidden files", onclick: () => this.setShowHidden(!this.showHidden) }, icon("eye"));
     this.searchToggle = h("button", { class: "flat icon", title: "Search files", onclick: () => this.setSearch(!this.searchOpen) }, icon("find"));
     this.searchInput = h("input", { type: "text", placeholder: "Search files by name", oninput: () => this.runSearch(), onkeydown: event => { if (event.key === "Escape") { this.setSearch(false); } } });
@@ -3653,6 +3674,12 @@ class WorkspaceView {
       this.switches[key] = box;
       return h("label", { class: "check", style: "margin-top:4px", title }, box, label);
     };
+    this.autoMergeSelect = h("select", { title: "Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does, with or without Merge Access." }, autoMerges.map(name => h("option", { value: name }, name)));
+    this.autoMergeRow = h("div", { class: "stack tight", style: "margin-top:8px" }, h("div", { class: "muted" }, "Auto Merge"), this.autoMergeSelect);
+    this.trackingError = new ErrorLine();
+    this.trackingSelect = h("select", { onchange: () => { this.trackingError.set(null); this.showAutoMerge(); } }, trackings.map(name => h("option", { value: name }, name)));
+    this.trackingField = h("div", { class: "stack tight", style: "margin-top:8px", hidden: !!this.sideInfo }, h("div", { class: "muted" }, "Tracking"), this.trackingSelect, this.trackingError.element);
+    this.showAutoMerge();
     this.instructionsBox = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
     this.statusBox = h("input", { type: "number", min: "1", max: "1440", step: "1" });
     this.ownPrompts = new PromptListEditor(() => { this.settingsEdits++; });
@@ -3687,7 +3714,9 @@ class WorkspaceView {
         sandboxWarning(this.home),
         switchRow("isWebAllowed", "Use the web"),
         switchRow("isImageGenerationAllowed", "Generate images"),
-        switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task.")),
+        switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task."),
+        this.trackingField,
+        this.autoMergeRow),
       section("Instructions",
         h("div", { class: "muted" }, "Instructions"), this.instructionsBox,
         h("div", { class: "muted", style: "margin-top:8px" }, "Status interval (minutes)"),
@@ -3702,7 +3731,7 @@ class WorkspaceView {
     const sessionSection = section("Side sessions",
       h("div", { class: "muted", style: "margin-top:8px" }, "Files to copy into new sessions (one path per line)"), this.sessionFilesBox,
       h("div", { class: "muted", style: "margin-top:8px" }, "Setup script run in new sessions"), this.setupScriptBox);
-    sessionSection.hidden = !!this.sideInfo || !!this.info.isIsolated;
+    sessionSection.hidden = !!this.sideInfo;
     lockedSections.push(sessionSection);
     this.lockedControls = lockedSections.flatMap(item => [...item.querySelectorAll("input, select, textarea, button")]);
     this.lockedNote = h("div", { class: "muted", hidden: true }, "This workspace runs a task delegated by another server, so its settings cannot be changed.");
@@ -3718,6 +3747,7 @@ class WorkspaceView {
     this.relocateButton.hidden = !!this.info.isIsolated;
     this.isolation = new IsolationPanel(this.connection, this.info.id);
     this.guestKeys = new GuestKeysPanel(this.connection, this.info.id);
+    this.guestKeys.setSimple(this.isSimple());
     this.settingsPane = h("div", { class: "pane settings" },
       h("div", { class: "inner stack tight" },
         this.lockedNote,
@@ -3835,10 +3865,14 @@ class WorkspaceView {
     this.current = settings;
     this.capabilitySelect.value = settings.capability;
     this.effortSelect.value = settings.effort;
+    this.trackingSelect.value = settings.tracking ?? "Full";
+    this.autoMergeSelect.value = settings.autoMerge ?? "Off";
 
     for (const [key, box] of Object.entries(this.switches)) {
       box.checked = !!settings[key];
     }
+
+    this.showAutoMerge();
 
     this.instructionsBox.value = settings.instructions ?? "";
     this.statusBox.value = settings.statusMinutes ?? "";
@@ -3863,11 +3897,17 @@ class WorkspaceView {
     this.ownPromptsLabel.hidden = prompts.length === 0;
   }
 
+  showAutoMerge() {
+    this.autoMergeRow.hidden = this.trackingSelect.value !== "Simple" || !!this.sideInfo;
+  }
+
   editedSettings() {
     return {
       ...this.current,
       capability: this.capabilitySelect.value,
       effort: this.effortSelect.value,
+      tracking: this.trackingSelect.value,
+      autoMerge: this.autoMergeSelect.value,
       ...Object.fromEntries(Object.entries(this.switches).map(([key, box]) => [key, box.checked])),
       instructions: this.instructionsBox.value.trim(),
       statusMinutes: this.statusBox.value.trim() === "" ? undefined : Math.min(1440, Math.max(1, Math.round(Number(this.statusBox.value)))),
@@ -3886,6 +3926,8 @@ class WorkspaceView {
     const edited = this.editedSettings();
     return edited.capability !== this.current.capability
       || edited.effort !== this.current.effort
+      || edited.tracking !== (this.current.tracking ?? "Full")
+      || edited.autoMerge !== (this.current.autoMerge ?? "Off")
       || ["isSandboxed", "isWebAllowed", "isImageGenerationAllowed", "isDelegationAllowed"].some(key => !!edited[key] !== !!this.current[key])
       || edited.instructions !== (this.current.instructions ?? "").trim()
       || (edited.statusMinutes ?? null) !== (this.current.statusMinutes ?? null)
@@ -3902,8 +3944,16 @@ class WorkspaceView {
 
     const result = await attempt(() => this.connection.setWorkspaceSettings(this.info.id, this.editedSettings()), this.settingsError);
 
+    const kept = this.current.tracking ?? "Full";
+
     if (result.ok) {
       this.showSettings(result.value);
+    } else if (this.trackingSelect.value !== kept) {
+      // A refused pick is taken back, so that it does not keep the rest of the settings from being applied.
+      this.trackingError.set(this.settingsError.element.textContent);
+      this.settingsError.set(null);
+      this.trackingSelect.value = kept;
+      this.showAutoMerge();
     }
 
     return result.ok;
@@ -3955,6 +4005,8 @@ class WorkspaceView {
   // Takes what the server knows about the side session now.
   updateSide(info) {
     this.sideInfo = info.side ?? null;
+    this.setTrackingMode(info.tracking ?? "Full");
+    this.showChange();
     this.sideErrorBanner.textContent = this.sideInfo?.error ?? "";
     this.sideErrorBanner.hidden = !this.sideInfo?.error;
     this.keepUnsentTask();
@@ -3962,6 +4014,89 @@ class WorkspaceView {
     if (this.missedReconnect && this.sideInfo?.state === "Ready") {
       this.missedReconnect = false;
       this.resync();
+    }
+  }
+
+  isSimple() {
+    return this.trackingMode === "Simple";
+  }
+
+  // The version section and the commit options show for a repository that is not tracked in simple mode.
+  showsVersion() {
+    return this.gitStatus.isRepo === true && !this.isSimple();
+  }
+
+  // The main view of a workspace tracked in simple mode has no change in it, only the place to prompt for one.
+  isNoChange() {
+    return this.isSimple() && !this.sideInfo;
+  }
+
+  setTrackingMode(mode) {
+    if (mode === this.trackingMode) {
+      return;
+    }
+
+    this.trackingMode = mode;
+    this.guestKeys?.setSimple(this.isSimple());
+
+    if (this.isSimple()) {
+      this.changesMode = false;
+      this.sinceStart = false;
+    }
+
+    this.remoteButton.hidden = !!this.sideInfo || this.isSimple();
+    this.fetchButton.hidden = !!this.sideInfo || this.isSimple();
+    this.sinceToggle.hidden = !this.sideInfo || this.isSimple();
+    this.history.open.clear();
+    this.history.changes.clear();
+    this.renderGit();
+    this.showChange();
+
+    if (this.history.loaded) {
+      this.loadHistory(true);
+    }
+
+    this.refreshGit(true);
+  }
+
+  showChange() {
+    const title = this.sideInfo?.title ?? null;
+    const noChange = this.isNoChange();
+    this.changeTitleText.textContent = title ?? "";
+    this.changeBar.hidden = !title;
+    this.completeButton.hidden = !title || this.sideInfo.isMerging === true;
+    this.completeButton.textContent = this.sideInfo?.isComplete ? "Mark Incomplete" : "Mark Complete";
+    this.noChangeText.hidden = !noChange;
+    this.scroller.hidden = noChange;
+    this.previousInputButton.hidden = noChange;
+    this.workButton.hidden = noChange;
+    this.chatAutoButton.hidden = noChange;
+    this.updateSend();
+  }
+
+  async toggleComplete() {
+    await attempt(() => this.connection.setChangeComplete(this.info.id, !this.sideInfo?.isComplete), this.chatError);
+  }
+
+  // Starts a change out of what is in the box, and shows it once it is set up.
+  async startChange() {
+    const typed = this.input.value;
+    const request = typed.trim();
+
+    if (!request) {
+      return;
+    }
+
+    if (this.attachments.length > 0) {
+      this.chatError.set("Attached files cannot start a change.");
+      return;
+    }
+
+    const result = await attempt(() => this.connection.startChange(this.info.id, request), this.chatError);
+
+    if (result.ok) {
+      this.clearSent(typed);
+      this.home.awaitSession(result.value, true);
     }
   }
 
@@ -4424,7 +4559,7 @@ class WorkspaceView {
 
   // The choices of when and where something is sent and what happens afterwards.
   async openSendOptions({ parts = null, sent = null, edited = null, commitsNext = null } = {}) {
-    if (this.openingOptions || this.delegation()) {
+    if (this.openingOptions || this.delegation() || this.isNoChange()) {
       return;
     }
 
@@ -4460,7 +4595,7 @@ class WorkspaceView {
       return;
     }
 
-    const repo = this.gitStatus.isRepo === true;
+    const repo = this.showsVersion();
     const ofBox = given === null;
     // Where it was opened for the message box, a prompt of the user's own among the parts is what the box holds.
     let parts = given ?? [{ text: "" }];
@@ -5934,9 +6069,9 @@ class WorkspaceView {
           place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || place.first, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
           place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || place.last, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
           place ? h("button", { class: "flat icon edit-queued", title: "Edit", disabled: delegated, onclick: () => this.editQueued(entry) }, icon("edit")) : null,
-          this.gitStatus.isRepo && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null,
-          this.gitStatus.isRepo && draft ? h("button", { class: "flat icon queue-saved", title: "Queue with Auto Commit", disabled: delegated, onclick: () => this.queueDraft(entry) }, icon("queueDraft")) : null,
-          this.gitStatus.isRepo && ready ? h("button", { class: "flat icon run-saved", title: "Run in New Session", disabled: delegated, onclick: () => this.runInNewSession(entry) }, icon("session")) : null,
+          this.showsVersion() && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null,
+          this.showsVersion() && draft ? h("button", { class: "flat icon queue-saved", title: "Queue with Auto Commit", disabled: delegated, onclick: () => this.queueDraft(entry) }, icon("queueDraft")) : null,
+          this.showsVersion() && ready ? h("button", { class: "flat icon run-saved", title: "Run in New Session", disabled: delegated, onclick: () => this.runInNewSession(entry) }, icon("session")) : null,
           h("button", { class: "flat icon delete", title: "Delete", disabled: delegated, onclick: () => this.askDelete(entry) }, icon("trash")))));
 
     if (draft && !delegated) {
@@ -6089,7 +6224,7 @@ class WorkspaceView {
       h("div", { class: "stored-foot" },
         h("div", { class: "stored-meta" }, h("div", {}, "Automatic"), detail ? h("div", { class: "stored-detail", title: item.at ? new Date(item.at).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) : "" }, detail) : null),
         h("div", { class: "stored-actions" },
-          item.kind === "BringIn" && item.id && this.gitStatus.isRepo ? this.commitToggle(item.autoCommit === true, item.autoCommit === true ? "The changes are committed after it. Press to keep them uncommitted." : "The changes are kept uncommitted after it. Press to commit them.", () => this.toggleBringInCommit(item)) : null)));
+          item.kind === "BringIn" && item.id && this.showsVersion() ? this.commitToggle(item.autoCommit === true, item.autoCommit === true ? "The changes are committed after it. Press to keep them uncommitted." : "The changes are kept uncommitted after it. Press to commit them.", () => this.toggleBringInCommit(item)) : null)));
   }
 
   // The queued inputs come from their own list, which is the first to know of a change, and the agenda says why they wait. What else the workspace does by itself stands before or after them.
@@ -6110,7 +6245,7 @@ class WorkspaceView {
   renderSaved() {
     // The list is built anew, so it takes over where it was scrolled to.
     const scrolled = this.savedPanel.querySelector(".list")?.scrollTop ?? 0;
-    this.savedRepo = !!this.gitStatus.isRepo;
+    this.savedRepo = this.showsVersion();
     this.savedPanel.hidden = !this.panelOpen;
 
     if (!this.panelOpen) {
@@ -6244,7 +6379,7 @@ class WorkspaceView {
     const text = this.input.value.trim();
     const written = compose ? compose(text) : text;
 
-    if (this.delegation() || (written.length === 0 && this.attachments.length === 0)) {
+    if (this.delegation() || this.isNoChange() || (written.length === 0 && this.attachments.length === 0)) {
       return;
     }
 
@@ -6409,7 +6544,7 @@ class WorkspaceView {
     this.saveInputButton.hidden = this.input.value.trim().length === 0;
     this.renderStoredButton();
 
-    this.autoCommitButton.hidden = !!this.delegation() || !this.gitStatus.isRepo || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
+    this.autoCommitButton.hidden = !!this.delegation() || !this.showsVersion() || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
     const committing = this.autoCommitState === "On";
     this.autoCommitButton.classList.toggle("toggled", committing);
     this.autoCommitText.textContent = committing ? "When Done: Commit" : "When Done: Don't Commit";
@@ -6431,6 +6566,10 @@ class WorkspaceView {
 
   // What the send button and Shift+Enter do: send at once, or where the chat cannot take it now, offer the other ways.
   submit() {
+    if (this.isNoChange()) {
+      return this.hasContent() && !this.delegation() ? this.startChange() : undefined;
+    }
+
     if (this.takesAiInput()) {
       return this.send();
     }
@@ -7831,7 +7970,7 @@ class WorkspaceView {
       this.gitStatus = status;
       this.gitChanges = changes;
 
-      if (!status.isRepo) {
+      if (!status.isRepo || this.isSimple()) {
         this.changesMode = false;
         this.sinceStart = false;
       }
@@ -7854,12 +7993,12 @@ class WorkspaceView {
     const status = this.gitStatus;
 
     // The stored inputs offer committing only in a repository, which may be told after the list opened.
-    if (this.panelOpen && this.savedRepo !== !!status.isRepo) {
+    if (this.panelOpen && this.savedRepo !== this.showsVersion()) {
       this.renderSaved();
     }
 
-    this.versionWrap.hidden = !status.isRepo;
-    this.changesToggle.hidden = !status.isRepo;
+    this.versionWrap.hidden = !this.showsVersion();
+    this.changesToggle.hidden = !this.showsVersion();
     this.historyTab.hidden = !status.isRepo;
     this.versionTitle.textContent = status.branch ?? status.tag ?? (status.commit ? "Detached head" : "No commits");
     const tag = status.branch ? status.tag : null;
@@ -7868,6 +8007,7 @@ class WorkspaceView {
     this.versionMessage.textContent = status.message ?? "";
     this.versionHash.textContent = status.commit ?? "";
     this.versionStar.hidden = !status.hasChanges;
+    this.dirtyText.hidden = this.discardButton.hidden = !(this.isSimple() && status.hasChanges);
     this.versionButton.classList.toggle("pending", !!status.hasChanges);
 
     if (!status.isRepo && this.side === "history") {
@@ -7973,7 +8113,7 @@ class WorkspaceView {
 
   setChangesMode(on, sinceStart = false) {
     // A side session is always a repository, which may not have been read yet.
-    this.changesMode = on && (sinceStart ? !!this.sideInfo : !!this.gitStatus.isRepo);
+    this.changesMode = on && !this.isSimple() && (sinceStart ? !!this.sideInfo : !!this.gitStatus.isRepo);
     const compared = this.changesMode && sinceStart;
     const other = compared !== this.sinceStart;
     this.sinceStart = compared;
@@ -8332,12 +8472,12 @@ class WorkspaceView {
         }))
         : null;
       const date = new Date(commit.date).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-      const main = h("div", { class: "main", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo) { this.showMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
+      const main = h("div", { class: "main", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isSimple()) { this.showMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
         refs,
         h("div", { class: "subject" }, commit.subject),
-        h("div", { class: "author" }, commit.author),
+        this.isSimple() ? null : h("div", { class: "author" }, commit.author),
         h("div", { class: "when" }, date),
-        h("div", { class: "hash" }, commit.hash.slice(0, 7)));
+        this.isSimple() ? null : h("div", { class: "hash" }, commit.hash.slice(0, 7)));
       let expanded = null;
 
       if (this.history.open.has(commit.hash)) {
@@ -8448,7 +8588,10 @@ class WorkspaceView {
     const id = this.info.id;
 
     if (kind === "reset") {
-      this.askGit({ title: "Reset", body: "Discard all changes that are not committed, new files included? This cannot be undone.", confirm: "Discard", destructive: true, action: () => this.connection.gitReset(id) });
+      const [title, body] = this.isSimple()
+        ? ["Discard Changes", "Discard all changes in the workspace, new files included? This cannot be undone."]
+        : ["Reset", "Discard all changes that are not committed, new files included? This cannot be undone."];
+      this.askGit({ title, body, confirm: "Discard", destructive: true, action: () => this.connection.gitReset(id) });
     } else if (kind === "commit") {
       this.withIdentity(() => this.askGit({ title: "Commit", confirm: "Commit", input: "Message", empty: "Enter a commit message.", action: text => this.connection.gitCommit(id, text) }));
     } else if (kind === "autocommit") {
@@ -8629,7 +8772,7 @@ class WorkspaceView {
 
   refMenu(event, ref, current) {
     // The branches of side sessions are theirs alone, and a side session changes no refs at all.
-    if (this.sideInfo || ref.kind === "Session") {
+    if (this.sideInfo || this.isSimple() || ref.kind === "Session") {
       return;
     }
 
@@ -8775,7 +8918,7 @@ class Home {
     this.sessionRows = h("div", { class: "rows" });
     this.sessionError = new ErrorLine();
     this.sessionsCard = h("div", { class: "sessions-card" },
-      h("h3", { class: "serif" }, "Sessions"),
+      this.sessionsHeading = h("h3", { class: "serif" }, "Sessions"),
       this.sessionRows,
       this.sessionError.element);
     this.taskView = new TaskView(this);
@@ -8969,9 +9112,9 @@ class Home {
 
   updateTitle() {
     const info = this.selected ? this.known(this.activeId) ?? this.selected : null;
-    this.titleText.textContent = info ? workspaceName(info) : "Auto Remote";
+    this.titleText.textContent = info ? workspaceName(info.side?.title ? this.selected : info) : "Auto Remote";
     this.sessionsButton.disabled = !info || !!this.connection.guest;
-    this.sideMarker.hidden = !info?.side;
+    this.sideMarker.hidden = !info?.side || !!info.side.title;
   }
 
   toggleSessions(open = this.sessionsWrap.hidden) {
@@ -8987,13 +9130,34 @@ class Home {
 
   sessionStatus(session) {
     const states = { Creating: "Setting Up", Integrating: "Bringing In", Deleting: "Deleting" };
+    if (!states[session.side?.state] && session.side?.isMerging) {
+      return "Waiting to Merge";
+    }
+
+    if (!states[session.side?.state] && session.side?.isComplete && session.side?.error && !this.busy.has(session.id)) {
+      return "Merge Failed";
+    }
+
+    if (!states[session.side?.state] && session.side?.isComplete && !this.busy.has(session.id)) {
+      return "Complete";
+    }
+
     return states[session.side?.state] ?? (this.busy.has(session.id) ? "Working" : this.queued.has(session.id) ? "Waiting for Local AI" : this.looping.has(session.id) ? "Loop" : "Ready");
+  }
+
+  // The workspace on screen is tracked in simple mode, whose sessions are pending changes.
+  isSimpleSelected() {
+    return !!this.selected && (this.known(this.selected.id) ?? this.selected).tracking === "Simple";
   }
 
   renderSessions() {
     const main = this.selected;
-    const rows = main ? [main, ...this.sideSessions.filter(session => session.side.parentId === main.id)] : [];
+    const simple = this.isSimpleSelected();
+    const mine = main ? this.sideSessions.filter(session => session.side.parentId === main.id) : [];
+    const ordered = simple ? [...mine.filter(session => session.side.isComplete), ...mine.filter(session => !session.side.isComplete)] : mine;
+    const rows = main ? [main, ...ordered] : [];
     this.closeStaleSessionDialog(rows);
+    this.sessionsHeading.textContent = simple ? "Changes" : "Sessions";
 
     if (!main) {
       this.sessionsWrap.hidden = true;
@@ -9003,29 +9167,35 @@ class Home {
       return;
     }
 
-    this.sessionRows.replaceChildren(...rows.map(session => {
+    const integrating = simple && mine.some(session => session.side.isMerging)
+      ? [h("div", { class: "session-row integrating" }, h("button", { class: "pick", disabled: true }, h("div", { class: "entry" }, h("div", { class: "lines" }, h("div", { class: "name" }, h("span", {}, "Integrating..."), h("span", { class: "dot" }, "●"))))))]
+      : [];
+    this.sessionRows.replaceChildren(...integrating, ...rows.map(session => {
       const side = session.side;
+      const change = !!side?.title;
+      const merging = side?.isMerging === true;
       const ready = side?.state === "Ready";
       const removable = ready || side?.state === "Creating";
       const status = this.sessionStatus(session);
       const detail = side?.integrateWhenFinished && ready ? `${status} - When Done: Bring Into Main` : status;
       const pick = h("button", { class: `pick${(this.activeId ?? main?.id) === session.id ? " on" : ""}`, disabled: !!side && !ready, onclick: () => { this.toggleSessions(false); this.showSession(session.id); } },
         h("div", { class: "entry" },
-          ...(side ? [icon("session")] : []),
+          ...(side && !change ? [icon("session")] : []),
           h("div", { class: "lines" },
-            h("div", { class: "name" }, h("span", {}, side ? side.name : "Main"), ...(this.busy.has(session.id) ? [h("span", { class: "dot" }, "●")] : [])),
+            h("div", { class: "name" }, h("span", {}, side ? side.title ?? side.name : simple ? "New Change" : "Main"), ...(this.busy.has(session.id) ? [h("span", { class: "dot" }, "●")] : [])),
             h("div", { class: "muted small" }, detail))));
       const row = h("div", { class: "session-row" },
         pick,
         ...(side?.state === "Integrating" ? [h("button", { class: "small", onclick: () => this.beginCancelIntegration(session) }, "Cancel Bring In")] : []),
-        ...(side && removable ? [h("button", { class: "flat small", title: "Session actions", onclick: () => { this.sessionExpanded = this.sessionExpanded === session.id ? null : session.id; this.renderSessions(); } }, "⋯")] : []));
+        ...(change && ready && side.isComplete && !merging && !this.mergeDenied ? [h("button", { class: "small", onclick: () => attempt(() => this.connection.mergeChange(session.id), this.sessionError) }, "Merge")] : []),
+        ...(side && removable && !merging ? [h("button", { class: "flat small", title: "Session actions", onclick: () => { this.sessionExpanded = this.sessionExpanded === session.id ? null : session.id; this.renderSessions(); } }, "⋯")] : []));
 
-      if (!side || !removable || this.sessionExpanded !== session.id) {
+      if (!side || !removable || merging || this.sessionExpanded !== session.id) {
         return row;
       }
 
       return h("div", {}, row, h("div", { class: "session-actions" },
-        ...(ready ? [
+        ...(ready && !change ? [
           h("button", { onclick: () => this.beginIntegrate(session) }, "Bring Into Main"),
           h("button", { class: "when-done-switch", onclick: () => this.switchWhenFinished(session) }, side.integrateWhenFinished ? "✓ When Done: Bring Into Main" : "When Done: Bring Into Main"),
           h("button", { onclick: () => this.showChangesOf(session.id) }, "Changes Since Session Start"),
@@ -9120,7 +9290,7 @@ class Home {
   }
 
   beginDeleteSession(session) {
-    this.askSession({ title: "Delete session?", body: `"${session.side.name}" and all of its changes will be permanently discarded.`, confirm: "Delete", destructive: true, id: session.id, action: () => { this.disarm(session.id); return this.connection.deleteSideSession(session.id); } });
+    this.askSession({ title: session.side.title ? "Delete Change?" : "Delete session?", body: `"${session.side.title ?? session.side.name}" and all of its changes will be permanently discarded.`, confirm: "Delete", destructive: true, id: session.id, action: () => { this.disarm(session.id); return this.connection.deleteSideSession(session.id); } });
   }
 
   beginIntegrate(session) {
@@ -9309,6 +9479,7 @@ class Home {
     const before = this.selected;
     const named = new Map(this.sideSessions.map(session => [session.id, session.side.name]));
     this.sandboxPartial = !!catalog.isSandboxPartial;
+    this.mergeDenied = !!catalog.isMergeDenied;
     this.workspaces = catalog.workspaces;
     this.sideSessions = (catalog.sessions ?? []).filter(session => session.side);
 
@@ -9486,7 +9657,7 @@ class Home {
     }
 
     const edited = view.loop;
-    const repo = view.gitStatus.isRepo === true;
+    const repo = view.showsVersion();
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const status = h("div", { class: "muted small loop-status" });
     let parts = partsOf(edited.settings.prompt, edited.settings.parts);
@@ -10679,6 +10850,9 @@ class NewWorkspace {
     this.submitButton = h("button", { class: "primary block", disabled: true, onclick: () => this.submit() });
     this.isolated = h("input", { type: "checkbox", title: "Runs the workspace in its own virtual machine, so the AI cannot affect the rest of the computer.", onchange: () => this.showNotice() });
     this.noticeLine = h("div", { class: "error", hidden: true });
+    this.chosenTracking = null;
+    this.trackingSelect = h("select", { onchange: () => { this.chosenTracking = this.trackingSelect.value; } }, trackings.map(name => h("option", { value: name }, name)));
+    this.trackingSelect.value = "Full";
     this.element = h("div", { class: "create-screen" },
       h("header", {}, h("h1", { class: "serif" }, "New workspace"), h("button", { class: "flat", onclick: () => this.app.showHome(this.home) }, "Cancel")),
       h("div", { class: "scroll" }, h("div", { class: "column" },
@@ -10693,6 +10867,7 @@ class NewWorkspace {
             this.folderError.element)),
         h("div", { class: "pair" }, this.provider.element, field("Group", this.group.select)),
         this.provider.keyElement,
+        field("Tracking", this.trackingSelect),
         h("label", { class: "check" }, this.isolated, "Isolated"),
         this.noticeLine)),
       h("footer", {}, h("div", {}, this.error.element, this.progress, this.target, this.submitButton)));
@@ -10845,6 +11020,17 @@ class NewWorkspace {
         ? this.connection.createIsolatedWorkspace(made?.path ?? parent, this.provider.service(), this.provider.key(), this.group.value())
         : this.connection.createWorkspace(made?.path ?? parent, this.provider.service(), this.provider.key(), this.group.value());
     }, this.error);
+
+    if (result.ok && this.chosenTracking && this.chosenTracking !== (result.value.tracking ?? "Full")) {
+      const tracked = await attempt(() => this.connection.setTracking(result.value.id, this.chosenTracking), this.error);
+
+      if (!tracked.ok) {
+        this.submitting = false;
+        this.update();
+        return;
+      }
+    }
+
     this.submitting = false;
     this.update();
 
@@ -11028,6 +11214,7 @@ class AiEnvironmentScreen {
     this.defaultSelect = h("select", {}, Object.entries(services).map(([key, service]) => h("option", { value: key }, service.label)));
     this.newCapability = h("select", {}, capabilities.map(name => h("option", { value: name }, name)));
     this.newEffort = h("select", {}, efforts.map(name => h("option", { value: name }, name)));
+    this.newTracking = h("select", {}, trackings.map(name => h("option", { value: name }, name)));
     this.newSwitches = {};
     const newSwitch = (key, label, title = "") => {
       const box = h("input", { type: "checkbox" });
@@ -11070,6 +11257,7 @@ class AiEnvironmentScreen {
           this.field("Default provider for new workspaces", this.defaultSelect),
           this.field("Capability", this.newCapability),
           this.field("Effort", this.newEffort),
+          this.field("Tracking", this.newTracking),
           newSwitch("isSandboxed", "Sandbox", sandboxTip),
           sandboxWarning(this.home),
           newSwitch("isWebAllowed", "Use the web"),
@@ -11148,6 +11336,7 @@ class AiEnvironmentScreen {
     const defaults = environment.newWorkspaces ?? {};
     this.newCapability.value = defaults.capability ?? "Balanced";
     this.newEffort.value = defaults.effort ?? "High";
+    this.newTracking.value = defaults.tracking ?? "Full";
     this.newInstructions.value = defaults.instructions ?? "";
     this.statusMinutes.value = environment.statusMinutes ?? 5;
     this.claudeMax.value = environment.claudeMaxWindowPercent ?? 95;
@@ -11207,6 +11396,7 @@ class AiEnvironmentScreen {
       newWorkspaces: {
         capability: this.newCapability.value,
         effort: this.newEffort.value,
+        tracking: this.newTracking.value,
         ...Object.fromEntries(Object.entries(this.newSwitches).map(([key, box]) => [key, box.checked])),
         instructions: this.newInstructions.value.trim()
       },
@@ -12037,9 +12227,32 @@ class GuestKeysPanel {
 
       return h("div", { class: "guest-key" },
         h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, parts.join(", "))),
-        h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke"));
+        h("div", { style: "display:flex;gap:6px" },
+          h("button", { hidden: key.isRevoked || !this.simple, onclick: () => this.toggleMerge(key) }, key.canMerge ? "Merge Access: On" : "Merge Access: Off"),
+          h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke")));
     });
+    this.keys = keys;
     this.list.replaceChildren(...rows);
+  }
+
+  setSimple(simple) {
+    if (simple === this.simple) {
+      return;
+    }
+
+    this.simple = simple;
+
+    if (this.keys) {
+      this.show(this.keys);
+    }
+  }
+
+  async toggleMerge(key) {
+    const result = await attempt(() => this.connection.setGuestKeyMerge(this.workspaceId, key.id, !key.canMerge), this.error);
+
+    if (result.ok) {
+      this.show(result.value);
+    }
   }
 
   warn(message) {

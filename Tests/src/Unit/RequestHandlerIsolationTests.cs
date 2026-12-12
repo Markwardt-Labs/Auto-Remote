@@ -129,16 +129,6 @@ public sealed class RequestHandlerIsolationTests
     }
 
     [Fact]
-    public async Task CreateSideSession_IsRefusedForAnIsolatedWorkspace()
-    {
-        BecomeIsolated();
-
-        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 4, Command = RemoteCommand.CreateSideSession, WorkspaceId = workspace.Id, Name = "side", Start = SideSessionStart.Files }, owner, CancellationToken.None);
-
-        Assert.Equal("An isolated workspace takes no side sessions.", response.Error);
-    }
-
-    [Fact]
     public async Task DeleteWorkspace_RemovesTheMachineAndLeavesTheHostFolder()
     {
         BecomeIsolated();

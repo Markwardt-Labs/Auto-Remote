@@ -33,5 +33,10 @@ internal enum SessionDialog
     /// <summary>
     /// Whether to cancel bringing a side session in.
     /// </summary>
-    CancelIntegration
+    CancelIntegration,
+
+    /// <summary>
+    /// Whether to merge a pending change into the history.
+    /// </summary>
+    Merge
 }

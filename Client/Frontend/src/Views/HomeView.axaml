@@ -43,7 +43,7 @@
               <!-- The room beside the marker is its own margin, so the words stand in the middle of the button where there is none. -->
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Name="TitleText" Text="{Binding Title}" Classes="serif" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <Border Grid.Column="1" Name="SideMarker" Classes="sideMarker" Margin="6,0,0,0" IsVisible="{Binding IsSideSession}" VerticalAlignment="Center" ToolTip.Tip="A side session">
+                <Border Grid.Column="1" Name="SideMarker" Classes="sideMarker" Margin="6,0,0,0" IsVisible="{Binding ShowSideMarker}" VerticalAlignment="Center" ToolTip.Tip="A side session">
                   <StackPanel Orientation="Horizontal" Spacing="4">
                     <Path Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="10" MaxHeight="10" />
                     <TextBlock Text="Side" FontSize="10.5" VerticalAlignment="Center" />
@@ -102,7 +102,7 @@
         <Grid IsVisible="{Binding HasSelection}" DataContext="{Binding Active}" ColumnDefinitions="*,Auto,3*,Auto,3*">
           <Panel Grid.Column="0" Grid.ColumnSpan="{Binding Span}" MinWidth="120" Background="{DynamicResource Surface}" IsVisible="{Binding ShowFilesPanel, FallbackValue=False}">
            <Grid DataContext="{Binding Files}" RowDefinitions="Auto,Auto,Auto,*">
-            <Grid Grid.Row="0" DataContext="{Binding Git}" IsVisible="{Binding IsRepo}">
+            <Grid Grid.Row="0" DataContext="{Binding Git}" IsVisible="{Binding ShowVersion}">
               <local:TouchButton Classes="versionSection" Classes.pending="{Binding HasChanges}" IsEnabled="{Binding $parent[local:HomeView].DataContext.CanManage}">
                 <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedLeft">
@@ -128,7 +128,7 @@
               <Border VerticalAlignment="Bottom" Height="1" Background="{DynamicResource Border}" IsHitTestVisible="False" />
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Margin="6,4,6,4">
-              <ToggleButton Grid.Column="0" Name="SessionChangesToggle" Classes="icon" ToolTip.Tip="Changes Since Session Start" IsChecked="{Binding Git.IsSessionChangesMode, Mode=TwoWay}" IsVisible="{Binding Git.IsSideSession}">
+              <ToggleButton Grid.Column="0" Name="SessionChangesToggle" Classes="icon" ToolTip.Tip="Changes Since Session Start" IsChecked="{Binding Git.IsSessionChangesMode, Mode=TwoWay}" IsVisible="{Binding Git.CanShowSessionChanges}">
                 <Path Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="13" MaxHeight="13" />
               </ToggleButton>
               <TextBlock Grid.Column="1" Text="Changes" IsVisible="{Binding Git.IsUncommittedMode}" Classes="muted" FontSize="12" VerticalAlignment="Center" Margin="6,0" />
@@ -141,7 +141,7 @@
               <ToggleButton Grid.Column="4" Classes="icon" ToolTip.Tip="Search files" IsChecked="{Binding Search.IsOpen, Mode=TwoWay}" Click="OnSearchToggled">
                 <Path Classes="lineIcon" Data="{StaticResource FindIconGeometry}" MaxWidth="13" MaxHeight="13" />
               </ToggleButton>
-              <ToggleButton Grid.Column="5" Classes="icon" ToolTip.Tip="Toggle changes mode" IsChecked="{Binding Git.IsUncommittedMode, Mode=TwoWay}" IsVisible="{Binding Git.IsRepo}">
+              <ToggleButton Grid.Column="5" Classes="icon" ToolTip.Tip="Toggle changes mode" IsChecked="{Binding Git.IsUncommittedMode, Mode=TwoWay}" IsVisible="{Binding Git.ShowVersion}">
                 <Path Classes="lineIcon" Data="{StaticResource ChangesIconGeometry}" MaxWidth="13" MaxHeight="13" />
               </ToggleButton>
               <ToggleButton Grid.Column="6" Classes="icon" ToolTip.Tip="See hidden files" IsChecked="{Binding ShowHidden, Mode=TwoWay}">
@@ -245,6 +245,12 @@
            <Panel IsVisible="{Binding ShowChatView}">
            <Grid Name="ChatGrid" DataContext="{Binding Chat}" RowDefinitions="*,Auto,Auto">
             <DockPanel Grid.Row="0">
+            <Border Name="ChangeTitleBar" DockPanel.Dock="Top" IsVisible="{Binding HasChangeTitle}" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="14,8">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding ChangeTitle}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <local:TouchButton Grid.Column="1" Name="CompleteButton" Content="{Binding $parent[local:HomeView].DataContext.Active.CompleteText, FallbackValue=''}" FontSize="12" Padding="8,4" Command="{Binding $parent[local:HomeView].DataContext.Active.ToggleCompleteCommand}" IsVisible="{Binding $parent[local:HomeView].DataContext.Active.CanToggleComplete, FallbackValue=False}" />
+              </Grid>
+            </Border>
             <StackPanel DockPanel.Dock="Top" IsVisible="{Binding $parent[local:HomeView].DataContext.IsSideSession, FallbackValue=False}">
               <Border Name="SideErrorBanner" IsVisible="{Binding $parent[local:HomeView].DataContext.Active.HasSideError, FallbackValue=False}" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Danger}" BorderThickness="0,0,0,1" Padding="14,8">
                 <TextBlock Text="{Binding $parent[local:HomeView].DataContext.Active.SideError, FallbackValue=''}" Classes="error" FontSize="12" />
@@ -270,7 +276,12 @@
               <TextBlock Text="{Binding Error}" Classes="error" />
             </StackPanel>
             <Panel>
-            <ScrollViewer Name="MessageScroller" Padding="16,0" VerticalScrollBarVisibility="Auto" ScrollChanged="OnMessagesScrolled" DataContextChanged="OnMessagesChanged">
+            <StackPanel IsVisible="{Binding IsNoChange}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="24">
+              <TextBlock Name="NoChangeText" Text="Prompt for a new change." Classes="muted" HorizontalAlignment="Center" TextWrapping="Wrap" />
+              <TextBlock Name="DirtyMainText" Text="The workspace has changes that are not part of a change." Foreground="{DynamicResource Warning}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" IsVisible="{Binding $parent[local:HomeView].DataContext.Active.Git.HasChanges, FallbackValue=False}" />
+              <local:TouchButton Name="DiscardChangesButton" Content="Discard Changes" Classes="danger" HorizontalAlignment="Center" Command="{Binding $parent[local:HomeView].DataContext.Active.Git.ResetCommand}" IsVisible="{Binding $parent[local:HomeView].DataContext.Active.Git.HasChanges, FallbackValue=False}" />
+            </StackPanel>
+            <ScrollViewer Name="MessageScroller" IsVisible="{Binding ShowsMessages}" Padding="16,0" VerticalScrollBarVisibility="Auto" ScrollChanged="OnMessagesScrolled" DataContextChanged="OnMessagesChanged">
               <ItemsControl Name="MessageList" ItemsSource="{Binding Messages}" Margin="0,8">
                 <ItemsControl.ItemTemplate>
                   <local:ChatMessageTemplate>
@@ -814,9 +825,9 @@
                           </ItemsControl>
                           <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="12.5" VerticalAlignment="Center" Margin="6,0,6,0" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
                           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,6,0" IsHitTestVisible="False">
-                            <TextBlock Text="{Binding Author}" Classes="muted" FontSize="10.5" />
+                            <TextBlock Text="{Binding Author}" IsVisible="{Binding ShowDetails}" Classes="muted" FontSize="10.5" />
                             <TextBlock Text="{Binding Stamp}" Classes="muted" FontSize="10.5" />
-                            <TextBlock Text="{Binding ShortHash}" Classes="muted" FontSize="10.5" FontFamily="monospace" />
+                            <TextBlock Text="{Binding ShortHash}" IsVisible="{Binding ShowDetails}" Classes="muted" FontSize="10.5" FontFamily="monospace" />
                           </StackPanel>
                         </Grid>
                         <Border Grid.Column="1" Grid.Row="1" IsVisible="{Binding IsExpanded}" Margin="4,0,0,6" Padding="8,6" Background="{DynamicResource Elevated}" CornerRadius="4">
@@ -1028,6 +1039,25 @@
               </Expander>
               <Expander Classes="section" Header="Access" IsExpanded="False">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
+                  <TextBlock Text="Tracking" Classes="muted" />
+                  <ComboBox ItemsSource="{Binding Trackings}" SelectedItem="{Binding SelectedTracking}" HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBlock Name="TrackingError" Text="{Binding TrackingError}" IsVisible="{Binding HasTrackingError}" Classes="error" TextWrapping="Wrap" />
+                  <StackPanel Spacing="8" IsVisible="{Binding IsSimple}">
+                    <TextBlock Text="Auto Merge" Classes="muted" />
+                    <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does, with or without Merge Access.">
+                      <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                          <TextBlock Text="{Binding Name}" />
+                        </DataTemplate>
+                      </ComboBox.ItemTemplate>
+                    </ComboBox>
+                  </StackPanel>
                   <ToggleSwitch IsChecked="{Binding IsSandboxed}" IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
                   <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
                     <TextBlock.IsVisible>
@@ -1078,7 +1108,7 @@
                   <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
                 </StackPanel>
               </Expander>
-              <Panel IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}">
+              <Panel>
               <Expander Classes="section" Header="Side sessions" IsExpanded="False" IsVisible="{Binding HasSessionSettings}">
                 <StackPanel Spacing="8" Margin="0,4,0,8" IsEnabled="{Binding CanEdit}">
                   <TextBlock Text="Files to copy into new sessions (one path per line)" Classes="muted" Margin="0,8,0,0" TextWrapping="Wrap" />
@@ -1161,12 +1191,13 @@
                   <ItemsControl ItemsSource="{Binding Keys}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
-                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,6">
                           <StackPanel Grid.Column="0" Spacing="2">
                             <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Summary}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                           </StackPanel>
-                          <local:TouchButton Grid.Column="1" Content="Revoke" Classes="danger" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.RevokeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
+                          <local:TouchButton Grid.Column="1" Content="{Binding MergeText}" Margin="0,0,6,0" HorizontalAlignment="Right" IsVisible="{Binding $parent[ItemsControl].DataContext.IsSimple}" Command="{Binding $parent[ItemsControl].DataContext.ToggleMergeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
+                          <local:TouchButton Grid.Column="2" Content="Revoke" Classes="danger" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.RevokeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
                         </Grid>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -1344,7 +1375,7 @@
       <Border Background="Transparent" PointerPressed="CloseSessions" />
       <Border Name="SessionCard" Focusable="True" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="10" MaxWidth="380" MaxHeight="560" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="8,56,8,8">
         <DockPanel DataContext="{Binding Sessions}">
-          <TextBlock DockPanel.Dock="Top" Text="Sessions" Classes="serif" FontSize="16" Margin="8,2,8,8" />
+          <TextBlock DockPanel.Dock="Top" Text="{Binding Heading}" Classes="serif" FontSize="16" Margin="8,2,8,8" />
           <TextBlock DockPanel.Dock="Bottom" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" Margin="8,6,8,0" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
            <StackPanel>
@@ -1364,6 +1395,7 @@
                           <TextBlock Name="SessionEntryStatus" Grid.Row="1" Grid.Column="1" Text="{Binding Detail}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                         </Grid>
                       </local:TouchButton>
+                      <local:TouchButton Grid.Column="1" Content="Merge" FontSize="12" Padding="8,4" VerticalAlignment="Center" IsVisible="{Binding CanMerge}" Command="{Binding $parent[ItemsControl].DataContext.MergeCommand}" CommandParameter="{Binding}" />
                       <local:TouchButton Grid.Column="1" Content="Cancel Bring In" FontSize="12" Padding="8,4" VerticalAlignment="Center" IsVisible="{Binding IsIntegrating}" Command="{Binding $parent[ItemsControl].DataContext.CancelIntegrationCommand}" CommandParameter="{Binding}" />
                       <local:TouchButton Grid.Column="2" Content="⋯" Classes="flat" Padding="10,4" VerticalAlignment="Center" ToolTip.Tip="Session actions" IsVisible="{Binding HasActions}" Command="{Binding $parent[ItemsControl].DataContext.ExpandCommand}" CommandParameter="{Binding}" />
                     </Grid>

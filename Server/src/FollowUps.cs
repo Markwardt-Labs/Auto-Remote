@@ -1625,7 +1625,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 if (suspended)
                 {
                     // The work is not over: it waits for the usage limit, and is committed once nothing of it is left.
-                    entry.IsDue |= entry.IsArmed;
+                    entry.IsDue |= entry.IsArmed || IsChange(id);
 
                     if (entry.Step is { } open)
                     {
@@ -1644,7 +1644,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 entry.UserChoice = null;
 
-                if (entry.IsArmed && activity.Pass(id, WorkspaceState.Working, WorkspaceState.Managing))
+                if ((entry.IsArmed || IsChange(id)) && activity.Pass(id, WorkspaceState.Working, WorkspaceState.Managing))
                 {
                     entry.Committed = step;
                     entry.Step = null;
@@ -1816,6 +1816,33 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         _ = Task.Run(() => Commit(id), CancellationToken.None);
     }
 
+    private bool IsChange(Guid id) => workspaces.GetSide(id)?.Title is not null;
+
+    private async Task CommitChange(Guid id, Action handedOver, Action<string> titled)
+    {
+        WorkspaceInfo workspace = await workspaces.Get(id, stopping);
+        string previous = workspaces.GetSide(id)?.Title ?? workspace.Name;
+        bool changed = await git.HasChangesToCommit(workspace.Folder, stopping);
+
+        RequireNotStopped(id);
+        handedOver();
+        await versioning.PerformClaimed(workspace, async token =>
+        {
+            RequireNotStopped(id);
+            string title = await versioning.ChangeRetitle(workspace, previous, token);
+
+            if (!changed && title == previous)
+            {
+                return;
+            }
+
+            await git.CommitAlways(workspace.Folder, title, token);
+            await workspaces.UpdateSide(id, side => side with { Title = title });
+            titled(title);
+            prompts.NoteCommit(id, title);
+        }, stopping);
+    }
+
     private async Task Commit(Guid id)
     {
         bool claimed = true;
@@ -1827,6 +1854,12 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         try
         {
+            if (IsChange(id))
+            {
+                await CommitChange(id, () => claimed = false, title => subject = title);
+                return;
+            }
+
             WorkspaceInfo workspace = await workspaces.Get(id, stopping);
             GitStatus status = await git.Status(workspace.Folder, stopping);
 

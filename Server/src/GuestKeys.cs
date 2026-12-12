@@ -42,6 +42,23 @@ internal interface IGuestKeys
     Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation);
 
     /// <summary>
+    /// Gives a key merge access to pending changes, or takes it away.
+    /// </summary>
+    /// <param name="workspaceId">The workspace the key opens.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="canMerge">Whether it may merge.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns><see langword="false" /> when no such key exists.</returns>
+    Task<bool> SetMerge(Guid workspaceId, Guid keyId, bool canMerge, CancellationToken cancellation);
+
+    /// <summary>
+    /// Tells whether a key may merge pending changes.
+    /// </summary>
+    /// <param name="keyId">The key.</param>
+    /// <returns><see langword="true" /> if it has merge access.</returns>
+    bool CanMerge(Guid keyId);
+
+    /// <summary>
     /// Revokes every key of a workspace that is gone.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
@@ -192,6 +209,32 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
+    public async Task<bool> SetMerge(Guid workspaceId, Guid keyId, bool canMerge, CancellationToken cancellation)
+    {
+        lock (gate)
+        {
+            if (keys.FirstOrDefault(key => key.Id == keyId && key.WorkspaceId == workspaceId) is not { } found)
+            {
+                return false;
+            }
+
+            found.CanMerge = canMerge;
+        }
+
+        await Save(cancellation);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool CanMerge(Guid keyId)
+    {
+        lock (gate)
+        {
+            return keys.FirstOrDefault(key => key.Id == keyId) is { IsRevoked: false, CanMerge: true };
+        }
+    }
+
+    /// <inheritdoc />
     public GuestGrant? Find(string secret)
     {
         string[] parts = secret.Split('.');
@@ -285,7 +328,8 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         Uses = key.Uses,
         LastUsedAt = key.LastUsedAt,
         IsRevoked = key.IsRevoked,
-        Connections = live.TryGetValue(key.Id, out List<Action>? connections) ? connections.Count : 0
+        Connections = live.TryGetValue(key.Id, out List<Action>? connections) ? connections.Count : 0,
+        CanMerge = key.CanMerge
     };
 
     private async Task Save(CancellationToken cancellation)
@@ -350,6 +394,8 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         public DateTimeOffset? LastUsedAt { get; set; }
 
         public bool IsRevoked { get; set; }
+
+        public bool CanMerge { get; set; }
 
         public string Hash { get; init; } = string.Empty;
     }

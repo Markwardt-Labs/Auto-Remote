@@ -75,6 +75,23 @@ internal sealed record StoredSideSession
     /// </summary>
     public string? UnsentTask { get; init; }
 
+    public string? Title { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change was marked complete.
+    /// </summary>
+    public bool IsComplete { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change is marked to be merged.
+    /// </summary>
+    public bool IsMerging { get; init; }
+
+    /// <summary>
+    /// Gets the branch the change is merged into, kept from the first attempt so that a merge that was interrupted can be picked up again.
+    /// </summary>
+    public string? MergeTarget { get; init; }
+
     /// <summary>
     /// Gets the integration under way, while it is integrating.
     /// </summary>

@@ -59,6 +59,14 @@ internal sealed record StoredWorkspace
     /// <summary>
     /// Gets the files copied into new side sessions of the workspace.
     /// </summary>
+    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+
+    /// <summary>
+    /// Gets which changes are marked to be merged as soon as they are complete.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public AutoMergeMode AutoMerge { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SessionFiles { get; init; }
 

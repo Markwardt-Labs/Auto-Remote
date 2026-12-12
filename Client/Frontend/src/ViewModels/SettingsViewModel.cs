@@ -45,6 +45,8 @@ internal sealed class SettingsViewModel : ViewModelBase
 
     private bool loaded;
 
+    private string? trackingError;
+
     private bool isLocked;
 
     /// <summary>
@@ -100,12 +102,13 @@ internal sealed class SettingsViewModel : ViewModelBase
     /// <summary>
     /// Gets or sets the capability, which decides the model.
     /// </summary>
+    // A combo box writes back what it shows, a default before the settings were read, which as an edit would replace what the server has.
     public Choice<AiCapability> SelectedCapability
     {
         get => Capabilities.First(choice => choice.Value == pending.Capability);
         set
         {
-            if (value is not null)
+            if (value is not null && value.Value != pending.Capability)
             {
                 Edit(settings => settings with { Capability = value.Value });
             }
@@ -120,9 +123,75 @@ internal sealed class SettingsViewModel : ViewModelBase
         get => Efforts.First(choice => choice.Value == pending.Effort);
         set
         {
-            if (value is not null)
+            if (value is not null && value.Value != pending.Effort)
             {
                 Edit(settings => settings with { Effort = value.Value });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the ways a workspace can track its history.
+    /// </summary>
+    public IReadOnlyList<Choice<TrackingMode>> Trackings { get; } = [.. Enum.GetValues<TrackingMode>().Select(value => new Choice<TrackingMode>(value, value.ToString()))];
+
+    /// <summary>
+    /// Gets or sets how the history of the workspace is tracked.
+    /// </summary>
+    public Choice<TrackingMode> SelectedTracking
+    {
+        get => Trackings.First(choice => choice.Value == pending.Tracking);
+        set
+        {
+            if (value is not null && value.Value != pending.Tracking)
+            {
+                TrackingError = null;
+                Edit(settings => settings with { Tracking = value.Value });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets why the server refused the tracking that was picked, or <see langword="null" />. The pick is taken back then, so that it does not keep the rest of the settings from being applied.
+    /// </summary>
+    public string? TrackingError
+    {
+        get => trackingError;
+        private set
+        {
+            if (Set(ref trackingError, value))
+            {
+                Raise(nameof(HasTrackingError));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the picked tracking was refused.
+    /// </summary>
+    public bool HasTrackingError => trackingError is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace is tracked in simple mode, which has changes that can be merged.
+    /// </summary>
+    public bool IsSimple => pending.Tracking == TrackingMode.Simple;
+
+    /// <summary>
+    /// Gets the choices of which pending changes are merged once they are marked complete.
+    /// </summary>
+    public IReadOnlyList<Choice<AutoMergeMode>> AutoMerges { get; } = [.. Enum.GetValues<AutoMergeMode>().Select(value => new Choice<AutoMergeMode>(value, value.ToString()))];
+
+    /// <summary>
+    /// Gets or sets which pending changes are marked to be merged once they are marked complete.
+    /// </summary>
+    public Choice<AutoMergeMode> SelectedAutoMerge
+    {
+        get => AutoMerges.First(choice => choice.Value == pending.AutoMerge);
+        set
+        {
+            if (value is not null && value.Value != pending.AutoMerge)
+            {
+                Edit(settings => settings with { AutoMerge = value.Value });
             }
         }
     }
@@ -259,11 +328,20 @@ internal sealed class SettingsViewModel : ViewModelBase
             return true;
         }
 
+        if (pending.Tracking != current.Tracking)
+        {
+            TrackingError = Error;
+            Error = null;
+            TrackingMode kept = current.Tracking;
+            Edit(settings => settings with { Tracking = kept });
+            Raise(nameof(SelectedTracking));
+        }
+
         return false;
     }
 
     private bool Differs(WorkspaceSettings first, WorkspaceSettings second)
-        => (first.Capability, first.Effort, first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, first.IsDelegationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, second.IsDelegationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
+        => (first.Capability, first.Effort, first.Tracking, first.AutoMerge, first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, first.IsDelegationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.Tracking, second.AutoMerge, second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, second.IsDelegationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
             || !first.SavedPrompts.SequenceEqual(second.SavedPrompts)
             || !first.DisabledPrompts.ToHashSet().SetEquals(second.DisabledPrompts);
 
@@ -274,7 +352,15 @@ internal sealed class SettingsViewModel : ViewModelBase
         edits++;
         changes.Add(change);
         pending = change(pending);
+
+        // Switching workspaces makes a combo box write another value and take it back, which before the first read would be replayed on the server's settings as the default.
+        if (!loaded && changes.Count > 1 && !HasPending)
+        {
+            changes.Clear();
+        }
+
         Raise(nameof(HasPending));
+        Raise(nameof(IsSimple));
     }
 
     private void ShowPrompts()
@@ -343,6 +429,9 @@ internal sealed class SettingsViewModel : ViewModelBase
     {
         Raise(nameof(SelectedCapability));
         Raise(nameof(SelectedEffort));
+        Raise(nameof(SelectedTracking));
+        Raise(nameof(IsSimple));
+        Raise(nameof(SelectedAutoMerge));
         Raise(nameof(IsSandboxed));
         Raise(nameof(IsWebAllowed));
         Raise(nameof(IsImageGenerationAllowed));

@@ -279,6 +279,27 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
+    /// Gets the ways a workspace can track its history.
+    /// </summary>
+    public IReadOnlyList<Choice<TrackingMode>> Trackings { get; } = [.. Enum.GetValues<TrackingMode>().Select(value => new Choice<TrackingMode>(value, value.ToString()))];
+
+    /// <summary>
+    /// Gets or sets how new workspaces track their history.
+    /// </summary>
+    public Choice<TrackingMode> NewTracking
+    {
+        get => Trackings.First(choice => choice.Value == defaults.Tracking);
+        set
+        {
+            if (value is not null)
+            {
+                defaults = defaults with { Tracking = value.Value };
+                Raise(nameof(NewTracking));
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets or sets whether the AI of new workspaces is sandboxed.
     /// </summary>
     public bool NewIsSandboxed

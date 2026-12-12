@@ -66,6 +66,8 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
 
     private GitStatus status = new() { IsRepo = false };
 
+    private TrackingMode tracking = TrackingMode.Full;
+
     private readonly TimeSpan syncInterval;
 
     private GitPrompt prompt;
@@ -204,7 +206,42 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether branches, tags and the remote can be changed.
     /// </summary>
-    public bool CanChangeRefs => !IsSideSession;
+    public bool CanChangeRefs => !IsSideSession && !IsSimple;
+
+    /// <summary>
+    /// Gets a value indicating whether Auto Remote manages the repository, so that only its history of changes shows.
+    /// </summary>
+    public bool IsSimple => tracking == TrackingMode.Simple;
+
+    /// <summary>
+    /// Gets a value indicating whether the version section and the git controls above the files show.
+    /// </summary>
+    public bool ShowVersion => IsRepo && !IsSimple;
+
+    /// <summary>
+    /// Gets a value indicating whether the changes since a session started can be shown.
+    /// </summary>
+    public bool CanShowSessionChanges => IsSideSession && !IsSimple;
+
+    /// <summary>
+    /// Takes how the workspace is tracked.
+    /// </summary>
+    /// <param name="mode">The mode.</param>
+    public void SetTracking(TrackingMode mode)
+    {
+        if (tracking == mode)
+        {
+            return;
+        }
+
+        tracking = mode;
+        Raise(nameof(IsSimple));
+        Raise(nameof(ShowVersion));
+        Raise(nameof(CanShowSessionChanges));
+        Raise(nameof(CanChangeRefs));
+        _ = History.Changed();
+        _ = Refresh();
+    }
 
     /// <summary>
     /// Gets or sets a value indicating whether the changed files are the uncommitted ones.
@@ -630,6 +667,7 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
     private void Notify()
     {
         Raise(nameof(IsRepo));
+        Raise(nameof(ShowVersion));
         Raise(nameof(Title));
         Raise(nameof(Tag));
         Raise(nameof(HasTag));
@@ -720,7 +758,10 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
 
     private Task AskReset()
     {
-        Ask(GitPrompt.Confirm, "Reset", "Discard all changes that are not committed, new files included? This cannot be undone.", "Discard", () => connection.GitReset(workspaceId, CancellationToken.None), destructive: true);
+        (string title, string question) = IsSimple
+            ? ("Discard Changes", "Discard all changes in the workspace, new files included? This cannot be undone.")
+            : ("Reset", "Discard all changes that are not committed, new files included? This cannot be undone.");
+        Ask(GitPrompt.Confirm, title, question, "Discard", () => connection.GitReset(workspaceId, CancellationToken.None), destructive: true);
         return Task.CompletedTask;
     }
 

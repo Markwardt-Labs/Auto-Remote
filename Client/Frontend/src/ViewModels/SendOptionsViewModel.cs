@@ -58,7 +58,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         };
         git.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(GitViewModel.IsRepo))
+            if (args.PropertyName is nameof(GitViewModel.IsRepo) or nameof(GitViewModel.ShowVersion))
             {
                 RaiseModes();
             }
@@ -264,7 +264,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <summary>
     /// Gets a value indicating whether it can be chosen whether work in this chat is committed once it is done.
     /// </summary>
-    public bool ShowCommitChoice => !isNewSession && git.IsRepo;
+    public bool ShowCommitChoice => !isNewSession && git.ShowVersion;
 
     /// <summary>
     /// Gets the heading of the commit choice, which for a loop says that it is about every run rather than the end of the loop.
@@ -676,7 +676,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         else
         {
             bool queues = when == SendWhen.Next;
-            bool commit = queues ? commitsQueued : git.IsRepo && commitsNow;
+            bool commit = queues ? commitsQueued : git.ShowVersion && commitsNow;
             IsOpen = false;
 
             if (!queues)
@@ -798,7 +798,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             return;
         }
 
-        settings = settings with { AutoCommit = commitsRuns && git.IsRepo, Parts = PromptPart.Kept(settings.Prompt, parts) };
+        settings = settings with { AutoCommit = commitsRuns && git.ShowVersion, Parts = PromptPart.Kept(settings.Prompt, parts) };
         await Request(async () => await connection.StartLoop(workspace.Id, settings, CancellationToken.None), () =>
         {
             chat.Notice = null;
@@ -809,6 +809,34 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             }
 
             sent?.Invoke();
+        });
+    }
+
+    /// <summary>
+    /// Starts a change from what the message box holds, in a workspace that tracks changes simply, and tells the owner of the session that was made.
+    /// </summary>
+    /// <returns>A task that completes once the change was started or failed.</returns>
+    public async Task StartChange()
+    {
+        string typed = chat.Input;
+        string request = typed.Trim();
+
+        if (request.Length == 0)
+        {
+            return;
+        }
+
+        if (chat.HasAttachments)
+        {
+            chat.Show("Attached files cannot start a change.");
+            return;
+        }
+
+        WorkspaceInfo? made = null;
+        await Request(async () => made = await connection.StartChange(MainId, request, CancellationToken.None), () =>
+        {
+            Take(typed);
+            SessionMade?.Invoke(made!);
         });
     }
 

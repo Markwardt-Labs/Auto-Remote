@@ -83,6 +83,27 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
     public GroupPickerViewModel Group { get; }
 
     /// <summary>
+    /// Gets the ways a workspace can track its history.
+    /// </summary>
+    public IReadOnlyList<Choice<TrackingMode>> Trackings { get; } = [.. Enum.GetValues<TrackingMode>().Select(value => new Choice<TrackingMode>(value, value.ToString()))];
+
+    /// <summary>
+    /// Gets or sets how the new workspace tracks its history, which is what new workspaces default to until chosen.
+    /// </summary>
+    public Choice<TrackingMode> SelectedTracking
+    {
+        get => Trackings.First(choice => choice.Value == (tracking ?? TrackingMode.Full));
+        set
+        {
+            if (value is not null && tracking != value.Value)
+            {
+                tracking = value.Value;
+                Raise(nameof(SelectedTracking));
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the workspace runs in its own virtual machine.
     /// </summary>
     public bool IsIsolated
@@ -325,6 +346,8 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
 
     private bool isolated;
 
+    private TrackingMode? tracking;
+
     private string? notice;
 
     private void SetSubmitting(bool value)
@@ -375,6 +398,11 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
         });
 
         SetSubmitting(false);
+
+        if (done && workspace is not null && tracking is { } wanted && wanted != workspace.Tracking)
+        {
+            done = await Attempt(async () => workspace = await connection.SetTracking(workspace.Id, wanted, CancellationToken.None));
+        }
 
         if (done && workspace is not null)
         {

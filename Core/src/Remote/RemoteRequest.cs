@@ -217,6 +217,11 @@ public sealed record RemoteRequest
     public bool? ShowWork { get; init; }
 
     /// <summary>
+    /// Gets how the workspace is tracked, for <see cref="RemoteCommand.SetTracking" />.
+    /// </summary>
+    public TrackingMode? Tracking { get; init; }
+
+    /// <summary>
     /// Gets whether a <see cref="RemoteCommand.Prompt" /> goes ahead although a usage window is at or past the maximum, which the user confirmed; the workspace then ignores the maximum until the work this prompt starts is done.
     /// </summary>
     public bool? IgnoreLimit { get; init; }

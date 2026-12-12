@@ -85,6 +85,17 @@ public sealed record WorkspaceInfo
     public bool AllowDelegation { get; init; }
 
     /// <summary>
+    /// Gets how the history of the workspace is tracked.
+    /// </summary>
+    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+
+    /// <summary>
+    /// Gets which pending changes are marked to be merged as soon as they are marked complete, which only applies to a workspace tracked in <see cref="TrackingMode.Simple" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public AutoMergeMode AutoMerge { get; init; }
+
+    /// <summary>
     /// Gets what makes the workspace a side session of another one, or <see langword="null" /> for a workspace of its own.
     /// </summary>
     public SideSession? Side { get; init; }

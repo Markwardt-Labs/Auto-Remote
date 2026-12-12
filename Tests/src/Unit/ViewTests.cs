@@ -672,6 +672,56 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
+    public async Task HomeView_SwitchingWorkspacesWithSettingsOpenChangesNeithersSettings()
+    {
+        WorkspaceInfo simple = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, Tracking = TrackingMode.Simple };
+        WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/two", Service = AiService.Codex, Tracking = TrackingMode.None };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [simple, other] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        TaskCompletionSource<WorkspaceSettings> slow = new();
+        connection.Setup(x => x.GetWorkspaceSettings(simple.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
+        connection.Setup(x => x.GetWorkspaceSettings(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.None, Effort = AiEffort.Low, Capability = AiCapability.Fast });
+
+        (bool pending, TrackingMode tracking, AiEffort effort, string merges) = await fixture.Run(() =>
+        {
+            HomeViewModel model = new(connection.Object);
+            model.Start(other.Id).GetAwaiter().GetResult();
+            HomeView view = new() { DataContext = model };
+            Window window = new() { Width = 900, Height = 900, Content = view };
+            window.Show();
+            model.Active!.ToggleSettingsCommand.Execute(null);
+            Expand(window);
+            WorkspaceViewModel first = model.Active;
+            model.Start(simple.Id).GetAwaiter().GetResult();
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == simple.Id);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            model.Active!.ToggleSettingsCommand.Execute(null);
+            Expand(window);
+            WorkspaceViewModel second = model.Active;
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == other.Id);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == simple.Id);
+            Expand(window);
+            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.Simple, Effort = AiEffort.High, Capability = AiCapability.Strong });
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            foreach (Guid next in new[] { other.Id, simple.Id, other.Id, simple.Id })
+            {
+                model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == next);
+                Expand(window);
+            }
+
+            ComboBox box = window.GetVisualDescendants().OfType<ComboBox>().Single(item => item.Name == "AutoMergeBox" && item.IsEffectivelyVisible);
+            string merges = string.Join(' ', box.Items.OfType<Choice<AutoMergeMode>>().Select(choice => choice.Name));
+            window.Close();
+            return (first.Settings.HasPending || second.Settings.HasPending, second.Settings.SelectedTracking.Value, second.Settings.SelectedEffort.Value, merges);
+        });
+
+        Assert.Equal((false, TrackingMode.Simple, AiEffort.High, "Off Owner On"), (pending, tracking, effort, merges));
+    }
+
+    [Fact]
     public async Task HomeView_SettingsShowTheLockedProviderAndOneControlForEachSetting()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex };
@@ -710,7 +760,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (choiceBoxes, toggles, delegationShown, numbers, providerShown, instructionsShown, detailShown, capability);
         });
 
-        Assert.Equal(2, choiceBoxes);
+        Assert.Equal(3, choiceBoxes);
         Assert.Equal(4, toggles);
         Assert.True(delegationShown);
         Assert.Equal(1, numbers);

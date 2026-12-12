@@ -10,6 +10,8 @@ A guest key lets another person prompt one workspace without the access key of t
 
 A connection is an owner's unless the handshake produced a `GuestGrant`. `ConnectionServer` hands the grant to `RequestHandler` keyed by the connection's `TcpClient`, and the handler asks `GuestPermissions` before dispatching every request of an admitted connection. The table is three sets (scoped to the granted workspace, allowed without a workspace, refused) and a test enumerates `RemoteCommand` so that adding a command without deciding who may use it fails the build. A command that names a workspace other than the granted one is refused for a guest, `ListWorkspaces` is narrowed to the granted workspace, and the event queue of a guest connection drops events of other workspaces.
 
+In a workspace tracked in simple mode a guest works in its changes as the owner does: the answers it gets hold the workspace's pending changes, it receives their events, and `StartChange`, `SetChangeComplete`, deleting a change and reading the history are allowed, with every command about the workspace allowed for its changes too. `MergeChange` also needs merge access, which the owner gives a key with `SetGuestKeyMerge` (off by default).
+
 ## Isolation policy
 
 A key needs an isolated workspace: creation is refused otherwise, and a request with `isolated` makes the workspace isolated first (clients offer Make Isolated beside the key's fields). An isolated workspace needs no confirmation. The owner can opt out with `guestKeysWithoutIsolation` (default off); keys for a non-isolated workspace then need the client to confirm the warning (`force`).

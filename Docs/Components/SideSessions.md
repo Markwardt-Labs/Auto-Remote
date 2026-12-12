@@ -19,6 +19,10 @@ Clients preselect Current Commit while main is working (its AI or a git action),
 
 Files git ignores are not copied. A workspace can list files and folders to copy into new sessions and name a setup script to run in them. A first task given when the session is made is sent once both succeed, as unattended work, unless a usage window is at or past the maximum, since going past it takes the user's word. When it is not sent, the session is still usable, and it keeps the reason and the unsent task until the user prompts it.
 
+## Changes
+
+In a workspace tracked in Simple mode the sessions are pending changes the server manages: they have a title, are completed and merged by the integration, and are not renamed, brought in or compared by hand.
+
 ## What the AI knows
 
 The session's AI conversation is a fork of main's that holds only main's finished exchanges: work main is in the middle of is left out, and the side's AI could otherwise believe it should continue it. A main session without any gives the side a fresh conversation. The fork is closed and loaded again for the side, so it takes over none of the tools that act for main. It starts with main's AI settings, and with a copy of main's own saved prompts and the global ones main turns off.

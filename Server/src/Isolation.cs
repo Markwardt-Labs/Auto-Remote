@@ -242,7 +242,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     }
 
     /// <inheritdoc />
-    public bool IsReady(Guid id) => workspaces.TryGetValue(id, out IsolatedWorkspace? isolated) && !busy.ContainsKey(id) && IsMounted(isolated.MountFolder);
+    public bool IsReady(Guid id) => workspaces.TryGetValue(id, out IsolatedWorkspace? isolated) && !busy.ContainsKey(id) && IsMounted(isolated.Root);
 
     /// <inheritdoc />
     public bool Confines(string workspaceFolder) => Locate(workspaceFolder) is not null;
@@ -255,9 +255,9 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
             return path;
         }
 
-        string? mapped = !Path.IsPathRooted(path) ? Path.Combine(folder, path) : path == workFolder ? isolated.MountFolder : path.StartsWith(workFolder + "/", StringComparison.Ordinal) ? isolated.MountFolder + path[workFolder.Length..] : null;
+        string? mapped = !Path.IsPathRooted(path) ? Path.Combine(folder, path) : path == workFolder ? isolated.Root : path.StartsWith(workFolder + "/", StringComparison.Ordinal) ? isolated.Root + path[workFolder.Length..] : null;
         string? full = mapped is null ? null : Path.GetFullPath(mapped);
-        return full is not null && (full == isolated.MountFolder || full.StartsWith(isolated.MountFolder + Path.DirectorySeparatorChar, StringComparison.Ordinal)) ? full : null;
+        return full is not null && (full == isolated.Root || full.StartsWith(isolated.Root + Path.DirectorySeparatorChar, StringComparison.Ordinal)) ? full : null;
     }
 
     /// <inheritdoc />
@@ -282,14 +282,14 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         }
 
         workspaces.TryRemove(id, out _);
-        await Unmount(isolated.MountFolder);
+        await Unmount(isolated.Root);
 
         if (await Machines().Exists(isolated.Instance, cancellation))
         {
             await Machines().Delete(isolated.Instance, cancellation);
         }
 
-        TryDelete(Path.GetDirectoryName(isolated.MountFolder)!);
+        TryDelete(isolated.Root);
     }
 
     /// <inheritdoc />
@@ -315,7 +315,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         {
             using (await Lock(cancellation))
             {
-                await Unmount(isolated.MountFolder);
+                await Unmount(isolated.Root);
                 await Machines().Restore(isolated.Instance, checkedName, cancellation);
                 await WaitUntilReady(isolated.Instance, cancellation);
                 await Mount(isolated, cancellation);
@@ -389,7 +389,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
         if (Locate(workspaceFolder) is { } isolated)
         {
-            string folder = Path.IsPathRooted(workingFolder) ? Mapped(isolated, workingFolder) : Path.GetRelativePath("/", Path.Combine(workFolder, workingFolder));
+            string folder = Path.IsPathRooted(workingFolder) ? Mapped(isolated, workingFolder) : Path.GetRelativePath("/", Path.Combine(isolated.Inside, workingFolder));
             string inside = Path.IsPathRooted(folder) ? folder : $"/{folder}";
             ProcessStartInfo placed = Tethered(isolated, inside, new Dictionary<string, string>(), ["/bin/sh", "-c", command]);
             placed.RedirectStandardInput = true;
@@ -430,7 +430,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
         foreach (IsolatedWorkspace isolated in workspaces.Values)
         {
-            _ = Unmount(isolated.MountFolder);
+            _ = Unmount(isolated.Root);
         }
     }
 
@@ -460,10 +460,10 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         }
 
         string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        return workspaces.Values.FirstOrDefault(isolated => full == isolated.MountFolder || full.StartsWith(isolated.MountFolder + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+        return workspaces.Values.FirstOrDefault(isolated => full == isolated.Root || full.StartsWith(isolated.Root + Path.DirectorySeparatorChar, StringComparison.Ordinal));
     }
 
-    private string Mapped(IsolatedWorkspace isolated, string text) => text.Replace(isolated.MountFolder, workFolder, StringComparison.Ordinal);
+    private string Mapped(IsolatedWorkspace isolated, string text) => text.Replace(isolated.Root, workFolder, StringComparison.Ordinal);
 
     private string Checked(string name) => Regex.IsMatch(name, "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$") ? name : throw new RequestException("A snapshot name uses letters, digits, dots, dashes and underscores, and is at most 63 characters.");
 
@@ -524,7 +524,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
             throw new RequestException($"The files could not be copied into the virtual machine: {output.Trim()}");
         }
 
-        (code, output) = await runner.Run(Config.IncusCommand, Machines().Exec(instance, "/", new Dictionary<string, string> { ["AR_NAME"] = name }, ["sh", "-c", "mkdir -p /work && cp -a \"/tmp/$AR_NAME/.\" /work/ && chown -R root:root /work && rm -rf \"/tmp/$AR_NAME\""]), cancellation);
+        (code, output) = await runner.Run(Config.IncusCommand, Machines().Exec(instance, "/", new Dictionary<string, string> { ["AR_NAME"] = name }, ["sh", "-c", "mkdir -p \"/work/$AR_NAME\" && cp -a \"/tmp/$AR_NAME/.\" \"/work/$AR_NAME/\" && chown -R root:root /work && rm -rf \"/tmp/$AR_NAME\""]), cancellation);
 
         if (code != 0)
         {
@@ -568,35 +568,35 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     private async Task Mount(IsolatedWorkspace isolated, CancellationToken cancellation)
     {
         // A dead mount is removed before the folder is touched, which would fail on it.
-        if (IsMounted(isolated.MountFolder))
+        if (IsMounted(isolated.Root))
         {
-            await Unmount(isolated.MountFolder);
+            await Unmount(isolated.Root);
         }
 
-        Directory.CreateDirectory(isolated.MountFolder);
+        Directory.CreateDirectory(isolated.Root);
         string shim = Shim();
 
         ProcessStartInfo start = new(Config.IncusCommand) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         start.ArgumentList.Add("file");
         start.ArgumentList.Add("mount");
         start.ArgumentList.Add($"{isolated.Instance}/work");
-        start.ArgumentList.Add(isolated.MountFolder);
+        start.ArgumentList.Add(isolated.Root);
         start.Environment["PATH"] = $"{shim}{Path.PathSeparator}{start.Environment["PATH"]}";
         Process process = Process.Start(start) ?? throw new RequestException("The files of the virtual machine could not be mounted.");
         _ = process.StandardOutput.ReadToEndAsync();
         Task<string> errors = process.StandardError.ReadToEndAsync();
-        mounts[isolated.MountFolder] = process;
+        mounts[isolated.Root] = process;
 
         for (int attempt = 0; attempt < 80; attempt++)
         {
-            if (IsMounted(isolated.MountFolder))
+            if (IsMounted(isolated.Root))
             {
-                if (FollowsLinks(isolated.MountFolder))
+                if (FollowsLinks(isolated.Root))
                 {
                     return;
                 }
 
-                await Unmount(isolated.MountFolder);
+                await Unmount(isolated.Root);
                 throw new RequestException("The files of the virtual machine were mounted without resolving links inside it, which would not be safe. Incus must use the sshfs on the server's PATH.");
             }
 
@@ -649,7 +649,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
     private async Task Discard(IsolatedWorkspace isolated)
     {
-        await Unmount(isolated.MountFolder);
+        await Unmount(isolated.Root);
 
         try
         {
@@ -659,14 +659,14 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         {
         }
 
-        TryDelete(Path.GetDirectoryName(isolated.MountFolder)!);
+        TryDelete(isolated.Root);
     }
 
     private void TryDelete(string folder)
     {
         try
         {
-            if (Directory.Exists(folder) && !IsMounted(Path.Combine(folder, "work")))
+            if (Directory.Exists(folder) && !IsMounted(folder))
             {
                 Directory.Delete(folder, true);
             }
@@ -701,7 +701,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
             {
                 await Task.Delay(TimeSpan.FromSeconds(10), stopping.Token);
 
-                foreach ((Guid _, IsolatedWorkspace isolated) in workspaces.Where(pair => !busy.ContainsKey(pair.Key) && (!IsMounted(pair.Value.MountFolder) || (mounts.TryGetValue(pair.Value.MountFolder, out Process? mount) && mount.HasExited))).ToList())
+                foreach ((Guid _, IsolatedWorkspace isolated) in workspaces.Where(pair => !busy.ContainsKey(pair.Key) && (!IsMounted(pair.Value.Root) || (mounts.TryGetValue(pair.Value.Root, out Process? mount) && mount.HasExited))).ToList())
                 {
                     log.Write($"Mounting {isolated.Instance} again");
                     await Revive(isolated);

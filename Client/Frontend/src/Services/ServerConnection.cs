@@ -83,6 +83,41 @@ internal interface IServerConnection : IAsyncDisposable
     Task<WorkspaceInfo> RenameSideSession(Guid id, string name, CancellationToken cancellation);
 
     /// <summary>
+    /// Sets how a workspace is tracked.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="tracking">The mode.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The workspace as it now is.</returns>
+    Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation);
+
+    /// <summary>
+    /// Starts a change in a workspace that is tracked in simple mode.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="request">What the change should do, which is also its first task.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The session of the pending change.</returns>
+    Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation);
+
+    /// <summary>
+    /// Marks a complete pending change to be merged into the history of the workspace, which the integration does in turn and then removes its session.
+    /// </summary>
+    /// <param name="id">The session of the change.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>A task that completes once the change is merged.</returns>
+    Task MergeChange(Guid id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Marks a pending change complete or incomplete.
+    /// </summary>
+    /// <param name="id">The session of the change.</param>
+    /// <param name="complete">Whether it is complete.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The session as it now is.</returns>
+    Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation);
+
+    /// <summary>
     /// Removes a side session for good.
     /// </summary>
     /// <param name="id">The side session.</param>
@@ -989,6 +1024,16 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation);
 
     /// <summary>
+    /// Gives a guest key merge access to pending changes, or takes it away.
+    /// </summary>
+    /// <param name="id">The workspace the key opens.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="canMerge">Whether it may merge.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The keys of the workspace.</returns>
+    Task<IReadOnlyList<GuestKeyInfo>> SetGuestKeyMerge(Guid id, Guid keyId, bool canMerge, CancellationToken cancellation);
+
+    /// <summary>
     /// Asks what the server can do about isolated workspaces and, for a workspace, the state of its machine.
     /// </summary>
     /// <param name="id">The workspace, or <see langword="null" /> to ask only what the server offers.</param>
@@ -1501,6 +1546,18 @@ internal sealed class ServerConnection : IServerConnection
     public async Task<WorkspaceInfo> RenameSideSession(Guid id, string name, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RenameSideSession, WorkspaceId = id, Name = name }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetTracking, WorkspaceId = id, Tracking = tracking }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.StartChange, WorkspaceId = id, Text = request }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeComplete, WorkspaceId = id, Enabled = complete }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task MergeChange(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.MergeChange, WorkspaceId = id }, cancellation);
+
+    /// <inheritdoc />
     public async Task DeleteSideSession(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.DeleteSideSession, WorkspaceId = id }, cancellation);
 
     /// <inheritdoc />
@@ -1790,6 +1847,9 @@ internal sealed class ServerConnection : IServerConnection
         RemoteResponse response = await Send(new() { Id = 0, Command = RemoteCommand.CreateGuestKey, WorkspaceId = id, Name = label, ExpiresAt = expiresAt, Limit = maxUses, Force = confirmed }, cancellation);
         return (response.GuestKey ?? throw Malformed(), response.GuestKeys ?? throw Malformed());
     }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<GuestKeyInfo>> SetGuestKeyMerge(Guid id, Guid keyId, bool canMerge, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetGuestKeyMerge, WorkspaceId = id, KeyId = keyId, Enabled = canMerge }, cancellation)).GuestKeys ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RevokeGuestKey, WorkspaceId = id, KeyId = keyId }, cancellation)).GuestKeys ?? throw Malformed();

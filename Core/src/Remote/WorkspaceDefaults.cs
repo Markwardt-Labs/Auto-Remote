@@ -21,6 +21,11 @@ public sealed record WorkspaceDefaults
     public bool IsSandboxed { get; init; }
 
     /// <summary>
+    /// Gets how a new workspace is tracked.
+    /// </summary>
+    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+
+    /// <summary>
     /// Gets a value indicating whether the AI of a new session may use the web.
     /// </summary>
     public bool IsWebAllowed { get; init; } = true;

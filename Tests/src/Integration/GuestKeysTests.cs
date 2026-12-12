@@ -175,4 +175,19 @@ public sealed class GuestKeysTests : IDisposable
 
         public override DateTimeOffset GetUtcNow() => now;
     }
+
+    [Fact]
+    public async Task SetMerge_GivesAKeyMergeAccessAndKeepsItAcrossARestart()
+    {
+        GuestKeys keys = await Opened();
+        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", null, null, CancellationToken.None);
+        Assert.False(keys.CanMerge(info.Id));
+
+        Assert.True(await keys.SetMerge(workspace, info.Id, true, CancellationToken.None));
+        Assert.False(await keys.SetMerge(Guid.NewGuid(), info.Id, true, CancellationToken.None));
+
+        GuestKeys reopened = await Opened();
+        Assert.True(reopened.CanMerge(info.Id));
+        Assert.True(Assert.Single(reopened.List(workspace)).CanMerge);
+    }
 }

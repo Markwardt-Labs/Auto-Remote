@@ -38,6 +38,17 @@ internal interface ISideSessions
     Task<WorkspaceInfo> Continue(Guid originId, string name, SideSessionContinuation from, CancellationToken cancellation);
 
     /// <summary>
+    /// Makes the session of a pending change in a workspace tracked in simple mode: a branch whose empty first commit holds the title, started from the commit main has checked out, and the request as the first task, which is sent once the session is set up. It is merged into main only when the user asks.
+    /// </summary>
+    /// <param name="mainId">The main workspace.</param>
+    /// <param name="title">The title of the change.</param>
+    /// <param name="task">The request, which the session's AI is given first.</param>
+    /// <param name="cancellation">Cancels the creation.</param>
+    /// <returns>The session, which is being set up.</returns>
+    /// <exception cref="RequestException">The workspace cannot have side sessions or something could not be made.</exception>
+    Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, CancellationToken cancellation);
+
+    /// <summary>
     /// Renames a side session. Its folder and branch keep their names.
     /// </summary>
     /// <param name="id">The side session.</param>
@@ -161,23 +172,20 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
     }
 
     /// <inheritdoc />
-    public Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, CancellationToken cancellation) => Create(mainId, name, start, firstTask, bringIn, null, null, cancellation);
+    public Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, CancellationToken cancellation) => Create(mainId, name, start, firstTask, bringIn, null, null, null, cancellation);
+
+    /// <inheritdoc />
+    public Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, CancellationToken cancellation) => Create(mainId, $"change-{Guid.NewGuid():N}"[..14], SideSessionStart.Commit, task, false, null, null, title, cancellation);
 
     /// <inheritdoc />
     public async Task<WorkspaceInfo> Continue(Guid originId, string name, SideSessionContinuation from, CancellationToken cancellation)
     {
         WorkspaceInfo origin = await workspaces.Get(originId, cancellation);
-        return await Create(origin.Side?.ParentId ?? originId, name, SideSessionStart.Files, null, false, from, originId, cancellation);
+        return await Create(origin.Side?.ParentId ?? originId, name, SideSessionStart.Files, null, false, from, originId, null, cancellation);
     }
 
-    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, CancellationToken cancellation)
+    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, CancellationToken cancellation)
     {
-        // A side session copies the files to the server's computer and runs an AI there.
-        if (workspaces.GetIsolated(mainId) is not null)
-        {
-            throw new RequestException("An isolated workspace takes no side sessions.");
-        }
-
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
 
         if (main.Side is not null)
@@ -192,7 +200,10 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
         await repository.RequireRepository(main.Folder, cancellation);
 
-        if ((await workspaces.List(cancellation)).Workspaces.Any(workspace => Inside(root, workspace.Folder)))
+        // The sessions of an isolated workspace live in its machine, in a folder next to the workspace's own.
+        string home = main.IsIsolated ? workspaces.GetIsolated(mainId)?.Sessions ?? Path.Combine(Path.GetDirectoryName(main.Folder)!, ".sessions") : root;
+
+        if (!main.IsIsolated && (await workspaces.List(cancellation)).Workspaces.Any(workspace => Inside(root, workspace.Folder)))
         {
             throw new RequestException($"Side sessions are stored in '{root}', which is inside a workspace. Set sessionsFolder in the server's config file to a folder outside every workspace.");
         }
@@ -210,8 +221,8 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             try
             {
-                string folder = repository.Folder(root, mainId, id);
-                await workspaces.AddSide(id, new StoredSideSession { ParentId = mainId, Name = ValidName(mainId, name, id), Service = main.Service, State = SideSessionState.Creating, StartedFrom = start, Root = root, Folder = folder, UnsentTask = task, IntegrateWhenFinished = bringIn }, cancellation);
+                string folder = repository.Folder(home, mainId, id);
+                await workspaces.AddSide(id, new StoredSideSession { ParentId = mainId, Name = ValidName(mainId, name, id), Service = main.Service, State = SideSessionState.Creating, StartedFrom = start, Root = home, Folder = folder, UnsentTask = task, IntegrateWhenFinished = bringIn, Title = title }, cancellation);
             }
             finally
             {
@@ -475,6 +486,12 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             ? await repository.Create(main.Folder, id, side.Folder, start, stopping)
             : await repository.CreateFrom(main.Folder, id, side.Folder, continuation.BaseCommit, continuation.ResultCommit, stopping);
         cancellation.ThrowIfCancellationRequested();
+
+        if (side.Title is { } title)
+        {
+            await repository.Retitle(side.Folder, title, stopping);
+        }
+
         await workspaces.UpdateSide(id, current => current with { StartCommit = commit, BaseTree = tree });
         // An empty chat of its own, so that what its AI learned before it was made is never shown or read back as its chat.
         await store.SaveMessages(id, continuation is null ? [] : [new ChatMessage { Role = MessageRole.Assistant, Text = continuation.Report, Time = DateTimeOffset.UtcNow }], CancellationToken.None);

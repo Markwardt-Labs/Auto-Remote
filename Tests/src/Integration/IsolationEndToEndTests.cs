@@ -27,7 +27,7 @@ public sealed class IsolationEndToEndTests
             Assert.Equal("seed", await File.ReadAllTextAsync(Path.Combine(machine.MountFolder, "seed.txt")));
             Assert.False((await git.Status(machine.MountFolder, none)).IsRepo);
 
-            (int code, string output) = await isolation.Run(id, "/work", "git init -q && git config user.email a@b.c && git config user.name A && git add -A && git commit -q -m first && ln -s /etc/passwd /work/link", none);
+            (int code, string output) = await isolation.Run(id, machine.Inside, "git init -q && git config user.email a@b.c && git config user.name A && git add -A && git commit -q -m first && ln -s /etc/passwd link", none);
             Assert.True(code == 0, output);
             Assert.True((await git.Status(machine.MountFolder, none)).IsRepo);
             Assert.False(Directory.Exists(Path.Combine(host, ".git")));
@@ -54,7 +54,7 @@ public sealed class IsolationEndToEndTests
             Assert.Equal((await Shell(isolation, id, "cat /etc/passwd")).Trim(), (await files.Read(workspace, "link", null, none)).Text!.Trim());
 
             await isolation.Snapshot(id, "base", none);
-            await isolation.Run(id, "/work", "echo changed > made.txt", none);
+            await isolation.Run(id, machine.Inside, "echo changed > made.txt", none);
             await isolation.Reset(id, "base", none);
             await WaitForMount(machine.MountFolder);
             Assert.Equal("made", (await File.ReadAllTextAsync(Path.Combine(machine.MountFolder, "made.txt"))).Trim());
@@ -107,7 +107,7 @@ public sealed class IsolationEndToEndTests
                 Assert.NotEqual(0, await Connect(isolation, first, address.ToString(), port));
             }
 
-            await Shell(isolation, first, $"ln -s {canary} /work/file-link && ln -s {outside} /work/folder-link && ln -s ../../../../etc/hostname /work/relative-link");
+            await Shell(isolation, first, $"ln -s {canary} {one.Inside}/file-link && ln -s {outside} {one.Inside}/folder-link && ln -s ../../../../etc/hostname {one.Inside}/relative-link");
             IStore store = (IStore)typeof(Prompter).Assembly.GetType("Markwardt.LiveAi.DiskStore")!.GetMethod("Open", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, [one.MountFolder, true])!;
 
             // Links are followed inside the machine, so one that leads to a file of the machine reads that file and never the host's.

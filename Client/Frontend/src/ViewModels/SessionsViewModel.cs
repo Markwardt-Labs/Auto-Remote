@@ -55,6 +55,7 @@ internal sealed class SessionsViewModel : ViewModelBase
         OpenTaskCommand = new AsyncCommand(parameter => parameter is SwarmTaskViewModel row ? Open(row.Task) : Task.CompletedTask, null, false);
         RenameCommand = new AsyncCommand(entry => Begin(SessionDialog.Rename, entry as SessionEntry));
         DeleteCommand = new AsyncCommand(entry => Begin(SessionDialog.Delete, entry as SessionEntry));
+        MergeCommand = new AsyncCommand(entry => entry is SessionEntry { CanMerge: true } row ? Attempt(() => connection.MergeChange(row.Id, CancellationToken.None)) : Task.CompletedTask);
         IntegrateCommand = new AsyncCommand(entry => Begin(SessionDialog.Integrate, entry as SessionEntry));
         CancelIntegrationCommand = new AsyncCommand(entry => Begin(SessionDialog.CancelIntegration, entry as SessionEntry));
         WhenFinishedCommand = new AsyncCommand(entry => SwitchWhenFinished(entry as SessionEntry));
@@ -88,6 +89,10 @@ internal sealed class SessionsViewModel : ViewModelBase
     private Guid target;
 
     private string targetName = string.Empty;
+
+    private bool isChange;
+
+    private bool simple;
 
     private string name = string.Empty;
 
@@ -224,7 +229,8 @@ internal sealed class SessionsViewModel : ViewModelBase
     public string DialogTitle => dialog switch
     {
         SessionDialog.Rename => "Rename session",
-        SessionDialog.Delete => "Delete session?",
+        SessionDialog.Delete => isChange ? "Delete Change?" : "Delete session?",
+        SessionDialog.Merge => "Merge Change?",
         SessionDialog.Integrate => "Bring Into Main?",
         SessionDialog.IntegrateWhenFinished => "When Done: Bring Into Main?",
         SessionDialog.CancelIntegration => "Cancel Bring In?",
@@ -237,6 +243,7 @@ internal sealed class SessionsViewModel : ViewModelBase
     public string DialogText => dialog switch
     {
         SessionDialog.Delete => $"\"{targetName}\" and all of its changes will be permanently discarded.",
+        SessionDialog.Merge => $"\"{targetName}\" is added to the history of the workspace, and the change is then permanently closed.",
         SessionDialog.Integrate => $"The main session's AI brings the changes of \"{targetName}\" into the main session, and the session is then permanently removed. This cannot be undone.",
         SessionDialog.IntegrateWhenFinished => $"Once its work is done and nothing of it is left to run, the main session's AI brings the changes of \"{targetName}\" into the main session by itself, and the session is then permanently removed. This cannot be undone.",
         SessionDialog.CancelIntegration => "Main may already contain some of this session's changes. They will not be undone, and you may need to clean up main yourself. The AI may make a few more edits before it stops.",
@@ -255,6 +262,7 @@ internal sealed class SessionsViewModel : ViewModelBase
     {
         SessionDialog.Rename => "Rename",
         SessionDialog.Delete => "Delete",
+        SessionDialog.Merge => "Merge",
         SessionDialog.Integrate => "Bring Into Main",
         SessionDialog.IntegrateWhenFinished => "Turn On",
         SessionDialog.CancelIntegration => "Cancel Bring In",
@@ -309,6 +317,31 @@ internal sealed class SessionsViewModel : ViewModelBase
     /// Gets the command that asks whether to delete a row's session.
     /// </summary>
     public AsyncCommand DeleteCommand { get; }
+
+    /// <summary>
+    /// Gets the command that asks whether to merge a pending change into the history.
+    /// </summary>
+    public AsyncCommand MergeCommand { get; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the workspace tracks changes simply, so that the list holds its pending changes.
+    /// </summary>
+    public bool IsSimple
+    {
+        get => simple;
+        set
+        {
+            if (Set(ref simple, value))
+            {
+                Raise(nameof(Heading));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the heading of the list.
+    /// </summary>
+    public string Heading => simple ? "Changes" : "Sessions";
 
     /// <summary>
     /// Gets the command that asks whether to bring a row's session into the main one.
@@ -371,7 +404,7 @@ internal sealed class SessionsViewModel : ViewModelBase
 
         SessionEntry? asked = rows.FirstOrDefault(row => row.Id == target);
 
-        if (asked is null || dialog == SessionDialog.CancelIntegration && !asked.IsIntegrating || dialog is SessionDialog.Integrate or SessionDialog.IntegrateWhenFinished && !asked.CanManage)
+        if (asked is null || dialog == SessionDialog.CancelIntegration && !asked.IsIntegrating || dialog is SessionDialog.Integrate or SessionDialog.IntegrateWhenFinished or SessionDialog.Merge && !asked.CanManage)
         {
             Dialog = SessionDialog.None;
         }
@@ -462,7 +495,8 @@ internal sealed class SessionsViewModel : ViewModelBase
 
         Error = null;
         target = entry.Id;
-        targetName = entry.Side!.Name;
+        isChange = entry.IsChange;
+        targetName = entry.Side!.Title ?? entry.Side.Name;
         Name = entry.Side.Name;
         Dialog = kind;
         return Task.CompletedTask;
@@ -519,6 +553,10 @@ internal sealed class SessionsViewModel : ViewModelBase
                     break;
                 case SessionDialog.Integrate:
                     await connection.IntegrateSideSession(id, CancellationToken.None);
+                    break;
+                case SessionDialog.Merge:
+                    Discarding?.Invoke(id);
+                    await connection.MergeChange(id, CancellationToken.None);
                     break;
                 case SessionDialog.IntegrateWhenFinished:
                     await connection.SetIntegrateWhenFinished(id, true, CancellationToken.None);

@@ -58,6 +58,26 @@ internal interface IWorkspaceVersioning
     Task<string> CommitMessage(WorkspaceInfo workspace, CancellationToken cancellation);
 
     /// <summary>
+    /// Asks the AI of a workspace for the title of the change a request asks for.
+    /// </summary>
+    /// <param name="workspace">The workspace whose AI is asked.</param>
+    /// <param name="request">The request, as the user wrote it.</param>
+    /// <param name="cancellation">Cancels the action.</param>
+    /// <returns>The title, of eight words or less.</returns>
+    /// <exception cref="RequestException">The AI gave no title.</exception>
+    Task<string> ChangeTitle(WorkspaceInfo workspace, string request, CancellationToken cancellation);
+
+    /// <summary>
+    /// Asks the AI of a session that makes a change for the title of the whole change as it now stands.
+    /// </summary>
+    /// <param name="workspace">The session.</param>
+    /// <param name="previous">The title the change had.</param>
+    /// <param name="cancellation">Cancels the action.</param>
+    /// <returns>The title, of eight words or less.</returns>
+    /// <exception cref="RequestException">The AI gave no title.</exception>
+    Task<string> ChangeRetitle(WorkspaceInfo workspace, string previous, CancellationToken cancellation);
+
+    /// <summary>
     /// Deletes a branch locally and on the remote.
     /// </summary>
     /// <param name="workspace">The workspace.</param>
@@ -162,18 +182,28 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
     internal TimeSpan MessagePatience { get; init; } = TimeSpan.FromMinutes(20);
 
     /// <inheritdoc />
-    public async Task<string> CommitMessage(WorkspaceInfo workspace, CancellationToken cancellation)
+    public Task<string> CommitMessage(WorkspaceInfo workspace, CancellationToken cancellation)
+        => Phrase(workspace, async () => Request(await git.Pending(workspace.Folder, cancellation)), "commit message", cancellation);
+
+    /// <inheritdoc />
+    public Task<string> ChangeTitle(WorkspaceInfo workspace, string request, CancellationToken cancellation)
+        => Phrase(workspace, () => Task.FromResult($"Write a title of {messageWords} words or less for the change that the request below asks for. Describe what the change does to the project, as a title in a list of changes would: not the request itself, not who asked. It must be one complete phrase that stands on its own, so aim for about {aimWords} words, count them, and rephrase it shorter rather than letting it run on. Answer with the title only, on one line, without quotes or a full stop.\n\n{request}"), "change title", cancellation);
+
+    /// <inheritdoc />
+    public Task<string> ChangeRetitle(WorkspaceInfo workspace, string previous, CancellationToken cancellation)
+        => Phrase(workspace, () => Task.FromResult($"This session is making a change to the project, titled \"{previous}\" so far. Write a title of {messageWords} words or less for the whole change as it now stands: everything this session has done, from the conversation and the files, as a title in a list of changes would describe it. Keep the title above when it still fits. It must be one complete phrase that stands on its own, so aim for about {aimWords} words, count them, and rephrase it shorter rather than letting it run on. Answer with the title only, on one line, without quotes or a full stop."), "change title", cancellation);
+
+    private async Task<string> Phrase(WorkspaceInfo workspace, Func<Task<string>> asking, string what, CancellationToken cancellation)
     {
-        string pending = await git.Pending(workspace.Folder, cancellation);
-        string request = Request(pending);
+        string request = await asking();
         string? message = null;
         int count = 0;
         await using IAsyncDisposable? turn = queue is null ? null : await queue.Reserve(workspace.Id, cancellation);
-        string latest = await git.Pending(workspace.Folder, cancellation);
+        string latest = await asking();
 
-        if (latest != pending)
+        if (latest != request)
         {
-            request = Request(latest);
+            request = latest;
         }
 
         // Nothing else can end a question that hangs, and while it holds the local AI no other work starts.
@@ -190,7 +220,7 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             {
-                throw new RequestException("The AI took too long to write a commit message.");
+                throw new RequestException($"The AI took too long to write a {what}.");
             }
 
             string line = answer.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
@@ -205,10 +235,10 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
 
         if (message is null)
         {
-            throw new RequestException("The AI gave no commit message.");
+            throw new RequestException($"The AI gave no {what}.");
         }
 
-        return count >= rejectWords ? throw new RequestException($"The AI wrote a commit message of {count} words, which is too long.") : message;
+        return count >= rejectWords ? throw new RequestException($"The AI wrote a {what} of {count} words, which is too long.") : message;
     }
 
     /// <inheritdoc />

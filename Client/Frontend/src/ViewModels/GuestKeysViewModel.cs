@@ -25,6 +25,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
             return Task.CompletedTask;
         });
         RevokeCommand = new AsyncCommand(key => Revoke(key as GuestKeyRow));
+        ToggleMergeCommand = new AsyncCommand(key => ToggleMerge(key as GuestKeyRow));
         DismissCommand = new AsyncCommand(_ =>
         {
             Invitation = null;
@@ -33,6 +34,8 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     }
 
     private readonly IServerConnection connection;
+
+    private bool isSimple;
 
     private readonly Guid workspaceId;
 
@@ -170,6 +173,20 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     public AsyncCommand RevokeCommand { get; }
 
     /// <summary>
+    /// Gets the command that gives a key merge access to pending changes or takes it away.
+    /// </summary>
+    public AsyncCommand ToggleMergeCommand { get; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the workspace is tracked in simple mode, where keys can have merge access.
+    /// </summary>
+    public bool IsSimple
+    {
+        get => isSimple;
+        set => Set(ref isSimple, value);
+    }
+
+    /// <summary>
     /// Gets the command that hides the invitation of the new key.
     /// </summary>
     public AsyncCommand DismissCommand { get; }
@@ -283,6 +300,16 @@ internal sealed class GuestKeysViewModel : ViewModelBase
                 Warning = message;
                 Error = null;
             }
+        }
+    }
+
+    private async Task ToggleMerge(GuestKeyRow? key)
+    {
+        IReadOnlyList<GuestKeyInfo>? read = null;
+
+        if (key is not null && await Attempt(async () => read = await connection.SetGuestKeyMerge(workspaceId, key.Id, !key.Info.CanMerge, CancellationToken.None)) && read is not null)
+        {
+            Show(read);
         }
     }
 

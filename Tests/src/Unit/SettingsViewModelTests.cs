@@ -303,6 +303,27 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
+    public async Task Apply_TakesBackARefusedTrackingAndSaysWhyBesideItWhileTheOtherEditsStay()
+    {
+        Session(Current);
+        connection.Setup(x => x.SetWorkspaceSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("Merge the pending changes first."));
+        SettingsViewModel settings = Settings();
+        await Until(() => settings.HasDetails);
+        settings.SelectedTracking = settings.Trackings.Single(choice => choice.Value == TrackingMode.None);
+        settings.Instructions = "keep me";
+
+        bool applied = await settings.Apply();
+
+        Assert.False(applied);
+        Assert.Equal((TrackingMode.Full, "Merge the pending changes first.", (string?)null), (settings.SelectedTracking.Value, settings.TrackingError, settings.Error));
+        Assert.Equal(("keep me", true), (settings.Instructions, settings.HasPending));
+
+        settings.SelectedTracking = settings.Trackings.Single(choice => choice.Value == TrackingMode.Simple);
+
+        Assert.False(settings.HasTrackingError);
+    }
+
+    [Fact]
     public async Task ALoadThatFinishesAfterAnEdit_KeepsTheEditAndOnlyBringsInWhatTheSessionSays()
     {
         TaskCompletionSource<WorkspaceSettings> loading = new();

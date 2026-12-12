@@ -46,6 +46,16 @@ internal sealed record SessionEntry
     public bool IsMain => Side is null;
 
     /// <summary>
+    /// Gets a value indicating whether it is a pending change of a workspace that tracks changes simply.
+    /// </summary>
+    public bool IsChange => Side?.Title is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether it is the row that leaves every change, so that a message starts a new one.
+    /// </summary>
+    public bool IsNewChange { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether it is a side session, which has actions of its own.
     /// </summary>
     public bool IsSide => Side is not null;
@@ -53,7 +63,22 @@ internal sealed record SessionEntry
     /// <summary>
     /// Gets a value indicating whether it can be switched to.
     /// </summary>
-    public bool CanOpen => Side is null || Side.State == SideSessionState.Ready;
+    public bool CanOpen => !IsIntegration && (Side is null || Side.State == SideSessionState.Ready);
+
+    /// <summary>
+    /// Gets a value indicating whether it is the row of the integration, which merges the changes marked for it and cannot be switched to.
+    /// </summary>
+    public bool IsIntegration { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the guest key in use may not merge changes.
+    /// </summary>
+    public bool IsMergeDenied { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change can be marked to be merged.
+    /// </summary>
+    public bool CanMerge => !IsMergeDenied && Side is { Title: not null, IsComplete: true, IsMerging: false, State: SideSessionState.Ready };
 
     /// <summary>
     /// Gets a value indicating whether it is being brought into the main session.
@@ -68,7 +93,7 @@ internal sealed record SessionEntry
     /// <summary>
     /// Gets a value indicating whether it can be deleted.
     /// </summary>
-    public bool CanDelete => Side?.State is SideSessionState.Ready or SideSessionState.Creating;
+    public bool CanDelete => Side is { IsMerging: false, State: SideSessionState.Ready or SideSessionState.Creating };
 
     /// <summary>
     /// Gets a value indicating whether the row has actions to show.
@@ -78,7 +103,12 @@ internal sealed record SessionEntry
     /// <summary>
     /// Gets a value indicating whether the actions of a ready session are shown.
     /// </summary>
-    public bool ShowManage => IsExpanded && CanManage;
+    public bool ShowManage => IsExpanded && CanManage && !IsChange;
+
+    /// <summary>
+    /// Gets a value indicating whether the actions of a ready pending change are shown.
+    /// </summary>
+    public bool ShowChange => false;
 
     /// <summary>
     /// Gets a value indicating whether the delete action is shown.

@@ -150,6 +150,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private readonly List<WorkspaceInfo> sideSessions = [];
 
+    private bool isMergeDenied;
+
     private readonly Dictionary<Guid, Guid> shownSessions = [];
 
     private Guid? awaited;
@@ -406,6 +408,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool IsMainSession => !IsSideSession;
 
     /// <summary>
+    /// Gets a value indicating whether the marker of a side session shows, which a pending change does not have.
+    /// </summary>
+    public bool ShowSideMarker => IsSideSession && active?.Workspace.Side?.Title is null;
+
+    /// <summary>
     /// Gets a value indicating whether the selected workspace has side sessions, which go when it is deleted.
     /// </summary>
     public bool HasSideSessions => selected is not null && sideSessions.Any(session => session.Side!.ParentId == selected.Id);
@@ -416,7 +423,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool IsIsolated => selected?.IsIsolated == true;
 
     /// <summary>
-    /// Gets a value indicating whether the selected workspace can be renamed, moved, sandboxed or given side sessions, which an isolated one cannot.
+    /// Gets a value indicating whether the selected workspace can be renamed, moved or sandboxed, which an isolated one cannot.
     /// </summary>
     public bool CanRelocate => !IsIsolated;
 
@@ -602,7 +609,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets the header text: the name of the focused workspace, with that of the side session on screen, and a note while the server is out of reach.
     /// </summary>
-    public string Title => (selected is null ? "Auto Remote" : sideSessions.FirstOrDefault(session => session.Id == active?.Workspace.Id)?.Name ?? selected.Name) + (isOffline ? " (reconnecting…)" : string.Empty);
+    public string Title => (selected is null ? "Auto Remote" : sideSessions.FirstOrDefault(session => session.Id == active?.Workspace.Id) is { Side.Title: null } shown ? shown.Name : selected.Name) + (isOffline ? " (reconnecting…)" : string.Empty);
 
     /// <summary>
     /// Gets or sets a value indicating whether the workspace list drawer is open. It is always open while no workspace is.
@@ -1032,6 +1039,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Raise(nameof(Title));
         Raise(nameof(IsSideSession));
         Raise(nameof(IsMainSession));
+        Raise(nameof(ShowSideMarker));
         Raise(nameof(HasSideSessions));
         Raise(nameof(IsIsolated));
         Raise(nameof(CanRelocate));
@@ -1086,8 +1094,22 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        List<SessionEntry> rows = [Row(selected, "Main", null)];
-        rows.AddRange(sideSessions.Where(session => session.Side!.ParentId == selected.Id).Select(session => Row(session, session.Side!.Name, session.Side)));
+        bool simple = (Workspace(selected.Id) ?? selected).Tracking == TrackingMode.Simple;
+        Sessions.IsSimple = simple;
+        List<SessionEntry> rows = [simple ? Row(selected, "New Change", null) with { IsNewChange = true } : Row(selected, "Main", null)];
+        IEnumerable<WorkspaceInfo> mine = sideSessions.Where(session => session.Side!.ParentId == selected.Id);
+
+        if (simple)
+        {
+            mine = mine.OrderByDescending(session => session.Side!.IsComplete);
+
+            if (mine.Any(session => session.Side!.IsMerging))
+            {
+                rows.Insert(0, new SessionEntry { Id = Guid.Empty, Name = "Integrating...", Status = string.Empty, IsIntegration = true, IsWorking = true });
+            }
+        }
+
+        rows.AddRange(mine.Select(session => Row(session, session.Side!.Title ?? session.Side.Name, session.Side)));
         Sessions.Show(selected, rows, [.. swarmTasks.Where(task => task.WorkspaceId is { } owner && MainOf(owner) == selected.Id).OrderBy(task => task.CreatedAt)]);
     }
 
@@ -1112,6 +1134,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private SessionEntry Row(WorkspaceInfo session, string name, SideSession? side) => new()
     {
+        IsMergeDenied = isMergeDenied,
         Id = session.Id,
         Name = name,
         Side = side,
@@ -1122,6 +1145,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             SideSessionState.Creating => "Setting Up",
             SideSessionState.Integrating => "Bringing In",
             SideSessionState.Deleting => "Deleting",
+            _ when side?.IsMerging == true => "Waiting to Merge",
+            _ when side is { IsComplete: true, Error: not null } && !busy.Contains(session.Id) => "Merge Failed",
+            _ when side?.IsComplete == true && !busy.Contains(session.Id) => "Complete",
             _ => busy.Contains(session.Id) ? "Working" : waiting.Contains(session.Id) ? "Waiting for Local AI" : looping.Contains(session.Id) ? "Loop" : "Ready"
         }
     };
@@ -1480,6 +1506,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     private void Fill(WorkspaceCatalog catalog)
     {
         IsSandboxPartial = catalog.IsSandboxPartial;
+        isMergeDenied = catalog.IsMergeDenied;
         Raise(nameof(IsSandboxPartial));
         workspaces.Clear();
         workspaces.AddRange(catalog.Workspaces);
@@ -1545,6 +1572,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         foreach ((Guid id, WorkspaceViewModel view) in opened)
         {
             view.Delegation = delegations.GetValueOrDefault(id);
+
+            if (Workspace(id) is { } known)
+            {
+                view.ShowTracking(known.Tracking, known.Side?.Title);
+            }
 
             if (sideSessions.FirstOrDefault(session => session.Id == id) is { } side)
             {

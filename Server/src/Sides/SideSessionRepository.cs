@@ -48,6 +48,16 @@ internal interface ISideSessionRepository
     Task<(string Commit, string Tree)> Create(string main, Guid id, string folder, SideSessionStart start, CancellationToken cancellation);
 
     /// <summary>
+    /// Makes an empty commit on the branch a session's worktree has checked out, which holds the title of the change the session makes.
+    /// </summary>
+    /// <param name="folder">The worktree.</param>
+    /// <param name="title">The title, which is the commit message.</param>
+    /// <param name="cancellation">Cancels the work.</param>
+    /// <returns>A task that completes once the commit is made.</returns>
+    /// <exception cref="RequestException">Git could not make it.</exception>
+    Task Retitle(string folder, string title, CancellationToken cancellation);
+
+    /// <summary>
     /// Makes the worktree of a side session that goes on with the result of a delegated task: on the commit that was checked out when the task was delegated, with the files as the task left them, and what the task started from recorded as the snapshot.
     /// </summary>
     /// <param name="main">The main workspace folder.</param>
@@ -196,6 +206,11 @@ internal sealed class SideSessionRepository(IGitService git) : ISideSessionRepos
         await Record(main, id, tree, commit, cancellation);
         return (commit, tree);
     }
+
+    /// <inheritdoc />
+    /// <inheritdoc />
+    public async Task Retitle(string folder, string title, CancellationToken cancellation)
+        => Check(await git.Run(folder, ["commit", "--allow-empty", "-m", title], cancellation), "The change could not be started");
 
     /// <inheritdoc />
     public async Task<(string Commit, string Tree)> CreateFrom(string main, Guid id, string folder, string baseCommit, string resultCommit, CancellationToken cancellation)
@@ -385,7 +400,7 @@ internal sealed class SideSessionRepository(IGitService git) : ISideSessionRepos
     private async Task<string> WorkingTree(string folder, CancellationToken cancellation)
     {
         string index = await Output(folder, ["rev-parse", "--path-format=absolute", "--git-path", "index"], cancellation);
-        string copy = Path.Combine(Path.GetTempPath(), "autoremote-side-index-" + Guid.NewGuid().ToString("N"));
+        string copy = Path.Combine(git.IsIsolated(folder) && index.Length > 0 ? Path.GetDirectoryName(index)! : Path.GetTempPath(), "autoremote-side-index-" + Guid.NewGuid().ToString("N"));
 
         try
         {

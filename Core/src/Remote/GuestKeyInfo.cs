@@ -54,4 +54,9 @@ public sealed record GuestKeyInfo
     /// Gets how many guests are connected with the key now.
     /// </summary>
     public int Connections { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether guests of this key may merge pending changes of a workspace tracked in simple mode.
+    /// </summary>
+    public bool CanMerge { get; init; }
 }

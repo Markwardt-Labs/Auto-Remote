@@ -472,6 +472,26 @@ public enum RemoteCommand
     RenameSideSession,
 
     /// <summary>
+    /// Sets how <see cref="RemoteRequest.WorkspaceId" /> is tracked, <see cref="RemoteRequest.Tracking" />; answered with the workspace.
+    /// </summary>
+    SetTracking,
+
+    /// <summary>
+    /// Starts a change in a workspace tracked in simple mode: the AI titles the request in <see cref="RemoteRequest.Text" />, a branch that holds the title in an empty commit and a session of its own are made, and the request is the session's first task. Answered with the session, which is the pending change.
+    /// </summary>
+    StartChange,
+
+    /// <summary>
+    /// Marks the complete pending change <see cref="RemoteRequest.WorkspaceId" /> names to be merged, which the integration of the workspace does in turn by squashing it onto the main line as one commit with the change's title and removing its session.
+    /// </summary>
+    MergeChange,
+
+    /// <summary>
+    /// Marks the pending change <see cref="RemoteRequest.WorkspaceId" /> names complete or incomplete, as <see cref="RemoteRequest.Enabled" /> says.
+    /// </summary>
+    SetChangeComplete,
+
+    /// <summary>
     /// Removes the side session and everything it holds. It cannot be undone, and is refused while it is being integrated.
     /// </summary>
     DeleteSideSession,
@@ -585,6 +605,11 @@ public enum RemoteCommand
     /// Revokes a guest key and drops the guests connected with it; owner only.
     /// </summary>
     RevokeGuestKey,
+
+    /// <summary>
+    /// Gives a guest key merge access to pending changes, or takes it away, as <see cref="RemoteRequest.Enabled" /> says; owner only.
+    /// </summary>
+    SetGuestKeyMerge,
 
     /// <summary>
     /// Tells whether isolated workspaces can be used on the server and, for a workspace, whether it is isolated and which snapshots it has; owner only.
