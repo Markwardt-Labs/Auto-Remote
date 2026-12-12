@@ -45,6 +45,8 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
     private string label = string.Empty;
 
+    private string email = string.Empty;
+
     private string days = string.Empty;
 
     private string uses = string.Empty;
@@ -74,6 +76,15 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     {
         get => label;
         set => Set(ref label, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the email of who the key to create is for.
+    /// </summary>
+    public string Email
+    {
+        get => email;
+        set => Set(ref email, value);
     }
 
     /// <summary>
@@ -237,9 +248,9 @@ internal sealed class GuestKeysViewModel : ViewModelBase
         int? limit = null;
         DateTimeOffset? expires = null;
 
-        if (string.IsNullOrWhiteSpace(label))
+        if (string.IsNullOrWhiteSpace(label) || string.IsNullOrWhiteSpace(email))
         {
-            Error = "Enter a label for the key.";
+            Error = "Enter a name and email for the key.";
             return;
         }
 
@@ -282,13 +293,14 @@ internal sealed class GuestKeysViewModel : ViewModelBase
                 Isolate = false;
             }
 
-            if (await Attempt(async () => made = await connection.CreateGuestKey(workspaceId, label.Trim(), expires, limit, confirmed, CancellationToken.None)) && made is { } result)
+            if (await Attempt(async () => made = await connection.CreateGuestKey(workspaceId, label.Trim(), email.Trim(), expires, limit, confirmed, CancellationToken.None)) && made is { } result)
             {
                 Warning = null;
                 Show(result.Keys);
                 (string host, int port) = Split(connection.Address);
                 Invitation = new Invitation(host, port, result.Secret).ToString();
                 Label = string.Empty;
+                Email = string.Empty;
                 Days = string.Empty;
                 Uses = string.Empty;
             }

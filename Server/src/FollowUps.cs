@@ -249,7 +249,7 @@ internal interface IFollowUps : IWorkCompletion
 }
 
 /// <inheritdoc />
-internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null, Func<Guid, bool>? updating = null) : IFollowUps
+internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null, Func<Guid, bool>? updating = null, ICommitCredits? credits = null) : IFollowUps
 {
     private readonly Lock gate = new();
 
@@ -1836,7 +1836,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 return;
             }
 
-            await git.CommitAlways(workspace.Folder, title, token);
+            using (credits?.Use(await credits.Automatic(id, token)))
+            {
+                await git.CommitAlways(workspace.Folder, title, token);
+            }
+
             await workspaces.UpdateSide(id, side => side with { Title = title });
             titled(title);
             prompts.NoteCommit(id, title);
@@ -1890,10 +1894,15 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     }
 
 
+                    CommitSignature? signature = credits is null ? null : await credits.Automatic(id, token);
+
                     // The changes may be gone by now, also by what a hook of the repository does with them.
-                    if (!await git.Commit(workspace.Folder, message, token))
+                    using (signature is null ? null : credits!.Use(signature))
                     {
-                        return;
+                        if (!await git.Commit(workspace.Folder, signature?.Message(message) ?? message, token))
+                        {
+                            return;
+                        }
                     }
 
                     subject = message;
@@ -1901,6 +1910,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     // Last, since a commit that is stopped or fails before here is undone.
                     prompts.NoteCommit(id, message);
                 }, stopping);
+
+                if (subject is not null && credits is not null)
+                {
+                    await credits.Committed(id);
+                }
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
@@ -2498,6 +2512,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit };
                 Expect(id, step);
                 await Send(workspace, step);
+
+                if (credits is not null)
+                {
+                    await credits.Sent(id, input.Id);
+                }
             }, stopping);
 
             if (step is not null)

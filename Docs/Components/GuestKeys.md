@@ -4,13 +4,13 @@ A guest key lets another person work in one workspace without the access key of 
 
 ## Keys
 
-`GuestKeys` stores `guestkeys.json` in the data folder: per key an identifier, the workspace, the label, creation, optional expiry and use limit, the use count, the last use, whether it was revoked, and the SHA-256 hash of the secret. The secret exists only in the answer to `CreateGuestKey`. The handshake finds the key by the identifier inside the token and compares hashes in constant time, so a wrong secret and an unknown key look the same. Admitting a connection counts a use and registers a callback that drops the connection, which `Revoke` calls; the count of those callbacks is the live connections shown in the list.
+`GuestKeys` stores `guestkeys.json` in the data folder: per key an identifier, the workspace, the name and email of who it is for, creation, optional expiry and use limit, the use count, the last use, whether it was revoked, and the SHA-256 hash of the secret. The secret exists only in the answer to `CreateGuestKey`. The handshake finds the key by the identifier inside the token and compares hashes in constant time, so a wrong secret and an unknown key look the same. Admitting a connection counts a use and registers a callback that drops the connection, which `Revoke` calls; the count of those callbacks is the live connections shown in the list.
 
 ## Roles
 
 A connection is an owner's unless the handshake produced a `GuestGrant`. `ConnectionServer` hands the grant to `RequestHandler` keyed by the connection's `TcpClient`, and the handler asks `GuestPermissions` before dispatching every request of an admitted connection. The table is three sets (scoped to the granted workspace, allowed without a workspace, refused) and a test enumerates `RemoteCommand` so that adding a command without deciding who may use it fails the build. A command that names a workspace other than the granted one is refused for a guest, `ListWorkspaces` is narrowed to the granted workspace, and the event queue of a guest connection drops events of other workspaces.
 
-A guest does in its workspace what the owner does, in the main session and in its side sessions or pending changes alike: chat, files, scripts, every git command, sessions and loops. What stays with the owner is what configures the workspace (its settings, tracking, isolation and keys) or reaches beyond it. `MergeChange` also needs merge access, which the owner gives a key with `SetGuestKeyMerge` (off by default). The git identity a guest enters is written to the repository alone.
+A guest does in its workspace what the owner does, in the main session and in its side sessions or pending changes alike: chat, files, scripts, every git command, sessions and loops. What stays with the owner is what configures the workspace (its settings, tracking, isolation and keys) or reaches beyond it. `MergeChange` also needs merge access, which the owner gives a key with `SetGuestKeyMerge` (off by default). A guest cannot set a git identity: its commits are made under the key's name and email, and a key made before keys had an email gets a placeholder address.
 
 ## Isolation policy
 

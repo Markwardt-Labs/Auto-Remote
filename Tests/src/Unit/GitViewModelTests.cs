@@ -251,4 +251,20 @@ public sealed class GitViewModelTests
         connection.Verify(x => x.GitSetIdentity(id, "Ann", "ann@example.com", It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.GitAutoCommit(id, "Add tests", It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public void Commit_NamesItsAuthorCoAuthorsAndCommitter()
+    {
+        GitViewModel git = new(connection.Object, id);
+        GitCommit commit = new() { Hash = "abc1234def", Subject = "Fix", Author = "Ada", AuthorEmail = "ada@example.com", Date = DateTimeOffset.UnixEpoch, Parents = [], Refs = [], Committer = new("Boss", "boss@example.com"), CoAuthors = [new("Ben", "ben@example.com"), new("Cy", string.Empty)] };
+
+        GitCommitViewModel shown = new(connection.Object, id, commit, _ => { }, git);
+        GitCommitViewModel bare = new(connection.Object, id, commit with { Committer = null, CoAuthors = [] }, _ => { }, git);
+
+        Assert.Equal("Ada <ada@example.com>", shown.AuthorLine);
+        Assert.Equal("Ben <ben@example.com>\nCy", shown.CoAuthorLines);
+        Assert.Equal("Boss <boss@example.com>", shown.CommitterLine);
+        Assert.False(bare.HasCoAuthors);
+        Assert.False(bare.HasCommitter);
+    }
 }

@@ -20,10 +20,11 @@ internal interface IChanges
     /// </summary>
     /// <param name="mainId">The workspace.</param>
     /// <param name="request">What the user asked for.</param>
+    /// <param name="author">Who asked, the author of the change.</param>
     /// <param name="cancellation">Cancels the work.</param>
     /// <returns>The session of the pending change.</returns>
     /// <exception cref="RequestException">The workspace is not tracked in simple mode, or the title or the session could not be made.</exception>
-    Task<WorkspaceInfo> Start(Guid mainId, string request, CancellationToken cancellation);
+    Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation);
 
     /// <summary>
     /// Marks a complete pending change to be merged. The integration of the workspace takes the marked changes one at a time: it squashes the branch of the change, rebases it onto the main line with the AI of the workspace resolving conflicts, fast-forwards the main line to it, deletes the branch and removes the session of the change.
@@ -66,7 +67,7 @@ internal interface IChanges
 /// <inheritdoc />
 internal sealed class Changes : IChanges
 {
-    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, Func<Guid, Task> forget, IIsolation? isolation = null)
+    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, Func<Guid, Task> forget, IIsolation? isolation = null, ICommitCredits? credits = null)
     {
         this.workspaces = workspaces;
         this.sideSessions = sideSessions;
@@ -76,6 +77,7 @@ internal sealed class Changes : IChanges
         this.activity = activity;
         this.forget = forget;
         this.isolation = isolation;
+        this.credits = credits;
         events.Subscribe(Heard);
     }
 
@@ -94,6 +96,8 @@ internal sealed class Changes : IChanges
     private readonly Func<Guid, Task> forget;
 
     private readonly IIsolation? isolation;
+
+    private readonly ICommitCredits? credits;
 
     private readonly HashSet<Guid> integrating = [];
 
@@ -130,7 +134,7 @@ internal sealed class Changes : IChanges
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> Start(Guid mainId, string request, CancellationToken cancellation)
+    public async Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation)
     {
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
         RequireSimple(main);
@@ -142,7 +146,7 @@ internal sealed class Changes : IChanges
 
         await Prepare(main, cancellation);
         string title = await versioning.ChangeTitle(main, request.Trim(), cancellation);
-        return await sideSessions.CreateChange(mainId, title, request.Trim(), cancellation);
+        return await sideSessions.CreateChange(mainId, title, request.Trim(), author, cancellation);
     }
 
     /// <inheritdoc />
@@ -296,6 +300,9 @@ internal sealed class Changes : IChanges
         {
             return;
         }
+
+        // The squash is credited as recorded, whoever is named by the commits the change went through.
+        using IDisposable? signed = credits?.Use((await credits.Automatic(id, cancellation)) with { IsWhole = true });
 
         // What the session left uncommitted belongs to the change.
         if (await git.HasChangesToCommit(side.Folder, cancellation))

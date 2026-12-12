@@ -82,7 +82,7 @@ internal interface ISideIntegrations
 }
 
 /// <inheritdoc />
-internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, ISwarmService? swarm = null, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, Func<Guid, string, Task<string?>>? remote = null, IFailureKinds? failures = null) : ISideIntegrations
+internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, ISwarmService? swarm = null, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, Func<Guid, string, Task<string?>>? remote = null, IFailureKinds? failures = null, ICommitCredits? credits = null) : ISideIntegrations
 {
     private readonly TimeSpan every = interval ?? TimeSpan.FromSeconds(5);
 
@@ -599,6 +599,12 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             }
 
             WorkspaceInfo main = await workspaces.Get(mainId, stopping);
+
+            foreach ((Guid brought, string _, StoredIntegration _) in credits is null ? [] : sessionsToBring)
+            {
+                await credits!.Bring(mainId, brought);
+            }
+
             Task<bool> beginning = Task.FromResult(true);
 
             if (main.Service == AiService.Local)

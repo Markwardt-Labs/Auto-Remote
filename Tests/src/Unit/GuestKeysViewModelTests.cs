@@ -60,8 +60,9 @@ public sealed class GuestKeysViewModelTests
     [Fact]
     public async Task Creating_SendsTheLabelExpiryAndLimitAndShowsTheInvitationOnce()
     {
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", new DateTimeOffset(2026, 1, 8, 0, 0, 0, TimeSpan.Zero), 3, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")]));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", new DateTimeOffset(2026, 1, 8, 0, 0, 0, TimeSpan.Zero), 3, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")]));
         model.Label = " Friend ";
+        model.Email = "guest@example.com";
         model.Days = "7";
         model.Uses = "3";
 
@@ -81,9 +82,10 @@ public sealed class GuestKeysViewModelTests
     public async Task AWorkspaceWithoutIsolation_AsksToConfirmBeforeTheKeyIsCreated()
     {
         string warning = "Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to create the key anyway.";
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", null, null, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException(warning));
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", null, null, true, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")]));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, null, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException(warning));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, null, true, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")]));
         model.Label = "Friend";
+        model.Email = "guest@example.com";
 
         model.CreateCommand.Execute(null);
         await WaitFor(() => model.HasWarning);
@@ -102,15 +104,16 @@ public sealed class GuestKeysViewModelTests
     [Fact]
     public async Task DecliningTheWarning_CreatesNothing()
     {
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", null, null, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("Guests of this workspace can run commands on the machine."));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, null, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("Guests of this workspace can run commands on the machine."));
         model.Label = "Friend";
+        model.Email = "guest@example.com";
         model.CreateCommand.Execute(null);
         await WaitFor(() => model.HasWarning);
 
         model.DeclineCommand.Execute(null);
 
         Assert.False(model.HasWarning);
-        connection.Verify(x => x.CreateGuestKey(workspaceId, "Friend", null, null, true, It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, null, true, It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -121,13 +124,14 @@ public sealed class GuestKeysViewModelTests
     public void BadInput_ShowsAnErrorAndSendsNothing(string label, string days, string uses)
     {
         model.Label = label;
+        model.Email = "guest@example.com";
         model.Days = days;
         model.Uses = uses;
 
         model.CreateCommand.Execute(null);
 
         Assert.True(model.HasError);
-        connection.Verify(x => x.CreateGuestKey(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<int?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.CreateGuestKey(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<int?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -156,9 +160,10 @@ public sealed class GuestKeysViewModelTests
         connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = true });
         connection.Setup(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(isolated);
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Ada", null, null, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.secret", []));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Ada", "guest@example.com", null, null, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.secret", []));
         await model.Load();
         model.Label = "Ada";
+        model.Email = "guest@example.com";
         model.Isolate = true;
 
         Assert.True(model.CanIsolate);

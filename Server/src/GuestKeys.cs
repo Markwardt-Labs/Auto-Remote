@@ -18,12 +18,13 @@ internal interface IGuestKeys
     /// </summary>
     /// <param name="workspaceId">The workspace the key opens.</param>
     /// <param name="label">Who the key is for.</param>
+    /// <param name="email">The email that commits of the guest's work are made with.</param>
     /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
     /// <param name="maxUses">How many connections the key allows in all, or <see langword="null" /> for any number.</param>
     /// <param name="cancellation">Cancels the write.</param>
     /// <returns>The key as listed and its secret, which is not kept and cannot be asked for again.</returns>
     /// <exception cref="RequestException">The label is empty or too long, the expiry has passed or the limit is below one.</exception>
-    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation);
+    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation);
 
     /// <summary>
     /// Lists the keys of a workspace, the newest first.
@@ -97,6 +98,10 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
     private readonly int maxLabel = 80;
 
+    private readonly int maxEmail = 200;
+
+    private readonly Regex address = new(@"^[^\s<>@]+@[^\s<>@]+$");
+
     private string path = string.Empty;
 
     /// <inheritdoc />
@@ -128,13 +133,20 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
-    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation)
+    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation)
     {
         string trimmed = label.Trim();
 
-        if (trimmed.Length == 0 || trimmed.Length > maxLabel)
+        if (trimmed.Length == 0 || trimmed.Length > maxLabel || trimmed.IndexOfAny(['<', '>', '\n', '\r']) >= 0)
         {
-            throw new RequestException($"The label must be 1 to {maxLabel} characters.");
+            throw new RequestException($"The name must be 1 to {maxLabel} characters without angle brackets.");
+        }
+
+        string mail = email.Trim();
+
+        if (mail.Length > maxEmail || !address.IsMatch(mail))
+        {
+            throw new RequestException("Enter an email address for the key.");
         }
 
         if (expiresAt is { } end && end <= time.GetUtcNow())
@@ -149,7 +161,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         Guid id = Guid.NewGuid();
         string secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, MaxUses = maxUses, Hash = Hash(secret) };
+        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, Email = mail, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, MaxUses = maxUses, Hash = Hash(secret) };
 
         lock (gate)
         {
@@ -251,7 +263,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
                 return null;
             }
 
-            return new GuestGrant(found.Id, found.WorkspaceId, found.Label);
+            return new GuestGrant(found.Id, found.WorkspaceId, found.Label, Address(found.Id, found.Email));
         }
     }
 
@@ -289,6 +301,9 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         });
     }
 
+    // A key made before keys had an email still tells its holder apart from others.
+    private string Address(Guid id, string email) => email.Length > 0 ? email : $"{id:N}@guest.auto-remote";
+
     private string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
 
     private bool IsUsable(StoredGuestKey key) => !key.IsRevoked && (key.ExpiresAt is not { } end || end > time.GetUtcNow()) && (key.MaxUses is not { } max || key.Uses < max);
@@ -322,6 +337,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         Id = key.Id,
         WorkspaceId = key.WorkspaceId,
         Label = key.Label,
+        Email = Address(key.Id, key.Email),
         CreatedAt = key.CreatedAt,
         ExpiresAt = key.ExpiresAt,
         MaxUses = key.MaxUses,
@@ -382,6 +398,8 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         public Guid WorkspaceId { get; init; }
 
         public string Label { get; init; } = string.Empty;
+
+        public string Email { get; init; } = string.Empty;
 
         public DateTimeOffset CreatedAt { get; init; }
 

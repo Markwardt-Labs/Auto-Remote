@@ -1234,6 +1234,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             IsSandboxed = workspace.IsSandboxed,
             Tracking = workspace.Tracking,
             AutoMerge = workspace.AutoMerge,
+            CommitName = workspace.CommitName,
+            CommitEmail = workspace.CommitEmail,
             IsWebAllowed = session.Configuration.IsWebAllowed,
             IsImageGenerationAllowed = session.Configuration.IsImageGenerationAllowed,
             IsDelegationAllowed = workspace.AllowDelegation,

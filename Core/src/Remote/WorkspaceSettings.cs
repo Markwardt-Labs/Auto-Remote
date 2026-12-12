@@ -36,6 +36,16 @@ public sealed record WorkspaceSettings
     public AutoMergeMode AutoMerge { get; init; }
 
     /// <summary>
+    /// Gets the name the owner's commits and those the server makes by itself are made with; empty leaves it to git.
+    /// </summary>
+    public string? CommitName { get; init; }
+
+    /// <summary>
+    /// Gets the email that goes with <see cref="CommitName" />.
+    /// </summary>
+    public string? CommitEmail { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the AI may read the web and search it.
     /// </summary>
     public bool IsWebAllowed { get; init; }

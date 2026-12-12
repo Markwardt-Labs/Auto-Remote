@@ -58,7 +58,7 @@ public sealed class ChangesTests
     {
         Main(TrackingMode.Full);
 
-        await Assert.ThrowsAsync<RequestException>(() => changes.Start(mainId, "Add login", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => changes.Start(mainId, "Add login", new Contributor(), CancellationToken.None));
     }
 
     [Fact]

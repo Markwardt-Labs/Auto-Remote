@@ -57,7 +57,7 @@ public sealed class GuestFullModeEndToEndTests : IAsyncLifetime
         CancellationToken none = CancellationToken.None;
         (WorkspaceInfo workspace, string folder) = await Project("shared");
         (WorkspaceInfo other, _) = await Project("private");
-        (string secret, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", null, null, true, none);
+        (string secret, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, null, true, none);
         await using IServerConnection guest = await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, none);
         int listChanges = 0;
         guest.EventReceived += heard =>
@@ -96,17 +96,14 @@ public sealed class GuestFullModeEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AGitIdentityAGuestEntersStaysInTheRepository()
+    public async Task AGuestIsNeitherAskedForNorAllowedAGitIdentity()
     {
         CancellationToken none = CancellationToken.None;
-        (WorkspaceInfo workspace, string folder) = await Project("shared");
-        (string secret, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", null, null, true, none);
+        (WorkspaceInfo workspace, _) = await Project("shared");
+        (string secret, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, null, true, none);
         await using IServerConnection guest = await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, none);
-        GitOutput before = await git.Run(folder, ["config", "--global", "user.name"], none);
 
-        await guest.GitSetIdentity(workspace.Id, "Ada", "ada@example.com", none);
-
-        Assert.Equal("Ada", await Git(folder, "config", "--local", "user.name"));
-        Assert.Equal(before.Output, (await git.Run(folder, ["config", "--global", "user.name"], none)).Output);
+        Assert.True((await guest.GetGitStatus(workspace.Id, none)).HasIdentity);
+        await Assert.ThrowsAsync<RemoteException>(() => guest.GitSetIdentity(workspace.Id, "Eve", "eve@example.com", none));
     }
 }

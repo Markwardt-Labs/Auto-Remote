@@ -156,7 +156,7 @@ internal interface IWorkspaceVersioning
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompts, IEventHub events, IWorkspaceActivity activity, IWorkQueue? queue = null, IGitSafeguards? guards = null) : IWorkspaceVersioning
+internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompts, IEventHub events, IWorkspaceActivity activity, IWorkQueue? queue = null, IGitSafeguards? guards = null, ICommitScope? scope = null) : IWorkspaceVersioning
 {
     private readonly IGitSafeguards safeguards = guards ?? new GitSafeguards(git);
 
@@ -1273,8 +1273,23 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
             return false;
         }
 
-        string created = await Text(folder, ["commit-tree", $"{tip}^{{tree}}", "-p", mergeBase, "-m", message], cancellation);
+        CommitSignature? signature = scope?.Current is { IsWhole: true } whole ? whole : await SquashSignature(folder, mergeBase, tip, cancellation);
+        using IDisposable? signed = signature is null ? null : scope?.Use(signature);
+        string created = await Text(folder, ["commit-tree", $"{tip}^{{tree}}", "-p", mergeBase, "-m", signature?.Message(message) ?? message], cancellation);
         return created.Length > 0 && await Ok(folder, ["update-ref", $"refs/heads/{branch}", created, tip], cancellation);
+    }
+
+    // A squash is the work of those whose commits it replaces: the first of them stays its author.
+    private async Task<CommitSignature?> SquashSignature(string folder, string mergeBase, string tip, CancellationToken cancellation)
+    {
+        if (scope is null)
+        {
+            return null;
+        }
+
+        string log = await Text(folder, ["log", "--reverse", "--topo-order", "--format=%an <%ae>%x1d%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e", $"{mergeBase}..{tip}"], cancellation);
+        List<GitPerson> people = [.. log.Split(['\u001e', '\u001d', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(text => text.AsPerson).DistinctBy(person => person.Email, StringComparer.OrdinalIgnoreCase)];
+        return new() { Author = people.FirstOrDefault(), Committer = scope.For(folder)?.Committer, CoAuthors = [.. people.Skip(1)] };
     }
 
     private async Task<bool> FastForward(string folder, string target, string source, CancellationToken cancellation)

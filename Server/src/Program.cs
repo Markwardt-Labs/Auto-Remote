@@ -37,7 +37,8 @@ internal static class Program
         IIsolation isolation = new Isolation(settings => new Incus(new CommandRunner(), settings.Isolation, settings.IncusCommand), new CommandRunner(), log);
         IPrompterHost host = new PrompterHost(null, null, null, null, isolation);
         IWorkspaceManager workspaces = new WorkspaceManager(store, folders, events, host);
-        IGitService git = new GitService(isolation);
+        ICommitScope commitScope = new CommitScope(folder => workspaces.OwnerAt(folder));
+        IGitService git = new GitService(isolation, commitScope);
         IWorkspaceActivity activity = new WorkspaceActivity(events);
         IWorkspaceSnapshots snapshots = new WorkspaceSnapshots(git);
         IUsageService usage = new UsageService(host);
@@ -50,7 +51,7 @@ internal static class Program
         ISpeechService speech = new SpeechService(new WhisperEngine());
         ISavedInputs savedInputs = new SavedInputs(store, workspaces, events, speech);
         IWorkQueue queue = new WorkQueue(workspaces, prompts, host, activity, savedInputs, events, () => followUps);
-        IWorkspaceVersioning versioning = new WorkspaceVersioning(git, prompts, events, activity, queue);
+        IWorkspaceVersioning versioning = new WorkspaceVersioning(git, prompts, events, activity, queue, null, commitScope);
         IScriptRunner scripts = new ScriptRunner(events, isolation);
         IAgendaService? agenda = null;
         IUpdatePause? updates = null;
@@ -77,18 +78,19 @@ internal static class Program
         ISwarmLink link = new SwarmLink(swarmBook, courier, exchange, dialer, log);
         IWorkspaceWatcher watcher = new WorkspaceWatcher(events, log);
         ISideSessionRepository sideRepository = new SideSessionRepository(git);
-        ISideSessions sideSessions = new SideSessions(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, events, log, () => followUps);
+        ICommitCredits credits = new CommitCredits(workspaces, git, events, commitScope);
+        ISideSessions sideSessions = new SideSessions(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, events, log, () => followUps, credits);
         IActivityLog journal = new ActivityLog(events, log);
         bringIns = new SwarmBringIns(swarmBook, coordinator, repository, workspaces, prompts, queue, activity, guard, snapshots, events, log, sideSessions, () => followUps, journal, id => integrations!.Reopen(id));
         ISwarmService swarm = new SwarmService(swarmBook, courier, worker, coordinator, bringIns, new SwarmDrive(swarmBook, exchange), link, dialer, workspaces, store, log);
-        integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, events, log, swarm, null, null, () => followUps, journal, bringIns.Finish);
+        integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, events, log, swarm, null, null, () => followUps, journal, bringIns.Finish, null, credits);
         IAutomationStore automation = new AutomationStore(log);
-        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds(), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), null, integrations.Reopen, swarm.IsDelegated, updates.IsSuspended);
+        followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds(), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), null, integrations.Reopen, swarm.IsDelegated, updates.IsSuspended, credits);
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
         IGuestKeys guestKeys = new GuestKeys(TimeProvider.System);
         IGuestPermissions guestPermissions = new GuestPermissions(id => workspaces.GetSide(id)?.ParentId);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation));
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits);
         IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys, guestPermissions), Console.Out);
         int code;
 

@@ -825,13 +825,21 @@
                           </ItemsControl>
                           <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="12.5" VerticalAlignment="Center" Margin="6,0,6,0" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
                           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,6,0" IsHitTestVisible="False">
-                            <TextBlock Text="{Binding Author}" IsVisible="{Binding ShowDetails}" Classes="muted" FontSize="10.5" />
+                            <TextBlock Text="{Binding Author}" Classes="muted" FontSize="10.5" />
                             <TextBlock Text="{Binding Stamp}" Classes="muted" FontSize="10.5" />
                             <TextBlock Text="{Binding ShortHash}" IsVisible="{Binding ShowDetails}" Classes="muted" FontSize="10.5" FontFamily="monospace" />
                           </StackPanel>
                         </Grid>
                         <Border Grid.Column="1" Grid.Row="1" IsVisible="{Binding IsExpanded}" Margin="4,0,0,6" Padding="8,6" Background="{DynamicResource Elevated}" CornerRadius="4">
                           <StackPanel Spacing="4">
+                            <Grid Name="CommitPeople" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+                              <TextBlock Grid.Row="0" Grid.Column="0" Text="Author" Classes="muted" FontSize="11.5" />
+                              <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AuthorLine}" FontSize="11.5" TextWrapping="Wrap" />
+                              <TextBlock Grid.Row="1" Grid.Column="0" Text="Co-Authors" IsVisible="{Binding HasCoAuthors}" Classes="muted" FontSize="11.5" />
+                              <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding CoAuthorLines}" IsVisible="{Binding HasCoAuthors}" FontSize="11.5" TextWrapping="Wrap" />
+                              <TextBlock Grid.Row="2" Grid.Column="0" Text="Committer" IsVisible="{Binding HasCommitter}" Classes="muted" FontSize="11.5" />
+                              <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding CommitterLine}" IsVisible="{Binding HasCommitter}" FontSize="11.5" TextWrapping="Wrap" />
+                            </Grid>
                             <TextBlock Text="Loading changes…" IsVisible="{Binding IsLoading}" Classes="muted" FontSize="11.5" />
                             <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" FontSize="11.5" />
                             <TreeView ItemsSource="{Binding Changes}" Background="Transparent" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -1048,6 +1056,12 @@
                     </ComboBox.ItemTemplate>
                   </ComboBox>
                   <TextBlock Name="TrackingError" Text="{Binding TrackingError}" IsVisible="{Binding HasTrackingError}" Classes="error" TextWrapping="Wrap" />
+                  <StackPanel Spacing="8" IsVisible="{Binding IsTracked}">
+                    <TextBlock Text="Commit Name" Classes="muted" />
+                    <TextBox Name="CommitNameBox" Text="{Binding CommitName}" />
+                    <TextBlock Text="Commit Email" Classes="muted" />
+                    <TextBox Name="CommitEmailBox" Text="{Binding CommitEmail}" />
+                  </StackPanel>
                   <StackPanel Spacing="8" IsVisible="{Binding IsSimple}">
                     <TextBlock Text="Auto Merge" Classes="muted" />
                     <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does, with or without Merge Access.">
@@ -1194,6 +1208,7 @@
                         <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,6">
                           <StackPanel Grid.Column="0" Spacing="2">
                             <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Email}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Summary}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                           </StackPanel>
                           <local:TouchButton Grid.Column="1" Content="{Binding MergeText}" Margin="0,0,6,0" HorizontalAlignment="Right" IsVisible="{Binding $parent[ItemsControl].DataContext.IsSimple}" Command="{Binding $parent[ItemsControl].DataContext.ToggleMergeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
@@ -1202,7 +1217,8 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
-                  <TextBox Text="{Binding Label}" PlaceholderText="Label" />
+                  <TextBox Text="{Binding Label}" PlaceholderText="Name" />
+                  <TextBox Text="{Binding Email}" PlaceholderText="Email" />
                   <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                     <TextBox Grid.Column="0" Text="{Binding Days}" PlaceholderText="Days Until Expiry" />
                     <TextBox Grid.Column="1" Text="{Binding Uses}" PlaceholderText="Use Limit" />

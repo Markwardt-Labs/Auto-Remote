@@ -96,7 +96,7 @@ public sealed class IsolationSimpleModeTests
             Assert.Single(worktrees.Trim().Split('\n'));
             Assert.False(File.Exists(Path.Combine(folder, "feature.txt")));
 
-            (string secret, IReadOnlyList<GuestKeyInfo> keys) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", null, null, true, none);
+            (string secret, IReadOnlyList<GuestKeyInfo> keys) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, null, true, none);
             WorkspaceInfo mine;
             WorkspaceInfo theirs;
 

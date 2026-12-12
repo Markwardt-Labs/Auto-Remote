@@ -44,7 +44,7 @@ public sealed class HandshakeTests
     private async Task<(HandshakeOutcome outcome, string reply, GuestGrant? granted)> RunGuest(string sent, bool workspaceExists = true)
     {
         Guid workspaceId = Guid.NewGuid();
-        GuestGrant grant = new(Guid.NewGuid(), workspaceId, "Ada");
+        GuestGrant grant = new(Guid.NewGuid(), workspaceId, "Ada", "ada@example.com");
         Mock<IGuestKeys> guests = new();
         guests.Setup(x => x.Find("ar1.good")).Returns(grant);
         Mock<IWorkspaceManager> workspaces = new();

@@ -161,6 +161,46 @@ internal interface IWorkspaceManager
     Task<WorkspaceInfo> SetAutoMerge(Guid id, AutoMergeMode mode, CancellationToken cancellation);
 
     /// <summary>
+    /// Sets the name and email the owner's commits are made with.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="name">The name; empty leaves both to git.</param>
+    /// <param name="email">The email.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>The workspace as it now is.</returns>
+    /// <exception cref="RequestException">No such workspace exists, only one of the two is given or one of them cannot be used.</exception>
+    Task<WorkspaceInfo> SetCommitIdentity(Guid id, string name, string email, CancellationToken cancellation);
+
+    /// <summary>
+    /// Tells the name and email set for the owner's commits of a session; a side session has those of its workspace.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <returns>Them, or <see langword="null" /> when none are set.</returns>
+    GitPerson? GetOwner(Guid id);
+
+    /// <summary>
+    /// Tells the name and email set for the owner's commits in a folder of a workspace or session.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns>Them, or <see langword="null" /> when none are set.</returns>
+    GitPerson? OwnerAt(string folder);
+
+    /// <summary>
+    /// Gets who the next commit of a session is to be credited to.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <returns>The record, or <see langword="null" /> when nothing is recorded.</returns>
+    StoredCredit? GetCredit(Guid id);
+
+    /// <summary>
+    /// Changes who the next commit of a session is to be credited to.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <param name="change">Makes the new record from the one there is.</param>
+    /// <returns>A task that completes once it is kept.</returns>
+    Task UpdateCredit(Guid id, Func<StoredCredit?, StoredCredit?> change);
+
+    /// <summary>
     /// Records that a workspace now lives in a virtual machine: its folder becomes the mount of the machine's files, the AI session is told, and the workspace is no longer sandboxed, since its commands run inside the machine.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -291,6 +331,10 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private readonly List<StoredWorkspace> unresolved = [];
 
+    private readonly ConcurrentDictionary<Guid, StoredCredit> credits = new();
+
+    private volatile IReadOnlyList<(Guid Id, string Folder, GitPerson Person)> owners = [];
+
     // Read without the lock where the answer only has to be as new as the last change.
     private readonly ConcurrentDictionary<Guid, StoredSideSession> sides = new();
 
@@ -351,20 +395,26 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             sides.Clear();
             isolations.Clear();
             adopting.Clear();
+            credits.Clear();
             groups.Clear();
             groups.AddRange(loaded.Groups);
 
             foreach (StoredWorkspace stored in entries)
             {
+                if (stored.Credit is { } credit)
+                {
+                    credits[stored.Id] = credit;
+                }
+
                 // A side session is known by its own records, also when its AI session is lost, so that it can still be removed.
                 if (stored.Side is { } side)
                 {
                     sides[stored.Id] = side;
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
                 }
                 else if (stored.SessionId is { } sessionId && sessions.TryGetValue(sessionId, out PromptSessionInfo? info) && info.WorkspacePath is { } folder)
                 {
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
 
                     if (stored.Isolation is { } isolated)
                     {
@@ -383,6 +433,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             }
 
             KeepOrphansAway(entries);
+            ReadOwners();
             Order();
 
             if (changed)
@@ -631,6 +682,69 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
         {
             WorkspaceInfo workspace = Find(id);
             return workspace.AutoMerge == mode ? Present(workspace) : await Replace(workspace with { AutoMerge = mode }, cancellation);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetCommitIdentity(Guid id, string name, string email, CancellationToken cancellation)
+    {
+        string trimmed = name.Trim();
+        string mail = email.Trim();
+
+        if ((trimmed.Length == 0) != (mail.Length == 0))
+        {
+            throw new RequestException("Enter both a commit name and email, or neither.");
+        }
+
+        if (trimmed.IndexOfAny(['<', '>', '\n', '\r']) >= 0 || (mail.Length > 0 && !Regex.IsMatch(mail, @"^[^\s<>@]+@[^\s<>@]+$")))
+        {
+            throw new RequestException("The commit name or email is not valid.");
+        }
+
+        using (await Lock(cancellation))
+        {
+            WorkspaceInfo workspace = Find(id);
+            WorkspaceInfo updated = workspace with { CommitName = trimmed.Length > 0 ? trimmed : null, CommitEmail = mail.Length > 0 ? mail : null };
+            return updated == workspace ? Present(workspace) : await Replace(updated, cancellation);
+        }
+    }
+
+    /// <inheritdoc />
+    public GitPerson? GetOwner(Guid id)
+    {
+        Guid owner = sides.TryGetValue(id, out StoredSideSession? side) ? side.ParentId : id;
+        return owners.FirstOrDefault(entry => entry.Id == owner).Person;
+    }
+
+    /// <inheritdoc />
+    public GitPerson? OwnerAt(string folder) => owners.FirstOrDefault(entry => string.Equals(entry.Folder, folder, StringComparison.Ordinal)).Person;
+
+    /// <inheritdoc />
+    public StoredCredit? GetCredit(Guid id) => credits.GetValueOrDefault(id);
+
+    /// <inheritdoc />
+    public async Task UpdateCredit(Guid id, Func<StoredCredit?, StoredCredit?> change)
+    {
+        using (await Lock(CancellationToken.None))
+        {
+            StoredCredit? before = credits.GetValueOrDefault(id);
+            StoredCredit? after = change(before);
+
+            if (ReferenceEquals(before, after) || workspaces.All(workspace => workspace.Id != id))
+            {
+                return;
+            }
+
+            if (after is null)
+            {
+                credits.TryRemove(id, out _);
+            }
+            else
+            {
+                credits[id] = after;
+            }
+
+            await Save(CancellationToken.None, false);
         }
     }
 
@@ -1014,12 +1128,20 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        ReadOwners();
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkspacesChanged, WorkspaceId = Guid.Empty });
         }
+    }
+
+    // Git asks for the owner of a folder while other work holds the lock, so the names are read from a copy.
+    private void ReadOwners()
+    {
+        Dictionary<Guid, GitPerson> set = workspaces.Where(workspace => workspace is { CommitName: not null, CommitEmail: not null }).ToDictionary(workspace => workspace.Id, workspace => new GitPerson(workspace.CommitName!, workspace.CommitEmail!));
+        owners = [.. workspaces.Select(workspace => (workspace.Id, workspace.Folder, Person: set.GetValueOrDefault(sides.TryGetValue(workspace.Id, out StoredSideSession? side) ? side.ParentId : workspace.Id))).Where(entry => entry.Person is not null).Select(entry => (entry.Id, entry.Folder, entry.Person!))];
     }
 
     private string ValidateGroupName(string name, Guid? parentId, Guid? ignore)

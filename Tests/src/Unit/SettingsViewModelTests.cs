@@ -417,4 +417,22 @@ public sealed class SettingsViewModelTests
         WorkspaceSettings sent = Assert.Single(saved);
         Assert.Equal((AiEffort.High, true, true, true), (sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.IsImageGenerationAllowed));
     }
+
+    [Fact]
+    public async Task CommitNameAndEmail_ArePendingUntilAppliedAndOfferedWhereTheWorkspaceIsTracked()
+    {
+        Session(Current);
+        Accept();
+        SettingsViewModel settings = Settings();
+        await Until(() => settings.Instructions.Length > 0);
+
+        settings.CommitName = string.Empty;
+        Assert.False(settings.HasPending);
+        settings.CommitName = "Boss";
+        settings.CommitEmail = "boss@example.com";
+
+        Assert.True(settings.IsTracked);
+        Assert.True(settings.HasPending);
+        Assert.Equal(("Boss", "boss@example.com"), (settings.CommitName, settings.CommitEmail));
+    }
 }

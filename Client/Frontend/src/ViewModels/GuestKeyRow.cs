@@ -12,9 +12,14 @@ internal sealed record GuestKeyRow(GuestKeyInfo Info)
     public Guid Id => Info.Id;
 
     /// <summary>
-    /// Gets the label of the key.
+    /// Gets the name of who the key is for.
     /// </summary>
     public string Label => Info.Label;
+
+    /// <summary>
+    /// Gets their email.
+    /// </summary>
+    public string Email => Info.Email;
 
     /// <summary>
     /// Gets a value indicating whether the key can still be revoked, which it cannot once it was.

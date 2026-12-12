@@ -393,11 +393,12 @@ button.icon.recording { color: var(--danger); }
 .commit .graph svg { display: block; }
 .commit .graph .cont { position: absolute; top: 28px; bottom: 0; left: 0; right: 0; }
 .commit .graph .cont i { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; }
-.commit .main { display: flex; align-items: center; height: 28px; min-width: 0; border-radius: 4px; cursor: pointer; }
-.commit .main:hover { background: var(--hover); }
+.commit .commit-row { display: flex; align-items: center; height: 28px; min-width: 0; border-radius: 4px; cursor: pointer; }
+.commit .commit-row:hover { background: var(--hover); }
 .commit .subject { flex: 1; min-width: 0; margin: 0 6px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .commit .author { flex: none; margin-right: 8px; font-size: 10.5px; color: var(--muted); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 .commit .when { flex: none; margin-right: 6px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.commit-people { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin-bottom: 4px; font-size: 11.5px; user-select: text; overflow-wrap: anywhere; }
 .commit .hash { flex: none; margin-right: 6px; font: 10.5px var(--mono); color: var(--muted); }
 .commit .detail { font-size: 10.5px; color: var(--muted); }
 .refs { display: flex; flex: none; margin-left: 4px; }
@@ -2085,7 +2086,7 @@ class Connection {
   getIsolationInstructions() { return this.request("GetIsolationInstructions", {}).then(r => r.isolationSetup); }
   configureIsolation() { return this.request("ConfigureIsolation", {}).then(r => r.isolationSetup); }
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
-  createGuestKey(workspaceId, name, expiresAt, limit, force) { return this.request("CreateGuestKey", { workspaceId, name, expiresAt: expiresAt ?? undefined, limit: limit ?? undefined, force }); }
+  createGuestKey(workspaceId, name, email, expiresAt, limit, force) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, limit: limit ?? undefined, force }); }
   setGuestKeyMerge(workspaceId, keyId, enabled) { return this.request("SetGuestKeyMerge", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
   revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
@@ -3679,6 +3680,11 @@ class WorkspaceView {
     this.trackingError = new ErrorLine();
     this.trackingSelect = h("select", { onchange: () => { this.trackingError.set(null); this.showAutoMerge(); } }, trackings.map(name => h("option", { value: name }, name)));
     this.trackingField = h("div", { class: "stack tight", style: "margin-top:8px", hidden: !!this.sideInfo }, h("div", { class: "muted" }, "Tracking"), this.trackingSelect, this.trackingError.element);
+    this.commitName = h("input", { type: "text" });
+    this.commitEmail = h("input", { type: "text" });
+    this.commitFields = h("div", { class: "stack tight", style: "margin-top:8px" },
+      h("div", { class: "muted" }, "Commit Name"), this.commitName,
+      h("div", { class: "muted" }, "Commit Email"), this.commitEmail);
     this.showAutoMerge();
     this.instructionsBox = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
     this.statusBox = h("input", { type: "number", min: "1", max: "1440", step: "1" });
@@ -3716,6 +3722,7 @@ class WorkspaceView {
         switchRow("isImageGenerationAllowed", "Generate images"),
         switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task."),
         this.trackingField,
+        this.commitFields,
         this.autoMergeRow),
       section("Instructions",
         h("div", { class: "muted" }, "Instructions"), this.instructionsBox,
@@ -3867,6 +3874,8 @@ class WorkspaceView {
     this.effortSelect.value = settings.effort;
     this.trackingSelect.value = settings.tracking ?? "Full";
     this.autoMergeSelect.value = settings.autoMerge ?? "Off";
+    this.commitName.value = settings.commitName ?? "";
+    this.commitEmail.value = settings.commitEmail ?? "";
 
     for (const [key, box] of Object.entries(this.switches)) {
       box.checked = !!settings[key];
@@ -3898,6 +3907,7 @@ class WorkspaceView {
   }
 
   showAutoMerge() {
+    this.commitFields.hidden = this.trackingSelect.value === "None" || !!this.sideInfo;
     this.autoMergeRow.hidden = this.trackingSelect.value !== "Simple" || !!this.sideInfo;
   }
 
@@ -3908,6 +3918,8 @@ class WorkspaceView {
       effort: this.effortSelect.value,
       tracking: this.trackingSelect.value,
       autoMerge: this.autoMergeSelect.value,
+      commitName: this.commitName.value.trim() || undefined,
+      commitEmail: this.commitEmail.value.trim() || undefined,
       ...Object.fromEntries(Object.entries(this.switches).map(([key, box]) => [key, box.checked])),
       instructions: this.instructionsBox.value.trim(),
       statusMinutes: this.statusBox.value.trim() === "" ? undefined : Math.min(1440, Math.max(1, Math.round(Number(this.statusBox.value)))),
@@ -3928,6 +3940,8 @@ class WorkspaceView {
       || edited.effort !== this.current.effort
       || edited.tracking !== (this.current.tracking ?? "Full")
       || edited.autoMerge !== (this.current.autoMerge ?? "Off")
+      || (edited.commitName ?? "") !== (this.current.commitName ?? "")
+      || (edited.commitEmail ?? "") !== (this.current.commitEmail ?? "")
       || ["isSandboxed", "isWebAllowed", "isImageGenerationAllowed", "isDelegationAllowed"].some(key => !!edited[key] !== !!this.current[key])
       || edited.instructions !== (this.current.instructions ?? "").trim()
       || (edited.statusMinutes ?? null) !== (this.current.statusMinutes ?? null)
@@ -8472,10 +8486,10 @@ class WorkspaceView {
         }))
         : null;
       const date = new Date(commit.date).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-      const main = h("div", { class: "main", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isSimple()) { this.showMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
+      const main = h("div", { class: "commit-row", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isSimple()) { this.showMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
         refs,
         h("div", { class: "subject" }, commit.subject),
-        this.isSimple() ? null : h("div", { class: "author" }, commit.author),
+        h("div", { class: "author" }, commit.author),
         h("div", { class: "when" }, date),
         this.isSimple() ? null : h("div", { class: "hash" }, commit.hash.slice(0, 7)));
       let expanded = null;
@@ -8483,7 +8497,13 @@ class WorkspaceView {
       if (this.history.open.has(commit.hash)) {
         const entry = this.history.changes.get(commit.hash);
         const done = entry && !entry.loading && !entry.error;
+        const line = person => person.email ? `${person.name} <${person.email}>` : person.name;
+        const people = [["Author", [{ name: commit.author, email: commit.authorEmail }]], ["Co-Authors", commit.coAuthors ?? []], ["Committer", commit.committer ? [commit.committer] : []]];
         expanded = h("div", { class: "commit-changes" },
+          h("div", { class: "commit-people" }, people.filter(([, list]) => list.length > 0).flatMap(([label, list]) => [
+            h("span", { class: "muted" }, label),
+            h("span", {}, list.map(person => h("div", {}, line(person))))
+          ])),
           entry?.loading ? h("div", { class: "muted small" }, "Loading changes…") : null,
           entry?.error ? h("div", { class: "error small" }, entry.error) : null,
           done ? this.changeRows(this.changeTree(entry.list, commit.hash), 0, `${commit.hash}:`, this.history.collapsed, node => this.openDiff(node.path, commit.hash), () => this.renderHistory()) : null);
@@ -12159,7 +12179,8 @@ class GuestKeysPanel {
     this.workspaceId = workspaceId;
     this.error = new ErrorLine();
     this.list = h("div", { class: "stack tight" });
-    this.label = h("input", { type: "text", placeholder: "Label" });
+    this.label = h("input", { type: "text", placeholder: "Name" });
+    this.email = h("input", { type: "text", placeholder: "Email" });
     this.days = h("input", { type: "text", inputMode: "numeric", placeholder: "Days Until Expiry" });
     this.uses = h("input", { type: "text", inputMode: "numeric", placeholder: "Use Limit" });
     this.warning = h("div", { class: "error" });
@@ -12178,6 +12199,7 @@ class GuestKeysPanel {
       this.error.element,
       this.list,
       this.label,
+      this.email,
       h("div", { style: "display:flex;gap:8px" }, this.days, this.uses),
       this.isolateRow,
       h("button", { class: "block", onclick: () => this.create(false) }, "Create Key"),
@@ -12226,7 +12248,7 @@ class GuestKeysPanel {
       }
 
       return h("div", { class: "guest-key" },
-        h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, parts.join(", "))),
+        h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, key.email), h("div", { class: "muted small" }, parts.join(", "))),
         h("div", { style: "display:flex;gap:6px" },
           h("button", { hidden: key.isRevoked || !this.simple, onclick: () => this.toggleMerge(key) }, key.canMerge ? "Merge Access: On" : "Merge Access: Off"),
           h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke")));
@@ -12262,12 +12284,13 @@ class GuestKeysPanel {
 
   async create(confirmed) {
     const label = this.label.value.trim();
+    const email = this.email.value.trim();
     let expiresAt = null;
     let limit = null;
     this.error.set(null);
 
-    if (!label) {
-      this.error.set("Enter a label for the key.");
+    if (!label || !email) {
+      this.error.set("Enter a name and email for the key.");
       return;
     }
 
@@ -12298,7 +12321,7 @@ class GuestKeysPanel {
         this.isolate.checked = false;
       }
 
-      return this.connection.createGuestKey(this.workspaceId, label, expiresAt, limit, confirmed);
+      return this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, limit, confirmed);
     }, this.error);
 
     if (result.ok) {
@@ -12308,6 +12331,7 @@ class GuestKeysPanel {
       this.invitation.value = formatInvitation(host, port, result.value.guestKey);
       this.invitationBox.hidden = false;
       this.label.value = "";
+      this.email.value = "";
       this.days.value = "";
       this.uses.value = "";
     } else if (!confirmed && this.error.element.textContent.startsWith("Guests of this workspace can run commands")) {

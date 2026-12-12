@@ -149,10 +149,9 @@ internal interface IGitService
     /// <param name="folder">The workspace folder, only where git runs.</param>
     /// <param name="name">The user name.</param>
     /// <param name="email">The email.</param>
-    /// <param name="inRepository">Whether only the repository of the folder gets it, not every repository of the user the server runs as.</param>
     /// <param name="cancellation">Cancels the call.</param>
     /// <exception cref="RequestException">The name or email is empty, or git refused.</exception>
-    Task SetIdentity(string folder, string name, string email, bool inRepository, CancellationToken cancellation);
+    Task SetIdentity(string folder, string name, string email, CancellationToken cancellation);
 
     /// <summary>
     /// Runs git with the server's non-interactive environment and reports how it ended; it never throws for a failing exit code.
@@ -217,7 +216,7 @@ internal interface IGitService
 }
 
 /// <inheritdoc />
-internal sealed class GitService(IIsolation? isolation = null) : IGitService
+internal sealed class GitService(IIsolation? isolation = null, ICommitScope? scope = null) : IGitService
 {
     private readonly int pendingLimit = 30000;
 
@@ -305,7 +304,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
 
         string current = await Optional(folder, ["symbolic-ref", "--short", "-q", "HEAD"], cancellation) ?? string.Empty;
         HashSet<string> remotes = [.. (await Run(folder, ["for-each-ref", "--format=%(refname:short)", "refs/remotes"], cancellation)).Output.Split('\n', StringSplitOptions.RemoveEmptyEntries)];
-        GitOutput result = Check(await Run(folder, ["log", "--date-order", "--branches", "--tags", "--remotes", "HEAD", $"--skip={Math.Max(skip, 0)}", $"-n{limit + 1}", "--format=%H%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%P%x1e"], cancellation));
+        GitOutput result = Check(await Run(folder, ["log", "--date-order", "--branches", "--tags", "--remotes", "HEAD", $"--skip={Math.Max(skip, 0)}", $"-n{limit + 1}", "--format=%H%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%P%x1f%ae%x1f%cn%x1f%ce%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e"], cancellation));
         List<GitCommit> commits = [];
 
         foreach (string record in result.Output.Split('\u001e', StringSplitOptions.RemoveEmptyEntries))
@@ -317,7 +316,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
                 continue;
             }
 
-            commits.Add(new GitCommit
+            commits.Add(WithPeople(new GitCommit
             {
                 Hash = fields[0],
                 Author = fields[1],
@@ -325,7 +324,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
                 Refs = ParseRefs(fields[3], current, remotes),
                 Subject = fields[4],
                 Parents = fields.Length > 5 ? [.. fields[5].Split(' ', StringSplitOptions.RemoveEmptyEntries)] : [],
-            });
+            }, fields, 6));
         }
 
         return new GitHistory { Commits = [.. commits.Take(limit)], HasMore = commits.Count > limit };
@@ -341,7 +340,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
             return new GitHistory { Commits = [] };
         }
 
-        GitOutput result = Check(await Run(folder, ["log", "--first-parent", "HEAD", $"--skip={Math.Max(skip, 0)}", $"-n{limit + 1}", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1e"], cancellation));
+        GitOutput result = Check(await Run(folder, ["log", "--first-parent", "HEAD", $"--skip={Math.Max(skip, 0)}", $"-n{limit + 1}", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%ae%x1f%cn%x1f%ce%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e"], cancellation));
         List<GitCommit> commits = [];
 
         foreach (string record in result.Output.Split('\u001e', StringSplitOptions.RemoveEmptyEntries))
@@ -353,7 +352,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
                 continue;
             }
 
-            commits.Add(new GitCommit
+            commits.Add(WithPeople(new GitCommit
             {
                 Hash = fields[0],
                 Author = fields[1],
@@ -361,7 +360,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
                 Refs = [],
                 Subject = fields[3],
                 Parents = fields.Length > 4 ? [.. fields[4].Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(1)] : [],
-            });
+            }, fields, 5));
         }
 
         return new GitHistory { Commits = [.. commits.Take(limit)], HasMore = commits.Count > limit };
@@ -572,7 +571,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
     }
 
     /// <inheritdoc />
-    public async Task SetIdentity(string folder, string name, string email, bool inRepository, CancellationToken cancellation)
+    public async Task SetIdentity(string folder, string name, string email, CancellationToken cancellation)
     {
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email) || name.Any(char.IsControl) || email.Any(char.IsControl))
         {
@@ -580,9 +579,8 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
         }
 
         await RequireInstalled(cancellation);
-        string scope = inRepository ? "--local" : "--global";
-        Check(await Run(folder, ["config", scope, "user.name", name.Trim()], cancellation));
-        Check(await Run(folder, ["config", scope, "user.email", email.Trim()], cancellation));
+        Check(await Run(folder, ["config", "--global", "user.name", name.Trim()], cancellation));
+        Check(await Run(folder, ["config", "--global", "user.email", email.Trim()], cancellation));
     }
 
     /// <inheritdoc />
@@ -727,6 +725,13 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
         ('D', _) or (_, 'D') => GitChangeStatus.Deleted,
         ('A', _) => GitChangeStatus.Added,
         _ => GitChangeStatus.Modified,
+    };
+
+    private GitCommit WithPeople(GitCommit commit, string[] fields, int first) => fields.Length < first + 4 ? commit : commit with
+    {
+        AuthorEmail = fields[first],
+        Committer = new GitPerson(fields[first + 1], fields[first + 2]),
+        CoAuthors = [.. fields[first + 3].Split('\u001d', StringSplitOptions.RemoveEmptyEntries).Select(text => text.AsPerson)],
     };
 
     private List<GitRef> ParseRefs(string decoration, string current, HashSet<string> remotes)
@@ -931,6 +936,20 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
         foreach (string argument in arguments)
         {
             start.ArgumentList.Add(argument);
+        }
+
+        CommitSignature? signature = scope?.For(folder);
+
+        if (signature?.Author is { } author)
+        {
+            start.Environment["GIT_AUTHOR_NAME"] = author.Name;
+            start.Environment["GIT_AUTHOR_EMAIL"] = author.Email;
+        }
+
+        if (signature?.Committer is { } committer)
+        {
+            start.Environment["GIT_COMMITTER_NAME"] = committer.Name;
+            start.Environment["GIT_COMMITTER_EMAIL"] = committer.Email;
         }
 
         foreach ((string name, string value) in environment)

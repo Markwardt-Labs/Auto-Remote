@@ -21,10 +21,11 @@ internal interface ISideSessions
     /// <param name="start">What its files start from.</param>
     /// <param name="firstTask">The first prompt of the session, or <see langword="null" />.</param>
     /// <param name="bringIn">Whether it is brought into the main workspace by itself once its work is done.</param>
+    /// <param name="author">Who asked for the first task, or <see langword="null" /> when it is not credited.</param>
     /// <param name="cancellation">Cancels the creation.</param>
     /// <returns>The session, which is being set up.</returns>
     /// <exception cref="RequestException">The workspace cannot have side sessions, the name is taken or something could not be made.</exception>
-    Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, CancellationToken cancellation);
+    Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, Contributor? author, CancellationToken cancellation);
 
     /// <summary>
     /// Makes a side session that goes on with the result of a delegated task: its files are as the task left them, what it changed is measured against what the task started from, its AI knows what the AI of the workspace the task came from knew, and its chat starts with the task's report. It is kept separate until the user brings it in.
@@ -43,10 +44,11 @@ internal interface ISideSessions
     /// <param name="mainId">The main workspace.</param>
     /// <param name="title">The title of the change.</param>
     /// <param name="task">The request, which the session's AI is given first.</param>
+    /// <param name="author">Who asked for the change, its author.</param>
     /// <param name="cancellation">Cancels the creation.</param>
     /// <returns>The session, which is being set up.</returns>
     /// <exception cref="RequestException">The workspace cannot have side sessions or something could not be made.</exception>
-    Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, CancellationToken cancellation);
+    Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, Contributor author, CancellationToken cancellation);
 
     /// <summary>
     /// Renames a side session. Its folder and branch keep their names.
@@ -128,7 +130,7 @@ internal interface ISideSessions
 }
 
 /// <inheritdoc />
-internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRepository repository, IWorkspaceStore store, IPromptService prompts, IWorkQueue queue, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IWorkspaceWatcher watcher, IEventHub events, ILog log, Func<IFollowUps?>? following = null) : ISideSessions
+internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRepository repository, IWorkspaceStore store, IPromptService prompts, IWorkQueue queue, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IWorkspaceWatcher watcher, IEventHub events, ILog log, Func<IFollowUps?>? following = null, ICommitCredits? credits = null) : ISideSessions
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> locks = new();
 
@@ -172,19 +174,19 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
     }
 
     /// <inheritdoc />
-    public Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, CancellationToken cancellation) => Create(mainId, name, start, firstTask, bringIn, null, null, null, cancellation);
+    public Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, Contributor? author, CancellationToken cancellation) => Create(mainId, name, start, firstTask, bringIn, null, null, null, author, cancellation);
 
     /// <inheritdoc />
-    public Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, CancellationToken cancellation) => Create(mainId, $"change-{Guid.NewGuid():N}"[..14], SideSessionStart.Commit, task, false, null, null, title, cancellation);
+    public Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, Contributor author, CancellationToken cancellation) => Create(mainId, $"change-{Guid.NewGuid():N}"[..14], SideSessionStart.Commit, task, false, null, null, title, author, cancellation);
 
     /// <inheritdoc />
     public async Task<WorkspaceInfo> Continue(Guid originId, string name, SideSessionContinuation from, CancellationToken cancellation)
     {
         WorkspaceInfo origin = await workspaces.Get(originId, cancellation);
-        return await Create(origin.Side?.ParentId ?? originId, name, SideSessionStart.Files, null, false, from, originId, null, cancellation);
+        return await Create(origin.Side?.ParentId ?? originId, name, SideSessionStart.Files, null, false, from, originId, null, null, cancellation);
     }
 
-    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, CancellationToken cancellation)
+    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, Contributor? author, CancellationToken cancellation)
     {
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
 
@@ -223,6 +225,17 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             {
                 string folder = repository.Folder(home, mainId, id);
                 await workspaces.AddSide(id, new StoredSideSession { ParentId = mainId, Name = ValidName(mainId, name, id), Service = main.Service, State = SideSessionState.Creating, StartedFrom = start, Root = home, Folder = folder, UnsentTask = task, IntegrateWhenFinished = bringIn, Title = title }, cancellation);
+
+                if (author is not null && credits is not null)
+                {
+                    await credits.Record(id, author);
+
+                    // Recorded before the work starts, which may be over and brought in at once.
+                    if (bringIn)
+                    {
+                        await credits.SetMerger(id, author);
+                    }
+                }
             }
             finally
             {
@@ -489,7 +502,12 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
         if (side.Title is { } title)
         {
-            await repository.Retitle(side.Folder, title, stopping);
+            CommitSignature? signature = credits is null ? null : await credits.Automatic(id, stopping);
+
+            using (signature is null ? null : credits!.Use(signature))
+            {
+                await repository.Retitle(side.Folder, title, stopping);
+            }
         }
 
         await workspaces.UpdateSide(id, current => current with { StartCommit = commit, BaseTree = tree });

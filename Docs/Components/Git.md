@@ -57,7 +57,13 @@ A workspace tracked in None mode reports no repository and refuses every git com
 
 Side sessions are worktrees on branches under `auto-remote/session/`. Git actions refuse those branches in every workspace, history shows each as a `Session` ref under the session's name (and leaves out any the server no longer knows), a commit on one is never pushed, and a side session's own git is limited to history, changes, commit and discard. Their changes since the session started, and the diff given to an integration, compare two trees: the one recorded when the session was made and one of the files as they are, built in a copy of the index so that new files count and the real index stays as it is.
 
-Squash, rebase and merge need a git identity (git commits on the user's behalf); the status says whether git knows one, and clients ask for a name and email first (`GitSetIdentity`, written to the server user's global configuration, or for a guest to the repository's own).
+Squash, rebase and merge need a git identity (git commits on the user's behalf); the status says whether git knows one, and clients ask for a name and email first (`GitSetIdentity`, written to the server user's global configuration; a guest is never asked, since its key names it).
+
+## Credit
+
+Commits say who did the work. The server keeps per session who gave it work (prompts, queued inputs once sent, rewording, loops, side sessions and changes, but not scripts or edits of files): the first is the author, the others are `Co-authored-by` lines of the message, and the committer is whoever asked for the commit: the person committing by hand, merging a change (with Auto Merge, marking it complete) or bringing a side session in, and otherwise the owner. The record starts anew once nothing is left to commit; a change keeps its own until merged, and what a loop commits later is credited to whoever runs it. A squash keeps the author of the oldest commit it replaces and names the others as co-authors.
+
+A guest is the name and email of its key. The owner is the workspace's Commit Name and Commit Email, or else what git is set to. The names reach git as `GIT_AUTHOR_*` and `GIT_COMMITTER_*` of each git command the server runs (`CommitScope`), so no configuration is written and isolated workspaces get them too. Commits the AI or a script makes with its own git are not credited this way.
 
 ## Cloning
 

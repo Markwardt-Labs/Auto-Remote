@@ -34,4 +34,19 @@ public sealed record GitCommit
     /// Gets the branches and tags that point at the commit.
     /// </summary>
     public IReadOnlyList<GitRef> Refs { get; init; } = [];
+
+    /// <summary>
+    /// Gets the email of the author.
+    /// </summary>
+    public string AuthorEmail { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets who committed it, or <see langword="null" /> when it was not read.
+    /// </summary>
+    public GitPerson? Committer { get; init; }
+
+    /// <summary>
+    /// Gets who else worked on it, as its message names them.
+    /// </summary>
+    public IReadOnlyList<GitPerson> CoAuthors { get; init; } = [];
 }

@@ -96,6 +96,16 @@ public sealed record WorkspaceInfo
     public AutoMergeMode AutoMerge { get; init; }
 
     /// <summary>
+    /// Gets the name the owner's commits are made with, or <see langword="null" /> to leave it to git.
+    /// </summary>
+    public string? CommitName { get; init; }
+
+    /// <summary>
+    /// Gets the email that goes with <see cref="CommitName" />.
+    /// </summary>
+    public string? CommitEmail { get; init; }
+
+    /// <summary>
     /// Gets what makes the workspace a side session of another one, or <see langword="null" /> for a workspace of its own.
     /// </summary>
     public SideSession? Side { get; init; }

@@ -177,6 +177,41 @@ internal sealed class SettingsViewModel : ViewModelBase
     public bool IsSimple => pending.Tracking == TrackingMode.Simple;
 
     /// <summary>
+    /// Gets a value indicating whether the owner's commit name is set here: for a tracked workspace, not one of its sessions, which use the workspace's.
+    /// </summary>
+    public bool IsTracked => HasSessionSettings && pending.Tracking != TrackingMode.None;
+
+    /// <summary>
+    /// Gets or sets the name the owner's commits and those the server makes by itself are made with.
+    /// </summary>
+    public string CommitName
+    {
+        get => pending.CommitName ?? string.Empty;
+        set
+        {
+            if ((value ?? string.Empty) != CommitName)
+            {
+                Edit(settings => settings with { CommitName = value });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the email that goes with <see cref="CommitName" />.
+    /// </summary>
+    public string CommitEmail
+    {
+        get => pending.CommitEmail ?? string.Empty;
+        set
+        {
+            if ((value ?? string.Empty) != CommitEmail)
+            {
+                Edit(settings => settings with { CommitEmail = value });
+            }
+        }
+    }
+
+    /// <summary>
     /// Gets the choices of which pending changes are merged once they are marked complete.
     /// </summary>
     public IReadOnlyList<Choice<AutoMergeMode>> AutoMerges { get; } = [.. Enum.GetValues<AutoMergeMode>().Select(value => new Choice<AutoMergeMode>(value, value.ToString()))];
@@ -341,7 +376,7 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     private bool Differs(WorkspaceSettings first, WorkspaceSettings second)
-        => (first.Capability, first.Effort, first.Tracking, first.AutoMerge, first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, first.IsDelegationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.Tracking, second.AutoMerge, second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, second.IsDelegationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
+        => (first.Capability, first.Effort, first.Tracking, first.AutoMerge, Blank(first.CommitName), Blank(first.CommitEmail), first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, first.IsDelegationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.Tracking, second.AutoMerge, Blank(second.CommitName), Blank(second.CommitEmail), second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, second.IsDelegationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
             || !first.SavedPrompts.SequenceEqual(second.SavedPrompts)
             || !first.DisabledPrompts.ToHashSet().SetEquals(second.DisabledPrompts);
 
@@ -361,6 +396,7 @@ internal sealed class SettingsViewModel : ViewModelBase
 
         Raise(nameof(HasPending));
         Raise(nameof(IsSimple));
+        Raise(nameof(IsTracked));
     }
 
     private void ShowPrompts()
@@ -432,6 +468,9 @@ internal sealed class SettingsViewModel : ViewModelBase
         Raise(nameof(SelectedTracking));
         Raise(nameof(IsSimple));
         Raise(nameof(SelectedAutoMerge));
+        Raise(nameof(IsTracked));
+        Raise(nameof(CommitName));
+        Raise(nameof(CommitEmail));
         Raise(nameof(IsSandboxed));
         Raise(nameof(IsWebAllowed));
         Raise(nameof(IsImageGenerationAllowed));

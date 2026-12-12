@@ -26,4 +26,4 @@ The main session must have no uncommitted changes for a merge, so marking a chan
 
 ### History
 
-The history tab lists the main line of the branch (first parents only, so the graph is a straight line) with title and date; refs, author and hash are left out. Focusing a commit shows its changed files.
+The history tab lists the main line of the branch (first parents only, so the graph is a straight line) with title, author and date; refs and hash are left out. Focusing a commit shows its author, co-authors, committer and changed files. A merged change is authored by whoever started it, with everyone else who prompted it as co-authors, and committed by whoever asked for the merge.

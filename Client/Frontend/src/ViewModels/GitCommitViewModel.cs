@@ -106,7 +106,7 @@ internal sealed class GitCommitViewModel : ViewModelBase
     public IBrush GraphBrush => new SolidColorBrush(colors.At(graph?.Color ?? 0));
 
     /// <summary>
-    /// Gets a value indicating whether the author and the hash show, which they do not where Auto Remote manages the repository.
+    /// Gets a value indicating whether the hash shows, which it does not where Auto Remote manages the repository.
     /// </summary>
     public bool ShowDetails => !git.IsSimple;
 
@@ -114,6 +114,31 @@ internal sealed class GitCommitViewModel : ViewModelBase
     /// Gets the author's name.
     /// </summary>
     public string Author => Commit.Author;
+
+    /// <summary>
+    /// Gets the author's name and email.
+    /// </summary>
+    public string AuthorLine => Line(new GitPerson(Commit.Author, Commit.AuthorEmail));
+
+    /// <summary>
+    /// Gets a value indicating whether anyone else worked on the commit.
+    /// </summary>
+    public bool HasCoAuthors => Commit.CoAuthors.Count > 0;
+
+    /// <summary>
+    /// Gets the names and emails of who else worked on it, one to a line.
+    /// </summary>
+    public string CoAuthorLines => string.Join('\n', Commit.CoAuthors.Select(Line));
+
+    /// <summary>
+    /// Gets a value indicating whether the committer is known.
+    /// </summary>
+    public bool HasCommitter => Commit.Committer is not null;
+
+    /// <summary>
+    /// Gets the committer's name and email.
+    /// </summary>
+    public string CommitterLine => Commit.Committer is { } committer ? Line(committer) : string.Empty;
 
     /// <summary>
     /// Gets the day and time of the commit.
@@ -171,6 +196,8 @@ internal sealed class GitCommitViewModel : ViewModelBase
     /// Gets the command that checks the commit out.
     /// </summary>
     public AsyncCommand CheckoutCommand { get; }
+
+    private string Line(GitPerson person) => person.Email.Length > 0 ? $"{person.Name} <{person.Email}>" : person.Name;
 
     private string BranchOf(GitRef remote) => remote.Name.Contains('/') ? remote.Name[(remote.Name.IndexOf('/') + 1)..] : remote.Name;
 

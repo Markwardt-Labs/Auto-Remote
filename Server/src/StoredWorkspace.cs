@@ -67,6 +67,24 @@ internal sealed record StoredWorkspace
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public AutoMergeMode AutoMerge { get; init; }
 
+    /// <summary>
+    /// Gets the name the owner's commits are made with.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommitName { get; init; }
+
+    /// <summary>
+    /// Gets the email that goes with <see cref="CommitName" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommitEmail { get; init; }
+
+    /// <summary>
+    /// Gets who the next commit of the session is to be credited to.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StoredCredit? Credit { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SessionFiles { get; init; }
 

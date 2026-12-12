@@ -31,7 +31,7 @@ public sealed class RequestHandlerGuestTests
         Mock<ISwarmService> swarm = new();
         swarm.SetupGet(x => x.Delegations).Returns([]);
         handler = new RequestHandler(workspaces.Object, Mock.Of<IFolderBrowser>(), Mock.Of<IWorkspaceFileBrowser>(), Mock.Of<IGitService>(), Mock.Of<IWorkspaceVersioning>(), Mock.Of<ISavedInputs>(), Mock.Of<IErrorHistory>(), Mock.Of<IWindowGuard>(), prompts.Object, Mock.Of<IDiagramService>(), Mock.Of<IScriptRunner>(), Mock.Of<IUsageService>(), new WorkspaceActivity(Mock.Of<IEventHub>()), Mock.Of<IWorkspaceControl>(), Mock.Of<ISpeechService>(), Mock.Of<IPrompterHost>(), Mock.Of<IWorkspaceLoops>(), Mock.Of<IWorkspaceWatcher>(), Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), queue.Object, swarm.Object, Mock.Of<ISideSessions>(), Mock.Of<ISideIntegrations>(), Mock.Of<ISideSessionRepository>(sideRepository => sideRepository.BranchPrefix == "auto-remote/session/"), Mock.Of<IResourceMonitor>(), Mock.Of<IFollowUps>(), Mock.Of<IActivityLog>(), Mock.Of<IAgendaService>(), finishedWork.Object, null, guests.Object);
-        handler.Admit(guest, new GuestGrant(Guid.NewGuid(), workspace.Id, "Ada"));
+        handler.Admit(guest, new GuestGrant(Guid.NewGuid(), workspace.Id, "Ada", "ada@example.com"));
     }
 
     private Task<RemoteResponse> Send(object connection, RemoteCommand command, Guid? workspaceId = null, Action<RemoteRequest>? _ = null) => handler.Handle(new RemoteRequest { Id = 7, Command = command, WorkspaceId = workspaceId }, connection, CancellationToken.None);
@@ -65,7 +65,7 @@ public sealed class RequestHandlerGuestTests
         RemoteResponse response = await Send(guest, command, workspace.Id);
 
         Assert.Equal("A guest may not do this.", response.Error);
-        guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
+        guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
         workspaces.Verify(x => x.Delete(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -94,11 +94,11 @@ public sealed class RequestHandlerGuestTests
     {
         await handler.Open(new ServerConfig { Key = "k", DataFolder = Path.Combine(Path.GetTempPath(), "autoremote-" + Guid.NewGuid().ToString("N")), GuestKeysWithoutIsolation = true }, CancellationToken.None).ContinueWith(_ => { });
         GuestKeyInfo info = new() { Id = Guid.NewGuid(), WorkspaceId = workspace.Id, Label = "Ada", CreatedAt = DateTimeOffset.UtcNow };
-        guests.Setup(x => x.Create(workspace.Id, "Ada", null, 3, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
+        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, 3, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
         guests.Setup(x => x.List(workspace.Id)).Returns([info]);
 
-        RemoteResponse unconfirmed = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Limit = 3 }, owner, CancellationToken.None);
-        RemoteResponse confirmed = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Limit = 3, Force = true }, owner, CancellationToken.None);
+        RemoteResponse unconfirmed = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Email = "ada@example.com", Limit = 3 }, owner, CancellationToken.None);
+        RemoteResponse confirmed = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Email = "ada@example.com", Limit = 3, Force = true }, owner, CancellationToken.None);
 
         Assert.Contains("run commands as the user the server runs as", unconfirmed.Error);
         Assert.Null(confirmed.Error);
@@ -113,7 +113,7 @@ public sealed class RequestHandlerGuestTests
         workspaces.Setup(x => x.Get(session, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = session, Folder = "/s" });
         workspaces.Setup(x => x.GetSide(session)).Returns(new StoredSideSession { ParentId = workspace.Id, Name = "side", Service = AiService.ClaudeCode, State = SideSessionState.Ready, StartedFrom = SideSessionStart.Files, Root = "/sessions", Folder = "/sessions/s" });
 
-        RemoteResponse side = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = session, Name = "Ada", Force = true }, owner, CancellationToken.None);
+        RemoteResponse side = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = session, Name = "Ada", Email = "ada@example.com", Force = true }, owner, CancellationToken.None);
 
         Assert.Contains("side session", side.Error);
     }

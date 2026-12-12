@@ -700,4 +700,30 @@ public sealed class WorkspaceManagerTests
 
         VerifyAnnounced(1);
     }
+
+    [Fact]
+    public async Task SetCommitIdentity_IsKeptForTheWorkspaceAndRefusesHalfOfOne()
+    {
+        string session = await Session("/work/a");
+        StoredWorkspace stored = new() { Id = Guid.NewGuid(), SessionId = session };
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [stored] });
+        StoredCatalog? saved = null;
+        store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved = catalog).Returns(Task.CompletedTask);
+        await manager.Open("workspaces.json", CancellationToken.None);
+        Assert.Null(manager.GetOwner(stored.Id));
+
+        await manager.SetCommitIdentity(stored.Id, " Boss ", "boss@example.com", CancellationToken.None);
+        await manager.UpdateCredit(stored.Id, _ => new StoredCredit { Contributors = [new Contributor { Guest = new("Ada", "ada@example.com") }] });
+
+        Assert.Equal(new GitPerson("Boss", "boss@example.com"), manager.GetOwner(stored.Id));
+        Assert.Equal(new GitPerson("Boss", "boss@example.com"), manager.OwnerAt("/work/a"));
+        Assert.Equal(("Boss", "boss@example.com"), (saved!.Workspaces[0].CommitName, saved.Workspaces[0].CommitEmail));
+        Assert.Equal("Ada", saved.Workspaces[0].Credit!.Contributors[0].Guest!.Name);
+        await Assert.ThrowsAsync<RequestException>(() => manager.SetCommitIdentity(stored.Id, "Boss", " ", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.SetCommitIdentity(stored.Id, "Boss <x>", "boss@example.com", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.SetCommitIdentity(stored.Id, "Boss", "boss", CancellationToken.None));
+        await manager.SetCommitIdentity(stored.Id, string.Empty, string.Empty, CancellationToken.None);
+        Assert.Null(manager.GetOwner(stored.Id));
+        Assert.Null(manager.OwnerAt("/work/a"));
+    }
 }

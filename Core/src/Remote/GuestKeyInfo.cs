@@ -16,7 +16,12 @@ public sealed record GuestKeyInfo
     public required Guid WorkspaceId { get; init; }
 
     /// <summary>
-    /// Gets the label that tells who the key is for.
+    /// Gets the email that commits of the guest's work are made with.
+    /// </summary>
+    public string Email { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets the name of who the key is for, which commits of their work are made with.
     /// </summary>
     public required string Label { get; init; }
 
