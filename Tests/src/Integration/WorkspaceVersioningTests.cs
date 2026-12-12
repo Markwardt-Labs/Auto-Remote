@@ -780,8 +780,8 @@ public sealed class WorkspaceVersioningTests : IDisposable
             Environment.SetEnvironmentVariable("GIT_CONFIG_VALUE_0", "true");
             Assert.False((await git.Status(work, CancellationToken.None)).HasIdentity);
 
-            await Assert.ThrowsAsync<RequestException>(() => git.SetIdentity(work, " ", "a@b.c", CancellationToken.None));
-            await git.SetIdentity(work, "Ann Lee", "ann@example.com", CancellationToken.None);
+            await Assert.ThrowsAsync<RequestException>(() => git.SetIdentity(work, " ", "a@b.c", false, CancellationToken.None));
+            await git.SetIdentity(work, "Ann Lee", "ann@example.com", false, CancellationToken.None);
 
             Assert.True((await git.Status(work, CancellationToken.None)).HasIdentity);
             Assert.Contains("Ann Lee", File.ReadAllText(globalConfig));

@@ -3620,7 +3620,7 @@ class WorkspaceView {
     this.versionMessage = h("div", { class: "message" });
     this.versionHash = h("div", { class: "hash" });
     this.versionStar = h("span", { class: "star", title: "Uncommitted changes", hidden: true }, "*");
-    this.versionButton = h("button", { class: "version", onclick: event => { event.stopPropagation(); if (!this.connection.guest) { this.versionMenu.hidden = !this.versionMenu.hidden; } } }, this.versionStar, this.versionTitle, this.versionTag, this.versionMessage, this.versionHash);
+    this.versionButton = h("button", { class: "version", onclick: event => { event.stopPropagation(); this.versionMenu.hidden = !this.versionMenu.hidden; } }, this.versionStar, this.versionTitle, this.versionTag, this.versionMessage, this.versionHash);
     const choose = kind => () => { this.versionMenu.hidden = true; this.beginGit(kind); };
     this.versionMenu = h("div", { class: "menu-list", hidden: true },
       h("button", { onclick: choose("commit") }, "Commit"),
@@ -8903,7 +8903,7 @@ class Home {
     this.titleText = h("span", { class: "name" }, "Auto Remote");
     this.sideMarker = h("span", { class: "side-marker", hidden: true, title: "A side session" }, icon("session"), "Side");
     this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker);
-    this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => !this.connection.guest && this.showLoopEditor() }, icon("loop"));
+    this.loopIndicator = h("button", { class: "flat icon loop-indicator", hidden: true, onclick: () => this.showLoopEditor() }, icon("loop"));
     this.limitIndicator = h("button", { class: "flat icon loop-indicator limit-indicator", hidden: true, onclick: () => this.showLimitPause() }, icon("pause"));
     this.notifyButton = h("button", { class: "flat icon loop-indicator notify", hidden: true, onclick: () => this.toggleNotify() }, icon("bell"));
     this.title = h("div", { class: "title serif" }, this.sessionsButton, this.loopIndicator, this.limitIndicator, this.notifyButton);
@@ -9113,7 +9113,7 @@ class Home {
   updateTitle() {
     const info = this.selected ? this.known(this.activeId) ?? this.selected : null;
     this.titleText.textContent = info ? workspaceName(info.side?.title ? this.selected : info) : "Auto Remote";
-    this.sessionsButton.disabled = !info || !!this.connection.guest;
+    this.sessionsButton.disabled = !info;
     this.sideMarker.hidden = !info?.side || !!info.side.title;
   }
 

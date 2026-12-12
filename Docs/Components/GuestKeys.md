@@ -1,6 +1,6 @@
 # Guest keys
 
-A guest key lets another person prompt one workspace without the access key of the server. The wire side (handshake, commands, the permission table) is in the protocol document; this is how the server holds it together.
+A guest key lets another person work in one workspace without the access key of the server. The wire side (handshake, commands, the permission table) is in the protocol document; this is how the server holds it together.
 
 ## Keys
 
@@ -10,7 +10,7 @@ A guest key lets another person prompt one workspace without the access key of t
 
 A connection is an owner's unless the handshake produced a `GuestGrant`. `ConnectionServer` hands the grant to `RequestHandler` keyed by the connection's `TcpClient`, and the handler asks `GuestPermissions` before dispatching every request of an admitted connection. The table is three sets (scoped to the granted workspace, allowed without a workspace, refused) and a test enumerates `RemoteCommand` so that adding a command without deciding who may use it fails the build. A command that names a workspace other than the granted one is refused for a guest, `ListWorkspaces` is narrowed to the granted workspace, and the event queue of a guest connection drops events of other workspaces.
 
-In a workspace tracked in simple mode a guest works in its changes as the owner does: the answers it gets hold the workspace's pending changes, it receives their events, and `StartChange`, `SetChangeComplete`, deleting a change and reading the history are allowed, with every command about the workspace allowed for its changes too. `MergeChange` also needs merge access, which the owner gives a key with `SetGuestKeyMerge` (off by default).
+A guest does in its workspace what the owner does, in the main session and in its side sessions or pending changes alike: chat, files, scripts, every git command, sessions and loops. What stays with the owner is what configures the workspace (its settings, tracking, isolation and keys) or reaches beyond it. `MergeChange` also needs merge access, which the owner gives a key with `SetGuestKeyMerge` (off by default). The git identity a guest enters is written to the repository alone.
 
 ## Isolation policy
 

@@ -144,14 +144,15 @@ internal interface IGitService
     Task SetRemote(string folder, string url, CancellationToken cancellation);
 
     /// <summary>
-    /// Sets the git user name and email in the server user's global configuration.
+    /// Sets the git user name and email that commits are made with.
     /// </summary>
     /// <param name="folder">The workspace folder, only where git runs.</param>
     /// <param name="name">The user name.</param>
     /// <param name="email">The email.</param>
+    /// <param name="inRepository">Whether only the repository of the folder gets it, not every repository of the user the server runs as.</param>
     /// <param name="cancellation">Cancels the call.</param>
     /// <exception cref="RequestException">The name or email is empty, or git refused.</exception>
-    Task SetIdentity(string folder, string name, string email, CancellationToken cancellation);
+    Task SetIdentity(string folder, string name, string email, bool inRepository, CancellationToken cancellation);
 
     /// <summary>
     /// Runs git with the server's non-interactive environment and reports how it ended; it never throws for a failing exit code.
@@ -571,7 +572,7 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
     }
 
     /// <inheritdoc />
-    public async Task SetIdentity(string folder, string name, string email, CancellationToken cancellation)
+    public async Task SetIdentity(string folder, string name, string email, bool inRepository, CancellationToken cancellation)
     {
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email) || name.Any(char.IsControl) || email.Any(char.IsControl))
         {
@@ -579,8 +580,9 @@ internal sealed class GitService(IIsolation? isolation = null) : IGitService
         }
 
         await RequireInstalled(cancellation);
-        Check(await Run(folder, ["config", "--global", "user.name", name.Trim()], cancellation));
-        Check(await Run(folder, ["config", "--global", "user.email", email.Trim()], cancellation));
+        string scope = inRepository ? "--local" : "--global";
+        Check(await Run(folder, ["config", scope, "user.name", name.Trim()], cancellation));
+        Check(await Run(folder, ["config", scope, "user.email", email.Trim()], cancellation));
     }
 
     /// <inheritdoc />

@@ -951,7 +951,7 @@ public sealed class RequestHandlerTests
 
         Assert.True(status.Git?.Busy);
         Assert.Null(identity.Error);
-        git.Verify(x => x.SetIdentity(workspace.Folder, "Ann", "a@b.c", It.IsAny<CancellationToken>()), Times.Once);
+        git.Verify(x => x.SetIdentity(workspace.Folder, "Ann", "a@b.c", false, It.IsAny<CancellationToken>()), Times.Once);
         Assert.NotNull((await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.GitSetIdentity, WorkspaceId = workspace.Id, Name = "Ann" }, owner, CancellationToken.None)).Error);
     }
 

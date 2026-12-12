@@ -112,6 +112,10 @@ public sealed class SharedWorkspaceTests : IDisposable
         Assert.True(session.Home!.IsGuest);
         Assert.False(session.Home.CanManage);
         Assert.False(session.Home.CanChangeServer);
+        await WaitFor(() => session.Home.Entries.Any(entry => entry.Workspace?.Id == workspace.Id));
+        session.Home.SelectedEntry = session.Home.Entries.First(entry => entry.Workspace?.Id == workspace.Id);
+        await WaitFor(() => session.Home.HasSelection);
+        Assert.True(session.Home.HasSessionsButton);
         Assert.Single(model.Servers);
         factory.Verify(x => x.Connect(It.Is<ConnectionSettings>(settings => settings.Host == "shared.example" && settings.Port == 52679 && settings.AccessKey == string.Empty && settings.GuestKey == "ar1.0123456789abcdef0123456789abcdef.secret"), It.IsAny<CancellationToken>()), Times.Once);
     }

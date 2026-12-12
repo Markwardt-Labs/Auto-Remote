@@ -28,12 +28,16 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.ListFolders)]
     [InlineData(RemoteCommand.UpdateServer)]
     [InlineData(RemoteCommand.GetSwarm)]
-    [InlineData(RemoteCommand.GitCommit)]
     [InlineData(RemoteCommand.CreateGuestKey)]
     [InlineData(RemoteCommand.ListGuestKeys)]
     [InlineData(RemoteCommand.RevokeGuestKey)]
     [InlineData(RemoteCommand.GetResources)]
-    [InlineData(RemoteCommand.CreateSideSession)]
+    [InlineData(RemoteCommand.SetTracking)]
+    [InlineData(RemoteCommand.SetGuestKeyMerge)]
+    [InlineData(RemoteCommand.DelegateTask)]
+    [InlineData(RemoteCommand.MakeIsolated)]
+    [InlineData(RemoteCommand.ResetToSnapshot)]
+    [InlineData(RemoteCommand.SetGitCredential)]
     public void SettingsOtherWorkspacesAccountsUpdatesAndKeyManagementAreRefusedEvenForTheGuestsWorkspace(RemoteCommand command) => Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId));
 
     [Theory]
@@ -94,15 +98,34 @@ public sealed class GuestPermissionsTests
         Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.SwarmChanged, WorkspaceId = Guid.Empty }, workspaceId));
     }
 
-    [Fact]
-    public void InSimpleModeAGuestStartsAndCompletesChangesAndReadsTheHistoryButNotInOtherModes()
+    [Theory]
+    [InlineData(RemoteCommand.GetGitHistory)]
+    [InlineData(RemoteCommand.GetGitDiff)]
+    [InlineData(RemoteCommand.GitCommit)]
+    [InlineData(RemoteCommand.GitReset)]
+    [InlineData(RemoteCommand.GitCheckout)]
+    [InlineData(RemoteCommand.GitMerge)]
+    [InlineData(RemoteCommand.GitSync)]
+    [InlineData(RemoteCommand.GitSetRemote)]
+    [InlineData(RemoteCommand.GitSetIdentity)]
+    [InlineData(RemoteCommand.CreateSideSession)]
+    [InlineData(RemoteCommand.DeleteSideSession)]
+    [InlineData(RemoteCommand.IntegrateSideSession)]
+    [InlineData(RemoteCommand.GetSessionDiff)]
+    [InlineData(RemoteCommand.StartLoop)]
+    [InlineData(RemoteCommand.UpdateLoop)]
+    [InlineData(RemoteCommand.CancelLoop)]
+    [InlineData(RemoteCommand.StartChange)]
+    [InlineData(RemoteCommand.SetChangeComplete)]
+    public void GitSessionAndLoopCommandsAreAllowedForTheGuestsWorkspaceAndItsSessionsOnly(RemoteCommand command)
     {
-        foreach (RemoteCommand command in new[] { RemoteCommand.StartChange, RemoteCommand.SetChangeComplete, RemoteCommand.GetGitHistory })
-        {
-            RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
-            Assert.Null(permissions.Refusal(request, workspaceId, true));
-            Assert.NotNull(permissions.Refusal(request, workspaceId, false));
-        }
+        Guid session = Guid.NewGuid();
+        GuestPermissions scoped = new(id => id == session ? workspaceId : null);
+
+        Assert.Null(scoped.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId));
+        Assert.Null(scoped.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = session }, workspaceId));
+        Assert.NotNull(scoped.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = Guid.NewGuid() }, workspaceId));
+        Assert.NotNull(scoped.Refusal(new RemoteRequest { Id = 1, Command = command }, workspaceId));
     }
 
     [Fact]
@@ -110,25 +133,34 @@ public sealed class GuestPermissionsTests
     {
         RemoteRequest request = new() { Id = 1, Command = RemoteCommand.MergeChange, WorkspaceId = workspaceId };
 
-        Assert.NotNull(permissions.Refusal(request, workspaceId, true, false));
-        Assert.Null(permissions.Refusal(request, workspaceId, true, true));
-        Assert.NotNull(permissions.Refusal(request, workspaceId, false, true));
+        Assert.NotNull(permissions.Refusal(request, workspaceId));
+        Assert.Null(permissions.Refusal(request, workspaceId, true));
     }
 
     [Fact]
-    public void AGuestReachesTheChangesOfItsWorkspaceAndSeesTheirEventsButNotThoseOfAnother()
+    public void AGuestSeesTheSessionsOfItsWorkspaceTheirEventsAndThatTheListChangedButNothingOfAnother()
     {
-        Guid change = Guid.NewGuid();
+        Guid session = Guid.NewGuid();
         Guid foreign = Guid.NewGuid();
-        GuestPermissions scoped = new(id => id == change ? workspaceId : null);
+        GuestPermissions scoped = new(id => id == session ? workspaceId : id == foreign ? Guid.NewGuid() : null);
+        SideSession Side(Guid parent) => new() { ParentId = parent, Name = "s" };
+        WorkspaceCatalog catalog = new()
+        {
+            Groups = [],
+            Workspaces = [new WorkspaceInfo { Id = workspaceId, Folder = "/a" }],
+            Sessions = [new WorkspaceInfo { Id = session, Folder = "/s", Side = Side(workspaceId) }, new WorkspaceInfo { Id = foreign, Folder = "/f", Side = Side(Guid.NewGuid()) }],
+            Busy = [session, foreign]
+        };
 
-        Assert.Null(scoped.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.Prompt, WorkspaceId = change }, workspaceId, true));
-        Assert.Null(scoped.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.SetChangeComplete, WorkspaceId = change }, workspaceId, true));
-        Assert.NotNull(scoped.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.Prompt, WorkspaceId = foreign }, workspaceId, true));
-        Assert.True(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = change }, workspaceId));
+        WorkspaceCatalog narrowed = scoped.Narrow(catalog, workspaceId);
+
+        Assert.Equal(session, Assert.Single(narrowed.Sessions).Id);
+        Assert.Equal([session], narrowed.Busy);
+        Assert.True(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = session }, workspaceId));
         Assert.False(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = foreign }, workspaceId));
+        Assert.True(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.WorkspacesChanged, WorkspaceId = Guid.Empty }, workspaceId));
     }
 
     [Fact]
-    public void SettingTheMergeAccessOfAKeyIsForTheOwnerOnly() => Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.SetGuestKeyMerge, WorkspaceId = workspaceId }, workspaceId, true, true));
+    public void SettingTheMergeAccessOfAKeyIsForTheOwnerOnly() => Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.SetGuestKeyMerge, WorkspaceId = workspaceId }, workspaceId, true));
 }

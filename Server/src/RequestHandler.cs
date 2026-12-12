@@ -153,9 +153,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         {
             if (admitted.TryGetValue(owner, out GuestGrant? guest))
             {
-                bool simple = (await workspaces.Get(guest.WorkspaceId, cancellation)).Tracking == TrackingMode.Simple;
-
-                if (allowed.Refusal(request, guest.WorkspaceId, simple, guests?.CanMerge(guest.KeyId) == true) is { } refusal)
+                if (allowed.Refusal(request, guest.WorkspaceId, guests?.CanMerge(guest.KeyId) == true) is { } refusal)
                 {
                     throw new RequestException(refusal);
                 }
@@ -873,7 +871,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await versioning.Sync(await WorkspaceOf(request, cancellation), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GitSetIdentity:
-                await git.SetIdentity(await FolderOf(request, cancellation), Require(request.Name, "name"), Require(request.Email, "email"), cancellation);
+                // A guest may not set what every repository of the server commits with.
+                await git.SetIdentity(await FolderOf(request, cancellation), Require(request.Name, "name"), Require(request.Email, "email"), admitted.ContainsKey(owner), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GitCancel:
                 await (activity.Get(RequireWorkspace(request)) == WorkspaceState.Managing ? control.Stop(RequireWorkspace(request)) : versioning.Cancel(RequireWorkspace(request)));

@@ -58,9 +58,11 @@ internal sealed class SwarmTestServer : IAsyncDisposable
     /// </summary>
     public string? IncusCommand { get; init; }
 
-    public static async Task<SwarmTestServer> Start(string root, string name, string? dotnetCommand = null, string? incusCommand = null)
+    public bool GuestsNeedNoMachine { get; init; }
+
+    public static async Task<SwarmTestServer> Start(string root, string name, string? dotnetCommand = null, string? incusCommand = null, bool guestsNeedNoMachine = false)
     {
-        SwarmTestServer server = new() { Data = Path.Combine(root, name), DotnetCommand = dotnetCommand, IncusCommand = incusCommand };
+        SwarmTestServer server = new() { Data = Path.Combine(root, name), DotnetCommand = dotnetCommand, IncusCommand = incusCommand, GuestsNeedNoMachine = guestsNeedNoMachine };
         await server.Open(name);
         return server;
     }
@@ -119,7 +121,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
 
     private async Task Open(string name)
     {
-        ServerConfig config = new() { Port = 0, Key = "secret", DataFolder = Data };
+        ServerConfig config = new() { Port = 0, Key = "secret", DataFolder = Data, GuestKeysWithoutIsolation = GuestsNeedNoMachine };
         Directory.CreateDirectory(Data);
 
         if (IncusCommand is not null)
@@ -209,7 +211,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
             await finishedWork.Flush();
         };
         GuestKeys guestKeys = new(TimeProvider.System);
-        GuestPermissions guestPermissions = new(id => workspaces.GetSide(id) is { Title: not null } change ? change.ParentId : null);
+        GuestPermissions guestPermissions = new(id => workspaces.GetSide(id)?.ParentId);
         RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, swarm, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation));
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, link, guestKeys, guestPermissions);

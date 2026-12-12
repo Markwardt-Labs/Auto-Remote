@@ -103,7 +103,7 @@
           <Panel Grid.Column="0" Grid.ColumnSpan="{Binding Span}" MinWidth="120" Background="{DynamicResource Surface}" IsVisible="{Binding ShowFilesPanel, FallbackValue=False}">
            <Grid DataContext="{Binding Files}" RowDefinitions="Auto,Auto,Auto,*">
             <Grid Grid.Row="0" DataContext="{Binding Git}" IsVisible="{Binding ShowVersion}">
-              <local:TouchButton Classes="versionSection" Classes.pending="{Binding HasChanges}" IsEnabled="{Binding $parent[local:HomeView].DataContext.CanManage}">
+              <local:TouchButton Classes="versionSection" Classes.pending="{Binding HasChanges}">
                 <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedLeft">
                     <MenuItem Header="Commit" Command="{Binding CommitCommand}" />

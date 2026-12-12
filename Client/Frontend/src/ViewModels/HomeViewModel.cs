@@ -380,7 +380,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the button for the sessions of the workspace shows.
     /// </summary>
-    public bool HasSessionsButton => HasSelection && CanManage;
+    public bool HasSessionsButton => HasSelection;
 
     /// <summary>
     /// Gets a value indicating whether the drawer offers to change the shown server, which a shared workspace has none to change.
