@@ -1476,8 +1476,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
     private bool Retryable(WorkStep step) => step.Source == ActivitySource.Queue || step.Preface is not null;
 
-    // Called with the lock held. Whether work that failed is kept to be done again on resume. A loop makes its next run and what is brought in is asked for again by whoever asks for it. A message sent while the chat is held already is the user trying something, who sees the error.
-    private bool Resumable(Guid id, Following entry, WorkStep step) => (Retryable(step) || step.Source == ActivitySource.Send && !entry.IsStopped) && isolated?.Invoke(id) != true;
+    // Called with the lock held. Whether work that failed is kept to be done again on resume. A run of a loop is, since the loop may be over by then. What is brought in is asked for again by whoever asks for it. A message sent while the chat is held already is the user trying something, who sees the error.
+    private bool Resumable(Guid id, Following entry, WorkStep step) => (Retryable(step) || step.Source == ActivitySource.Loop || step.Source == ActivitySource.Send && !entry.IsStopped) && isolated?.Invoke(id) != true;
 
     // Called with the lock held.
     private void Hold(Following entry, string error)
@@ -2349,16 +2349,21 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
     private bool IsFree(Guid id, bool isRetry)
     {
+        bool loopRun;
+
         lock (gate)
         {
             if (following.TryGetValue(id, out Following? entry) && (entry.IsStopped || entry.IsArmed || entry.IsCommitting || entry.IsDue || entry.IsStarting))
             {
                 return false;
             }
+
+            // A loop counts a run that is done again as under way, so that must not wait for the loop.
+            loopRun = isRetry && entry?.Retry?.Source == ActivitySource.Loop;
         }
 
         // Work that is tried again goes before what waits to be brought in, which in turn waits for it, so only the queue is held back by that.
-        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && !loops.IsRunning(id) && queue.Get(id) is null && !queue.IsStarting(id) && !IsSending(id) && (isRetry || held?.Invoke(id) != true);
+        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && (loopRun || !loops.IsRunning(id)) && queue.Get(id) is null && !queue.IsStarting(id) && !IsSending(id) && (isRetry || held?.Invoke(id) != true);
     }
 
     private bool IsSending(Guid id)

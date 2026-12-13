@@ -23,7 +23,8 @@ An error says something is wrong that more work would only run into again, using
 
 - Queued inputs stay queued, in order and editable.
 - Failed work that was a queued input, work being done again or a sent message is kept, and done again on resume, with the AI told to check what was already done. A message sent while the chat is already held is not kept, since the user is trying something and sees the error. Skip Failed Work (`StopWorkspace` with nothing under way) gives the kept work up.
-- A loop makes its next run, and bring-ins and delegated results are asked for again by whoever asks for them.
+- A run of a loop is done again like a queued input, since the loop may have ended or been cancelled by then; a loop that goes on waits for it, then makes its next run.
+- Bring-ins and delegated results are asked for again by whoever asks for them.
 - A usage limit needs nobody: an error that names one is paused as the limit is, going on by itself, once the provider confirms it. A failure that passes while the work is already paused at the limit leaves it paused.
 - A delegated task's workspace is not paused, since its failure goes back to the sender.
 

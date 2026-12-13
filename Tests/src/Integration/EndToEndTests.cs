@@ -770,25 +770,26 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AFailedRunPausesALoopWithoutEndingItAndEachOneIsFlagged()
+    public async Task AFailedRunPausesALoopWithoutEndingItAndIsDoneAgainOnResume()
     {
         (WorkspaceInfo workspace, _) = await Repository("unlucky");
 
-        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "fail every run", Condition = LoopCondition.Runs, Runs = 3 }, CancellationToken.None);
+        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "fail every run", Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
+        await Paused(workspace.Id, 1, "fail every run");
+        await Task.Delay(300);
+        await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
+        await Paused(workspace.Id, 2, "fail every run");
 
-        for (int run = 1; run <= 2; run++)
-        {
-            await Paused(workspace.Id, run, "fail every run");
-            await Task.Delay(300);
-            Assert.Equal(run, await SaidTimes(workspace.Id, "fail every run"));
-            await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
-        }
+        // The same run again, which the chat asked for once, and the loop waits for it.
+        Assert.Equal(1, await SaidTimes(workspace.Id, "fail every run"));
+        Assert.Equal(1, (await Loop(workspace.Id))!.Runs);
+        Assert.Single(await Activity(workspace.Id), entry => entry is { Source: ActivitySource.Loop, NeedsAttention: true });
 
-        List<RemoteEvent> events = await Received(items => items.Any(item => item.Kind == RemoteEventKind.LoopChanged && item.Loop is null));
-        Assert.Equal("The loop made all its runs.", events.Last(item => item.Kind == RemoteEventKind.LoopChanged).Text);
-        await Idle(workspace.Id);
-        Assert.Equal(3, await SaidTimes(workspace.Id, "fail every run"));
-        await Eventually(async () => (await Activity(workspace.Id)).Count(entry => entry is { Source: ActivitySource.Loop, Outcome: ActivityOutcome.Failed, NeedsAttention: true }) == 3, "The three flagged runs");
+        // Giving the run up lets the loop go on with its next one.
+        await connection.StopWorkspace(workspace.Id, CancellationToken.None);
+        await connection.ResumeAutomation(workspace.Id, CancellationToken.None);
+        await Paused(workspace.Id, 3, "fail every run");
+        Assert.Equal(2, await SaidTimes(workspace.Id, "fail every run"));
     }
 
     [Fact]

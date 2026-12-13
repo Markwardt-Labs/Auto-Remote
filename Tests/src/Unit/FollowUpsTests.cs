@@ -498,6 +498,31 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.Equal(["hello", "are you there?", "hello"], Sent());
     }
 
+    // The loop may have ended by itself or been cancelled meanwhile, so nothing but this would take the work up again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedRunOfALoop_IsDoneAgainOnResumeAlsoWhenNoLoopIsLeft(bool answered)
+    {
+        await Open();
+        WorkStep run = new() { Source = ActivitySource.Loop, Text = "expand" };
+        followUps.Expect(workspace.Id, run);
+        Take("expand", null);
+        followUps.Sent(workspace.Id, run.Id);
+
+        // A loop that goes on waits for its run, and counts it as under way meanwhile.
+        loops.Setup(x => x.IsRunning(workspace.Id)).Returns(true);
+        End(answered, failed: true, error: "API Error: Can't reach the API server (EAI_AGAIN)");
+        await Task.Delay(50);
+        Assert.Single(Sent());
+        Assert.Equal(run.Id, followUps.Describe(workspace.Id).Retry?.Id);
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        await Until(() => Sent().Count == 2);
+        Assert.Equal("expand", Sent()[1]);
+    }
+
     [Fact]
     public async Task SkippingFailedWork_LeavesTheQueuePausedUntilResumed()
     {
