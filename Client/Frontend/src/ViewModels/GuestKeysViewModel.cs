@@ -26,6 +26,17 @@ internal sealed class GuestKeysViewModel : ViewModelBase
         });
         RevokeCommand = new AsyncCommand(key => Revoke(key as GuestKeyRow));
         ToggleMergeCommand = new AsyncCommand(key => ToggleMerge(key as GuestKeyRow));
+        EditCommand = new AsyncCommand(key =>
+        {
+            Edit(key as GuestKeyRow);
+            return Task.CompletedTask;
+        });
+        CancelEditCommand = new AsyncCommand(_ =>
+        {
+            Edit(null);
+            return Task.CompletedTask;
+        });
+        SaveEditCommand = new AsyncCommand(key => SaveEdit(key as GuestKeyRow));
         DismissCommand = new AsyncCommand(_ =>
         {
             Invitation = null;
@@ -50,6 +61,10 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     private string days = string.Empty;
 
     private string uses = string.Empty;
+
+    private string editedLabel = string.Empty;
+
+    private string editedEmail = string.Empty;
 
     private bool isolate;
 
@@ -85,6 +100,24 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     {
         get => email;
         set => Set(ref email, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the new name of the key being edited.
+    /// </summary>
+    public string EditedLabel
+    {
+        get => editedLabel;
+        set => Set(ref editedLabel, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the new email of the key being edited.
+    /// </summary>
+    public string EditedEmail
+    {
+        get => editedEmail;
+        set => Set(ref editedEmail, value ?? string.Empty);
     }
 
     /// <summary>
@@ -187,6 +220,21 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     /// Gets the command that gives a key merge access to pending changes or takes it away.
     /// </summary>
     public AsyncCommand ToggleMergeCommand { get; }
+
+    /// <summary>
+    /// Gets the command that opens the name and email of the key given as its parameter for editing.
+    /// </summary>
+    public AsyncCommand EditCommand { get; }
+
+    /// <summary>
+    /// Gets the command that leaves the key being edited as it was.
+    /// </summary>
+    public AsyncCommand CancelEditCommand { get; }
+
+    /// <summary>
+    /// Gets the command that saves the name and email of the key given as its parameter.
+    /// </summary>
+    public AsyncCommand SaveEditCommand { get; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the workspace is tracked in simple mode, where keys can have merge access.
@@ -312,6 +360,32 @@ internal sealed class GuestKeysViewModel : ViewModelBase
                 Warning = message;
                 Error = null;
             }
+        }
+    }
+
+    private void Edit(GuestKeyRow? key)
+    {
+        EditedLabel = key?.Label ?? string.Empty;
+        EditedEmail = key?.Email ?? string.Empty;
+
+        for (int index = 0; index < Keys.Count; index++)
+        {
+            bool editing = Keys[index].Id == key?.Id;
+
+            if (Keys[index].IsEditing != editing)
+            {
+                Keys[index] = Keys[index] with { IsEditing = editing };
+            }
+        }
+    }
+
+    private async Task SaveEdit(GuestKeyRow? key)
+    {
+        IReadOnlyList<GuestKeyInfo>? read = null;
+
+        if (key is not null && await Attempt(async () => read = await connection.UpdateGuestKey(workspaceId, key.Id, editedLabel.Trim(), editedEmail.Trim(), CancellationToken.None)) && read is not null)
+        {
+            Show(read);
         }
     }
 

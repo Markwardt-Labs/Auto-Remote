@@ -184,4 +184,36 @@ public sealed class GuestKeysViewModelTests
 
         Assert.False(model.CanIsolate);
     }
+
+    [Fact]
+    public async Task Editing_SendsTheNewNameAndEmailAndShowsTheListTheServerSent()
+    {
+        GuestKeyInfo key = Key("Friend") with { Email = "friend@example.com" };
+        connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([key]);
+        connection.Setup(x => x.UpdateGuestKey(workspaceId, key.Id, "Ada", "ada@example.com", It.IsAny<CancellationToken>())).ReturnsAsync([key with { Label = "Ada", Email = "ada@example.com" }]);
+        await model.Load();
+
+        await Run(model.EditCommand, model.Keys[0]);
+        Assert.True(model.Keys[0].IsEditing);
+        Assert.Equal(("Friend", "friend@example.com"), (model.EditedLabel, model.EditedEmail));
+        model.EditedLabel = " Ada ";
+        model.EditedEmail = "ada@example.com";
+        await Run(model.SaveEditCommand, model.Keys[0]);
+
+        Assert.Equal("Ada", model.Keys[0].Label);
+        Assert.False(model.Keys[0].IsEditing);
+    }
+
+    [Fact]
+    public async Task CancellingAnEdit_ChangesNothing()
+    {
+        connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([Key("Friend")]);
+        await model.Load();
+
+        await Run(model.EditCommand, model.Keys[0]);
+        await Run(model.CancelEditCommand);
+
+        Assert.False(model.Keys[0].IsEditing);
+        connection.Verify(x => x.UpdateGuestKey(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

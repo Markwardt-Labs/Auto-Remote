@@ -1,14 +1,29 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Who the next commit of a session is to be credited to.
+/// Who the commits of a session are to be credited to.
 /// </summary>
 internal sealed record StoredCredit
 {
     /// <summary>
-    /// Gets who gave the session work, the one who started it first.
+    /// Gets whose work changed the files, the one who started first.
     /// </summary>
     public IReadOnlyList<Contributor> Contributors { get; init; } = [];
+
+    /// <summary>
+    /// Gets who gave work that is still under way.
+    /// </summary>
+    public IReadOnlyList<PendingCredit> Pending { get; init; } = [];
+
+    /// <summary>
+    /// Gets who gave the work that ended last, who is credited when what they asked for is only done later, as after a limit.
+    /// </summary>
+    public IReadOnlyList<Contributor> Asked { get; init; } = [];
+
+    /// <summary>
+    /// Gets who last gave work or ran a script, the committer of what the AI or the script commits itself.
+    /// </summary>
+    public Contributor? Asker { get; init; }
 
     /// <summary>
     /// Gets who asked for the work to be merged or brought in, if anyone did.
@@ -21,7 +36,7 @@ internal sealed record StoredCredit
     public bool Settled { get; init; }
 
     /// <summary>
-    /// Gets who queued or reworded each input that is yet to be sent, by the input.
+    /// Gets who reworded each input that is yet to be sent, by the input.
     /// </summary>
     public IReadOnlyDictionary<Guid, IReadOnlyList<Contributor>> Queued { get; init; } = new Dictionary<Guid, IReadOnlyList<Contributor>>();
 

@@ -226,15 +226,10 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
                 string folder = repository.Folder(home, mainId, id);
                 await workspaces.AddSide(id, new StoredSideSession { ParentId = mainId, Name = ValidName(mainId, name, id), Service = main.Service, State = SideSessionState.Creating, StartedFrom = start, Root = home, Folder = folder, UnsentTask = task, IntegrateWhenFinished = bringIn, Title = title }, cancellation);
 
-                if (author is not null && credits is not null)
+                // Who starts a change is its author, whatever their request turns out to change.
+                if (title is not null && author is not null && credits is not null)
                 {
-                    await credits.Record(id, author);
-
-                    // Recorded before the work starts, which may be over and brought in at once.
-                    if (bringIn)
-                    {
-                        await credits.SetMerger(id, author);
-                    }
+                    await credits.Credit(id, author);
                 }
             }
             finally
@@ -244,7 +239,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             try
             {
-                await Make(main, id, start, continuation, knowledge ?? main.Id, work.Cancel.Token);
+                await Make(main, id, start, continuation, knowledge ?? main.Id, title is null ? author : null, work.Cancel.Token);
             }
             catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
             {
@@ -491,7 +486,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         return string.Join('\n', lines);
     }
 
-    private async Task Make(WorkspaceInfo main, Guid id, SideSessionStart start, SideSessionContinuation? continuation, Guid knowledge, CancellationToken cancellation)
+    private async Task Make(WorkspaceInfo main, Guid id, SideSessionStart start, SideSessionContinuation? continuation, Guid knowledge, Contributor? asked, CancellationToken cancellation)
     {
         StoredSideSession side = workspaces.GetSide(id) ?? throw new RequestException("The side session no longer exists.");
         // Git is not cut off by a removal: what it makes is removed whole once it is done.
@@ -511,6 +506,18 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         }
 
         await workspaces.UpdateSide(id, current => current with { StartCommit = commit, BaseTree = tree });
+
+        // Recorded once the files are there and before the work starts, which may be over and brought in at once.
+        if (asked is not null && credits is not null)
+        {
+            await credits.Record(id, asked);
+
+            if (side.IntegrateWhenFinished)
+            {
+                await credits.SetMerger(id, asked);
+            }
+        }
+
         // An empty chat of its own, so that what its AI learned before it was made is never shown or read back as its chat.
         await store.SaveMessages(id, continuation is null ? [] : [new ChatMessage { Role = MessageRole.Assistant, Text = continuation.Report, Time = DateTimeOffset.UtcNow }], CancellationToken.None);
         string fork = await prompts.Fork(knowledge, side.Folder, cancellation);

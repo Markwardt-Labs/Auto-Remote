@@ -1,28 +1,36 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Keeps who gave each session work and tells who a commit of it is to be credited to: whoever started the work is its author, everyone else who added to it a co-author, and whoever asked for it to be committed or merged its committer, which is the owner for what the server commits by itself.
+/// Keeps who gave each session work and tells who a commit of it is to be credited to: whoever first changed the files is its author, everyone else whose work changed them a co-author, and whoever asked for it to be committed or merged its committer, which is the owner for what the server commits by itself. Someone who gives work counts once the files differ from what they were then.
 /// </summary>
 internal interface ICommitCredits
 {
     /// <summary>
-    /// Records that someone gave a session work.
+    /// Records that someone gives a session work, before it is sent.
     /// </summary>
     /// <param name="id">The session.</param>
-    /// <param name="who">Who it was, or <see langword="null" /> to only read what is recorded.</param>
-    /// <returns>What was recorded before, to put back when the work is refused after all.</returns>
-    Task<StoredCredit?> Record(Guid id, Contributor? who);
+    /// <param name="who">Who it is.</param>
+    /// <returns>What to take back when the work is refused.</returns>
+    Task<Guid> Record(Guid id, Contributor who);
 
     /// <summary>
-    /// Puts a record back as it was.
+    /// Takes back work that was not taken.
     /// </summary>
     /// <param name="id">The session.</param>
-    /// <param name="previous">What <see cref="Record" /> returned.</param>
-    /// <returns>A task that completes once it is put back.</returns>
-    Task Restore(Guid id, StoredCredit? previous);
+    /// <param name="tickets">What recording it returned.</param>
+    /// <returns>A task that completes once it is taken back.</returns>
+    Task Withdraw(Guid id, IReadOnlyList<Guid> tickets);
 
     /// <summary>
-    /// Records who queued or reworded an input, who is credited once it is sent.
+    /// Credits someone whatever their work changes, as the one who starts a change.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <param name="who">Who it is.</param>
+    /// <returns>A task that completes once it is recorded.</returns>
+    Task Credit(Guid id, Contributor who);
+
+    /// <summary>
+    /// Records who reworded an input, who is credited like whoever wrote it once it is sent.
     /// </summary>
     /// <param name="id">The session.</param>
     /// <param name="inputId">The input.</param>
@@ -31,37 +39,60 @@ internal interface ICommitCredits
     Task RecordQueued(Guid id, Guid inputId, Contributor who);
 
     /// <summary>
-    /// Tells whether it is recorded who queued an input.
+    /// Records those whose queued input is about to be sent.
     /// </summary>
     /// <param name="id">The session.</param>
     /// <param name="inputId">The input.</param>
-    /// <returns><see langword="true" /> if it is.</returns>
-    bool HasQueued(Guid id, Guid inputId);
+    /// <param name="sender">The guest who queued it, or <see langword="null" /> for the owner.</param>
+    /// <returns>What to take back when it could not be sent.</returns>
+    Task<IReadOnlyList<Guid>> Sent(Guid id, Guid inputId, GitPerson? sender);
 
     /// <summary>
-    /// Credits whoever queued an input that is now sent.
-    /// </summary>
-    /// <param name="id">The session.</param>
-    /// <param name="inputId">The input.</param>
-    /// <returns>A task that completes once they are credited.</returns>
-    Task Sent(Guid id, Guid inputId);
-
-    /// <summary>
-    /// Records who started or changed the loop of a session, who is credited with what its runs commit.
+    /// Records who started or changed the loop of a session.
     /// </summary>
     /// <param name="id">The session.</param>
     /// <param name="who">Who it was.</param>
     /// <param name="anew">Whether the loop is a new one.</param>
+    /// <returns>Who the loop was from before, to put back with <see cref="SetLoop" /> when the request is refused.</returns>
+    Task<IReadOnlyList<Contributor>> RecordLoop(Guid id, Contributor who, bool anew);
+
+    /// <summary>
+    /// Sets who the loop of a session is from.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <param name="people">Who it is from.</param>
     /// <returns>A task that completes once it is recorded.</returns>
-    Task RecordLoop(Guid id, Contributor who, bool anew);
+    Task SetLoop(Guid id, IReadOnlyList<Contributor> people);
+
+    /// <summary>
+    /// Tells which guest the loop of a session is from.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <returns>The guest, or <see langword="null" /> for the owner's loop.</returns>
+    GitPerson? LoopSender(Guid id);
+
+    /// <summary>
+    /// Records those whose loop is about to run, ahead of anyone who joins the run.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <returns>What to take back when the run does not start.</returns>
+    Task<IReadOnlyList<Guid>> Run(Guid id);
+
+    /// <summary>
+    /// Records who runs a script, the committer of what it commits.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <param name="who">Who it is.</param>
+    /// <returns>A task that completes once it is recorded.</returns>
+    Task Ran(Guid id, Contributor who);
 
     /// <summary>
     /// Records who asked for the work of a session to be merged or brought in.
     /// </summary>
     /// <param name="id">The session.</param>
-    /// <param name="who">Who asked.</param>
-    /// <returns>A task that completes once it is recorded.</returns>
-    Task SetMerger(Guid id, Contributor who);
+    /// <param name="who">Who asked, or <see langword="null" /> for nobody.</param>
+    /// <returns>Who had asked before.</returns>
+    Task<Contributor?> SetMerger(Guid id, Contributor? who);
 
     /// <summary>
     /// Adds who worked on a side session to its workspace, whose files the side session's work is brought into.
@@ -106,11 +137,13 @@ internal interface ICommitCredits
 /// <inheritdoc />
 internal sealed class CommitCredits : ICommitCredits
 {
-    public CommitCredits(IWorkspaceManager workspaces, IGitService git, IEventHub events, ICommitScope scope)
+    public CommitCredits(IWorkspaceManager workspaces, IGitService git, IEventHub events, ICommitScope scope, Func<GitPerson?>? serverOwner = null, IAgentCommits? agents = null)
     {
         this.workspaces = workspaces;
         this.git = git;
         this.scope = scope;
+        this.serverOwner = serverOwner;
+        this.agents = agents;
         events.Subscribe(Heard);
     }
 
@@ -120,21 +153,31 @@ internal sealed class CommitCredits : ICommitCredits
 
     private readonly ICommitScope scope;
 
+    private readonly Func<GitPerson?>? serverOwner;
+
+    private readonly IAgentCommits? agents;
+
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> resolving = new();
+
     /// <inheritdoc />
-    public async Task<StoredCredit?> Record(Guid id, Contributor? who)
+    public async Task<Guid> Record(Guid id, Contributor who) => (await Pend(id, [who], false))[0];
+
+    /// <inheritdoc />
+    public async Task Withdraw(Guid id, IReadOnlyList<Guid> tickets)
     {
-        StoredCredit? previous = workspaces.GetCredit(id);
-
-        if (who is not null)
+        if (tickets.Count > 0)
         {
-            await workspaces.UpdateCredit(id, credit => Add(Open(credit), [who]));
+            await workspaces.UpdateCredit(id, credit => credit is null ? null : credit with { Pending = [.. credit.Pending.Where(entry => !tickets.Contains(entry.Ticket))] });
+            await Publish(id, false);
         }
-
-        return previous;
     }
 
     /// <inheritdoc />
-    public Task Restore(Guid id, StoredCredit? previous) => workspaces.UpdateCredit(id, _ => previous);
+    public async Task Credit(Guid id, Contributor who)
+    {
+        await workspaces.UpdateCredit(id, credit => Add(Open(credit), [who]) with { Asker = who });
+        await Publish(id, false);
+    }
 
     /// <inheritdoc />
     public Task RecordQueued(Guid id, Guid inputId, Contributor who) => workspaces.UpdateCredit(id, credit =>
@@ -145,34 +188,56 @@ internal sealed class CommitCredits : ICommitCredits
     });
 
     /// <inheritdoc />
-    public bool HasQueued(Guid id, Guid inputId) => workspaces.GetCredit(id)?.Queued.ContainsKey(inputId) == true;
-
-    /// <inheritdoc />
-    public Task Sent(Guid id, Guid inputId) => workspaces.UpdateCredit(id, credit =>
+    public async Task<IReadOnlyList<Guid>> Sent(Guid id, Guid inputId, GitPerson? sender)
     {
-        if (credit is null || !credit.Queued.TryGetValue(inputId, out IReadOnlyList<Contributor>? who))
+        IReadOnlyList<Contributor> reworded = workspaces.GetCredit(id)?.Queued.GetValueOrDefault(inputId) ?? [];
+        IReadOnlyList<Guid> tickets = await Pend(id, [.. reworded.Prepend(new Contributor { Guest = sender }).Distinct()], false);
+
+        if (reworded.Count > 0)
         {
-            return credit;
+            await workspaces.UpdateCredit(id, credit => credit is null ? null : credit with { Queued = credit.Queued.Where(pair => pair.Key != inputId).ToDictionary() });
         }
 
-        Dictionary<Guid, IReadOnlyList<Contributor>> queued = new(credit.Queued);
-        queued.Remove(inputId);
-        return Add(Open(credit), who) with { Queued = queued };
-    });
+        return tickets;
+    }
 
     /// <inheritdoc />
-    public Task RecordLoop(Guid id, Contributor who, bool anew) => workspaces.UpdateCredit(id, credit =>
+    public async Task<IReadOnlyList<Contributor>> RecordLoop(Guid id, Contributor who, bool anew)
     {
-        StoredCredit record = credit ?? new() { Settled = true };
-        return record with { Loop = [.. (anew ? [] : record.Loop).Append(who).Distinct()] };
-    });
+        IReadOnlyList<Contributor> before = workspaces.GetCredit(id)?.Loop ?? [];
+        await SetLoop(id, [.. (anew ? [] : before).Append(who).Distinct()]);
+        return before;
+    }
 
     /// <inheritdoc />
-    public Task SetMerger(Guid id, Contributor who) => workspaces.UpdateCredit(id, credit => (credit ?? new()) with { Merger = who });
+    public Task SetLoop(Guid id, IReadOnlyList<Contributor> people) => workspaces.UpdateCredit(id, credit => (credit ?? new() { Settled = true }) with { Loop = people });
+
+    /// <inheritdoc />
+    public GitPerson? LoopSender(Guid id) => workspaces.GetCredit(id)?.Loop.FirstOrDefault()?.Guest;
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<Guid>> Run(Guid id) => workspaces.GetCredit(id)?.Loop is { Count: > 0 } loop ? await Pend(id, loop, true) : await Pend(id, [new Contributor()], true);
+
+    /// <inheritdoc />
+    public async Task Ran(Guid id, Contributor who)
+    {
+        await workspaces.UpdateCredit(id, credit => (credit ?? new() { Settled = true }) with { Asker = who });
+        await Publish(id, true);
+    }
+
+    /// <inheritdoc />
+    public async Task<Contributor?> SetMerger(Guid id, Contributor? who)
+    {
+        Contributor? before = workspaces.GetCredit(id)?.Merger;
+        await workspaces.UpdateCredit(id, credit => (credit ?? new() { Settled = true }) with { Merger = who });
+        return before;
+    }
 
     /// <inheritdoc />
     public async Task Bring(Guid mainId, Guid sideId)
     {
+        await Resolve(sideId, null);
+
         if (workspaces.GetCredit(sideId) is { } side)
         {
             await workspaces.UpdateCredit(mainId, credit => Add(Open(credit), side.Contributors) with { Merger = side.Merger });
@@ -182,14 +247,17 @@ internal sealed class CommitCredits : ICommitCredits
     /// <inheritdoc />
     public async Task<CommitSignature> Automatic(Guid id, CancellationToken cancellation)
     {
+        await Resolve(id, null);
         StoredCredit credit = workspaces.GetCredit(id) ?? new();
-        // What a loop commits after its first commit is still the work of whoever started it.
-        return await Sign(id, credit is { Settled: false, Contributors.Count: > 0 } ? credit.Contributors : credit.Loop, credit.Merger ?? new(), cancellation);
+        return await Sign(id, credit is { Settled: false, Contributors.Count: > 0 } ? credit.Contributors : credit.Asked, credit.Merger ?? new(), cancellation);
     }
 
     /// <inheritdoc />
-    public Task<CommitSignature> By(Guid id, Contributor who, CancellationToken cancellation)
-        => Sign(id, workspaces.GetCredit(id) is { Settled: false } credit ? credit.Contributors : [], who, cancellation);
+    public async Task<CommitSignature> By(Guid id, Contributor who, CancellationToken cancellation)
+    {
+        await Resolve(id, null);
+        return await Sign(id, workspaces.GetCredit(id) is { Settled: false } credit ? credit.Contributors : [], who, cancellation);
+    }
 
     /// <inheritdoc />
     public async Task Committed(Guid id)
@@ -197,7 +265,7 @@ internal sealed class CommitCredits : ICommitCredits
         // The work of a change stays one until the change is merged.
         if (!IsChange(id) && workspaces.GetCredit(id) is not null)
         {
-            await workspaces.UpdateCredit(id, credit => credit is null ? null : credit with { Settled = true, Merger = null });
+            await workspaces.UpdateCredit(id, credit => credit is null ? null : credit with { Settled = true, Merger = null, Asked = [] });
         }
     }
 
@@ -206,9 +274,133 @@ internal sealed class CommitCredits : ICommitCredits
 
     private bool IsChange(Guid id) => workspaces.GetSide(id) is { Title: not null };
 
-    private StoredCredit Open(StoredCredit? credit) => credit is null ? new() : credit.Settled ? new() { Queued = credit.Queued, Loop = credit.Loop } : credit;
+    private StoredCredit Open(StoredCredit? credit) => credit is null ? new() : credit.Settled ? credit with { Contributors = [], Settled = false } : credit;
 
     private StoredCredit Add(StoredCredit credit, IEnumerable<Contributor> more) => credit with { Contributors = [.. credit.Contributors.Concat(more).Distinct()] };
+
+    private async Task<IReadOnlyList<Guid>> Pend(Guid id, IReadOnlyList<Contributor> people, bool first)
+    {
+        string? before = await Content(id);
+        List<PendingCredit> entries = [.. people.Select(who => new PendingCredit { Ticket = Guid.NewGuid(), Who = who, Before = before })];
+        await workspaces.UpdateCredit(id, credit =>
+        {
+            StoredCredit record = credit ?? new() { Settled = true };
+            return record with { Pending = first ? [.. entries, .. record.Pending] : [.. record.Pending, .. entries], Asker = people[^1] };
+        });
+        await Publish(id, false);
+        return [.. entries.Select(entry => entry.Ticket)];
+    }
+
+    // Credits those of the given entries, or of all of them, whose work left the files other than it found them.
+    private async Task Resolve(Guid id, IReadOnlyList<Guid>? tickets)
+    {
+        SemaphoreSlim gate = resolving.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+
+        try
+        {
+            List<PendingCredit> ended = [.. (workspaces.GetCredit(id)?.Pending ?? []).Where(entry => tickets is null || tickets.Contains(entry.Ticket))];
+
+            if (ended.Count == 0)
+            {
+                return;
+            }
+
+            string? now = await Content(id);
+            List<Contributor> changed = [.. ended.Where(entry => entry.Before is null || now is null || entry.Before != now).Select(entry => entry.Who)];
+            await workspaces.UpdateCredit(id, credit =>
+            {
+                if (credit is null)
+                {
+                    return null;
+                }
+
+                StoredCredit left = credit with { Pending = [.. credit.Pending.Where(entry => ended.All(done => done.Ticket != entry.Ticket))], Asked = [.. ended.Select(entry => entry.Who).Distinct()] };
+                return changed.Count == 0 ? left : Add(Open(left), changed);
+            });
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    // What the files hold, as git would record it, which committing them does not change.
+    private async Task<string?> Content(Guid id)
+    {
+        try
+        {
+            WorkspaceInfo workspace = await workspaces.Get(id, CancellationToken.None);
+
+            if (workspace.Tracking == TrackingMode.None)
+            {
+                return null;
+            }
+
+            GitOutput found = await git.Run(workspace.Folder, ["rev-parse", "--path-format=absolute", "--git-path", "index"], CancellationToken.None);
+
+            if (found.ExitCode != 0)
+            {
+                return null;
+            }
+
+            string index = found.Output.Trim();
+            string copy = Path.Combine(git.IsIsolated(workspace.Folder) ? Path.GetDirectoryName(index)! : Path.GetTempPath(), $"autoremote-credit-index-{Guid.NewGuid():N}");
+
+            try
+            {
+                if (File.Exists(index))
+                {
+                    File.Copy(index, copy);
+                }
+
+                Dictionary<string, string> environment = new() { ["GIT_INDEX_FILE"] = copy };
+                GitOutput added = await git.Run(workspace.Folder, ["add", "-A"], environment, CancellationToken.None);
+                GitOutput tree = await git.Run(workspace.Folder, ["write-tree"], environment, CancellationToken.None);
+                return added.ExitCode == 0 && tree.ExitCode == 0 ? tree.Output.Trim() : null;
+            }
+            finally
+            {
+                File.Delete(copy);
+            }
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // The AI and scripts commit with their own git, which is told the names only while they may be at work.
+    private async Task Publish(Guid id, bool script)
+    {
+        if (agents is null)
+        {
+            return;
+        }
+
+        try
+        {
+            WorkspaceInfo workspace = await workspaces.Get(id, CancellationToken.None);
+
+            if (workspace.Tracking == TrackingMode.None || workspaces.GetCredit(id) is not { } credit)
+            {
+                return;
+            }
+
+            if (credit.Pending.Count == 0 && !script)
+            {
+                await agents.Clear(workspace.Folder, CancellationToken.None);
+                return;
+            }
+
+            Contributor committer = credit.Merger ?? credit.Asker ?? new();
+            IReadOnlyList<Contributor> authors = [.. (credit.Settled ? [] : credit.Contributors).Concat(credit.Pending.Select(entry => entry.Who)).Distinct()];
+            await agents.Write(workspace.Folder, await Sign(id, authors, committer, CancellationToken.None), CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
+        {
+        }
+    }
 
     private async Task<CommitSignature> Sign(Guid id, IReadOnlyList<Contributor> contributors, Contributor committer, CancellationToken cancellation)
     {
@@ -228,7 +420,7 @@ internal sealed class CommitCredits : ICommitCredits
 
     private async Task<GitPerson?> Person(Guid id, string folder, Contributor contributor, CancellationToken cancellation)
     {
-        if ((contributor.Guest ?? workspaces.GetOwner(id)) is { } known)
+        if ((contributor.Guest ?? workspaces.GetOwner(id) ?? serverOwner?.Invoke()) is { } known)
         {
             return known;
         }
@@ -238,23 +430,30 @@ internal sealed class CommitCredits : ICommitCredits
         return name.Length > 0 && email.Length > 0 ? new(name, email) : null;
     }
 
-    // Work that ends with nothing to commit, as a question does, credits nobody with what is changed later.
     private void Heard(RemoteEvent heard)
     {
-        if (heard is { Kind: RemoteEventKind.StateChanged, State: WorkspaceState.Ready } && workspaces.GetCredit(heard.WorkspaceId) is { Settled: false } credit && !IsChange(heard.WorkspaceId))
+        // Only what was given before this end of work is looked at, not what is about to start.
+        if (heard is { Kind: RemoteEventKind.StateChanged, State: WorkspaceState.Ready } && workspaces.GetCredit(heard.WorkspaceId) is { } credit && (credit.Pending.Count > 0 || !credit.Settled))
         {
-            _ = Task.Run(() => Settle(heard.WorkspaceId, credit));
+            _ = Task.Run(() => Settle(heard.WorkspaceId, [.. credit.Pending.Select(entry => entry.Ticket)]));
         }
     }
 
-    private async Task Settle(Guid id, StoredCredit seen)
+    private async Task Settle(Guid id, IReadOnlyList<Guid> tickets)
     {
         try
         {
-            WorkspaceInfo workspace = await workspaces.Get(id, CancellationToken.None);
+            await Resolve(id, tickets);
+            await Publish(id, false);
 
-            // Without optional locks, so this look at the folder never gets in the way of a commit.
-            GitOutput status = await git.Run(workspace.Folder, ["status", "--porcelain"], new Dictionary<string, string> { ["GIT_OPTIONAL_LOCKS"] = "0" }, CancellationToken.None);
+            if (IsChange(id) || workspaces.GetCredit(id) is not { Settled: false, Pending.Count: 0 } seen)
+            {
+                return;
+            }
+
+            // Work that ends with nothing to commit, as a question does, leaves nothing to credit later changes to.
+            WorkspaceInfo workspace = await workspaces.Get(id, CancellationToken.None);
+            GitOutput status = await git.Run(workspace.Folder, ["status", "--porcelain"], CancellationToken.None);
 
             if (status.ExitCode == 0 && status.Output.Trim().Length == 0)
             {

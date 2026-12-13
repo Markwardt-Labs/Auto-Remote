@@ -35,6 +35,16 @@ internal sealed record ActivityEntryViewModel(ActivityEntry Entry, bool IsExpand
     public string Title => Entry.Title;
 
     /// <summary>
+    /// Gets the name of the guest whose work it is, or <see langword="null" />.
+    /// </summary>
+    public string? Sender => Entry.Sender;
+
+    /// <summary>
+    /// Gets a value indicating whether it is a guest's.
+    /// </summary>
+    public bool HasSender => Entry.Sender is not null;
+
+    /// <summary>
     /// Gets when it started.
     /// </summary>
     public string Time => Entry.StartedAt.ToStamp(DateTimeOffset.UtcNow);

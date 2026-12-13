@@ -142,10 +142,12 @@ internal sealed class WorkQueue : IWorkQueue
     /// <param name="savedInputs">Keeps the text of a waiting prompt that could not start.</param>
     /// <param name="events">Tells clients about the queue and the queue about work ending.</param>
     /// <param name="completion">Takes back waiting work that could not start, to try it again.</param>
-    public WorkQueue(IWorkspaceManager workspaces, IPromptService prompts, IPrompterHost host, IWorkspaceActivity activity, ISavedInputs savedInputs, IEventHub events, Func<IWorkCompletion?>? completion = null)
+    /// <param name="senders">Which guest work comes from.</param>
+    public WorkQueue(IWorkspaceManager workspaces, IPromptService prompts, IPrompterHost host, IWorkspaceActivity activity, ISavedInputs savedInputs, IEventHub events, Func<IWorkCompletion?>? completion = null, ISenderScope? senders = null)
     {
         this.completion = completion;
         this.workspaces = workspaces;
+        this.senders = senders;
         this.prompts = prompts;
         this.host = host;
         this.activity = activity;
@@ -153,6 +155,8 @@ internal sealed class WorkQueue : IWorkQueue
         this.events = events;
         events.Subscribe(Follow);
     }
+
+    private readonly ISenderScope? senders;
 
     private readonly IWorkspaceManager workspaces;
 
@@ -265,7 +269,7 @@ internal sealed class WorkQueue : IWorkQueue
 
                 lock (gate)
                 {
-                    entries.Add(new Entry(workspace.Id, workspace.Name, false) { Text = waiting.Text, Source = waiting.Source, Sequence = ++sequence });
+                    entries.Add(new Entry(workspace.Id, workspace.Name, false) { Text = waiting.Text, Source = waiting.Source, Sender = waiting.Sender, Sequence = ++sequence });
                 }
 
                 if (waiting.AutoCommit)
@@ -347,7 +351,7 @@ internal sealed class WorkQueue : IWorkQueue
                 if (source == WorkSource.Integration && waiting.Source == WorkSource.Loop)
                 {
                     // It takes the loop's place in the line, ahead of the loop's prompt.
-                    entry = new Entry(id, waiting.Name, false) { Text = text, Source = source, Sequence = waiting.Sequence };
+                    entry = new Entry(id, waiting.Name, false) { Text = text, Source = source, Sender = senders?.Current, Sequence = waiting.Sequence };
                     entries.Insert(entries.IndexOf(waiting), entry);
                 }
                 else if (source is WorkSource.Loop or WorkSource.Report)
@@ -363,7 +367,7 @@ internal sealed class WorkQueue : IWorkQueue
                 {
                     // The report goes along with the user's prompt, in the place it had.
                     joined = waiting;
-                    entry = new Entry(id, waiting.Name, false) { Text = Merge(waiting.Text, text), Source = source, Sequence = waiting.Sequence };
+                    entry = new Entry(id, waiting.Name, false) { Text = Merge(waiting.Text, text), Source = source, Sender = waiting.Sender == senders?.Current ? waiting.Sender : null, Sequence = waiting.Sequence };
                     entries[entries.IndexOf(waiting)] = entry;
                 }
                 else
@@ -375,7 +379,7 @@ internal sealed class WorkQueue : IWorkQueue
             }
             else
             {
-                entry = new Entry(id, workspace.Name, false) { Text = text, Source = source, Sequence = ++sequence };
+                entry = new Entry(id, workspace.Name, false) { Text = text, Source = source, Sender = senders?.Current, Sequence = ++sequence };
 
                 if (CanStart(entry))
                 {
@@ -694,6 +698,7 @@ internal sealed class WorkQueue : IWorkQueue
 
         try
         {
+            using IDisposable? from = senders?.As(entry.Sender);
             await prompts.Prompt(entry.Workspace, entry.Text, true, CancellationToken.None);
         }
         catch (RequestException exception) when (exception.IsHalted)
@@ -976,7 +981,7 @@ internal sealed class WorkQueue : IWorkQueue
             {
                 // What waited and is now starting has been told to its sender as queued, so it stays kept until the AI has it: a server that stops meanwhile would otherwise lose it.
                 IEnumerable<Entry> starting = launching.Where(entry => entry.Source == WorkSource.Direct && !entry.IsAbandoned && entry.Text.Length > 0 && !entries.Contains(entry));
-                queue = new StoredQueue { Entries = [.. starting.Concat(Ordered().Where(entry => !entry.IsReservation)).Select(entry => new StoredEntry { WorkspaceId = entry.Workspace, Text = entry.Text, Source = entry.Source, AutoCommit = committing.ContainsKey(entry.Workspace) })] };
+                queue = new StoredQueue { Entries = [.. starting.Concat(Ordered().Where(entry => !entry.IsReservation)).Select(entry => new StoredEntry { WorkspaceId = entry.Workspace, Text = entry.Text, Source = entry.Source, Sender = entry.Sender, AutoCommit = committing.ContainsKey(entry.Workspace) })] };
             }
 
             await stored.Write(file, JsonSerializer.SerializeToNode(queue, options)!.AsObject(), CancellationToken.None);
@@ -1007,6 +1012,8 @@ internal sealed class WorkQueue : IWorkQueue
 
     private sealed class Entry(Guid workspace, string name, bool isReservation)
     {
+        public GitPerson? Sender { get; init; }
+
         public Guid Workspace { get; } = workspace;
 
         public string Name { get; } = name;
@@ -1060,6 +1067,9 @@ internal sealed class WorkQueue : IWorkQueue
         public required string Text { get; init; }
 
         public WorkSource Source { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public GitPerson? Sender { get; init; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool AutoCommit { get; init; }

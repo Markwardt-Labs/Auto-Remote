@@ -153,7 +153,7 @@ internal interface ISavedInputs
 }
 
 /// <inheritdoc />
-internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager workspaces, IEventHub events, ISpeechService speech) : ISavedInputs
+internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager workspaces, IEventHub events, ISpeechService speech, ISenderScope? senders = null) : ISavedInputs
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> gates = new();
 
@@ -228,7 +228,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
                 throw new RequestException($"{maxEntries} inputs are queued already.");
             }
 
-            SavedInput added = new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, IsQueued = true, AutoCommit = autoCommit };
+            SavedInput added = new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, IsQueued = true, AutoCommit = autoCommit, Sender = senders?.Current };
             IReadOnlyList<SavedInput> saved = Trim(Newest([.. stored, added]), added.Id);
             await store.SaveInputs(id, saved, cancellation);
             return Publish(id, Current(id, Track(id, saved)));

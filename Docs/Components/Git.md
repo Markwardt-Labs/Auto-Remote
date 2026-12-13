@@ -61,9 +61,13 @@ Squash, rebase and merge need a git identity (git commits on the user's behalf);
 
 ## Credit
 
-Commits say who did the work. The server keeps per session who gave it work (prompts, queued inputs once sent, rewording, loops, side sessions and changes, but not scripts or edits of files): the first is the author, the others are `Co-authored-by` lines of the message, and the committer is whoever asked for the commit: the person committing by hand, merging a change (with Auto Merge, marking it complete) or bringing a side session in, and otherwise the owner. The record starts anew once nothing is left to commit; a change keeps its own until merged, and what a loop commits later is credited to whoever runs it. A squash keeps the author of the oldest commit it replaces and names the others as co-authors.
+Commits say who did the work. The server keeps per session who gave it work (prompts, queued inputs once sent, rewording, loops, side sessions and changes, but not scripts or edits of files): the first is the author, the others are `Co-authored-by` lines of the message, and the committer is whoever asked for the commit: the person committing by hand, merging a change (with Auto Merge, marking it complete) or bringing a side session in, and otherwise the owner. The record starts anew once nothing is left to commit; a change keeps its own until merged, and a loop's commits are credited to whoever runs it. A squash keeps the author of the oldest commit it replaces and names the others as co-authors.
 
-A guest is the name and email of its key. The owner is the workspace's Commit Name and Commit Email, or else what git is set to. The names reach git as `GIT_AUTHOR_*` and `GIT_COMMITTER_*` of each git command the server runs (`CommitScope`), so no configuration is written and isolated workspaces get them too. Commits the AI or a script makes with its own git are not credited this way.
+Giving work counts only if the files differ afterwards, so a question earns no credit: the content (the tree git would record) is read when the work is recorded and again when it ends or is committed. Starting a change counts either way.
+
+A guest is the name and email of its key, as they are now. The owner is the workspace's Commit Name and Commit Email, or else those of the server settings, or else what git is set to.
+
+The names reach the server's own git commands as `GIT_AUTHOR_*` and `GIT_COMMITTER_*` (`CommitScope`). Commits the AI or a script makes with its own git get them from a configuration file per folder in the git directory (`auto-remote/credit`): AI and script processes inherit `GIT_CONFIG_*` variables naming an index in the data folder that includes it (in an isolated workspace, the machine's own git configuration includes it). It only exists while work may be under way or a script ran, so neither the repository's configuration nor git at the owner's own terminal changes. Git has no setting for co-authors, so with any, `core.hooksPath` points at hooks of Auto Remote that add the lines and then run the repository's own.
 
 ## Cloning
 

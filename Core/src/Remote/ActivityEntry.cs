@@ -84,4 +84,9 @@ public sealed record ActivityEntry
     /// Gets a value indicating whether there is something for the user to look at. It holds nothing up.
     /// </summary>
     public bool NeedsAttention { get; init; }
+
+    /// <summary>
+    /// Gets the name of the guest whose work it is, or <see langword="null" /> for the owner's and the server's own.
+    /// </summary>
+    public string? Sender { get; init; }
 }

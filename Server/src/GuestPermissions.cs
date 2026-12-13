@@ -74,7 +74,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.CreateWorkspace, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.GetWorkspaceSettings, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GetAiEnvironment, RemoteCommand.SetAiEnvironment, RemoteCommand.ListLocalModels, RemoteCommand.ListImageModels,
         RemoteCommand.MoveWorkspace, RemoteCommand.CreateGroup, RemoteCommand.MoveGroup, RemoteCommand.RenameGroup, RemoteCommand.DeleteGroup, RemoteCommand.ShiftGroup, RemoteCommand.DeleteWorkspace, RemoteCommand.ListFolders, RemoteCommand.CreateFolder,
         RemoteCommand.CloneWorkspace,
-        RemoteCommand.SetGuestKeyMerge, RemoteCommand.GitSetIdentity,
+        RemoteCommand.SetGuestKeyMerge, RemoteCommand.UpdateGuestKey, RemoteCommand.GitSetIdentity,
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
         RemoteCommand.GetSwarm, RemoteCommand.SetSwarm, RemoteCommand.SetSwarmPeer, RemoteCommand.RevokeSwarmPeer, RemoteCommand.CreatePairingCode, RemoteCommand.PairWithCode, RemoteCommand.WriteDriveInvitation, RemoteCommand.ConfirmDrivePairing, RemoteCommand.SyncDrive, RemoteCommand.DelegateTask, RemoteCommand.GetSwarmTask, RemoteCommand.CancelSwarmTask, RemoteCommand.RetrySwarmTask, RemoteCommand.BringInSwarmTask, RemoteCommand.DiscardSwarmTask, RemoteCommand.SetSwarmTaskBringIn, RemoteCommand.ContinueSwarmTask, RemoteCommand.SetBringInCommit,
         RemoteCommand.SetTracking,

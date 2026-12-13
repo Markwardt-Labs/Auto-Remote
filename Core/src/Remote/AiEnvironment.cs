@@ -121,6 +121,16 @@ public sealed record AiEnvironment
     public int StatusMinutes { get; init; } = 5;
 
     /// <summary>
+    /// Gets the name the owner's commits are made with in workspaces that set none, or <see langword="null" /> to leave it to git.
+    /// </summary>
+    public string? CommitName { get; init; }
+
+    /// <summary>
+    /// Gets the email that goes with <see cref="CommitName" />.
+    /// </summary>
+    public string? CommitEmail { get; init; }
+
+    /// <summary>
     /// Gets the share of a usage window of Claude Code, in percent, at which the AI is told to pause its work in every workspace that uses it. From 1 to 100; 95 by default. The server checks again every 2 minutes and a minute after the window is to reset, and tells the AI to resume once the window has reset and no window of the provider is at or past it.
     /// </summary>
     public double ClaudeMaxWindowPercent { get; init; } = 95;

@@ -219,6 +219,8 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
                 LocalServer = given.LocalServer.Trim(),
                 OllamaCommand = string.IsNullOrWhiteSpace(given.OllamaCommand) ? defaults.OllamaCommand : given.OllamaCommand.Trim(),
                 LocalServerNote = null,
+                CommitName = Blank(environment.CommitName)?.Trim(),
+                CommitEmail = Blank(environment.CommitEmail)?.Trim(),
                 LocalImageServer = given.LocalImageServer.Trim()
             };
             Check(next);
@@ -337,6 +339,11 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
         if (!Enum.IsDefined(environment.LocalWorkMode) || environment.DelegatedTaskLimit is < 1 or > 16)
         {
             throw new RequestException("Choose how local AI work runs, with from 1 to 16 delegated tasks at once.");
+        }
+
+        if (CommitIdentity.Problem(environment.CommitName, environment.CommitEmail) is { } problem)
+        {
+            throw new RequestException(problem);
         }
 
         if (environment.StatusMinutes is < 1 or > 1440)

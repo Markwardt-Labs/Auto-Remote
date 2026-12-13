@@ -9,6 +9,16 @@ namespace Markwardt.AutoRemote.Client;
 internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail = "", QueuePlaceViewModel? Place = null)
 {
     /// <summary>
+    /// Gets the name of the guest who queued it, or <see langword="null" />.
+    /// </summary>
+    public string? Sender => Input.Sender?.Name;
+
+    /// <summary>
+    /// Gets a value indicating whether a guest queued it.
+    /// </summary>
+    public bool HasSender => Input.Sender is not null;
+
+    /// <summary>
     /// Gets the text of the input without the lines that name its attached files.
     /// </summary>
     public string Text => MessageParts.Parse(Input.Text).Body;

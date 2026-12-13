@@ -206,6 +206,21 @@ public sealed class EnvironmentViewModelTests
     }
 
     [Fact]
+    public async Task CommitNameAndEmail_AreReadFromTheEnvironmentAndSentWhenTheSettingsClose()
+    {
+        EnvironmentViewModel model = Open(Current with { CommitName = "Ada", CommitEmail = "ada@example.com" });
+        await model.Load();
+        Assert.Equal(("Ada", "ada@example.com"), (model.CommitName, model.CommitEmail));
+
+        model.CommitName = " Ben ";
+        model.CommitEmail = string.Empty;
+        model.CloseCommand.Execute(null);
+        await Until(() => saved.Count == 1);
+
+        Assert.Equal(("Ben", null), (saved[0].CommitName, saved[0].CommitEmail));
+    }
+
+    [Fact]
     public async Task MaxWindowLimits_AreReadPerProviderAndSentClampedToOneToHundredWithOneDecimalWhenTheSettingsClose()
     {
         EnvironmentViewModel model = Open(Current with { ClaudeMaxWindowPercent = 80, CodexMaxWindowPercent = 85 });

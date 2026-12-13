@@ -691,14 +691,9 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
         string trimmed = name.Trim();
         string mail = email.Trim();
 
-        if ((trimmed.Length == 0) != (mail.Length == 0))
+        if (CommitIdentity.Problem(trimmed, mail) is { } problem)
         {
-            throw new RequestException("Enter both a commit name and email, or neither.");
-        }
-
-        if (trimmed.IndexOfAny(['<', '>', '\n', '\r']) >= 0 || (mail.Length > 0 && !Regex.IsMatch(mail, @"^[^\s<>@]+@[^\s<>@]+$")))
-        {
-            throw new RequestException("The commit name or email is not valid.");
+            throw new RequestException(problem);
         }
 
         using (await Lock(cancellation))

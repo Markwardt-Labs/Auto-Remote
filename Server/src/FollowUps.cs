@@ -249,7 +249,7 @@ internal interface IFollowUps : IWorkCompletion
 }
 
 /// <inheritdoc />
-internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null, Func<Guid, bool>? updating = null, ICommitCredits? credits = null) : IFollowUps
+internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null, Func<Guid, bool>? updating = null, ICommitCredits? credits = null, ISenderScope? senders = null) : IFollowUps
 {
     private readonly Lock gate = new();
 
@@ -1058,7 +1058,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             Following entry = Entry(id);
-            WorkStep step = Upcoming(entry, text) ?? new WorkStep { Source = ActivitySource.Send, Text = text ?? "Work the AI started by itself" };
+            WorkStep step = Upcoming(entry, text) ?? new WorkStep { Source = ActivitySource.Send, Text = text ?? "Work the AI started by itself", Sender = text is null ? null : senders?.Current?.Name };
 
             // A commit still to be made for earlier work goes along with this work, which takes the workspace first.
             if (entry is { Committed: { } earlier, IsCommitting: false })
@@ -1144,7 +1144,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             if (following.TryGetValue(id, out Following? entry) && entry.Step is { } step)
             {
-                journal.Note(id, step.Id, $"Also sent: {Cut(text, 300)}");
+                journal.Note(id, step.Id, $"Also sent{(senders?.Current is { } guest ? $" by {guest.Name}" : string.Empty)}: {Cut(text, 300)}");
             }
         }
     }
@@ -1746,7 +1746,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         if (entry.Logged.Add(step.Id))
         {
-            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Title = step.Title, Text = Cut(step.Text, textLimit), Outcome = outcome, Reason = reason });
+            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Sender = step.Sender, Title = step.Title, Text = Cut(step.Text, textLimit), Outcome = outcome, Reason = reason });
         }
 
         journal.Change(id, step.Id, current => current with { Outcome = outcome, Reason = reason, EndedAt = null });
@@ -1757,7 +1757,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         if (entry.Logged.Add(step.Id))
         {
-            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Title = step.Title, Text = Cut(step.Text, textLimit) });
+            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Sender = step.Sender, Title = step.Title, Text = Cut(step.Text, textLimit) });
         }
 
         journal.Change(id, step.Id, current => current with { Outcome = end.Outcome, Reason = reason, EndedAt = DateTimeOffset.UtcNow, NeedsAttention = needsAttention || end.Outcome != ActivityOutcome.Done && current.NeedsAttention });
@@ -2509,13 +2509,20 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             await savedInputs.SendNext(id, async input =>
             {
-                step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit };
+                step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit, Sender = input.Sender?.Name };
                 Expect(id, step);
-                await Send(workspace, step);
+                // Recorded before it is sent, so that what it changes is seen to be changed.
+                IReadOnlyList<Guid> tickets = credits is null ? [] : await credits.Sent(id, input.Id, input.Sender);
+                using IDisposable? from = senders?.As(input.Sender);
 
-                if (credits is not null)
+                try
                 {
-                    await credits.Sent(id, input.Id);
+                    await Send(workspace, step);
+                }
+                catch when (credits is not null)
+                {
+                    await credits.Withdraw(id, tickets);
+                    throw;
                 }
             }, stopping);
 

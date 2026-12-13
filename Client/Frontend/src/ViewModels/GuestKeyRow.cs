@@ -4,7 +4,8 @@ namespace Markwardt.AutoRemote.Client;
 /// One guest key in the list of a workspace's keys.
 /// </summary>
 /// <param name="Info">What the server knows about the key.</param>
-internal sealed record GuestKeyRow(GuestKeyInfo Info)
+/// <param name="IsEditing">Whether its name and email are being edited.</param>
+internal sealed record GuestKeyRow(GuestKeyInfo Info, bool IsEditing = false)
 {
     /// <summary>
     /// Gets the identifier of the key.

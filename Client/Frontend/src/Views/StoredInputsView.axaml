@@ -31,6 +31,7 @@
             <StackPanel VerticalAlignment="Center" Spacing="2">
               <TextBlock Name="StoredInputTime" Classes="muted" FontSize="11" Text="{Binding Input.Time, Converter={x:Static local:MessageConverters.Time}}"
                          ToolTip.Tip="{Binding Input.Time, Converter={x:Static local:MessageConverters.FullTime}}" />
+              <TextBlock Name="StoredInputSender" Text="{Binding Sender}" IsVisible="{Binding HasSender}" Classes="muted" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
               <TextBlock Name="StoredInputDetail" Text="{Binding Detail}" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource Warning}" FontSize="11" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="4" Margin="8,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Bottom">

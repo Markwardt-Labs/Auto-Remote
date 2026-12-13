@@ -54,7 +54,9 @@ body { background: var(--background); color: var(--text); font: 15px/1.4 system-
 .dialog-host:empty { display: none; }
 .server-dialog { position: absolute; inset: 0; z-index: 60; background: var(--background); }
 .offline-screen { flex: 1; min-height: 0; display: flex; }
-.guest-key { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.guest-key { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; overflow-wrap: anywhere; }
+.guest-key .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sender { font-size: 11px; font-weight: 600; color: var(--muted); }
 .shared-row { display: flex; gap: 6px; margin-bottom: 6px; }
 .shared-row .open { flex: 1; display: flex; justify-content: space-between; text-align: left; }
 .offline-screen .drawer { position: static; width: min(340px, 100%); flex: none; border-right: 1px solid var(--border); }
@@ -2088,6 +2090,7 @@ class Connection {
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
   createGuestKey(workspaceId, name, email, expiresAt, limit, force) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, limit: limit ?? undefined, force }); }
   setGuestKeyMerge(workspaceId, keyId, enabled) { return this.request("SetGuestKeyMerge", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
+  updateGuestKey(workspaceId, keyId, name, email) { return this.request("UpdateGuestKey", { workspaceId, keyId, name, email }).then(r => r.guestKeys); }
   revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
   updateLoop(workspaceId, loop, loopStartedAt) { return this.request("UpdateLoop", { workspaceId, loop, loopStartedAt }); }
@@ -3876,6 +3879,8 @@ class WorkspaceView {
     this.autoMergeSelect.value = settings.autoMerge ?? "Off";
     this.commitName.value = settings.commitName ?? "";
     this.commitEmail.value = settings.commitEmail ?? "";
+    this.commitName.placeholder = settings.globalCommitName ?? "";
+    this.commitEmail.placeholder = settings.globalCommitEmail ?? "";
 
     for (const [key, box] of Object.entries(this.switches)) {
       box.checked = !!settings[key];
@@ -5824,6 +5829,7 @@ class WorkspaceView {
 
     const { body, files } = splitAttachments(message.text);
     return h("div", { class: "msg user" }, h("div", { class: "bubble" },
+      ...(message.sender ? [h("div", { class: "sender" }, message.sender)] : []),
       ...(body.length > 0 ? [h("div", { class: "body" }, body)] : []),
       ...(files.length > 0 ? [h("div", { class: "attached" }, ...files.map(file => h("div", { class: "chip", title: file.path }, icon("attach"), h("span", { class: "name" }, file.name))))] : []),
       ...stamp));
@@ -6078,7 +6084,7 @@ class WorkspaceView {
     const card = h("div", { class: "stored-card" },
       content,
       h("div", { class: "stored-foot" },
-        h("div", { class: "stored-meta" }, when, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
+        h("div", { class: "stored-meta" }, when, entry.sender ? h("div", { class: "sender" }, entry.sender.name) : null, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
         h("div", { class: "stored-actions" },
           place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || place.first, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
           place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || place.last, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
@@ -8397,7 +8403,8 @@ class WorkspaceView {
       h("div", { class: "line" },
         h("span", { class: `outcome ${auto ? auto[1] : entry.outcome}` }, auto ? auto[0] : entry.outcome),
         entry.needsAttention ? h("span", { class: "flag" }, "Needs Attention") : null,
-        h("span", { title: new Date(entry.startedAt).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.startedAt))),
+        h("span", { title: new Date(entry.startedAt).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.startedAt)),
+        entry.sender ? h("span", { class: "sender" }, entry.sender) : null),
       h("div", { class: "title" }, entry.title));
     const details = h("button", { class: "flat icon", title: "Details", onclick: () => this.toggleActivity(entry.id) }, icon(open ? "retract" : "expand"));
     details.setAttribute("aria-expanded", String(open));
@@ -11243,6 +11250,8 @@ class AiEnvironmentScreen {
     };
     this.newInstructions = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
     this.statusMinutes = h("input", { type: "number", min: "1", max: "1440", step: "1" });
+    this.serverCommitName = this.text();
+    this.serverCommitEmail = this.text();
     const limitTip = "When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset";
     this.claudeMax = h("input", { type: "number", min: "1", max: "100", step: "any", title: limitTip });
     this.codexMax = h("input", { type: "number", min: "1", max: "100", step: "any", title: limitTip });
@@ -11287,6 +11296,9 @@ class AiEnvironmentScreen {
           this.field("Instructions", this.newInstructions)),
         section("Status",
           this.field("Status interval (minutes)", this.statusMinutes)),
+        section("Commits",
+          this.field("Commit Name", this.serverCommitName),
+          this.field("Commit Email", this.serverCommitEmail)),
         section("Saved prompts",
           this.promptEditor.element),
         section("Claude Code",
@@ -11359,6 +11371,8 @@ class AiEnvironmentScreen {
     this.newTracking.value = defaults.tracking ?? "Full";
     this.newInstructions.value = defaults.instructions ?? "";
     this.statusMinutes.value = environment.statusMinutes ?? 5;
+    this.serverCommitName.value = environment.commitName ?? "";
+    this.serverCommitEmail.value = environment.commitEmail ?? "";
     this.claudeMax.value = environment.claudeMaxWindowPercent ?? 95;
     this.codexMax.value = environment.codexMaxWindowPercent ?? 95;
     this.promptEditor.show(environment.savedPrompts ?? []);
@@ -11423,7 +11437,9 @@ class AiEnvironmentScreen {
       statusMinutes: this.statusMinutes.value.trim() === "" ? 5 : Math.min(1440, Math.max(1, Math.round(Number(this.statusMinutes.value)))),
       claudeMaxWindowPercent: this.percent(this.claudeMax),
       codexMaxWindowPercent: this.percent(this.codexMax),
-      savedPrompts: this.promptEditor.build()
+      savedPrompts: this.promptEditor.build(),
+      commitName: this.serverCommitName.value.trim() || undefined,
+      commitEmail: this.serverCommitEmail.value.trim() || undefined
     };
   }
 
@@ -12249,12 +12265,38 @@ class GuestKeysPanel {
 
       return h("div", { class: "guest-key" },
         h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, key.email), h("div", { class: "muted small" }, parts.join(", "))),
-        h("div", { style: "display:flex;gap:6px" },
+        this.editing?.id === key.id ? this.editor(key) : h("div", { class: "actions" },
           h("button", { hidden: key.isRevoked || !this.simple, onclick: () => this.toggleMerge(key) }, key.canMerge ? "Merge Access: On" : "Merge Access: Off"),
+          h("button", { hidden: key.isRevoked, onclick: () => this.edit(key) }, "Edit"),
           h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke")));
     });
     this.keys = keys;
     this.list.replaceChildren(...rows);
+  }
+
+  // What was typed is kept apart from the rows, which are drawn again when anything about the keys changes.
+  edit(key) {
+    this.editing = key ? { id: key.id, name: h("input", { type: "text", placeholder: "Name", value: key.label }), email: h("input", { type: "text", placeholder: "Email", value: key.email }) } : null;
+    this.show(this.keys);
+  }
+
+  editor(key) {
+    return h("div", { class: "stack tight" },
+      this.editing.name,
+      this.editing.email,
+      h("div", { style: "display:flex;gap:8px" },
+        h("button", { class: "block", onclick: () => this.edit(null) }, "Cancel"),
+        h("button", { class: "block primary", onclick: () => this.saveEdit(key) }, "Save")));
+  }
+
+  async saveEdit(key) {
+    this.error.set(null);
+    const result = await attempt(() => this.connection.updateGuestKey(this.workspaceId, key.id, this.editing.name.value.trim(), this.editing.email.value.trim()), this.error);
+
+    if (result.ok) {
+      this.editing = null;
+      this.show(result.value);
+    }
   }
 
   setSimple(simple) {

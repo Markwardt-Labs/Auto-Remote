@@ -252,7 +252,7 @@ internal interface IPromptService
 }
 
 /// <inheritdoc />
-internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null) : IPromptService
+internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISenderScope? senders = null) : IPromptService
 {
     private readonly ConcurrentDictionary<Guid, Live> lives = new();
 
@@ -563,7 +563,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             }
             else
             {
-                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow });
+                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow, Sender = senders?.Current?.Name });
             }
 
             // New work is told what it has to know, which the chat does not show; a message that joins work is told nothing.
@@ -1236,6 +1236,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             AutoMerge = workspace.AutoMerge,
             CommitName = workspace.CommitName,
             CommitEmail = workspace.CommitEmail,
+            GlobalCommitName = host.Get().CommitName,
+            GlobalCommitEmail = host.Get().CommitEmail,
             IsWebAllowed = session.Configuration.IsWebAllowed,
             IsImageGenerationAllowed = session.Configuration.IsImageGenerationAllowed,
             IsDelegationAllowed = workspace.AllowDelegation,

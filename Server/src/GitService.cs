@@ -898,6 +898,17 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 
     private string Message(GitOutput result) => (result.Error.Trim().Length > 0 ? result.Error : result.Output).Trim() is { Length: > 0 } text ? text : "Git failed.";
 
+    // The server names its own commits, so it does not take the names meant for the AI's (AgentCommits), which it may have inherited.
+    private void LeaveOutAgentCredit(ProcessStartInfo start)
+    {
+        if (int.TryParse(start.Environment.TryGetValue("GIT_CONFIG_COUNT", out string? given) ? given : null, out int count) && count > 0 && start.Environment.TryGetValue($"GIT_CONFIG_VALUE_{count - 1}", out string? last) && last?.EndsWith("credit.gitconfig", StringComparison.Ordinal) == true)
+        {
+            start.Environment.Remove($"GIT_CONFIG_KEY_{count - 1}");
+            start.Environment.Remove($"GIT_CONFIG_VALUE_{count - 1}");
+            start.Environment["GIT_CONFIG_COUNT"] = (count - 1).ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
     // Git in a virtual machine reports the machine's paths, which the server must not take at their word: one that leads out of the workspace fails the call.
     private GitOutput OnHost(string folder, IReadOnlyList<string> arguments, GitOutput result)
     {
@@ -938,6 +949,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
             start.ArgumentList.Add(argument);
         }
 
+        LeaveOutAgentCredit(start);
         CommitSignature? signature = scope?.For(folder);
 
         if (signature?.Author is { } author)

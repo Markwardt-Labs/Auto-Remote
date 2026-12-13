@@ -197,6 +197,16 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Gets the name that applies while the workspace has none, from the server settings.
+    /// </summary>
+    public string GlobalCommitName => pending.GlobalCommitName ?? string.Empty;
+
+    /// <summary>
+    /// Gets the email that applies while the workspace has none, from the server settings.
+    /// </summary>
+    public string GlobalCommitEmail => pending.GlobalCommitEmail ?? string.Empty;
+
+    /// <summary>
     /// Gets or sets the email that goes with <see cref="CommitName" />.
     /// </summary>
     public string CommitEmail
@@ -471,6 +481,8 @@ internal sealed class SettingsViewModel : ViewModelBase
         Raise(nameof(IsTracked));
         Raise(nameof(CommitName));
         Raise(nameof(CommitEmail));
+        Raise(nameof(GlobalCommitName));
+        Raise(nameof(GlobalCommitEmail));
         Raise(nameof(IsSandboxed));
         Raise(nameof(IsWebAllowed));
         Raise(nameof(IsImageGenerationAllowed));

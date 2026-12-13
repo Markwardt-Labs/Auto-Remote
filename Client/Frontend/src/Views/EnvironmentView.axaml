@@ -76,6 +76,15 @@
           </StackPanel>
         </Expander>
 
+        <Expander Classes="section" Header="Commits" IsExpanded="False">
+          <StackPanel Spacing="8" Margin="0,4,0,8">
+            <TextBlock Text="Commit Name" Classes="muted" />
+            <TextBox Name="ServerCommitNameBox" Text="{Binding CommitName}" />
+            <TextBlock Text="Commit Email" Classes="muted" />
+            <TextBox Name="ServerCommitEmailBox" Text="{Binding CommitEmail}" TextInputOptions.AutoCapitalization="False" />
+          </StackPanel>
+        </Expander>
+
         <Expander Classes="section" Header="Saved prompts" IsExpanded="False">
           <StackPanel Spacing="8" Margin="0,4,0,8">
             <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />

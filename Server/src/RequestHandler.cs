@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -91,6 +91,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     {
         guestKeysWithoutIsolation = config.GuestKeysWithoutIsolation;
         isolation?.Open(config);
+        agents?.Open(config.DataFolder);
 
         configurator?.Open(config);
 
@@ -162,7 +163,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             }
 
             // What git itself commits while a guest works with it, such as a merge commit, is the guest's.
-            using IDisposable? signed = guest is not null && versioningCommands.Contains(request.Command) ? credits?.Use(new CommitSignature { Author = new(guest.Label, guest.Email), Committer = new(guest.Label, guest.Email) }) : null;
+            using IDisposable? signed = guest is not null && versioningCommands.Contains(request.Command) ? credits?.Use(new CommitSignature { Author = Person(guest), Committer = Person(guest) }) : null;
+            // What this request gives the AI to do is shown as the guest's.
+            using IDisposable? from = senders?.As(guest is null ? null : Person(guest));
             RemoteResponse answer = await Dispatch(request, owner, cancellation);
             return (guest is not null && answer.Catalog is { } catalog ? answer with { Catalog = allowed.Narrow(catalog, guest.WorkspaceId) with { IsMergeDenied = guests?.CanMerge(guest.KeyId) != true } } : answer) with { Id = request.Id };
         }
@@ -515,22 +518,12 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     RequireAiInput(request);
                 }
 
-                await loops.Start(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), cancellation);
-
-                if (credits is not null)
-                {
-                    await credits.RecordLoop(RequireWorkspace(request), Requester(owner), true);
-                }
+                await WithLoop(RequireWorkspace(request), Requester(owner), true, () => loops.Start(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), cancellation));
 
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.UpdateLoop:
                 // It only changes what the loop does from its next run on, so it is taken whatever the workspace does.
-                await loops.Update(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), request.LoopStartedAt, cancellation);
-
-                if (credits is not null)
-                {
-                    await credits.RecordLoop(RequireWorkspace(request), Requester(owner), false);
-                }
+                await WithLoop(RequireWorkspace(request), Requester(owner), false, () => loops.Update(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), request.LoopStartedAt, cancellation));
 
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CancelLoop:
@@ -649,7 +642,6 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, History = (await prompts.History(RequireWorkspace(request), request.Before, request.Limit, request.Characters, cancellation)) with { LimitPause = guard.Get(RequireWorkspace(request)), AutoCommit = followUps.Get(RequireWorkspace(request)) } };
             case RemoteCommand.QueueInput:
                 IReadOnlyList<SavedInput> waiting = await followUps.Queue(RequireWorkspace(request), Require(request.Text, "text"), request.AutoCommit ?? true, cancellation);
-                await CreditQueued(RequireWorkspace(request), request.Text!, waiting, Requester(owner));
                 return new RemoteResponse { Id = 0, SavedInputs = waiting };
             case RemoteCommand.PauseWorkspace:
                 RequireAiInput(request);
@@ -770,6 +762,13 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, GuestKeys = Guests().List(RequireWorkspace(request)) };
             case RemoteCommand.SetGuestKeyMerge:
                 if (!await Guests().SetMerge(RequireWorkspace(request), request.KeyId ?? throw new RequestException("The request needs a key."), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation))
+                {
+                    throw new RequestException("The guest key no longer exists.");
+                }
+
+                return new RemoteResponse { Id = 0, GuestKeys = Guests().List(RequireWorkspace(request)) };
+            case RemoteCommand.UpdateGuestKey:
+                if (!await Guests().Update(RequireWorkspace(request), request.KeyId ?? throw new RequestException("The request needs a key."), Require(request.Name, "name"), Require(request.Email, "email"), cancellation))
                 {
                     throw new RequestException("The guest key no longer exists.");
                 }
@@ -932,7 +931,14 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await workspaces.Get(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, Scripts = scripts.List(RequireWorkspace(request)) };
             case RemoteCommand.RunScript:
-                await scripts.Run(await WorkspaceOf(request, cancellation), Require(request.Path, "path"), DisplayOf(request, owner), cancellation);
+                WorkspaceInfo scripted = await WorkspaceOf(request, cancellation);
+
+                if (credits is not null)
+                {
+                    await credits.Ran(scripted.Id, Requester(owner));
+                }
+
+                await scripts.Run(scripted, Require(request.Path, "path"), DisplayOf(request, owner), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.StopScript:
                 scripts.Stop(RequireWorkspace(request), Require(request.Path, "path"));
@@ -1175,7 +1181,10 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
     }
 
-    private Contributor Requester(object owner) => new() { Guest = admitted.TryGetValue(owner, out GuestGrant? guest) ? new(guest.Label, guest.Email) : null };
+    // The key is asked, since its name and email may have changed since the guest connected.
+    private GitPerson Person(GuestGrant guest) => guests?.Person(guest.KeyId) ?? new(guest.Label, guest.Email);
+
+    private Contributor Requester(object owner) => new() { Guest = admitted.TryGetValue(owner, out GuestGrant? guest) ? Person(guest) : null };
 
     private async Task<RemoteResponse> Credited(Guid id, Contributor who, Func<Task<RemoteResponse>> send)
     {
@@ -1185,7 +1194,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
 
         // Recorded before the work is sent, so that it cannot end before its author is known.
-        StoredCredit? previous = await credits.Record(id, who);
+        Guid ticket = await credits.Record(id, who);
         bool sent = false;
 
         try
@@ -1198,28 +1207,30 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         {
             if (!sent)
             {
-                await credits.Restore(id, previous);
+                await credits.Withdraw(id, [ticket]);
             }
         }
     }
 
-    private async Task CreditQueued(Guid id, string text, IReadOnlyList<SavedInput> saved, Contributor who)
+    // Recorded before the loop is told, since it may run at once.
+    private async Task WithLoop(Guid id, Contributor who, bool anew, Func<Task> action)
     {
         if (credits is null)
         {
+            await action();
             return;
         }
 
-        SavedInput? added = saved.Where(input => input.IsQueued && input.Text.Trim() == text.Trim() && !credits.HasQueued(id, input.Id)).MaxBy(input => input.Time);
+        IReadOnlyList<Contributor> previous = await credits.RecordLoop(id, who, anew);
 
-        if (added is null)
+        try
         {
-            // It was sent right away, so it is part of the work under way.
-            await credits.Record(id, who);
+            await action();
         }
-        else
+        catch
         {
-            await credits.RecordQueued(id, added.Id, who);
+            await credits.SetLoop(id, previous);
+            throw;
         }
     }
 
@@ -1234,8 +1245,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             return;
         }
 
-        StoredCredit? previous = await credits.Record(id, null);
-        await credits.SetMerger(id, Requester(owner));
+        Contributor? previous = await credits.SetMerger(id, Requester(owner));
 
         try
         {
@@ -1243,7 +1253,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
         catch
         {
-            await credits.Restore(id, previous);
+            await credits.SetMerger(id, previous);
             throw;
         }
     }

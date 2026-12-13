@@ -654,5 +654,10 @@ public enum RemoteCommand
     /// <summary>
     /// Gives the steps to configure the server's computer for isolated workspaces by hand: the script and the command that runs it; owner only.
     /// </summary>
-    GetIsolationInstructions
+    GetIsolationInstructions,
+
+    /// <summary>
+    /// Changes the name and email of the guest key in <c>keyId</c> to <c>name</c> and <c>email</c>; answered with the keys in <c>guestKeys</c>. Only the owner may.
+    /// </summary>
+    UpdateGuestKey
 }

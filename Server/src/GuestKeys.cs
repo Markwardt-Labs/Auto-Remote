@@ -53,6 +53,25 @@ internal interface IGuestKeys
     Task<bool> SetMerge(Guid workspaceId, Guid keyId, bool canMerge, CancellationToken cancellation);
 
     /// <summary>
+    /// Changes the name and email of who a key is for.
+    /// </summary>
+    /// <param name="workspaceId">The workspace of the key.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="label">The name.</param>
+    /// <param name="email">The email.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns><see langword="false" /> if the workspace has no such key.</returns>
+    /// <exception cref="RequestException">The name or email cannot be used.</exception>
+    Task<bool> Update(Guid workspaceId, Guid keyId, string label, string email, CancellationToken cancellation);
+
+    /// <summary>
+    /// Tells the name and email of who a key is for, as they are now.
+    /// </summary>
+    /// <param name="keyId">The key.</param>
+    /// <returns>Them, or <see langword="null" /> when there is no such key.</returns>
+    GitPerson? Person(Guid keyId);
+
+    /// <summary>
     /// Tells whether a key may merge pending changes.
     /// </summary>
     /// <param name="keyId">The key.</param>
@@ -135,19 +154,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     /// <inheritdoc />
     public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation)
     {
-        string trimmed = label.Trim();
-
-        if (trimmed.Length == 0 || trimmed.Length > maxLabel || trimmed.IndexOfAny(['<', '>', '\n', '\r']) >= 0)
-        {
-            throw new RequestException($"The name must be 1 to {maxLabel} characters without angle brackets.");
-        }
-
-        string mail = email.Trim();
-
-        if (mail.Length > maxEmail || !address.IsMatch(mail))
-        {
-            throw new RequestException("Enter an email address for the key.");
-        }
+        (string trimmed, string mail) = Checked(label, email);
 
         if (expiresAt is { } end && end <= time.GetUtcNow())
         {
@@ -238,6 +245,35 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
+    public async Task<bool> Update(Guid workspaceId, Guid keyId, string label, string email, CancellationToken cancellation)
+    {
+        (string trimmed, string mail) = Checked(label, email);
+
+        lock (gate)
+        {
+            if (keys.FirstOrDefault(key => key.Id == keyId && key.WorkspaceId == workspaceId) is not { } found)
+            {
+                return false;
+            }
+
+            found.Label = trimmed;
+            found.Email = mail;
+        }
+
+        await Save(cancellation);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public GitPerson? Person(Guid keyId)
+    {
+        lock (gate)
+        {
+            return keys.FirstOrDefault(key => key.Id == keyId) is { } found ? new GitPerson(found.Label, Address(found.Id, found.Email)) : null;
+        }
+    }
+
+    /// <inheritdoc />
     public bool CanMerge(Guid keyId)
     {
         lock (gate)
@@ -302,6 +338,25 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     // A key made before keys had an email still tells its holder apart from others.
+    private (string Name, string Email) Checked(string label, string email)
+    {
+        string trimmed = label.Trim();
+
+        if (trimmed.Length == 0 || trimmed.Length > maxLabel || trimmed.IndexOfAny(['<', '>', '\n', '\r']) >= 0)
+        {
+            throw new RequestException($"The name must be 1 to {maxLabel} characters without angle brackets.");
+        }
+
+        string mail = email.Trim();
+
+        if (mail.Length > maxEmail || !address.IsMatch(mail))
+        {
+            throw new RequestException("Enter an email address for the key.");
+        }
+
+        return (trimmed, mail);
+    }
+
     private string Address(Guid id, string email) => email.Length > 0 ? email : $"{id:N}@guest.auto-remote";
 
     private string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
@@ -397,9 +452,9 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         public Guid WorkspaceId { get; init; }
 
-        public string Label { get; init; } = string.Empty;
+        public string Label { get; set; } = string.Empty;
 
-        public string Email { get; init; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
 
         public DateTimeOffset CreatedAt { get; init; }
 

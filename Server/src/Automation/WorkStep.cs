@@ -21,6 +21,11 @@ internal sealed record WorkStep
     public required string Text { get; init; }
 
     /// <summary>
+    /// Gets the name of the guest whose work it is, or <see langword="null" /> for the owner's and the server's own.
+    /// </summary>
+    public string? Sender { get; init; }
+
+    /// <summary>
     /// Gets whether it asks for its own changes to be committed, or <see langword="null" /> when it says nothing about that, as a sent message does.
     /// </summary>
     public bool? Commit { get; init; }

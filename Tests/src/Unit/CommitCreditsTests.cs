@@ -12,7 +12,8 @@ public sealed class CommitCreditsTests
         });
         workspaces.Setup(x => x.GetOwner(id)).Returns(() => owner);
         workspaces.Setup(x => x.Get(id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = id, Folder = "/work", Service = AiService.Local });
-        credits = new CommitCredits(workspaces.Object, git.Object, Mock.Of<IEventHub>(), new CommitScope(_ => null));
+        git.Setup(x => x.Run(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>())).ReturnsAsync(new GitOutput(1, string.Empty, string.Empty));
+        credits = new CommitCredits(workspaces.Object, git.Object, Mock.Of<IEventHub>(), new CommitScope(_ => null), () => server, agents.Object);
     }
 
     private readonly Guid id = Guid.NewGuid();
@@ -20,6 +21,8 @@ public sealed class CommitCreditsTests
     private readonly Mock<IWorkspaceManager> workspaces = new();
 
     private readonly Mock<IGitService> git = new();
+
+    private readonly Mock<IAgentCommits> agents = new();
 
     private readonly CommitCredits credits;
 
@@ -32,6 +35,8 @@ public sealed class CommitCreditsTests
     private GitPerson? owner = new("Boss", "boss@example.com");
 
     private StoredCredit? credit;
+
+    private GitPerson? server;
 
     private void Credited(CommitSignature signature, GitPerson? author, GitPerson? committer, params GitPerson[] coAuthors)
     {
@@ -76,6 +81,7 @@ public sealed class CommitCreditsTests
     public async Task Committed_StartsTheNextWorkAnew()
     {
         await credits.Record(id, ada);
+        await credits.Automatic(id, CancellationToken.None);
         await credits.Committed(id);
         await credits.Record(id, ben);
 
@@ -107,34 +113,79 @@ public sealed class CommitCreditsTests
     public async Task Sent_CreditsWhoQueuedAndRewordedAnInputOnceItIsSent()
     {
         Guid input = Guid.NewGuid();
-        await credits.RecordQueued(id, input, ada);
         await credits.RecordQueued(id, input, ben);
 
-        Assert.True(credits.HasQueued(id, input));
         Credited(await credits.Automatic(id, CancellationToken.None), owner, owner);
-        await credits.Sent(id, input);
-        Assert.False(credits.HasQueued(id, input));
+        await credits.Sent(id, input, ada.Guest);
         Credited(await credits.Automatic(id, CancellationToken.None), ada.Guest, owner, ben.Guest!);
+        Assert.Empty(credit!.Queued);
+    }
+
+    [Fact]
+    public async Task Automatic_WithoutAWorkspaceNameUsesTheServers()
+    {
+        owner = null;
+        server = new("Server", "server@example.com");
+
+        Credited(await credits.Automatic(id, CancellationToken.None), server, server);
     }
 
     [Fact]
     public async Task Automatic_AfterACommitCreditsWhoRunsTheLoop()
     {
         await credits.RecordLoop(id, ada, true);
-        await credits.Committed(id);
+        await credits.Run(id);
 
         Credited(await credits.Automatic(id, CancellationToken.None), ada.Guest, owner);
+        await credits.Automatic(id, CancellationToken.None);
+        await credits.Committed(id);
         await credits.RecordLoop(id, ben, true);
+        await credits.Run(id);
         Credited(await credits.Automatic(id, CancellationToken.None), ben.Guest, owner);
     }
 
     [Fact]
-    public async Task Restore_TakesBackRefusedWork()
+    public async Task Withdraw_TakesBackRefusedWork()
     {
-        StoredCredit? previous = await credits.Record(id, ada);
-        await credits.Restore(id, previous);
+        Guid ticket = await credits.Record(id, ada);
+        await credits.Withdraw(id, [ticket]);
 
         Credited(await credits.Automatic(id, CancellationToken.None), owner, owner);
+    }
+
+    [Fact]
+    public async Task Automatic_LeavesOutWorkThatChangedNoFiles()
+    {
+        string tree = "one";
+        git.Setup(x => x.Run("/work", It.Is<IReadOnlyList<string>>(arguments => arguments[0] == "rev-parse"), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>())).ReturnsAsync(new GitOutput(0, "/nowhere/index\n", string.Empty));
+        git.Setup(x => x.Run("/work", It.IsAny<IReadOnlyList<string>>(), It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<CancellationToken>(), It.IsAny<TimeSpan?>())).ReturnsAsync(() => new GitOutput(0, tree, string.Empty));
+
+        await credits.Record(id, ada);
+        await credits.Automatic(id, CancellationToken.None);
+        await credits.Record(id, ben);
+        tree = "two";
+
+        Credited(await credits.Automatic(id, CancellationToken.None), ben.Guest, owner);
+    }
+
+    [Fact]
+    public async Task Run_PutsTheLoopsOwnerAheadOfWhoJoins()
+    {
+        await credits.RecordLoop(id, ada, true);
+        await credits.Record(id, ben);
+        await credits.Run(id);
+
+        Credited(await credits.Automatic(id, CancellationToken.None), ada.Guest, owner, ben.Guest!);
+        Assert.Equal(ada.Guest, credits.LoopSender(id));
+    }
+
+    [Fact]
+    public async Task Record_GivesAgentsTheNamesUntilTheWorkIsWithdrawn()
+    {
+        Guid ticket = await credits.Record(id, ada);
+        agents.Verify(x => x.Write("/work", It.Is<CommitSignature>(signature => signature.Author == ada.Guest && signature.Committer == ada.Guest), It.IsAny<CancellationToken>()));
+        await credits.Withdraw(id, [ticket]);
+        agents.Verify(x => x.Clear("/work", It.IsAny<CancellationToken>()));
     }
 
     [Fact]

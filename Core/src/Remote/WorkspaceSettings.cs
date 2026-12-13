@@ -46,6 +46,16 @@ public sealed record WorkspaceSettings
     public string? CommitEmail { get; init; }
 
     /// <summary>
+    /// Gets the name the server settings give, which applies while the workspace has none of its own; read only.
+    /// </summary>
+    public string? GlobalCommitName { get; init; }
+
+    /// <summary>
+    /// Gets the email that goes with <see cref="GlobalCommitName" />; read only.
+    /// </summary>
+    public string? GlobalCommitEmail { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the AI may read the web and search it.
     /// </summary>
     public bool IsWebAllowed { get; init; }

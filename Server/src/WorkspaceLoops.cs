@@ -69,7 +69,7 @@ internal interface IWorkspaceLoops
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null) : IWorkspaceLoops
+internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null, ICommitCredits? credits = null, ISenderScope? senders = null) : IWorkspaceLoops
 {
     private readonly ConcurrentDictionary<Guid, LoopRun> loops = new();
 
@@ -474,7 +474,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 Turn(id, run, true);
                 LoopSettings sent = run.Settings;
                 string? before = sent.IntervalSeconds == 0 ? await Fingerprint(id) : null;
-                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null };
+                GitPerson? guest = credits?.LoopSender(id);
+                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null, Sender = guest?.Name };
                 TaskCompletionSource<WorkEnd> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 IFollowUps? followed = following?.Invoke();
 
@@ -496,9 +497,14 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 WorkTicket? ticket = null;
                 bool yielded = false;
                 bool began = true;
+                IReadOnlyList<Guid> tickets = [];
 
                 try
                 {
+                    // Recorded before the run is sent, so that what it changes is seen to be changed.
+                    tickets = credits is null ? [] : await credits.Run(id);
+                    using IDisposable? from = senders?.As(guest);
+
                     if (queue is null)
                     {
                         await prompts.Prompt(id, sent.Prompt, true, CancellationToken.None);
@@ -568,6 +574,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
                 {
                     followed?.NotSent(id, step.Id);
+
+                    if (credits is not null)
+                    {
+                        await credits.Withdraw(id, tickets);
+                    }
 
                     if (run.Over)
                     {

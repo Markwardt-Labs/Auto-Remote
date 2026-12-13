@@ -67,4 +67,9 @@ public sealed record SavedInput
     /// </summary>
     [JsonIgnore]
     public string AutoCommitTip => AutoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.";
+
+    /// <summary>
+    /// Gets the guest who queued it, or <see langword="null" /> for the owner.
+    /// </summary>
+    public GitPerson? Sender { get; init; }
 }

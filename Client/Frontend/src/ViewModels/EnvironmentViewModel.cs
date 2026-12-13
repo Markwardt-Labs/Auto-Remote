@@ -73,6 +73,10 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
 
     private string localImageServer = string.Empty;
 
+    private string commitName = string.Empty;
+
+    private string commitEmail = string.Empty;
+
     private decimal? statusMinutes = 5;
 
     private Choice<LocalWorkMode> selectedWorkMode;
@@ -570,6 +574,24 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     public SavedPromptListViewModel SavedPrompts { get; } = new();
 
     /// <summary>
+    /// Gets or sets the name the owner's commits are made with in workspaces that set none.
+    /// </summary>
+    public string CommitName
+    {
+        get => commitName;
+        set => Set(ref commitName, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the email that goes with <see cref="CommitName" />.
+    /// </summary>
+    public string CommitEmail
+    {
+        get => commitEmail;
+        set => Set(ref commitEmail, value ?? string.Empty);
+    }
+
+    /// <summary>
     /// Gets or sets how often, in minutes, the AI is told to report its status in every workspace that has no interval of its own; empty restores the default of 5.
     /// </summary>
     public decimal? StatusMinutes
@@ -654,7 +676,9 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
             DelegatedTaskLimit = delegatedTaskLimit is { } tasks ? (int)Math.Clamp(Math.Round(tasks), 1, 16) : 1,
             ClaudeMaxWindowPercent = Percent(claudeMaxWindowPercent),
             CodexMaxWindowPercent = Percent(codexMaxWindowPercent),
-            SavedPrompts = SavedPrompts.Build()
+            SavedPrompts = SavedPrompts.Build(),
+            CommitName = Blank(commitName),
+            CommitEmail = Blank(commitEmail)
         };
     }
 
@@ -681,6 +705,8 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         clearOpenAiApiKey = false;
         localImageServer = environment.LocalImageServer;
         statusMinutes = environment.StatusMinutes;
+        commitName = environment.CommitName ?? string.Empty;
+        commitEmail = environment.CommitEmail ?? string.Empty;
         selectedWorkMode = WorkModes.First(choice => choice.Value == environment.LocalWorkMode);
         delegatedTaskLimit = environment.DelegatedTaskLimit;
         claudeMaxWindowPercent = (decimal)environment.ClaudeMaxWindowPercent;

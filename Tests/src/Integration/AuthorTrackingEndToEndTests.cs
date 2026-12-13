@@ -13,6 +13,8 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
 
     private readonly GitPerson ben = new("Ben", "ben@example.com");
 
+    private readonly ManualResetEventSlim loopMayEnd = new(true);
+
     private SwarmTestServer server = null!;
 
     private IServerConnection Connection => server.Connection;
@@ -36,13 +38,27 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
 
             string[] words = text.Split(' ', 3);
 
+            if (words[0] == "commit")
+            {
+                // The AI's own git, which only has what the server's process would pass down to it.
+                File.WriteAllText(Path.Combine(session.WorkspacePath!, words[1]), words[2] + "\n");
+                Own(session.WorkspacePath!, "add", "-A");
+                Own(session.WorkspacePath!, "commit", "--quiet", "-m", "AI made");
+            }
+
             if (words[0] == "write")
             {
                 File.WriteAllText(Path.Combine(session.WorkspacePath!, words[1]), words[2] + "\n");
             }
 
-            return [new PromptMessageEvent { Text = "done" }];
+            return text.StartsWith("write loop.txt", StringComparison.Ordinal) ? Held() : [new PromptMessageEvent { Text = "done" }];
         };
+    }
+
+    private IEnumerable<PromptEvent> Held()
+    {
+        loopMayEnd.Wait(TimeSpan.FromSeconds(30));
+        yield return new PromptMessageEvent { Text = "done" };
     }
 
     public async Task DisposeAsync()
@@ -56,6 +72,21 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         GitOutput result = await git.Run(folder, ["-c", "user.name=t", "-c", "user.email=t@t", .. arguments], CancellationToken.None);
         Assert.True(result.ExitCode == 0, result.Error + result.Output);
         return result.Output.Trim();
+    }
+
+    private void Own(string folder, params string[] arguments)
+    {
+        ProcessStartInfo start = new("git", arguments) { WorkingDirectory = folder, RedirectStandardError = true };
+
+        foreach ((string name, string value) in server.Agents.Environment)
+        {
+            start.Environment[name] = value;
+        }
+
+        using Process process = Process.Start(start)!;
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, error);
     }
 
     private async Task<(WorkspaceInfo Workspace, string Folder)> Project(TrackingMode tracking)
@@ -229,4 +260,115 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         // Asked to be brought in when it was made, so who asked for it is who it is committed by.
         Credited(await Newest(workspace.Id, "done"), ada, ada);
     }
+
+    [Fact]
+    public async Task AQuestionThatChangesNothingEarnsNoCredit()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        await File.WriteAllTextAsync(Path.Combine(folder, "hand.txt"), "1\n");
+
+        await guest.Prompt(workspace.Id, "what is this?", none);
+        await Idle(workspace.Id);
+        await Connection.QueueInput(workspace.Id, "write owner.txt 2", true, none);
+
+        Credited(await Newest(workspace.Id, "Save the work"), owner, owner);
+    }
+
+    [Fact]
+    public async Task WhatTheAiCommitsItselfCreditsThoseWhoseWorkItIsAndTheRepositorysHooksStillRun()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Full);
+        string hook = Path.Combine(folder, ".git", "hooks", "commit-msg");
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'Checked-by: repository' >> \"$1\"\n");
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        await Connection.Prompt(workspace.Id, "write owner.txt 1", none);
+        await SwarmTestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "owner.txt"))));
+        await Idle(workspace.Id);
+
+        await guest.Prompt(workspace.Id, "commit guest.txt 2", none);
+
+        Credited(await Newest(workspace.Id, "AI made"), owner, ada, ada);
+        Assert.Contains("Checked-by: repository", await Git(folder, "log", "-1", "--format=%B"));
+        Assert.Equal("Machine", await Git(folder, "config", "--local", "user.name"));
+    }
+
+    [Fact]
+    public async Task MessagesAndActivityNameTheGuestWhoSentThem()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+
+        await guest.Prompt(workspace.Id, "write guest.txt 1", none);
+        await Idle(workspace.Id);
+        await Connection.Prompt(workspace.Id, "write owner.txt 2", none);
+        await Idle(workspace.Id);
+        await guest.QueueInput(workspace.Id, "write queued.txt 3", false, none);
+        await SwarmTestServer.Until(async () => (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.Count(entry => entry.Text == "write queued.txt 3") > 0);
+
+        ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
+        Assert.Equal([ada.Name, null, ada.Name], history.Messages.Where(message => message.Role == MessageRole.User).Select(message => message.Sender));
+        Assert.Equal(ada.Name, (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.First(entry => entry.Text == "write queued.txt 3").Sender);
+    }
+
+    [Fact]
+    public async Task AKeysNewNameAndEmailCreditWhatItsGuestDoesNext()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        GuestKeyInfo key = Assert.Single(await Connection.ListGuestKeys(workspace.Id, none));
+        GitPerson renamed = new("Ada L", "ada@new.example.com");
+        await Assert.ThrowsAsync<RemoteException>(() => guest.UpdateGuestKey(workspace.Id, key.Id, "Other", "other@example.com", none));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.UpdateGuestKey(workspace.Id, key.Id, "Ada L", "no", none));
+
+        Assert.Contains(await Connection.UpdateGuestKey(workspace.Id, key.Id, renamed.Name, renamed.Email, none), found => found.Label == renamed.Name && found.Email == renamed.Email);
+        await File.WriteAllTextAsync(Path.Combine(folder, "b.txt"), "2\n");
+        await guest.GitCommit(workspace.Id, "Renamed", none);
+
+        Credited(await Newest(workspace.Id, "Renamed"), renamed, renamed);
+    }
+
+    [Fact]
+    public async Task TheServersNameAndEmailApplyWhereAWorkspaceSetsNone()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Full);
+        GitPerson everywhere = new("Server Owner", "server@example.com");
+        await Connection.SetAiEnvironment((await Connection.GetAiEnvironment(none)) with { CommitName = everywhere.Name, CommitEmail = everywhere.Email }, none);
+        WorkspaceSettings settings = await Connection.GetWorkspaceSettings(workspace.Id, none);
+        Assert.Equal((everywhere.Name, everywhere.Email), (settings.GlobalCommitName, settings.GlobalCommitEmail));
+        await Connection.SetWorkspaceSettings(workspace.Id, settings with { CommitName = null, CommitEmail = null }, none);
+        await File.WriteAllTextAsync(Path.Combine(folder, "b.txt"), "2\n");
+
+        await Connection.GitCommit(workspace.Id, "Everywhere", none);
+
+        Credited(await Newest(workspace.Id, "Everywhere"), everywhere, everywhere);
+    }
+
+    [Fact]
+    public async Task AnOwnersPromptDuringAGuestsLoopDoesNotTakeItsPlace()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        loopMayEnd.Reset();
+        await guest.StartLoop(workspace.Id, new LoopSettings { Prompt = "write loop.txt 1", Condition = LoopCondition.Runs, Runs = 1, AutoCommit = true }, none);
+        await SwarmTestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "loop.txt"))));
+
+        await Connection.Prompt(workspace.Id, "what is it doing?", none);
+        loopMayEnd.Set();
+
+        Credited(await Newest(workspace.Id, "Save the work"), ada, owner);
+    }
 }
+

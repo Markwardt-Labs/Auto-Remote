@@ -290,6 +290,7 @@
                         <Panel Margin="0,8">
                           <Border Name="UserEntry" Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="6" Padding="12,8">
                             <StackPanel Spacing="8">
+                              <TextBlock Name="MessageSender" Text="{Binding Sender}" IsVisible="{Binding Sender, Converter={x:Static ObjectConverters.IsNotNull}}" Classes="muted" FontSize="11" FontWeight="SemiBold" />
                               <local:ScrollSafeTextBlock Text="{Binding Text, Converter={x:Static local:MessageConverters.Body}}" TextWrapping="Wrap" Foreground="{DynamicResource Text}"
                                                    IsVisible="{Binding Text, Converter={x:Static local:MessageConverters.HasBody}}" />
                               <ItemsControl ItemsSource="{Binding Text, Converter={x:Static local:MessageConverters.Files}}" IsVisible="{Binding Text, Converter={x:Static local:MessageConverters.HasFiles}}">
@@ -712,6 +713,7 @@
                                   <TextBlock Text="{Binding Outcome}" Classes="outcome" Classes.bad="{Binding IsBad}" Classes.pause="{Binding IsPause}" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
                                   <TextBlock Text="Needs Attention" Classes="needsAttention" IsVisible="{Binding NeedsAttention}" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" />
                                   <TextBlock Text="{Binding Time}" Classes="muted" FontSize="11" />
+                                  <TextBlock Text="{Binding Sender}" IsVisible="{Binding HasSender}" Classes="muted" FontSize="11" FontWeight="SemiBold" Margin="8,0,0,0" />
                                 </WrapPanel>
                                 <TextBlock Text="{Binding Title}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
                               </StackPanel>
@@ -1058,9 +1060,9 @@
                   <TextBlock Name="TrackingError" Text="{Binding TrackingError}" IsVisible="{Binding HasTrackingError}" Classes="error" TextWrapping="Wrap" />
                   <StackPanel Spacing="8" IsVisible="{Binding IsTracked}">
                     <TextBlock Text="Commit Name" Classes="muted" />
-                    <TextBox Name="CommitNameBox" Text="{Binding CommitName}" />
+                    <TextBox Name="CommitNameBox" Text="{Binding CommitName}" PlaceholderText="{Binding GlobalCommitName}" />
                     <TextBlock Text="Commit Email" Classes="muted" />
-                    <TextBox Name="CommitEmailBox" Text="{Binding CommitEmail}" />
+                    <TextBox Name="CommitEmailBox" Text="{Binding CommitEmail}" PlaceholderText="{Binding GlobalCommitEmail}" />
                   </StackPanel>
                   <StackPanel Spacing="8" IsVisible="{Binding IsSimple}">
                     <TextBlock Text="Auto Merge" Classes="muted" />
@@ -1205,15 +1207,26 @@
                   <ItemsControl ItemsSource="{Binding Keys}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
-                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,6">
-                          <StackPanel Grid.Column="0" Spacing="2">
+                        <StackPanel Spacing="4" Margin="0,0,0,8">
+                          <StackPanel Spacing="2">
                             <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Email}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Binding Summary}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                           </StackPanel>
-                          <local:TouchButton Grid.Column="1" Content="{Binding MergeText}" Margin="0,0,6,0" HorizontalAlignment="Right" IsVisible="{Binding $parent[ItemsControl].DataContext.IsSimple}" Command="{Binding $parent[ItemsControl].DataContext.ToggleMergeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
-                          <local:TouchButton Grid.Column="2" Content="Revoke" Classes="danger" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.RevokeCommand}" CommandParameter="{Binding}" VerticalAlignment="Center" />
-                        </Grid>
+                          <WrapPanel IsVisible="{Binding !IsEditing}">
+                            <local:TouchButton Content="{Binding MergeText}" Margin="0,0,6,4" IsVisible="{Binding $parent[ItemsControl].DataContext.IsSimple}" Command="{Binding $parent[ItemsControl].DataContext.ToggleMergeCommand}" CommandParameter="{Binding}" />
+                            <local:TouchButton Content="Edit" Margin="0,0,6,4" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.EditCommand}" CommandParameter="{Binding}" />
+                            <local:TouchButton Content="Revoke" Margin="0,0,0,4" Classes="danger" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.RevokeCommand}" CommandParameter="{Binding}" />
+                          </WrapPanel>
+                          <StackPanel Spacing="8" IsVisible="{Binding IsEditing}">
+                            <TextBox Text="{Binding $parent[ItemsControl].DataContext.EditedLabel}" PlaceholderText="Name" />
+                            <TextBox Text="{Binding $parent[ItemsControl].DataContext.EditedEmail}" PlaceholderText="Email" TextInputOptions.AutoCapitalization="False" />
+                            <Grid ColumnDefinitions="*,8,*">
+                              <local:TouchButton Grid.Column="0" Content="Cancel" Command="{Binding $parent[ItemsControl].DataContext.CancelEditCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                              <local:TouchButton Grid.Column="2" Content="Save" Classes="primary" Command="{Binding $parent[ItemsControl].DataContext.SaveEditCommand}" CommandParameter="{Binding}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                            </Grid>
+                          </StackPanel>
+                        </StackPanel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
