@@ -30,6 +30,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         GuestKeys = new GuestKeysViewModel(connection, workspace.Id);
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
+        GuestKeys.NamingChanged += () =>
+        {
+            _ = Chat.Resync();
+            _ = Activity.Load();
+        };
         Activity.Opened += entry =>
         {
             Tab = WorkspaceTab.Chat;

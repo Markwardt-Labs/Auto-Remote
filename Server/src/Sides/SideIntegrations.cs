@@ -82,7 +82,7 @@ internal interface ISideIntegrations
 }
 
 /// <inheritdoc />
-internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, ISwarmService? swarm = null, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, Func<Guid, string, Task<string?>>? remote = null, IFailureKinds? failures = null, ICommitCredits? credits = null) : ISideIntegrations
+internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, ISwarmService? swarm = null, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, Func<Guid, string, Task<string?>>? remote = null, IFailureKinds? failures = null, ICommitCredits? credits = null, ISenderScope? senders = null) : ISideIntegrations
 {
     private readonly TimeSpan every = interval ?? TimeSpan.FromSeconds(5);
 
@@ -178,7 +178,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
                 throw new RequestException("Tasks the side session delegated are still under way, or their results have not reached its AI yet. Cancel or discard them, or let them finish first.");
             }
 
-            await workspaces.UpdateSide(id, current => current with { State = SideSessionState.Integrating, Integration = new StoredIntegration { Id = integrationId }, MarkedComplete = false, Error = null, UnsentTask = null });
+            await workspaces.UpdateSide(id, current => current with { State = SideSessionState.Integrating, Integration = new StoredIntegration { Id = integrationId, Senders = senders?.Current ?? [] }, MarkedComplete = false, Error = null, UnsentTask = null });
 
             // A prompt takes the workspace before it looks at the state, so one of the two sees the other.
             if (Busy(id) is { } started)
@@ -582,7 +582,9 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
         string request = sessionsToBring.Count == 1
             ? sessionsToBring[0].Integration.Request!
             : $"Bring these {sessionsToBring.Count} side sessions into this workspace. Decide how to combine them, together or one after another, and confirm each one you finished.\n\n{string.Join("\n\n---\n\n", sessionsToBring.Select(entry => entry.Integration.Request))}";
-        WorkStep step = new() { Id = sessionsToBring[0].Integration.StepId, Source = ActivitySource.BringIn, Text = request, Commit = commit, Preface = sessionsToBring.Any(entry => entry.Integration.Interrupted) ? restarted : null };
+        IReadOnlyList<Contributor> askedBy = [.. sessionsToBring.SelectMany(entry => entry.Integration.Senders).Distinct()];
+        using IDisposable? from = senders?.As(askedBy);
+        WorkStep step = new() { Id = sessionsToBring[0].Integration.StepId, Source = ActivitySource.BringIn, Sender = askedBy.Label, Text = request, Commit = commit, Preface = sessionsToBring.Any(entry => entry.Integration.Interrupted) ? restarted : null };
 
         try
         {

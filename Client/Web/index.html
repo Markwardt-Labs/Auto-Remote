@@ -3756,7 +3756,7 @@ class WorkspaceView {
     this.renameButton.hidden = !!this.info.isIsolated;
     this.relocateButton.hidden = !!this.info.isIsolated;
     this.isolation = new IsolationPanel(this.connection, this.info.id);
-    this.guestKeys = new GuestKeysPanel(this.connection, this.info.id);
+    this.guestKeys = new GuestKeysPanel(this.connection, this.info.id, () => this.resync());
     this.guestKeys.setSimple(this.isSimple());
     this.settingsPane = h("div", { class: "pane settings" },
       h("div", { class: "inner stack tight" },
@@ -5816,7 +5816,7 @@ class WorkspaceView {
     if (message.isPause || message.isResume) {
       const kind = message.isPause ? "pause" : "resume";
       const resume = h("button", { class: "primary resume-note", hidden: true, onclick: () => this.resumeAutomation() }, "Resume");
-      return h("div", { class: `msg commit ${kind}` }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon(kind), message.isPause ? "Pause" : "Resume"), h("div", { class: "text" }, message.text), ...(message.isPause ? [resume] : []), ...stamp));
+      return h("div", { class: `msg commit ${kind}` }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon(kind), message.isPause ? "Pause" : "Resume", message.sender ? h("span", { class: "sender" }, message.sender) : null), h("div", { class: "text" }, message.text), ...(message.isPause ? [resume] : []), ...stamp));
     }
 
     if (message.isNotice) {
@@ -12190,7 +12190,9 @@ class IsolationSetupPanel {
 
 // The guest keys of one workspace, as its owner sees them in its settings. A new key shows once, as an invitation to copy, because the server keeps only a hash of it.
 class GuestKeysPanel {
-  constructor(connection, workspaceId) {
+  // Told once a key was created, changed or revoked, which changes who the chat, the activity and the queue name.
+  constructor(connection, workspaceId, namingChanged = () => {}) {
+    this.namingChanged = namingChanged;
     this.connection = connection;
     this.workspaceId = workspaceId;
     this.error = new ErrorLine();
@@ -12296,6 +12298,7 @@ class GuestKeysPanel {
     if (result.ok) {
       this.editing = null;
       this.show(result.value);
+      this.namingChanged();
     }
   }
 
@@ -12370,6 +12373,7 @@ class GuestKeysPanel {
       const [host, port] = splitAddress(this.connection.address);
       this.warn(null);
       this.show(result.value.guestKeys);
+      this.namingChanged();
       this.invitation.value = formatInvitation(host, port, result.value.guestKey);
       this.invitationBox.hidden = false;
       this.label.value = "";
@@ -12387,6 +12391,7 @@ class GuestKeysPanel {
 
     if (result.ok) {
       this.show(result.value);
+      this.namingChanged();
     }
   }
 }

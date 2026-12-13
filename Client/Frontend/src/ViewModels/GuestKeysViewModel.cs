@@ -75,6 +75,11 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     private string? invitation;
 
     /// <summary>
+    /// Raised once a key was created, changed or revoked, which changes who the chat, the activity and the queue name.
+    /// </summary>
+    public event Action? NamingChanged;
+
+    /// <summary>
     /// Gets a value indicating whether the keys can be managed, which a guest's connection cannot.
     /// </summary>
     public bool CanManage { get; }
@@ -345,6 +350,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
             {
                 Warning = null;
                 Show(result.Keys);
+                NamingChanged?.Invoke();
                 (string host, int port) = Split(connection.Address);
                 Invitation = new Invitation(host, port, result.Secret).ToString();
                 Label = string.Empty;
@@ -386,6 +392,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
         if (key is not null && await Attempt(async () => read = await connection.UpdateGuestKey(workspaceId, key.Id, editedLabel.Trim(), editedEmail.Trim(), CancellationToken.None)) && read is not null)
         {
             Show(read);
+            NamingChanged?.Invoke();
         }
     }
 
@@ -406,6 +413,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
         if (key is not null && await Attempt(async () => read = await connection.RevokeGuestKey(workspaceId, key.Id, CancellationToken.None)) && read is not null)
         {
             Show(read);
+            NamingChanged?.Invoke();
         }
     }
 

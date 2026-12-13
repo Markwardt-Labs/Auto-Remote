@@ -259,6 +259,45 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
 
         // Asked to be brought in when it was made, so who asked for it is who it is committed by.
         Credited(await Newest(workspace.Id, "done"), ada, ada);
+
+        // It was brought in by itself once its work was over.
+        Assert.Null(Assert.Single((await Connection.GetHistory(workspace.Id, null, null, null, none)).Messages, message => message.Role == MessageRole.User).Sender);
+    }
+
+    [Fact]
+    public async Task BringingInByHandNamesWhoAsked()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        server.Ai = (session, prompt) =>
+        {
+            if (prompt.Text.StartsWith("Integrate the side session", StringComparison.Ordinal))
+            {
+                File.Copy(Path.Combine(Regex.Match(prompt.Text, "Its files are in (.+?)\\. Its change list").Groups[1].Value, "side.txt"), Path.Combine(folder, "side.txt"), true);
+                PromptTool finish = session.Transient.Tools.Single(tool => tool.Name == "finish_integration");
+                string id = Regex.Match(prompt.Text, "integration ([0-9a-f]{12})").Groups[1].Value;
+                return [new PromptMessageEvent { Text = Task.Run(() => finish.Handler(JsonSerializer.SerializeToElement(new { integration_id = id }), CancellationToken.None)).GetAwaiter().GetResult() }];
+            }
+
+            if (prompt.Text.StartsWith("write", StringComparison.Ordinal))
+            {
+                File.WriteAllText(Path.Combine(session.WorkspacePath!, "side.txt"), "made\n");
+            }
+
+            return [new PromptMessageEvent { Text = "done" }];
+        };
+
+        WorkspaceInfo side = await guest.CreateSideSession(workspace.Id, "fix", SideSessionStart.Commit, "write side.txt made", false, none);
+
+        await SwarmTestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(side.Folder, "side.txt"))));
+        await Idle(side.Id);
+
+        await Connection.IntegrateSideSession(side.Id, none);
+
+        ChatMessage? asked = null;
+        await SwarmTestServer.Until(async () => (asked = (await Connection.GetHistory(workspace.Id, null, null, null, none)).Messages.FirstOrDefault(message => message.Role == MessageRole.User)) is not null);
+        Assert.Equal(owner.Name, asked!.Sender);
     }
 
     [Fact]
@@ -316,7 +355,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         await SwarmTestServer.Until(async () => (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.Count(entry => entry.Text == "write queued.txt 3") > 0);
 
         ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
-        Assert.Equal([ada.Name, null, ada.Name], history.Messages.Where(message => message.Role == MessageRole.User).Select(message => message.Sender));
+        Assert.Equal([ada.Name, owner.Name, ada.Name], history.Messages.Where(message => message.Role == MessageRole.User).Select(message => message.Sender));
         Assert.Equal(ada.Name, (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.First(entry => entry.Text == "write queued.txt 3").Sender);
     }
 
@@ -369,6 +408,100 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         loopMayEnd.Set();
 
         Credited(await Newest(workspace.Id, "Save the work"), ada, owner);
+    }
+
+    [Fact]
+    public async Task InAWorkspaceWithNoGuestKeyNothingIsNamed()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
+        await Connection.Prompt(workspace.Id, "write owner.txt 1", none);
+        await Idle(workspace.Id);
+        await Connection.PauseWorkspace(workspace.Id, none);
+        await Connection.QueueInput(workspace.Id, "write queued.txt 2", false, none);
+
+        Assert.All((await Connection.GetHistory(workspace.Id, null, null, null, none)).Messages, message => Assert.Null(message.Sender));
+        Assert.All((await Connection.GetActivity(workspace.Id, null, 50, none)).Entries, entry => Assert.Null(entry.Sender));
+        Assert.Null(Assert.Single(await Connection.GetSavedInputs(workspace.Id, none)).Sender);
+    }
+
+    [Fact]
+    public async Task WithAGuestKeyTheOwnerIsNamedTooAndAfterItIsRevokedNobodyIs()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
+        await Connection.Prompt(workspace.Id, "write before.txt 1", none);
+        await Idle(workspace.Id);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        List<RemoteEvent> heard = [];
+        Connection.EventReceived += remoteEvent =>
+        {
+            lock (heard)
+            {
+                heard.Add(remoteEvent);
+            }
+        };
+
+        await Connection.Prompt(workspace.Id, "write owner.txt 2", none);
+        await Idle(workspace.Id);
+        await Connection.PauseWorkspace(workspace.Id, none);
+        await Connection.QueueInput(workspace.Id, "write queued.txt 3", false, none);
+
+        ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
+        Assert.Equal([owner.Name, owner.Name], history.Messages.Where(message => message.Role == MessageRole.User).Select(message => message.Sender));
+        ChatMessage pause = Assert.Single(history.Messages, message => message.IsPause);
+        Assert.Equal((owner.Name, "Paused."), (pause.Sender, pause.Text));
+        ActivityEntry paused = Assert.Single((await Connection.GetActivity(workspace.Id, null, 50, none)).Entries, entry => entry.Source == ActivitySource.UserPause);
+        Assert.Equal((owner.Name, "Paused."), (paused.Sender, paused.Title));
+        Assert.Equal(owner.Name, Assert.Single(await Connection.GetSavedInputs(workspace.Id, none)).Sender?.Name);
+        await SwarmTestServer.Until(() =>
+        {
+            lock (heard)
+            {
+                return Task.FromResult(heard.Any(remoteEvent => remoteEvent.Message is { Role: MessageRole.User, Sender: "Boss" }));
+            }
+        });
+
+        await Connection.RevokeGuestKey(workspace.Id, Assert.Single(await Connection.ListGuestKeys(workspace.Id, none)).Id, none);
+
+        ChatHistory after = await Connection.GetHistory(workspace.Id, null, null, null, none);
+        Assert.All(after.Messages, message => Assert.Null(message.Sender));
+        Assert.Equal("Paused by you.", Assert.Single(after.Messages, message => message.IsPause).Text);
+        Assert.Null(Assert.Single(await Connection.GetSavedInputs(workspace.Id, none)).Sender);
+    }
+
+    [Fact]
+    public async Task WhatHappensByItselfHasNoName()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+
+        await Connection.QueueInput(workspace.Id, "write owner.txt 1", true, none);
+        await Newest(workspace.Id, "Save the work");
+        await Idle(workspace.Id);
+
+        ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
+        Assert.Null(Assert.Single(history.Messages, message => message.IsCommit).Sender);
+        Assert.Equal(owner.Name, Assert.Single(history.Messages, message => message.Role == MessageRole.User).Sender);
+    }
+
+    [Fact]
+    public async Task TheFirstTaskOfASideSessionNamesWhoMadeIt()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+
+        WorkspaceInfo mine = await Connection.CreateSideSession(workspace.Id, "mine", SideSessionStart.Commit, "write mine.txt 1", false, none);
+        WorkspaceInfo theirs = await guest.CreateSideSession(workspace.Id, "theirs", SideSessionStart.Commit, "write theirs.txt 2", false, none);
+
+        foreach ((WorkspaceInfo session, string name) in new[] { (mine, owner.Name), (theirs, ada.Name) })
+        {
+            ChatMessage? task = null;
+            await SwarmTestServer.Until(async () => (task = (await Connection.GetHistory(session.Id, null, null, null, none)).Messages.FirstOrDefault(message => message.Role == MessageRole.User)) is not null);
+            Assert.Equal(name, task!.Sender);
+        }
     }
 }
 

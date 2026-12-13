@@ -130,7 +130,7 @@ internal interface ISideSessions
 }
 
 /// <inheritdoc />
-internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRepository repository, IWorkspaceStore store, IPromptService prompts, IWorkQueue queue, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IWorkspaceWatcher watcher, IEventHub events, ILog log, Func<IFollowUps?>? following = null, ICommitCredits? credits = null) : ISideSessions
+internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRepository repository, IWorkspaceStore store, IPromptService prompts, IWorkQueue queue, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IWorkspaceWatcher watcher, IEventHub events, ILog log, Func<IFollowUps?>? following = null, ICommitCredits? credits = null, ISenderScope? senders = null) : ISideSessions
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> locks = new();
 
@@ -188,6 +188,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
     private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, Contributor? author, CancellationToken cancellation)
     {
+        IReadOnlyList<Contributor> askedBy = senders?.Current ?? [];
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
 
         if (main.Side is not null)
@@ -239,7 +240,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             try
             {
-                await Make(main, id, start, continuation, knowledge ?? main.Id, title is null ? author : null, work.Cancel.Token);
+                await Make(main, id, start, continuation, knowledge ?? main.Id, title is null ? author : null, askedBy, work.Cancel.Token);
             }
             catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
             {
@@ -275,7 +276,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             work.Done.TrySetResult();
             work.Cancel.Dispose();
-            _ = Task.Run(() => SetUp(id, task, setting), CancellationToken.None);
+            _ = Task.Run(() => SetUp(id, task, askedBy, setting), CancellationToken.None);
             return made;
         }
         finally
@@ -486,7 +487,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         return string.Join('\n', lines);
     }
 
-    private async Task Make(WorkspaceInfo main, Guid id, SideSessionStart start, SideSessionContinuation? continuation, Guid knowledge, Contributor? asked, CancellationToken cancellation)
+    private async Task Make(WorkspaceInfo main, Guid id, SideSessionStart start, SideSessionContinuation? continuation, Guid knowledge, Contributor? asked, IReadOnlyList<Contributor> askedBy, CancellationToken cancellation)
     {
         StoredSideSession side = workspaces.GetSide(id) ?? throw new RequestException("The side session no longer exists.");
         // Git is not cut off by a removal: what it makes is removed whole once it is done.
@@ -561,7 +562,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
     }
 
     // Runs after the session was returned: what the workspace wants copied and run in it, and then its first task. Removing the session meanwhile ends it.
-    private async Task SetUp(Guid id, string? task, Making work)
+    private async Task SetUp(Guid id, string? task, IReadOnlyList<Contributor> askedBy, Making work)
     {
         try
         {
@@ -605,7 +606,8 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             }
 
             // The task a session is started with is done by itself, so its AI is told nobody may be there.
-            WorkStep step = new() { Source = ActivitySource.Send, Text = task, Preface = "This is the task this side session was started with." };
+            using IDisposable? from = senders?.As(askedBy);
+            WorkStep step = new() { Source = ActivitySource.Send, Text = task, Sender = askedBy.Label, Preface = "This is the task this side session was started with." };
             IFollowUps? followed = following?.Invoke();
             followed?.Expect(id, step);
 

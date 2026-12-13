@@ -474,8 +474,9 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 Turn(id, run, true);
                 LoopSettings sent = run.Settings;
                 string? before = sent.IntervalSeconds == 0 ? await Fingerprint(id) : null;
-                GitPerson? guest = credits?.LoopSender(id);
-                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null, Sender = guest?.Name };
+                // A run is from whoever set the loop.
+                IReadOnlyList<Contributor> setBy = [new Contributor { Guest = credits?.LoopSender(id) }];
+                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null, Sender = setBy.Label };
                 TaskCompletionSource<WorkEnd> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 IFollowUps? followed = following?.Invoke();
 
@@ -503,7 +504,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 {
                     // Recorded before the run is sent, so that what it changes is seen to be changed.
                     tickets = credits is null ? [] : await credits.Run(id);
-                    using IDisposable? from = senders?.As(guest);
+                    using IDisposable? from = senders?.As(setBy);
 
                     if (queue is null)
                     {

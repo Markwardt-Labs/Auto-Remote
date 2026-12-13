@@ -388,6 +388,7 @@
                               <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="lineIcon" Data="{StaticResource PauseIconGeometry}" MaxWidth="11" MaxHeight="11" VerticalAlignment="Center" />
                                 <TextBlock Text="Pause" Classes="muted" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Sender}" IsVisible="{Binding Sender, Converter={x:Static ObjectConverters.IsNotNull}}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
                               </StackPanel>
                               <local:ScrollSafeTextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource Text}" />
                               <local:TouchButton Name="PauseResumeButton" Content="Resume" Classes="primary" FontSize="12" Padding="10,5" HorizontalAlignment="Left" Command="{Binding $parent[local:HomeView].DataContext.Active.Chat.ResumeCommand}">
@@ -413,6 +414,7 @@
                               <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Path Classes="lineIcon" Data="{StaticResource ResumeIconGeometry}" MaxWidth="11" MaxHeight="11" VerticalAlignment="Center" />
                                 <TextBlock Text="Resume" Classes="muted" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Sender}" IsVisible="{Binding Sender, Converter={x:Static ObjectConverters.IsNotNull}}" Classes="muted" FontSize="11" VerticalAlignment="Center" />
                               </StackPanel>
                               <local:ScrollSafeTextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource Text}" />
                               <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}"

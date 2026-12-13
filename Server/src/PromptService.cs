@@ -436,7 +436,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     public void NoteAuto(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsAutoPause = !resumed, IsAutoResume = resumed });
 
     /// <inheritdoc />
-    public void NoteUser(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsPause = !resumed, IsResume = resumed });
+    public void NoteUser(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Sender = senders?.Current.Label, Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsPause = !resumed, IsResume = resumed });
 
     /// <inheritdoc />
     public void ShowAs(Guid id, string text, Action shown) => replaced[(id, text)] = shown;
@@ -563,7 +563,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             }
             else
             {
-                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow, Sender = senders?.Current?.Name });
+                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow, Sender = senders?.Current.Label });
             }
 
             // New work is told what it has to know, which the chat does not show; a message that joins work is told nothing.

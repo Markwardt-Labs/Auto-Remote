@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -164,9 +164,21 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
             // What git itself commits while a guest works with it, such as a merge commit, is the guest's.
             using IDisposable? signed = guest is not null && versioningCommands.Contains(request.Command) ? credits?.Use(new CommitSignature { Author = Person(guest), Committer = Person(guest) }) : null;
-            // What this request gives the AI to do is shown as the guest's.
-            using IDisposable? from = senders?.As(guest is null ? null : Person(guest));
+            // What this request gives the AI to do is shown as whoever sent it.
+            using IDisposable? from = senders?.As([Requester(owner)]);
+
+            if (names is not null && request.WorkspaceId is { } asked)
+            {
+                await names.Prepare(asked, cancellation);
+            }
+
             RemoteResponse answer = await Dispatch(request, owner, cancellation);
+
+            if (names is not null && request.WorkspaceId is { } session)
+            {
+                answer = names.Name(session, answer);
+            }
+
             return (guest is not null && answer.Catalog is { } catalog ? answer with { Catalog = allowed.Narrow(catalog, guest.WorkspaceId) with { IsMergeDenied = guests?.CanMerge(guest.KeyId) != true } } : answer) with { Id = request.Id };
         }
         catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)

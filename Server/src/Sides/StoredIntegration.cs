@@ -6,6 +6,11 @@ namespace Markwardt.AutoRemote.Server;
 internal sealed record StoredIntegration
 {
     /// <summary>
+    /// Gets who asked for it to be brought in; empty when that happens by itself.
+    /// </summary>
+    public IReadOnlyList<Contributor> Senders { get; init; } = [];
+
+    /// <summary>
     /// Gets the identifier the main AI finishes it with, new for every time an integration is started.
     /// </summary>
     public required string Id { get; init; }

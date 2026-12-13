@@ -518,7 +518,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | `isQueued` | bool, optional | `true` for a queued input, which the server sends by itself; omitted for `false`. `TakeSavedInput` answers it without this. |
 | `autoCommit` | bool | Whether the work the input starts is committed; `true` unless turned off. |
 | `error` | string, optional | Why the recording could not be turned into text; omitted otherwise. |
-| `sender` | object, optional | `name` and `email` of the guest who queued it; omitted for the owner. |
+| `sender` | object, optional | Who queued it, by `name` (`email` is empty), on queued inputs of a workspace with a guest key. |
 
 **error** (items of `errors`, and the `errors` of `ErrorsChanged` events)
 
@@ -532,7 +532,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | Property | Type | Meaning |
 | --- | --- | --- |
 | `role` | string | Author: `User` (the person using the client) or `Assistant` (the AI). |
-| `sender` | string, optional | The name of the guest who sent a `User` message; omitted for the owner. |
+| `sender` | string, optional | In a workspace with a guest key, who sent a `User` message or paused or resumed, the owner included; omitted for what happened by itself and in every other workspace. |
 | `text` | string | The message text. |
 | `isWork` | bool, optional | `true` for work the AI did on the way, a tool call as one short line made by the server from the tool and its arguments (`Read src/Program.cs`, `Run dotnet build`, `Write notes.md (12 lines)`; a tool without a wording of its own is its name with up to three short arguments), its result as a count or one short line that never carries the content (`→ 120 lines`, `→ 3 matches`, `→ Failed: no such file`, `→ No output`), or the reasoning of the AI (also `isThought`). Omitted for what the user or the AI said. Always `Assistant`. Published as `MessageAdded` events whatever the workspace shows; a client that does not show the work ignores them. |
 | `isThought` | bool, optional | `true` for the reasoning of the AI, always work too (so only shown with the work): the text it reasoned, cut at 20,000 characters, with the time it started, stored and published when the reasoning ends in the place it happened. A client that streamed `MessageDelta` pieces with `thought` replaces them with this message. Omitted for everything else. |
@@ -776,7 +776,7 @@ The server pushes events to every authenticated connection, as responses with `i
 | `startedAt`, `endedAt` | string | When the work started and ended; `endedAt` is omitted while it has not. |
 | `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, and `UserPause` or `UserResume` for the user's own pause or resume, in `title`. |
 | `title`, `text` | string | A short line naming the work, and what the AI was asked, cut when long. |
-| `sender` | string, optional | The name of the guest whose work it is; omitted for the owner's and the server's own. |
+| `sender` | string, optional | In a workspace with a guest key, whose work, pause or resume it is, the owner included; omitted for what happened by itself and in every other workspace. |
 | `outcome` | string | `Running`, `Waiting`, `Done`, `Unfinished`, `Failed` or `Stopped`. |
 | `reason` | string, optional | Why it did not end well or waits. |
 | `report` | string, optional | The AI's final reply. |

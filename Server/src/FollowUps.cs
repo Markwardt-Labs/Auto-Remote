@@ -607,6 +607,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     /// <inheritdoc />
     public async Task PauseByUser(Guid id, CancellationToken cancellation)
     {
+        IReadOnlyList<Contributor> by = senders?.Current ?? [];
         bool working = activity.Get(id) == WorkspaceState.Working || prompts.IsBusy(id);
         bool wasStopped;
 
@@ -630,11 +631,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         if (!working)
         {
-            MarkUser(id, false, "Paused by you.");
+            MarkUser(id, false, "Paused by you.", by);
             return;
         }
 
-        prompts.ShowAs(id, pausePrompt, () => MarkUser(id, false, "Paused by you."));
+        prompts.ShowAs(id, pausePrompt, () => MarkUser(id, false, "Paused by you.", by));
 
         try
         {
@@ -670,6 +671,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     /// <inheritdoc />
     public async Task ResumeByUser(Guid id, CancellationToken cancellation)
     {
+        IReadOnlyList<Contributor> by = senders?.Current ?? [];
         bool tell;
 
         lock (gate)
@@ -691,7 +693,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 Entry(id).IsPausedAi = false;
             }
 
-            prompts.ShowAs(id, resumePrompt, () => MarkUser(id, true, "Resumed by you."));
+            prompts.ShowAs(id, resumePrompt, () => MarkUser(id, true, "Resumed by you.", by));
 
             try
             {
@@ -719,17 +721,18 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
         else
         {
-            MarkUser(id, true, "Resumed by you.");
+            MarkUser(id, true, "Resumed by you.", by);
         }
 
         Resume(id);
     }
 
-    private void MarkUser(Guid id, bool resumed, string text)
+    private void MarkUser(Guid id, bool resumed, string text, IReadOnlyList<Contributor> by)
     {
+        using IDisposable? from = senders?.As(by);
         prompts.NoteUser(id, resumed, text);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.UserResume : ActivitySource.UserPause, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
+        journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.UserResume : ActivitySource.UserPause, Sender = by.Label, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
     }
 
     /// <inheritdoc />
@@ -1058,7 +1061,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             Following entry = Entry(id);
-            WorkStep step = Upcoming(entry, text) ?? new WorkStep { Source = ActivitySource.Send, Text = text ?? "Work the AI started by itself", Sender = text is null ? null : senders?.Current?.Name };
+            WorkStep step = Upcoming(entry, text) ?? new WorkStep { Source = ActivitySource.Send, Text = text ?? "Work the AI started by itself", Sender = text is null ? null : senders?.Current.Label };
 
             // A commit still to be made for earlier work goes along with this work, which takes the workspace first.
             if (entry is { Committed: { } earlier, IsCommitting: false })
@@ -1144,7 +1147,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             if (following.TryGetValue(id, out Following? entry) && entry.Step is { } step)
             {
-                journal.Note(id, step.Id, $"Also sent{(senders?.Current is { } guest ? $" by {guest.Name}" : string.Empty)}: {Cut(text, 300)}");
+                journal.Note(id, step.Id, SenderLabel.AlsoSent(senders?.Current.Label, Cut(text, 300)));
             }
         }
     }
@@ -2509,11 +2512,12 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             await savedInputs.SendNext(id, async input =>
             {
-                step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit, Sender = input.Sender?.Name };
+                IReadOnlyList<Contributor> queuedBy = [new Contributor { Guest = input.Sender }];
+                step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit, Sender = queuedBy.Label };
                 Expect(id, step);
                 // Recorded before it is sent, so that what it changes is seen to be changed.
                 IReadOnlyList<Guid> tickets = credits is null ? [] : await credits.Sent(id, input.Id, input.Sender);
-                using IDisposable? from = senders?.As(input.Sender);
+                using IDisposable? from = senders?.As(queuedBy);
 
                 try
                 {

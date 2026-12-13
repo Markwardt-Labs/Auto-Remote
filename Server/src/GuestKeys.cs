@@ -65,6 +65,13 @@ internal interface IGuestKeys
     Task<bool> Update(Guid workspaceId, Guid keyId, string label, string email, CancellationToken cancellation);
 
     /// <summary>
+    /// Tells whether a workspace has a key that was not revoked, so that it is shared.
+    /// </summary>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <returns><see langword="true" /> if it has.</returns>
+    bool IsShared(Guid workspaceId);
+
+    /// <summary>
     /// Tells the name and email of who a key is for, as they are now.
     /// </summary>
     /// <param name="keyId">The key.</param>
@@ -262,6 +269,15 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         await Save(cancellation);
         return true;
+    }
+
+    /// <inheritdoc />
+    public bool IsShared(Guid workspaceId)
+    {
+        lock (gate)
+        {
+            return keys.Any(key => key.WorkspaceId == workspaceId && !key.IsRevoked);
+        }
     }
 
     /// <inheritdoc />

@@ -1,37 +1,49 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Which guest the work sent at the moment comes from, so that its messages and activity can name them.
+/// Who the work sent at the moment comes from, so that its messages and activity can name them.
 /// </summary>
 internal interface ISenderScope
 {
     /// <summary>
-    /// Gets the guest, or <see langword="null" /> for the owner or the server itself.
+    /// Gets who it comes from, the owner being a contributor that is no guest; empty for what happens by itself.
     /// </summary>
-    GitPerson? Current { get; }
+    IReadOnlyList<Contributor> Current { get; }
 
     /// <summary>
-    /// Sets the guest for the calling flow until disposed.
+    /// Sets who work comes from, for the calling flow until disposed. What the flow started and leaves running no longer sees them afterwards, so it is not taken for theirs.
     /// </summary>
-    /// <param name="guest">The guest, or <see langword="null" /> for the owner or the server.</param>
+    /// <param name="senders">Who it comes from; empty for what happens by itself.</param>
     /// <returns>What ends it.</returns>
-    IDisposable As(GitPerson? guest);
+    IDisposable As(IReadOnlyList<Contributor> senders);
 }
 
 /// <inheritdoc />
 internal sealed class SenderScope : ISenderScope
 {
-    private readonly AsyncLocal<GitPerson?> current = new();
+    private readonly AsyncLocal<Held?> current = new();
 
     /// <inheritdoc />
-    public GitPerson? Current => current.Value;
+    public IReadOnlyList<Contributor> Current => current.Value is { IsOver: false } held ? held.Senders : [];
 
     /// <inheritdoc />
-    public IDisposable As(GitPerson? guest)
+    public IDisposable As(IReadOnlyList<Contributor> senders)
     {
-        GitPerson? before = current.Value;
-        current.Value = guest;
-        return new Restore(() => current.Value = before);
+        Held? before = current.Value;
+        Held held = new(senders);
+        current.Value = held;
+        return new Restore(() =>
+        {
+            held.IsOver = true;
+            current.Value = before;
+        });
+    }
+
+    private sealed class Held(IReadOnlyList<Contributor> senders)
+    {
+        public IReadOnlyList<Contributor> Senders { get; } = senders;
+
+        public bool IsOver { get; set; }
     }
 
     private sealed class Restore(Action end) : IDisposable

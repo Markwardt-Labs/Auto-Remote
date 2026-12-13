@@ -33,12 +33,23 @@ internal static class Program
         ILog log = new ConsoleLog();
         IFolderBrowser folders = new FolderBrowser();
         IWorkspaceStore store = new WorkspaceStore();
-        IEventHub events = new EventHub();
+        IWorkspaceManager? known = null;
+        IGuestKeys guestKeys = new GuestKeys(TimeProvider.System);
+        IPrompterHost? environment = null;
+        IGitService? folderGit = null;
+        ISenderNames names = new SenderNames(
+            id => guestKeys.IsShared(known!.GetSide(id)?.ParentId ?? id),
+            id => known!.GetOwner(id) ?? environment!.Get().Owner,
+            async (id, cancel) => (await folderGit!.Run((await known!.Get(id, cancel)).Folder, ["config", "user.name"], cancel)).Output.Trim());
+        IEventHub events = new NamedEventHub(new EventHub(), names);
         IIsolation isolation = new Isolation(settings => new Incus(new CommandRunner(), settings.Isolation, settings.IncusCommand), new CommandRunner(), log);
         IPrompterHost host = new PrompterHost(null, null, null, null, isolation);
         IWorkspaceManager workspaces = new WorkspaceManager(store, folders, events, host);
+        known = workspaces;
+        environment = host;
         ICommitScope commitScope = new CommitScope(folder => workspaces.OwnerAt(folder) ?? host.Get().Owner);
         IGitService git = new GitService(isolation, commitScope);
+        folderGit = git;
         ISenderScope senders = new SenderScope();
         IAgentCommits agents = new AgentCommits(git, Environment.SetEnvironmentVariable);
         ICommitCredits credits = new CommitCredits(workspaces, git, events, commitScope, () => host.Get().Owner, agents);
@@ -81,18 +92,17 @@ internal static class Program
         ISwarmLink link = new SwarmLink(swarmBook, courier, exchange, dialer, log);
         IWorkspaceWatcher watcher = new WorkspaceWatcher(events, log);
         ISideSessionRepository sideRepository = new SideSessionRepository(git);
-        ISideSessions sideSessions = new SideSessions(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, events, log, () => followUps, credits);
+        ISideSessions sideSessions = new SideSessions(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, events, log, () => followUps, credits, senders);
         IActivityLog journal = new ActivityLog(events, log);
         bringIns = new SwarmBringIns(swarmBook, coordinator, repository, workspaces, prompts, queue, activity, guard, snapshots, events, log, sideSessions, () => followUps, journal, id => integrations!.Reopen(id));
         ISwarmService swarm = new SwarmService(swarmBook, courier, worker, coordinator, bringIns, new SwarmDrive(swarmBook, exchange), link, dialer, workspaces, store, log);
-        integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, events, log, swarm, null, null, () => followUps, journal, bringIns.Finish, null, credits);
+        integrations = new SideIntegrations(workspaces, sideSessions, sideRepository, prompts, queue, activity, loops, scripts, guard, snapshots, events, log, swarm, null, null, () => followUps, journal, bringIns.Finish, null, credits, senders);
         IAutomationStore automation = new AutomationStore(log);
         followUps = new FollowUps(workspaces, savedInputs, prompts, queue, activity, versioning, git, loops, guard, events, journal, automation, new FailureKinds(), swarm.IsAwaited, id => integrations.IsDelivering(id) || bringIns.IsDelivering(id) || swarm.IsDelegated(id), null, integrations.Reopen, swarm.IsDelegated, updates.IsSuspended, credits, senders);
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
-        IGuestKeys guestKeys = new GuestKeys(TimeProvider.System);
         IGuestPermissions guestPermissions = new GuestPermissions(id => workspaces.GetSide(id)?.ParentId);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents);
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents, names);
         IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys, guestPermissions), Console.Out);
         int code;
 
