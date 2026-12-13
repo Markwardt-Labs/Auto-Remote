@@ -22,4 +22,4 @@ What people do themselves (git actions, stops and cancellations, merging, markin
 
 ## Isolation policy
 
-A key needs an isolated workspace: creation is refused otherwise, and a request with `isolated` makes the workspace isolated first (clients offer Make Isolated beside the key's fields). An isolated workspace needs no confirmation. The owner can opt out with `guestKeysWithoutIsolation` (default off); keys for a non-isolated workspace then need the client to confirm the warning (`force`).
+A key needs an isolated workspace: creation is refused otherwise, and a request with `isolated` makes the workspace isolated first. Clients do not send it: isolating cannot be undone, so it is only done from the Isolation settings, and `allowsGuestKeys` of `GetIsolation` tells them to say why no key can be created instead of offering the key's fields. An isolated workspace needs no confirmation. The owner can opt out with `guestKeysWithoutIsolation` (default off); keys for a non-isolated workspace then need the client to confirm the warning (`force`).

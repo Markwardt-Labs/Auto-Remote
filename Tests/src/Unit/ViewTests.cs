@@ -147,12 +147,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Window window = new() { Width = width, Height = 4800, Content = new EnvironmentView { DataContext = environment } };
             window.Show();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Expander section = window.GetVisualDescendants().OfType<Expander>().Single(expander => Equals(expander.Header, "Swarm"));
-            section.IsExpanded = true;
+            environment.Tabs.Selected = "Swarm";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
             Expand(window);
             window.UpdateLayout();
             SwarmView shown = window.GetVisualDescendants().OfType<SwarmView>().Single();
-            string[] switches = [.. shown.GetVisualDescendants().OfType<ToggleSwitch>().Where(toggle => toggle.IsEffectivelyVisible).Select(toggle => toggle.Content?.ToString() ?? string.Empty)];
+            string[] switches = [.. shown.GetVisualDescendants().OfType<CheckBox>().Where(toggle => toggle.IsEffectivelyVisible).Select(toggle => toggle.Content?.ToString() ?? string.Empty)];
             bool revoke = window.GetVisualDescendants().OfType<Button>().Any(button => button.IsEffectivelyVisible && Equals(button.Content, "Revoke Server"));
             model.OpenTaskCommand.Execute(model.Tasks[0]);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -198,7 +199,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Expand(window);
             window.UpdateLayout();
             bool lockedNote = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "This workspace runs a task delegated by another server, so its settings cannot be changed.");
-            List<ToggleSwitch> found = [.. window.GetVisualDescendants().OfType<ToggleSwitch>().Where(item => item.IsEffectivelyVisible)];
+            List<CheckBox> found = [.. window.GetVisualDescendants().OfType<CheckBox>().Where(item => item.IsEffectivelyVisible)];
             window.Close();
             return (box, stopTip, stopNote, lockedNote, found.Count, found.Count(item => item.IsEffectivelyEnabled));
         });
@@ -212,6 +213,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
     private void Expand(Window window)
     {
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        foreach (StackPanel tab in window.GetVisualDescendants().OfType<StackPanel>().Where(panel => panel.Name?.EndsWith("Settings", StringComparison.Ordinal) == true))
+        {
+            tab.IsVisible = true;
+        }
+
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         foreach (Expander section in window.GetVisualDescendants().OfType<Expander>())
@@ -748,14 +756,14 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             int choiceBoxes = window.GetVisualDescendants().OfType<ComboBox>().Count(box => box.IsEffectivelyVisible);
-            int toggles = window.GetVisualDescendants().OfType<ToggleSwitch>().Count(item => item.IsEffectivelyVisible);
+            int toggles = window.GetVisualDescendants().OfType<CheckBox>().Count(item => item.IsEffectivelyVisible);
             int numbers = window.GetVisualDescendants().OfType<NumericUpDown>().Count(item => item.IsEffectivelyVisible);
             TextBlock[] texts = [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible)];
             bool providerShown = texts.Any(block => block.Text == "OpenAI Codex");
             bool instructionsShown = window.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.Text == "be brief");
             bool detailShown = texts.Any(block => block.Text == "GPT 5.6");
             string capability = model.Active.Settings.SelectedCapability.Name;
-            bool delegationShown = window.GetVisualDescendants().OfType<ToggleSwitch>().Any(item => item.IsEffectivelyVisible && Equals(item.Content, "Let the AI delegate work"));
+            bool delegationShown = window.GetVisualDescendants().OfType<CheckBox>().Any(item => item.IsEffectivelyVisible && Equals(item.Content, "Let the AI delegate work"));
             window.Close();
             return (choiceBoxes, toggles, delegationShown, numbers, providerShown, instructionsShown, detailShown, capability);
         });
@@ -787,7 +795,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Expand(window);
         TextBlock[] texts = [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible)];
-        bool header = window.GetVisualDescendants().OfType<Expander>().Any(section => section.IsEffectivelyVisible && $"{section.Header}" == "Errors");
+        bool header = texts.Any(block => block.Text == "Errors" && block.Classes.Contains("group"));
         string[] messages = [.. texts.Where(block => block is SelectableTextBlock).Select(block => block.Text ?? string.Empty)];
         window.Close();
         return (header, messages);
@@ -1396,7 +1404,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             int refreshWithLocal = Refresh();
             int rowBoxes = window.GetVisualDescendants().OfType<ComboBox>().Count(box => box.IsEditable && box.IsEffectivelyVisible);
             int clearBoxes = window.GetVisualDescendants().OfType<CheckBox>().Count(box => box.IsEffectivelyVisible && Equals(box.Content, "A key is set, remove it"));
-            int switchesAndDefaults = window.GetVisualDescendants().OfType<ToggleSwitch>().Count(item => item.IsEffectivelyVisible && !item.GetVisualAncestors().OfType<SwarmView>().Any());
+            int switchesAndDefaults = window.GetVisualDescendants().OfType<CheckBox>().Count(item => item.IsEffectivelyVisible && !Equals(item.Content, "A key is set, remove it") && !item.GetVisualAncestors().OfType<SwarmView>().Any());
             bool defaultsShown = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == "New workspaces") && window.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.PlaceholderText == "Standing instructions for the AI...");
             window.Close();
             return (refreshButtons, refreshWithLocal, rowBoxes, clearBoxes, switchesAndDefaults, defaultsShown);
@@ -4676,10 +4684,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             model.Active!.ToggleSettingsCommand.Execute(null);
             Settle();
-            string[] sections = [.. window.GetVisualDescendants().OfType<Expander>().Where(section => section.IsEffectivelyVisible).Select(section => section.Header?.ToString() ?? string.Empty)];
+            Expand(window);
+            string[] sections = [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Classes.Contains("group")).Select(block => block.Text ?? string.Empty)];
             Assert.DoesNotContain("Workspace", sections);
             Assert.DoesNotContain("Side sessions", sections);
-            Assert.Contains("AI", sections);
+            Assert.DoesNotContain("Isolation", sections);
+            Assert.Contains("Instructions", sections);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible && Equals(button.Content, "Guests"));
 
             model.Active.Chat.Input = "do it";
             model.Active.OpenSendOptionsCommand.Execute(null);
@@ -5573,13 +5584,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 return [.. window.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
             }
 
-            string[] Expanded(Window window)
-            {
-                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                window.GetVisualDescendants().OfType<Expander>().Single(section => section.Header?.ToString() == "Resources").IsExpanded = true;
-                return Shown(window);
-            }
-
             HomeViewModel model = new(connection.Object);
             model.Start().GetAwaiter().GetResult();
             HomeView view = new() { DataContext = model };
@@ -5589,7 +5593,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] listed = Shown(window);
             model.IsDrawerOpen = false;
             model.Active!.ToggleSettingsCommand.Execute(null);
-            string[] ofWorkspace = Expanded(window);
+            model.SettingsTabs.Selected = "Status";
+            string[] ofWorkspace = Shown(window);
             window.Close();
             model.Dispose();
 
@@ -5598,7 +5603,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             environment.Load().GetAwaiter().GetResult();
             Window global = new() { Width = 1600, Height = 1000, Content = new EnvironmentView { DataContext = environment } };
             global.Show();
-            string[] ofAll = Expanded(global);
+            environment.Tabs.Selected = "System";
+            string[] ofAll = Shown(global);
             global.Close();
             environment.Resources.IsOnScreen = false;
             return (listed, ofWorkspace, ofAll);
@@ -5613,8 +5619,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Contains("dotnet build", ofAll);
     }
 
-    [Fact]
-    public async Task Settings_AreSortedIntoSectionsThatStartCollapsedInAColumnOfLimitedWidth()
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1600)]
+    public async Task Settings_AreSortedIntoTabsOfWhichOneShowsWithoutClipping(int width)
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
@@ -5624,13 +5632,41 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
 
-        (string[] workspaceSections, bool[] workspaceOpen, double workspaceWidth, string[] globalSections, bool[] globalOpen, double globalWidth, bool opens) = await fixture.Run(() =>
+        (List<string> ofWorkspace, List<string> ofServer, List<string> problems, bool resources) = await fixture.Run(() =>
         {
-            HomeViewModel model = new(connection.Object);
+            List<string> problems = [];
+
+            List<string> Visit(Window window, SettingsTabsViewModel tabs, params string[] names)
+            {
+                List<string> shown = [];
+
+                foreach (string name in names)
+                {
+                    tabs.Selected = name;
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    StackPanel[] panels = [.. window.GetVisualDescendants().OfType<StackPanel>().Where(panel => panel.Name?.EndsWith("Settings", StringComparison.Ordinal) == true && panel.IsEffectivelyVisible)];
+                    shown.Add(string.Join(' ', panels.Select(panel => panel.Name)));
+
+                    foreach (Control control in panels.SelectMany(panel => panel.GetVisualDescendants().OfType<Control>()).Where(control => control.IsEffectivelyVisible && control is Button or TextBox or ComboBox or NumericUpDown or CheckBox))
+                    {
+                        double left = Avalonia.VisualExtensions.TranslatePoint(control, new Avalonia.Point(), window)!.Value.X;
+
+                        if (left < 0 || left + control.Bounds.Width > width + 0.5 || control.Bounds.Width < 16 || control.Bounds.Width > 640)
+                        {
+                            problems.Add($"{name}: {control.GetType().Name} {control.Name} reaches from {left} to {left + control.Bounds.Width}");
+                        }
+                    }
+                }
+
+                return shown;
+            }
+
+            using HomeViewModel model = new(connection.Object);
             model.Start().GetAwaiter().GetResult();
-            HomeView view = new() { DataContext = model };
-            Window window = new() { Width = 1600, Height = 1000, Content = view };
+            Window window = new() { Width = width, Height = 2400, Content = new HomeView { DataContext = model } };
             window.Show();
+            model.IsDrawerOpen = false;
             model.Active!.ToggleSettingsCommand.Execute(null);
 
             for (int attempt = 0; attempt < 100 && model.Active.Settings.Details.Count == 0; attempt++)
@@ -5639,36 +5675,25 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 Thread.Sleep(20);
             }
 
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            List<Expander> sections = [.. window.GetVisualDescendants().OfType<Expander>().Where(section => section.IsEffectivelyVisible)];
-            string[] workspaceSections = [.. sections.Select(section => section.Header?.ToString() ?? string.Empty)];
-            bool[] workspaceOpen = [.. sections.Select(section => section.IsExpanded)];
-            double workspaceWidth = sections[0].Bounds.Width;
-            sections[0].IsExpanded = true;
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool opens = window.GetVisualDescendants().OfType<ComboBox>().Any(box => box.IsEffectivelyVisible);
+            List<string> ofWorkspace = Visit(window, model.SettingsTabs, "General", "Access", "Prompts", "Guests", "Status");
+            bool resources = model.Resources.IsExpanded;
+            model.SettingsTabs.Selected = "General";
+            resources &= !model.Resources.IsExpanded;
             window.Close();
 
-            EnvironmentViewModel environment = new(connection.Object);
+            using EnvironmentViewModel environment = new(connection.Object);
             environment.Load().GetAwaiter().GetResult();
-            Window global = new() { Width = 1600, Height = 1000, Content = new EnvironmentView { DataContext = environment } };
+            Window global = new() { Width = width, Height = 2400, Content = new EnvironmentView { DataContext = environment } };
             global.Show();
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            List<Expander> globals = [.. global.GetVisualDescendants().OfType<Expander>().Where(section => section.IsEffectivelyVisible)];
-            string[] globalSections = [.. globals.Select(section => section.Header?.ToString() ?? string.Empty)];
-            bool[] globalOpen = [.. globals.Select(section => section.IsExpanded)];
-            double globalWidth = globals[0].Bounds.Width;
+            List<string> ofServer = Visit(global, environment.Tabs, "General", "Prompts", "Providers", "Swarm", "System");
             global.Close();
-            return (workspaceSections, workspaceOpen, workspaceWidth, globalSections, globalOpen, globalWidth, opens);
+            return (ofWorkspace, ofServer, problems, resources);
         });
 
-        Assert.Equal(["AI", "Access", "Instructions", "Saved prompts", "Side sessions", "Resources", "How it runs", "Isolation", "Guest Keys", "Workspace"], workspaceSections);
-        Assert.All(workspaceOpen, open => Assert.False(open));
-        Assert.Equal(["Resources", "New workspaces", "Status", "Commits", "Saved prompts", "Claude Code", "OpenAI Codex", "Local models", "Image generation", "Isolation", "Swarm"], globalSections);
-        Assert.All(globalOpen, open => Assert.False(open));
-        Assert.InRange(workspaceWidth, 600, 640);
-        Assert.InRange(globalWidth, 600, 640);
-        Assert.True(opens);
+        Assert.Equal(["GeneralSettings", "AccessSettings", "PromptsSettings", "GuestsSettings", "StatusSettings"], ofWorkspace);
+        Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SwarmSettings", "SystemSettings"], ofServer);
+        Assert.Empty(problems);
+        Assert.True(resources);
     }
 
     // Shows a workspace whose files are these images, and opens one of them.
@@ -6037,8 +6062,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Window.Height = 2400;
             screen.Model.Active!.ToggleSettingsCommand.Execute(null);
             screen.Settle();
-            Expander section = screen.Window.GetVisualDescendants().OfType<Expander>().Single(item => item.IsEffectivelyVisible && Equals(item.Header, "Saved prompts"));
-            section.IsExpanded = true;
+            screen.Model.SettingsTabs.Selected = "Prompts";
+            screen.Settle();
+            StackPanel section = screen.Named<StackPanel>("PromptsSettings");
             Wait(() => screen.Model.Active.Settings.SavedPrompts.Rows.Count == 1, 5000);
             screen.Settle();
             T[] All<T>(string name) where T : Control => [.. section.GetVisualDescendants().OfType<T>().Where(item => item.Name == name && item.IsEffectivelyVisible)];
@@ -6051,7 +6077,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 screen.Settle();
             }
 
-            ToggleSwitch offered = section.GetVisualDescendants().OfType<ToggleSwitch>().Single(item => item.IsEffectivelyVisible);
+            CheckBox offered = section.GetVisualDescendants().OfType<CheckBox>().Single(item => item.IsEffectivelyVisible);
             bool on = offered.IsChecked == true;
             List<string> problems = [.. screen.Misplaced(section)];
             bool closed = All<TextBox>("SavedPromptName").Length == 0;
@@ -6105,8 +6131,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Window window = new() { Width = width, Height = 1600, Content = new EnvironmentView { DataContext = model } };
             window.Show();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            Expander section = window.GetVisualDescendants().OfType<Expander>().Single(item => item.IsEffectivelyVisible && Equals(item.Header, "Saved prompts"));
-            section.IsExpanded = true;
+            model.Tabs.Selected = "Prompts";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            StackPanel section = window.GetVisualDescendants().OfType<StackPanel>().Single(item => item.Name == "PromptsSettings");
             Wait(() => section.GetVisualDescendants().OfType<TouchButton>().Any(button => button.Name == "SavedPromptHeader" && button.IsEffectivelyVisible), 5000);
             model.SavedPrompts.Rows[0].IsExpanded = true;
             model.SavedPrompts.AddCommand.Execute(null);

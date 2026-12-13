@@ -66,9 +66,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
     private string editedEmail = string.Empty;
 
-    private bool isolate;
-
-    private bool canIsolate;
+    private bool needsIsolation;
 
     private string? warning;
 
@@ -144,21 +142,12 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the workspace is made isolated before the key is created.
+    /// Gets a value indicating whether no key can be created until the workspace is isolated.
     /// </summary>
-    public bool Isolate
+    public bool NeedsIsolation
     {
-        get => isolate;
-        set => Set(ref isolate, value);
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the workspace can still be made isolated, which is offered with the key.
-    /// </summary>
-    public bool CanIsolate
-    {
-        get => canIsolate;
-        private set => Set(ref canIsolate, value);
+        get => needsIsolation;
+        private set => Set(ref needsIsolation, value);
     }
 
     /// <summary>
@@ -277,12 +266,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
         if (await Attempt(async () => status = await connection.GetIsolation(workspaceId, CancellationToken.None)) && status is not null)
         {
-            CanIsolate = status.Available && !status.IsIsolated;
-
-            if (!CanIsolate)
-            {
-                Isolate = false;
-            }
+            NeedsIsolation = !status.AllowsGuestKeys;
         }
     }
 
@@ -333,19 +317,6 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
         try
         {
-            if (isolate && canIsolate)
-            {
-                WorkspaceInfo? isolated = null;
-
-                if (!await Attempt(async () => isolated = await connection.MakeIsolated(workspaceId, CancellationToken.None)) || isolated is null)
-                {
-                    return;
-                }
-
-                CanIsolate = false;
-                Isolate = false;
-            }
-
             if (await Attempt(async () => made = await connection.CreateGuestKey(workspaceId, label.Trim(), email.Trim(), expires, limit, confirmed, CancellationToken.None)) && made is { } result)
             {
                 Warning = null;

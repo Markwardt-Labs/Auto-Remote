@@ -4,22 +4,26 @@
              x:Class="Markwardt.AutoRemote.Client.EnvironmentView"
              x:CompileBindings="False">
   <Grid>
-  <Grid RowDefinitions="Auto,*,Auto" Margin="16">
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="16">
     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
       <TextBlock Grid.Column="0" Text="AI environment" Classes="serif" FontSize="26" VerticalAlignment="Center" />
       <local:TouchButton Grid.Column="1" Content="Close" Command="{Binding CloseCommand}" Classes="flat" />
     </Grid>
 
-    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-      <StackPanel Spacing="8" Margin="0,0,0,12" MaxWidth="640">
+    <UniformGrid Name="SettingsTabs" Rows="1" MaxWidth="640" Grid.Row="1" DataContext="{Binding Tabs}">
+      <local:TouchButton Content="General" Command="{Binding SelectCommand}" CommandParameter="General" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}" />
+      <local:TouchButton Content="Prompts" Command="{Binding SelectCommand}" CommandParameter="Prompts" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}" />
+      <local:TouchButton Content="Providers" Command="{Binding SelectCommand}" CommandParameter="Providers" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}" />
+      <local:TouchButton Content="Swarm" Command="{Binding SelectCommand}" CommandParameter="Swarm" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Swarm}" />
+      <local:TouchButton Content="System" Command="{Binding SelectCommand}" CommandParameter="System" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}" />
+    </UniformGrid>
 
-        <Expander Classes="section" Header="Resources" IsExpanded="{Binding IsExpanded, Mode=TwoWay}" DataContext="{Binding Resources}">
-          <local:ResourcesView />
-        </Expander>
-
-        <Expander Classes="section" Header="New workspaces" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
-            <TextBlock Text="Default provider for new workspaces" Classes="muted" Margin="0,8,0,0" />
+    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,12,0,12" MaxWidth="640">
+        <StackPanel Name="GeneralSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}">
+          <TextBlock Text="New workspaces" Classes="group" />
+          <local:FieldRow>
+            <TextBlock Text="Default provider for new workspaces" Classes="muted" TextWrapping="Wrap" />
             <ComboBox ItemsSource="{Binding Services}" SelectedItem="{Binding SelectedDefault}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
@@ -27,6 +31,8 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Capability" Classes="muted" />
             <ComboBox ItemsSource="{Binding Capabilities}" SelectedItem="{Binding NewCapability}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
@@ -35,6 +41,8 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Effort" Classes="muted" />
             <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding NewEffort}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
@@ -43,6 +51,8 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Tracking" Classes="muted" />
             <ComboBox ItemsSource="{Binding Trackings}" SelectedItem="{Binding NewTracking}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
@@ -51,76 +61,86 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
-            <ToggleSwitch IsChecked="{Binding NewIsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." OnContent="" OffContent="" />
-            <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
-              <TextBlock.IsVisible>
-                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="NewIsSandboxed" />
-                  <Binding Path="Swarm.IsSandboxPartial" />
-                </MultiBinding>
-              </TextBlock.IsVisible>
-            </TextBlock>
-            <ToggleSwitch IsChecked="{Binding NewIsWebAllowed}" Content="Use the web" OnContent="" OffContent="" />
-            <ToggleSwitch IsChecked="{Binding NewIsImageGenerationAllowed}" Content="Generate images" OnContent="" OffContent="" />
-            <ToggleSwitch IsChecked="{Binding NewIsDelegationAllowed}" Content="Let the AI delegate work" OnContent="" OffContent="" ToolTip.Tip="The AI may send tasks, with the code of the workspace, to the paired servers that receive work." />
-            <ToggleSwitch IsChecked="{Binding NewShowWork}" Content="Show the work of the AI in the chat" OnContent="" OffContent="" />
-            <TextBlock Text="Instructions" Classes="muted" />
+          </local:FieldRow>
+          <local:FieldRow>
+            <TextBlock Text="Access" Classes="muted" VerticalAlignment="Top" Margin="0,8,0,0" />
+            <StackPanel Spacing="2">
+              <CheckBox IsChecked="{Binding NewIsSandboxed}" Content="Sandbox" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." />
+              <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
+                <TextBlock.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="NewIsSandboxed" />
+                    <Binding Path="Swarm.IsSandboxPartial" />
+                  </MultiBinding>
+                </TextBlock.IsVisible>
+              </TextBlock>
+              <CheckBox IsChecked="{Binding NewIsWebAllowed}" Content="Use the web" />
+              <CheckBox IsChecked="{Binding NewIsImageGenerationAllowed}" Content="Generate images" />
+              <CheckBox IsChecked="{Binding NewIsDelegationAllowed}" Content="Let the AI delegate work" ToolTip.Tip="The AI may send tasks, with the code of the workspace, to the paired servers that receive work." />
+              <CheckBox IsChecked="{Binding NewShowWork}" Content="Show the work of the AI in the chat" />
+            </StackPanel>
+          </local:FieldRow>
+          <local:FieldRow>
+            <TextBlock Text="Instructions" Classes="muted" VerticalAlignment="Top" Margin="0,8,0,0" />
             <TextBox Text="{Binding NewInstructions}" PlaceholderText="Standing instructions for the AI..." AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="220" />
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Status" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          </local:FieldRow>
+          <TextBlock Text="All workspaces" Classes="group" />
+          <local:FieldRow>
             <TextBlock Text="Status interval (minutes)" Classes="muted" />
             <NumericUpDown Value="{Binding StatusMinutes}" Minimum="1" Maximum="1440" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Commits" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Commit Name" Classes="muted" />
             <TextBox Name="ServerCommitNameBox" Text="{Binding CommitName}" />
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Commit Email" Classes="muted" />
             <TextBox Name="ServerCommitEmailBox" Text="{Binding CommitEmail}" TextInputOptions.AutoCapitalization="False" />
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Saved prompts" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
-            <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Claude Code" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          </local:FieldRow>
+        </StackPanel>
+        <StackPanel Name="PromptsSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}">
+          <TextBlock Text="Saved prompts" Classes="group" />
+          <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
+        </StackPanel>
+        <StackPanel Name="ProvidersSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
+          <TextBlock Text="Claude Code" Classes="group" />
+          <local:FieldRow>
             <TextBlock Text="Command" Classes="muted" />
             <TextBox Text="{Binding ClaudeCommand}" TextInputOptions.AutoCapitalization="False" />
-            <TextBlock Text="Configuration folder (optional)" Classes="muted" />
+          </local:FieldRow>
+          <local:FieldRow>
+            <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
             <TextBox Text="{Binding ClaudeConfigFolder}" TextInputOptions.AutoCapitalization="False" />
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="API key" Classes="muted" />
             <TextBox Text="{Binding ClaudeApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
-            <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearClaudeApiKey}" IsVisible="{Binding HasClaudeApiKey}" />
-            <TextBlock Text="Max usage window limit (%)" Classes="muted" />
+          </local:FieldRow>
+          <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearClaudeApiKey}" IsVisible="{Binding HasClaudeApiKey}" />
+          <local:FieldRow>
+            <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
             <NumericUpDown Value="{Binding ClaudeMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="OpenAI Codex" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          </local:FieldRow>
+          <TextBlock Text="OpenAI Codex" Classes="group" />
+          <local:FieldRow>
             <TextBlock Text="Command" Classes="muted" />
             <TextBox Text="{Binding CodexCommand}" TextInputOptions.AutoCapitalization="False" />
-            <TextBlock Text="Configuration folder (optional)" Classes="muted" />
+          </local:FieldRow>
+          <local:FieldRow>
+            <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
             <TextBox Text="{Binding CodexConfigFolder}" TextInputOptions.AutoCapitalization="False" />
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="API key" Classes="muted" />
             <TextBox Text="{Binding CodexApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
-            <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearCodexApiKey}" IsVisible="{Binding HasCodexApiKey}" />
-            <TextBlock Text="Max usage window limit (%)" Classes="muted" />
+          </local:FieldRow>
+          <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearCodexApiKey}" IsVisible="{Binding HasCodexApiKey}" />
+          <local:FieldRow>
+            <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
             <NumericUpDown Value="{Binding CodexMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Local models" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          </local:FieldRow>
+          <TextBlock Text="Local models" Classes="group" />
+          <local:FieldRow>
             <TextBlock Text="When busy" Classes="muted" />
             <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue, your own before delegated work. Simultaneous runs work side by side.">
               <ComboBox.ItemTemplate>
@@ -129,33 +149,40 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
-            <StackPanel Spacing="8" IsVisible="{Binding RunsSimultaneously}">
+          </local:FieldRow>
+          <StackPanel IsVisible="{Binding RunsSimultaneously}">
+            <local:FieldRow>
               <TextBlock Text="Delegated tasks at once" Classes="muted" />
               <NumericUpDown Value="{Binding DelegatedTaskLimit}" Minimum="1" Maximum="16" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
-            </StackPanel>
+            </local:FieldRow>
+          </StackPanel>
+          <local:FieldRow>
             <TextBlock Text="OpenCode command" Classes="muted" />
             <TextBox Text="{Binding LocalCommand}" TextInputOptions.AutoCapitalization="False" />
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Model server address" Classes="muted" />
             <TextBox Text="{Binding LocalServer}" TextInputOptions.AutoCapitalization="False" />
+          </local:FieldRow>
+          <local:FieldRow>
             <TextBlock Text="Ollama command" Classes="muted" />
             <TextBox Text="{Binding OllamaCommand}" TextInputOptions.AutoCapitalization="False" />
-            <TextBlock Text="{Binding LocalServerNote}" IsVisible="{Binding HasLocalServerNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
-            <local:TouchButton Content="Refresh Models" Command="{Binding RefreshLocalModelsCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <ItemsControl ItemsSource="{Binding LocalRows}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <Grid ColumnDefinitions="72,*" ColumnSpacing="8" Margin="0,2">
-                    <TextBlock Grid.Column="0" Text="{Binding Name}" VerticalAlignment="Center" />
-                    <ComboBox Grid.Column="1" IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.LocalModelNames}" HorizontalAlignment="Stretch" />
-                  </Grid>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Image generation" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          </local:FieldRow>
+          <TextBlock Text="{Binding LocalServerNote}" IsVisible="{Binding HasLocalServerNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+          <local:TouchButton Content="Refresh Models" Command="{Binding RefreshLocalModelsCommand}" HorizontalAlignment="Left" />
+          <ItemsControl ItemsSource="{Binding LocalRows}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <local:FieldRow Margin="0,4">
+                  <TextBlock Text="{Binding Name}" Classes="muted" />
+                  <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.LocalModelNames}" HorizontalAlignment="Stretch" />
+                </local:FieldRow>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Text="Image generation" Classes="group" />
+          <local:FieldRow>
+            <TextBlock Text="Service" Classes="muted" />
             <ComboBox ItemsSource="{Binding ImageKinds}" SelectedItem="{Binding SelectedImage}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
@@ -163,31 +190,42 @@
                 </DataTemplate>
               </ComboBox.ItemTemplate>
             </ComboBox>
-            <StackPanel Spacing="8" IsVisible="{Binding UsesOpenAi}">
+          </local:FieldRow>
+          <StackPanel Spacing="8" IsVisible="{Binding UsesOpenAi}">
+            <local:FieldRow>
               <TextBlock Text="OpenAI API key" Classes="muted" />
               <TextBox Text="{Binding OpenAiApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
-              <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearOpenAiApiKey}" IsVisible="{Binding HasOpenAiApiKey}" />
-            </StackPanel>
-            <StackPanel Spacing="8" IsVisible="{Binding UsesLocalImages}">
-              <TextBlock Text="Stable Diffusion server address" Classes="muted" />
-              <TextBox Text="{Binding LocalImageServer}" TextInputOptions.AutoCapitalization="False" />
-              <local:TouchButton Content="Refresh Checkpoints" Command="{Binding RefreshImageModelsCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-              <ItemsControl ItemsSource="{Binding ImageRows}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Grid ColumnDefinitions="72,*" ColumnSpacing="8" Margin="0,2">
-                      <TextBlock Grid.Column="0" Text="{Binding Name}" VerticalAlignment="Center" />
-                      <ComboBox Grid.Column="1" IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.ImageModelNames}" HorizontalAlignment="Stretch" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
+            </local:FieldRow>
+            <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearOpenAiApiKey}" IsVisible="{Binding HasOpenAiApiKey}" />
           </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Isolation" IsExpanded="False" DataContext="{Binding IsolationSetup}">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
+          <StackPanel Spacing="8" IsVisible="{Binding UsesLocalImages}">
+            <local:FieldRow>
+              <TextBlock Text="Stable Diffusion server address" Classes="muted" TextWrapping="Wrap" />
+              <TextBox Text="{Binding LocalImageServer}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:TouchButton Content="Refresh Checkpoints" Command="{Binding RefreshImageModelsCommand}" HorizontalAlignment="Left" />
+            <ItemsControl ItemsSource="{Binding ImageRows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <local:FieldRow Margin="0,4">
+                    <TextBlock Text="{Binding Name}" Classes="muted" />
+                    <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.ImageModelNames}" HorizontalAlignment="Stretch" />
+                  </local:FieldRow>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Name="SwarmSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Swarm}">
+          <local:SwarmView DataContext="{Binding Swarm}" />
+        </StackPanel>
+        <StackPanel Name="SystemSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}">
+          <StackPanel Spacing="4" DataContext="{Binding Resources}">
+            <TextBlock Text="Resources" Classes="group" />
+            <local:ResourcesView />
+          </StackPanel>
+          <StackPanel Spacing="8" DataContext="{Binding IsolationSetup}">
+            <TextBlock Text="Isolation" Classes="group" />
             <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
             <ItemsControl ItemsSource="{Binding Checks}">
               <ItemsControl.ItemTemplate>
@@ -196,36 +234,34 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <local:TouchButton Content="Configure Automatically" Command="{Binding ConfigureCommand}" IsVisible="{Binding IsSupported}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <local:TouchButton Content="Show Manual Steps" Command="{Binding InstructionsCommand}" IsVisible="{Binding IsSupported}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <local:TouchButton Content="Check Again" Command="{Binding CheckCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <WrapPanel>
+              <local:TouchButton Content="Configure Automatically" Margin="0,0,8,8" Command="{Binding ConfigureCommand}" IsVisible="{Binding IsSupported}" />
+              <local:TouchButton Content="Show Manual Steps" Margin="0,0,8,8" Command="{Binding InstructionsCommand}" IsVisible="{Binding IsSupported}" />
+              <local:TouchButton Content="Check Again" Margin="0,0,0,8" Command="{Binding CheckCommand}" />
+            </WrapPanel>
             <TextBox Text="{Binding ManualCommand, Mode=OneWay}" IsVisible="{Binding HasManualCommand}" IsReadOnly="True" TextWrapping="Wrap" />
             <SelectableTextBlock Text="{Binding Output}" IsVisible="{Binding HasOutput}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
           </StackPanel>
-        </Expander>
-
-        <Expander Classes="section" Header="Swarm" IsExpanded="False">
-          <local:SwarmView DataContext="{Binding Swarm}" />
-        </Expander>
-
-        <ContentControl Content="{Binding Update}" IsVisible="{Binding HasUpdate}">
-          <ContentControl.ContentTemplate>
-            <DataTemplate>
-        <Expander Classes="section" Header="Updates" IsExpanded="False">
-          <StackPanel Spacing="8" Margin="0,4,0,8">
-            <TextBlock Text="{Binding Versions}" Classes="muted" TextWrapping="Wrap" />
-            <local:TouchButton Content="Check for Updates" Command="{Binding CheckCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-            <TextBlock Text="{Binding CheckResult}" IsVisible="{Binding HasCheckResult}" Classes="muted" TextWrapping="Wrap" />
-            <local:TouchButton Content="Update" Command="{Binding BeginCommand}" IsVisible="{Binding IsAvailable}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-          </StackPanel>
-        </Expander>
-            </DataTemplate>
-          </ContentControl.ContentTemplate>
-        </ContentControl>
+          <ContentControl Content="{Binding Update}" IsVisible="{Binding HasUpdate}">
+            <ContentControl.ContentTemplate>
+              <DataTemplate>
+                <StackPanel Spacing="8">
+                  <TextBlock Text="Updates" Classes="group" />
+                  <TextBlock Text="{Binding Versions}" Classes="muted" TextWrapping="Wrap" />
+                  <WrapPanel>
+                    <local:TouchButton Content="Check for Updates" Margin="0,0,8,0" Command="{Binding CheckCommand}" />
+                    <local:TouchButton Content="Update" Command="{Binding BeginCommand}" IsVisible="{Binding IsAvailable}" Classes="primary" />
+                  </WrapPanel>
+                  <TextBlock Text="{Binding CheckResult}" IsVisible="{Binding HasCheckResult}" Classes="muted" TextWrapping="Wrap" />
+                </StackPanel>
+              </DataTemplate>
+            </ContentControl.ContentTemplate>
+          </ContentControl>
+        </StackPanel>
       </StackPanel>
     </ScrollViewer>
 
-    <StackPanel Grid.Row="2" Spacing="8">
+    <StackPanel Grid.Row="3" Spacing="8">
       <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
       <TextBlock Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Classes="muted" />
       <TextBlock Text="{Binding Swarm.Error}" IsVisible="{Binding Swarm.HasError}" Classes="error" TextWrapping="Wrap" />

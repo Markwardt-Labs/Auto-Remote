@@ -22,6 +22,11 @@ public sealed record IsolationStatus
     public bool IsIsolated { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether guest keys can be created for the workspace asked about: it is isolated, or the server allows them without.
+    /// </summary>
+    public bool AllowsGuestKeys { get; init; }
+
+    /// <summary>
     /// Gets the snapshots of the workspace's machine, oldest first; empty for a workspace that is not isolated.
     /// </summary>
     public IReadOnlyList<string> Snapshots { get; init; } = [];

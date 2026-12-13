@@ -38,6 +38,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Usage = new UsageViewModel(connection);
         Resources = new ResourcesViewModel(connection) { IsSectionShown = false };
         Resources.Updated += RefreshBadges;
+        SettingsTabs.PropertyChanged += (_, _) => Resources.IsExpanded = SettingsTabs.Selected == "Status";
         Sessions = new SessionsViewModel(connection);
         Sessions.Failed += message => active?.Chat.Show(message);
         Sessions.Discarding += Disarm;
@@ -393,6 +394,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public ResourcesViewModel Resources { get; }
 
     /// <summary>
+    /// Gets the tabs of the workspace settings, which stay as they are from one workspace to another.
+    /// </summary>
+    public SettingsTabsViewModel SettingsTabs { get; } = new("General");
+
+    /// <summary>
     /// Gets the sessions of the selected workspace.
     /// </summary>
     public SessionsViewModel Sessions { get; }
@@ -519,6 +525,12 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 }
 
                 Resources.IsSectionShown = value?.ShowSettings ?? false;
+
+                if (value is { Settings.HasSessionSettings: false } && SettingsTabs.Selected == "Guests")
+                {
+                    SettingsTabs.Selected = "General";
+                }
+
                 Raise(nameof(IsAiWorking));
                 Raise(nameof(IsWorking));
                 RaiseNotify();

@@ -31,6 +31,6 @@ What was decided stays with the process after its parent ends and it moves elsew
 
 ## In the clients
 
-The Resources section of the workspace settings lists the focused workspace's sessions; the one in the AI environment lists every workspace that works or still has processes running (a stopped one with leftovers reads "Not working"), then the server itself and the other processes. Both show the computer's memory, swap and processor, and warn when less than a tenth of the memory is available. In the workspace list, a working workspace has a line with its memory and CPU.
+The resources in the Status tab of the workspace settings list the focused workspace's sessions; those in the System tab of the AI environment list every workspace that works or still has processes running (a stopped one with leftovers reads "Not working"), then the server itself and the other processes. Both show the computer's memory, swap and processor, and warn when less than a tenth of the memory is available. In the workspace list, a working workspace has a line with its memory and CPU.
 
-Clients ask every 3 seconds, and only while one of these is on screen: an expanded section in a showing settings screen, or the open workspace list. The sidebar line is a separate observable object that each row holds, because the list is rebuilt by comparing rows and a changing number in a row would replace the row and drop the selection.
+Clients ask every 3 seconds, and only while one of these is on screen: one of these tabs of a showing settings screen, or the open workspace list. The sidebar line is a separate observable object that each row holds, because the list is rebuilt by comparing rows and a changing number in a row would replace the row and drop the selection.

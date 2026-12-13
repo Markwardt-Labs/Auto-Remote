@@ -56,6 +56,18 @@ public sealed class RequestHandlerIsolationTests
         workspaces.Verify(x => x.SetIsolated(workspace.Id, machine, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetIsolation_SaysWhetherGuestKeysCanBeCreated(bool isolated)
+    {
+        isolation.Setup(x => x.Status(It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = true, IsIsolated = isolated });
+
+        RemoteResponse response = await Send(RemoteCommand.GetIsolation);
+
+        Assert.Equal(isolated, response.Isolation!.AllowsGuestKeys);
+    }
+
     [Fact]
     public async Task CreateGuestKey_IsRefusedForAWorkspaceThatIsNotIsolatedUnlessTheOwnerOptedOut()
     {

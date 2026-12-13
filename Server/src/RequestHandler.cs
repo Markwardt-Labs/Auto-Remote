@@ -584,7 +584,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await workspaces.ShiftGroup(RequireGroup(request), request.Offset ?? throw new RequestException("The request needs an offset."), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GetIsolation:
-                return new RemoteResponse { Id = 0, Isolation = await RequiredIsolation().Status(request.WorkspaceId, cancellation) };
+                IsolationStatus state = await RequiredIsolation().Status(request.WorkspaceId, cancellation);
+                return new RemoteResponse { Id = 0, Isolation = state with { AllowsGuestKeys = state.IsIsolated || guestKeysWithoutIsolation } };
             case RemoteCommand.GetIsolationSetup:
                 return new RemoteResponse { Id = 0, IsolationSetup = await (configurator ?? throw new RequestException("This server does not offer isolated workspaces.")).Diagnose(cancellation) };
             case RemoteCommand.ConfigureIsolation:

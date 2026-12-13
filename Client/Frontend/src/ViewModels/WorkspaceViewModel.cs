@@ -28,6 +28,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Settings = new SettingsViewModel(connection, workspace);
         Isolation = new IsolationViewModel(connection, workspace.Id);
         GuestKeys = new GuestKeysViewModel(connection, workspace.Id);
+        Isolation.Isolated += () => _ = GuestKeys.Load();
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
         GuestKeys.NamingChanged += () =>

@@ -81,7 +81,7 @@ button.primary:disabled { background: var(--elevated); color: var(--muted); opac
 button.danger { background: var(--danger); color: #fff; border: 0; }
 button.danger:hover:not(:disabled) { background: #D9604B; }
 button.block { width: 100%; text-align: center; }
-input[type=text], input[type=password], textarea, select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; min-height: 40px; outline: none; }
+input[type=text], input[type=password], input[type=number], textarea, select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; min-height: 40px; outline: none; }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 label.check { display: flex; gap: 10px; align-items: center; cursor: pointer; }
@@ -170,8 +170,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .swarm-detail-view[hidden] { display: none; }
 .swarm-detail-view header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .swarm-detail { display: flex; flex-direction: column; gap: 8px; }
-.swarm-heading { font-size: 18px; margin-top: 12px; }
-.swarm-heading:first-child { margin-top: 0; }
 details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .swarm-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .swarm-work { opacity: 0.6; font-size: 12px; }
@@ -515,13 +513,25 @@ button.refbtn .ref { margin: 0; }
 .voice-screen .voice-actions { display: flex; flex-direction: column; gap: 10px; }
 .git-working span { flex: 1; color: var(--muted); }
 .settings { overflow-y: auto; }
-details.section[hidden] { display: none; }
 details.section > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; padding: 12px 4px; border-bottom: 1px solid var(--border); font-size: 16px; font-weight: 600; list-style: none; }
 details.section > summary::-webkit-details-marker { display: none; }
 details.section > summary::after { content: ""; width: 7px; height: 7px; margin-right: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
 details.section[open] > summary::after { transform: rotate(-135deg); }
 details.section > .stack { padding: 4px 0 12px; }
-.settings .inner { max-width: 820px; width: 100%; margin: 0 auto; padding: 8px 20px 20px; }
+.settings .inner { max-width: 680px; width: 100%; margin: 0 auto; padding: 12px 20px 20px; }
+.tabs.settings-tabs { width: 100%; max-width: 640px; margin: 0 auto; }
+.tabs.settings-tabs button { padding: 7px 4px; }
+.tabs.settings-tabs button.alert { color: var(--danger); }
+.settings-tab { display: flex; flex-direction: column; gap: 8px; }
+.settings-tab[hidden] { display: none; }
+h3.group { font-size: 15px; margin-top: 12px; }
+.field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.field[hidden] { display: none; }
+.field > :first-child { flex: 1 0 190px; }
+.field > :last-child { flex: 1000 1 238px; min-width: 0; }
+.field.top { align-items: flex-start; }
+.field.top > :first-child { padding-top: 6px; }
+.actions-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
 
 .overlay { position: absolute; inset: 0; background: var(--scrim); z-index: 10; }
@@ -2533,8 +2543,44 @@ class ResourceFeed {
   }
 }
 
-function section(name, ...children) {
-  return h("details", { class: "section" }, h("summary", { class: "serif" }, name), h("div", { class: "stack tight" }, ...children));
+function settingsGroup(name, ...children) {
+  return h("div", { class: "stack tight" }, h("h3", { class: "serif group" }, name), ...children);
+}
+
+// A label beside its control where there is room, so that the labels line up, and above it on a narrow screen.
+function settingsField(label, control) {
+  return h("div", { class: "field" }, h("div", { class: "muted" }, label), control);
+}
+
+// The tabs of a settings screen, of which one shows at a time.
+class SettingsTabs {
+  constructor(names, chosen) {
+    this.chosen = chosen;
+    this.selected = names[0];
+    this.buttons = {};
+    this.panels = {};
+    this.bar = h("div", { class: "tabs settings-tabs" }, names.map(name => this.buttons[name] = h("button", { onclick: () => this.choose(name) }, name)));
+  }
+
+  panel(name, ...children) {
+    this.panels[name] = h("div", { class: "settings-tab", hidden: name !== this.selected }, ...children);
+    this.buttons[name].classList.toggle("on", name === this.selected);
+    return this.panels[name];
+  }
+
+  show(name) {
+    this.selected = this.buttons[name]?.hidden === false ? name : Object.keys(this.buttons)[0];
+
+    for (const [key, button] of Object.entries(this.buttons)) {
+      button.classList.toggle("on", key === this.selected);
+      this.panels[key].hidden = key !== this.selected;
+    }
+  }
+
+  choose(name) {
+    this.show(name);
+    this.chosen(name);
+  }
 }
 
 function icon(name) {
@@ -3676,18 +3722,21 @@ class WorkspaceView {
     const switchRow = (key, label, title = "") => {
       const box = h("input", { type: "checkbox" });
       this.switches[key] = box;
-      return h("label", { class: "check", style: "margin-top:4px", title }, box, label);
+      return h("label", { class: "check", title }, box, label);
     };
     this.autoMergeSelect = h("select", { title: "Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does, with or without Merge Access." }, autoMerges.map(name => h("option", { value: name }, name)));
-    this.autoMergeRow = h("div", { class: "stack tight", style: "margin-top:8px" }, h("div", { class: "muted" }, "Auto Merge"), this.autoMergeSelect);
+    this.autoMergeRow = settingsField("Auto Merge", this.autoMergeSelect);
     this.trackingError = new ErrorLine();
     this.trackingSelect = h("select", { onchange: () => { this.trackingError.set(null); this.showAutoMerge(); } }, trackings.map(name => h("option", { value: name }, name)));
-    this.trackingField = h("div", { class: "stack tight", style: "margin-top:8px", hidden: !!this.sideInfo }, h("div", { class: "muted" }, "Tracking"), this.trackingSelect, this.trackingError.element);
+    this.trackingField = h("div", { class: "stack tight", hidden: !!this.sideInfo },
+      h("h3", { class: "serif group" }, "Tracking"),
+      settingsField("Tracking", this.trackingSelect),
+      this.trackingError.element);
     this.commitName = h("input", { type: "text" });
     this.commitEmail = h("input", { type: "text" });
-    this.commitFields = h("div", { class: "stack tight", style: "margin-top:8px" },
-      h("div", { class: "muted" }, "Commit Name"), this.commitName,
-      h("div", { class: "muted" }, "Commit Email"), this.commitEmail);
+    this.commitFields = h("div", { class: "stack tight" },
+      settingsField("Commit Name", this.commitName),
+      settingsField("Commit Email", this.commitEmail));
     this.showAutoMerge();
     this.instructionsBox = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
     this.statusBox = h("input", { type: "number", min: "1", max: "1440", step: "1" });
@@ -3699,76 +3748,78 @@ class WorkspaceView {
       this.promptSwitchList);
     this.ownPromptsLabel = h("div", { class: "muted", style: "margin-top:8px", hidden: true }, "Workspace");
     this.detailsBox = h("div", { class: "stack tight" });
-    this.detailsSection = section("How it runs", this.detailsBox);
+    this.detailsSection = settingsGroup("How it runs", this.detailsBox);
     this.detailsSection.hidden = true;
     this.errorsBox = h("div", { class: "stack tight" });
-    // The section shows only while there is an error to list, or why the list could not be read.
-    this.errorsSection = section("Errors", this.errorsError.element, this.errorsBox);
-    this.errorsSection.hidden = true;
+    // The errors show only while there is one to list, or why the list could not be read, which their tab is marked for.
+    this.errorsSection = settingsGroup("Errors", this.errorsError.element, this.errorsBox);
+    this.settingsTabs = new SettingsTabs(["General", "Access", "Prompts", "Guests", "Status"], name => {
+      this.home.settingsTab = name;
+      this.home.resources.sync();
+      this.showResources();
+    });
     this.showErrors([]);
     this.resourcesBox = h("div", { class: "stack tight" });
-    this.resourcesSection = section("Resources", this.resourcesBox);
-    this.resourcesSection.addEventListener("toggle", () => this.home.resources.sync());
+    this.resourcesSection = settingsGroup("Resources", this.resourcesBox);
     this.current = null;
     this.formShown = false;
     this.settingsEdits = 0;
     this.syncSettings();
-    const lockedSections = [
-      section("AI",
-        h("div", { class: "muted" }, "AI provider"), this.providerLabel,
-        h("div", { class: "muted", style: "margin-top:8px" }, "Capability"), this.capabilitySelect,
-        h("div", { class: "muted", style: "margin-top:8px" }, "Effort"), this.effortSelect),
-      section("Access",
-        switchRow("isSandboxed", "Sandbox", sandboxTip),
-        sandboxWarning(this.home),
-        switchRow("isWebAllowed", "Use the web"),
-        switchRow("isImageGenerationAllowed", "Generate images"),
-        switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task."),
-        this.trackingField,
-        this.commitFields,
-        this.autoMergeRow),
-      section("Instructions",
-        h("div", { class: "muted" }, "Instructions"), this.instructionsBox,
-        h("div", { class: "muted", style: "margin-top:8px" }, "Status interval (minutes)"),
-        h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, this.statusBox, h("button", { class: "flat icon", title: "Use the status interval of the global settings", onclick: () => { this.statusBox.value = ""; this.settingsEdits++; } }, icon("close")))),
-      section("Saved prompts",
-        this.promptSwitchBox,
-        this.ownPromptsLabel,
-        this.ownPrompts.element)
-    ];
+    const aiFields = h("div", { class: "stack tight" },
+      settingsField("AI provider", this.providerLabel),
+      settingsField("Capability", this.capabilitySelect),
+      settingsField("Effort", this.effortSelect),
+      settingsField("Status interval (minutes)", h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, this.statusBox, h("button", { class: "flat icon", title: "Use the status interval of the global settings", onclick: () => { this.statusBox.value = ""; this.settingsEdits++; } }, icon("close")))),
+      this.trackingField,
+      this.commitFields,
+      this.autoMergeRow);
     this.sessionFilesBox = h("textarea", { rows: 3, placeholder: ".env" });
     this.setupScriptBox = h("input", { type: "text", placeholder: "Scripts/setup.cs" });
-    const sessionSection = section("Side sessions",
-      h("div", { class: "muted", style: "margin-top:8px" }, "Files to copy into new sessions (one path per line)"), this.sessionFilesBox,
-      h("div", { class: "muted", style: "margin-top:8px" }, "Setup script run in new sessions"), this.setupScriptBox);
-    sessionSection.hidden = !!this.sideInfo;
-    lockedSections.push(sessionSection);
-    this.lockedControls = lockedSections.flatMap(item => [...item.querySelectorAll("input, select, textarea, button")]);
+    const sessionFields = settingsGroup("Side sessions",
+      settingsField("Files to copy into new sessions (one path per line)", this.sessionFilesBox),
+      settingsField("Setup script run in new sessions", this.setupScriptBox));
+    sessionFields.children[1].classList.add("top");
+    sessionFields.hidden = !!this.sideInfo;
+    const accessFields = h("div", { class: "stack tight" },
+      switchRow("isSandboxed", "Sandbox", sandboxTip),
+      sandboxWarning(this.home),
+      switchRow("isWebAllowed", "Use the web"),
+      switchRow("isImageGenerationAllowed", "Generate images"),
+      switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task."));
+    const promptFields = h("div", { class: "stack tight" },
+      settingsGroup("Instructions", this.instructionsBox),
+      settingsGroup("Saved prompts",
+        this.promptSwitchBox,
+        this.ownPromptsLabel,
+        this.ownPrompts.element));
+    this.lockedControls = [aiFields, sessionFields, accessFields, promptFields].flatMap(item => [...item.querySelectorAll("input, select, textarea, button")]);
     this.lockedNote = h("div", { class: "muted", hidden: true }, "This workspace runs a task delegated by another server, so its settings cannot be changed.");
-    this.renameButton = h("button", { class: "block", onclick: () => this.home.beginRename() }, "Rename Workspace");
-    this.relocateButton = h("button", { class: "block", onclick: () => this.home.beginRelocate() }, "Move Workspace to Folder");
-    const workspaceSection = section("Workspace",
-      this.renameButton,
-      this.relocateButton,
-      h("button", { class: "block danger", onclick: () => this.home.beginDelete() }, "Delete Workspace"));
+    this.renameButton = h("button", { onclick: () => this.home.beginRename() }, "Rename Workspace");
+    this.relocateButton = h("button", { onclick: () => this.home.beginRelocate() }, "Move Workspace to Folder");
+    const workspaceSection = settingsGroup("Workspace",
+      h("div", { class: "actions-row" },
+        this.renameButton,
+        this.relocateButton,
+        h("button", { class: "danger", onclick: () => this.home.beginDelete() }, "Delete Workspace")));
     workspaceSection.hidden = !!this.sideInfo;
     this.switches.isSandboxed.parentElement.hidden = !!this.info.isIsolated;
     this.renameButton.hidden = !!this.info.isIsolated;
     this.relocateButton.hidden = !!this.info.isIsolated;
-    this.isolation = new IsolationPanel(this.connection, this.info.id);
     this.guestKeys = new GuestKeysPanel(this.connection, this.info.id, () => this.resync());
+    this.isolation = new IsolationPanel(this.connection, this.info.id, this.home, () => this.guestKeys.load());
     this.guestKeys.setSimple(this.isSimple());
-    this.settingsPane = h("div", { class: "pane settings" },
-      h("div", { class: "inner stack tight" },
-        this.lockedNote,
-        ...lockedSections,
-        this.isolation.section,
-        this.guestKeys.section,
-        this.resourcesSection,
-        this.detailsSection,
-        this.errorsSection,
-        this.settingsError.element,
-        workspaceSection));
+    this.settingsTabs.buttons.Guests.hidden = !!this.sideInfo;
+    this.settingsPane = h("div", { class: "pane" },
+      this.settingsTabs.bar,
+      h("div", { class: "settings", style: "flex:1;min-height:0" },
+        h("div", { class: "inner stack tight" },
+          this.lockedNote,
+          this.settingsError.element,
+          this.settingsTabs.panel("General", aiFields, sessionFields, workspaceSection),
+          this.settingsTabs.panel("Access", accessFields, this.isolation.section),
+          this.settingsTabs.panel("Prompts", promptFields),
+          this.settingsTabs.panel("Guests", this.guestKeys.section),
+          this.settingsTabs.panel("Status", this.resourcesSection, this.detailsSection, this.errorsSection))));
 
     this.settingsPane.hidden = true;
 
@@ -3840,6 +3891,7 @@ class WorkspaceView {
       this.showErrors(result.value);
     } else {
       this.errorsSection.hidden = false;
+      this.settingsTabs.buttons.Status.classList.add("alert");
     }
   }
 
@@ -3848,6 +3900,7 @@ class WorkspaceView {
       h("div", { class: "muted", style: "font-size:11px", title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time)),
       h("div", { class: "small", style: "white-space:pre-wrap;overflow-wrap:anywhere;user-select:text" }, entry.message))));
     this.errorsSection.hidden = errors.length === 0 && this.errorsError.element.hidden;
+    this.settingsTabs.buttons.Status.classList.toggle("alert", !this.errorsSection.hidden);
   }
 
   async syncSettings() {
@@ -3986,6 +4039,10 @@ class WorkspaceView {
     }
 
     this.settingsOpen = !this.settingsOpen;
+
+    if (this.settingsOpen) {
+      this.settingsTabs.show(this.home.settingsTab);
+    }
 
     if (this.settingsOpen && !this.hasPendingSettings()) {
       this.syncSettings();
@@ -8837,7 +8894,8 @@ class Home {
   constructor(app, connection) {
     this.app = app;
     this.connection = connection;
-    this.resources = new ResourceFeed(() => this.connection, () => this.element?.isConnected === true && (this.drawerOpen || !!(this.active?.settingsOpen && this.active.resourcesSection.open)), () => this.showResources());
+    this.settingsTab = "General";
+    this.resources = new ResourceFeed(() => this.connection, () => this.element?.isConnected === true && (this.drawerOpen || !!(this.active?.settingsOpen && this.active.settingsTabs.selected === "Status")), () => this.showResources());
     this.workspaces = [];
     this.sideSessions = [];
     this.shownSessions = new Map();
@@ -9134,6 +9192,7 @@ class Home {
     const view = this.viewOf(info);
     view.info = info;
     view.updateSide(info);
+    view.settingsTabs.show(this.settingsTab);
     view.element.hidden = false;
     view.focus();
     this.resources.sync();
@@ -11193,13 +11252,14 @@ class AiEnvironmentScreen {
     this.localNames = h("datalist", { id: "local-model-names" });
     this.imageNames = h("datalist", { id: "image-model-names" });
     this.resourcesBox = h("div", { class: "stack tight" });
-    this.resourcesSection = section("Resources", this.resourcesBox);
-    this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.resourcesSection.open, () => this.resources.render(this.resourcesBox, null));
-    this.resourcesSection.addEventListener("toggle", () => this.resources.sync());
+    this.resourcesSection = settingsGroup("Resources", this.resourcesBox);
+    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "Swarm", "System"], () => this.resources.sync());
+    this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.tabs.selected === "System", () => this.resources.render(this.resourcesBox, null));
     this.resources.render(this.resourcesBox, null);
     this.isolationSetup = new IsolationSetupPanel(connection);
     this.swarm = new SwarmSettings(connection, home, shown => {
       this.header.hidden = shown;
+      this.tabs.bar.hidden = shown;
       this.sections.hidden = shown;
     });
     this.build();
@@ -11215,7 +11275,7 @@ class AiEnvironmentScreen {
   }
 
   field(label, control) {
-    return h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), control);
+    return settingsField(label, control);
   }
 
   keyField(label) {
@@ -11229,7 +11289,7 @@ class AiEnvironmentScreen {
     return capabilities.map(name => {
       const model = h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: false, style: "flex:1;min-width:0" });
       model.setAttribute("list", listId);
-      return { name, model, element: h("div", { style: "display:flex;gap:8px;align-items:center" }, h("div", { style: "width:72px;flex:none" }, name), model) };
+      return { name, model, element: settingsField(name, model) };
     });
   }
 
@@ -11283,60 +11343,66 @@ class AiEnvironmentScreen {
     this.openAiBox = h("div", { class: "stack tight", hidden: true }, this.openAiKey.element);
     this.imageBox = h("div", { class: "stack tight", hidden: true },
       this.field("Stable Diffusion server address", this.imageServer),
-      h("button", { class: "block", onclick: () => this.refreshImage() }, "Refresh Checkpoints"),
+      h("div", { class: "actions-row" }, h("button", { onclick: () => this.refreshImage() }, "Refresh Checkpoints")),
       ...this.imageRows.map(row => row.element));
     this.header = h("header", {}, h("h1", { class: "serif" }, "AI environment"), h("button", { class: "flat", onclick: () => this.close() }, "Close"));
+    const access = this.field("Access", h("div", { class: "stack tight" },
+      newSwitch("isSandboxed", "Sandbox", sandboxTip),
+      sandboxWarning(this.home),
+      newSwitch("isWebAllowed", "Use the web"),
+      newSwitch("isImageGenerationAllowed", "Generate images"),
+      newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
+      newSwitch("showWork", "Show the work of the AI in the chat")));
+    const instructions = this.field("Instructions", this.newInstructions);
+    access.classList.add("top");
+    instructions.classList.add("top");
+    this.delegatedBox = this.field("Delegated tasks at once", this.delegatedLimit);
+    const providerTool = (name, command, folder, key, max) => settingsGroup(name,
+      this.field("Command", command),
+      this.field("Configuration folder (optional)", folder),
+      key.element,
+      this.field("Max usage window limit (%)", max));
     this.sections = h("div", { class: "settings", style: "flex:1;min-height:0;overflow-y:auto" },
-      h("div", { class: "stack tight", style: "padding:8px 0 12px" },
-        this.resourcesSection,
-        section("New workspaces",
-          this.field("Default provider for new workspaces", this.defaultSelect),
-          this.field("Capability", this.newCapability),
-          this.field("Effort", this.newEffort),
-          this.field("Tracking", this.newTracking),
-          newSwitch("isSandboxed", "Sandbox", sandboxTip),
-          sandboxWarning(this.home),
-          newSwitch("isWebAllowed", "Use the web"),
-          newSwitch("isImageGenerationAllowed", "Generate images"),
-          newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
-          newSwitch("showWork", "Show the work of the AI in the chat"),
-          this.field("Instructions", this.newInstructions)),
-        section("Status",
-          this.field("Status interval (minutes)", this.statusMinutes)),
-        section("Commits",
-          this.field("Commit Name", this.serverCommitName),
-          this.field("Commit Email", this.serverCommitEmail)),
-        section("Saved prompts",
-          this.promptEditor.element),
-        section("Claude Code",
-          this.field("Command", this.claudeCommand),
-          this.field("Configuration folder (optional)", this.claudeFolder),
-          this.claudeKey.element,
-          this.field("Max usage window limit (%)", this.claudeMax)),
-        section("OpenAI Codex",
-          this.field("Command", this.codexCommand),
-          this.field("Configuration folder (optional)", this.codexFolder),
-          this.codexKey.element,
-          this.field("Max usage window limit (%)", this.codexMax)),
-        section("Local models",
-          this.field("When busy", this.workMode),
-          (this.delegatedBox = this.field("Delegated tasks at once", this.delegatedLimit)),
-          this.field("OpenCode command", this.localCommand),
-          this.field("Model server address", this.localServer),
-          this.field("Ollama command", this.ollamaCommand),
-          this.localNote,
-          h("button", { class: "block", onclick: () => this.refreshLocal() }, "Refresh Models"),
-          ...this.localRows.map(row => row.element)),
-        section("Image generation",
-          this.imageSelect,
-          this.openAiBox,
-          this.imageBox,
-          this.localNames,
-          this.imageNames),
-        this.isolationSetup.section,
-        section("Swarm", this.swarm.element)));
+      h("div", { class: "inner stack tight", style: "padding:12px 0" },
+        this.tabs.panel("General",
+          settingsGroup("New workspaces",
+            this.field("Default provider for new workspaces", this.defaultSelect),
+            this.field("Capability", this.newCapability),
+            this.field("Effort", this.newEffort),
+            this.field("Tracking", this.newTracking),
+            access,
+            instructions),
+          settingsGroup("All workspaces",
+            this.field("Status interval (minutes)", this.statusMinutes),
+            this.field("Commit Name", this.serverCommitName),
+            this.field("Commit Email", this.serverCommitEmail))),
+        this.tabs.panel("Prompts",
+          settingsGroup("Saved prompts", this.promptEditor.element)),
+        this.tabs.panel("Providers",
+          providerTool("Claude Code", this.claudeCommand, this.claudeFolder, this.claudeKey, this.claudeMax),
+          providerTool("OpenAI Codex", this.codexCommand, this.codexFolder, this.codexKey, this.codexMax),
+          settingsGroup("Local models",
+            this.field("When busy", this.workMode),
+            this.delegatedBox,
+            this.field("OpenCode command", this.localCommand),
+            this.field("Model server address", this.localServer),
+            this.field("Ollama command", this.ollamaCommand),
+            this.localNote,
+            h("div", { class: "actions-row" }, h("button", { onclick: () => this.refreshLocal() }, "Refresh Models")),
+            ...this.localRows.map(row => row.element)),
+          settingsGroup("Image generation",
+            this.field("Service", this.imageSelect),
+            this.openAiBox,
+            this.imageBox,
+            this.localNames,
+            this.imageNames)),
+        this.tabs.panel("Swarm", this.swarm.element),
+        this.tabs.panel("System",
+          this.resourcesSection,
+          this.isolationSetup.section)));
     this.element = h("div", { class: "newws" },
       this.header,
+      this.tabs.bar,
       this.sections,
       this.swarm.detailView,
       h("div", { class: "foot" }, this.error.element, this.notice, this.swarm.error.element, this.swarm.outcome),
@@ -11551,7 +11617,7 @@ class SwarmSettings {
   }
 
   field(label, control) {
-    return h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), control);
+    return settingsField(label, control);
   }
 
   toggle(label, onchange, title = "") {
@@ -11583,7 +11649,7 @@ class SwarmSettings {
   }
 
   heading(text) {
-    return h("h3", { class: "serif swarm-heading" }, text);
+    return h("h3", { class: "serif group" }, text);
   }
 
   build() {
@@ -11615,7 +11681,7 @@ class SwarmSettings {
       this.heading("Pair a server"),
       this.actionButton("Create Pairing Code", "block", () => this.act(() => this.connection.swarm("CreatePairingCode"))),
       this.codeBox,
-      h("h3", { class: "serif" }, "Pair with Code"),
+      h("h3", { class: "serif group" }, "Pair with Code"),
       this.pairAddress,
       this.pairCode,
       this.pairButton,
@@ -11837,7 +11903,7 @@ class SwarmSettings {
     card.element = h("details", { class: "section swarm-peer", open: true }, card.name, h("div", { class: "stack tight" },
       card.state, card.problem, card.models, card.print, card.send.element, card.accept.element,
       this.field("Delivery mode", card.mode), card.addressBox,
-      h("h3", { class: "serif" }, "Permissions"),
+      h("h3", { class: "serif group" }, "Permissions"),
       card.isSandboxed.element, sandboxWarning(this.home), card.isWebAllowed.element, card.isImageGenerationAllowed.element,
       h("button", { class: "danger block", onclick: () => this.askRevoke(card.peer) }, "Revoke Server")));
     card.element.open = true;
@@ -12042,19 +12108,16 @@ function formatInvitation(host, port, key) {
 
 // The isolation of one workspace, as its owner sees it in its settings.
 class IsolationPanel {
-  constructor(connection, workspaceId) {
+  constructor(connection, workspaceId, home, isolated) {
     this.connection = connection;
     this.workspaceId = workspaceId;
+    this.home = home;
+    this.isolated = isolated;
     this.error = new ErrorLine();
     this.notice = h("div", { class: "error", hidden: true });
-    this.makeButton = h("button", { class: "block", hidden: true, onclick: () => this.make() }, "Make Isolated");
+    this.makeButton = h("button", { hidden: true, onclick: () => this.ask("Make this workspace isolated?", "It will work on a copy of the folder inside a virtual machine. This cannot be undone.", "Make Isolated", () => this.make()) }, "Make Isolated");
     this.list = h("div", { class: "stack tight" });
     this.progress = h("div", { class: "muted", hidden: true }, "Making the virtual machine, which takes several minutes…");
-    this.question = h("div", { class: "error" });
-    this.questionBox = h("div", { class: "stack tight", hidden: true },
-      this.question,
-      h("button", { class: "block danger", onclick: () => { const action = this.pending; this.ask(null); this.change(action); } }, "Confirm"),
-      h("button", { class: "block", onclick: () => this.ask(null) }, "Cancel"));
     this.snapshotName = h("input", { type: "text", placeholder: "Snapshot Name", autocapitalize: "off", spellcheck: false });
     this.host = h("input", { type: "text", placeholder: "Git Host", autocapitalize: "off", spellcheck: false });
     this.user = h("input", { type: "text", placeholder: "Git User", autocapitalize: "off", spellcheck: false });
@@ -12066,7 +12129,7 @@ class IsolationPanel {
       this.user,
       this.secret,
       h("button", { class: "block", onclick: () => this.saveCredential() }, "Save Git Login"));
-    this.section = section("Isolation", this.error.element, this.notice, this.makeButton, this.progress, this.questionBox, this.machine);
+    this.section = settingsGroup("Isolation", this.error.element, this.notice, h("div", { class: "actions-row" }, this.makeButton), this.progress, this.machine);
     this.section.hidden = !!connection.guest;
   }
 
@@ -12089,8 +12152,8 @@ class IsolationPanel {
     this.machine.hidden = !status.isIsolated;
     this.list.replaceChildren(...(status.snapshots ?? []).map(name => h("div", { style: "display:flex;gap:8px;align-items:center" },
       h("div", { style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis" }, name),
-      h("button", { onclick: () => this.ask(`Reset to '${name}'? Everything changed in the machine since then is lost.`, () => this.connection.resetToSnapshot(this.workspaceId, name)) }, "Reset"),
-      h("button", { class: "danger", onclick: () => this.ask(`Delete the snapshot '${name}'?`, () => this.connection.deleteSnapshot(this.workspaceId, name)) }, "Delete"))));
+      h("button", { onclick: () => this.ask(`Reset to '${name}'?`, "Everything changed in the machine since then is lost.", "Reset", () => this.change(() => this.connection.resetToSnapshot(this.workspaceId, name))) }, "Reset"),
+      h("button", { class: "danger", onclick: () => this.ask(`Delete the snapshot '${name}'?`, null, "Delete", () => this.change(() => this.connection.deleteSnapshot(this.workspaceId, name))) }, "Delete"))));
   }
 
   async change(action) {
@@ -12101,10 +12164,8 @@ class IsolationPanel {
     }
   }
 
-  ask(question, action) {
-    this.pending = action;
-    this.question.textContent = question ?? "";
-    this.questionBox.hidden = !question;
+  ask(question, detail, confirm, action) {
+    this.home.dialog(question, detail, h("button", { class: "block danger", onclick: () => { this.home.closeDialog(); action(); } }, confirm));
   }
 
   async make() {
@@ -12116,6 +12177,7 @@ class IsolationPanel {
 
     if (result.ok) {
       await this.load();
+      this.isolated();
     }
   }
 
@@ -12157,16 +12219,17 @@ class IsolationSetupPanel {
     this.connection = connection;
     this.error = new ErrorLine();
     this.checks = h("div", { class: "stack tight" });
-    this.configureButton = h("button", { class: "block", onclick: () => this.run(() => this.connection.configureIsolation()) }, "Configure Automatically");
-    this.instructionsButton = h("button", { class: "block", onclick: () => this.run(() => this.connection.getIsolationInstructions()) }, "Show Manual Steps");
+    this.configureButton = h("button", { onclick: () => this.run(() => this.connection.configureIsolation()) }, "Configure Automatically");
+    this.instructionsButton = h("button", { onclick: () => this.run(() => this.connection.getIsolationInstructions()) }, "Show Manual Steps");
     this.manual = h("textarea", { rows: 2, readOnly: true, hidden: true });
     this.output = h("pre", { class: "muted small", style: "white-space:pre-wrap;margin:0", hidden: true });
-    this.section = section("Isolation",
+    this.section = settingsGroup("Isolation",
       this.error.element,
       this.checks,
-      this.configureButton,
-      this.instructionsButton,
-      h("button", { class: "block", onclick: () => this.run(() => this.connection.getIsolationSetup()) }, "Check Again"),
+      h("div", { class: "actions-row" },
+        this.configureButton,
+        this.instructionsButton,
+        h("button", { onclick: () => this.run(() => this.connection.getIsolationSetup()) }, "Check Again")),
       this.manual,
       this.output);
   }
@@ -12218,18 +12281,20 @@ class GuestKeysPanel {
       this.invitation,
       h("button", { class: "block", onclick: () => navigator.clipboard?.writeText(this.invitation.value) }, "Copy Invitation"),
       h("button", { class: "block", onclick: () => { this.invitationBox.hidden = true; this.invitation.value = ""; } }, "Done"));
-    this.isolate = h("input", { type: "checkbox" });
-    this.isolateRow = h("label", { class: "check", hidden: true }, this.isolate, "Make Isolated");
-    this.section = section("Guest Keys",
-      this.error.element,
-      this.list,
+    this.blocked = h("div", { class: "muted", hidden: true }, "Guest keys need an isolated workspace.");
+    this.newKey = h("div", { class: "stack tight" },
+      h("h3", { class: "serif group" }, "New key"),
       this.label,
       this.email,
       h("div", { style: "display:flex;gap:8px" }, this.days, this.uses),
-      this.isolateRow,
       h("button", { class: "block", onclick: () => this.create(false) }, "Create Key"),
       this.warningBox,
       this.invitationBox);
+    this.section = h("div", { class: "stack tight" },
+      this.error.element,
+      this.list,
+      this.blocked,
+      this.newKey);
     this.section.hidden = !!connection.guest;
   }
 
@@ -12247,11 +12312,8 @@ class GuestKeysPanel {
     const status = await attempt(() => this.connection.getIsolation(this.workspaceId), this.error);
 
     if (status.ok && status.value) {
-      this.isolateRow.hidden = !status.value.available || status.value.isIsolated;
-
-      if (this.isolateRow.hidden) {
-        this.isolate.checked = false;
-      }
+      this.blocked.hidden = !!status.value.allowsGuestKeys;
+      this.newKey.hidden = !status.value.allowsGuestKeys;
     }
   }
 
@@ -12366,15 +12428,7 @@ class GuestKeysPanel {
       }
     }
 
-    const result = await attempt(async () => {
-      if (this.isolate.checked && !this.isolateRow.hidden) {
-        await this.connection.makeIsolated(this.workspaceId);
-        this.isolateRow.hidden = true;
-        this.isolate.checked = false;
-      }
-
-      return this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, limit, confirmed);
-    }, this.error);
+    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, limit, confirmed), this.error);
 
     if (result.ok) {
       const [host, port] = splitAddress(this.connection.address);

@@ -32,7 +32,7 @@ public sealed class IsolationViewModelTests
     }
 
     [Fact]
-    public async Task MakeIsolated_ReloadsTheState()
+    public async Task MakeIsolated_AsksFirstThenReloadsTheState()
     {
         connection.SetupSequence(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new IsolationStatus { Available = true })
@@ -40,8 +40,18 @@ public sealed class IsolationViewModelTests
         connection.Setup(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspaceId, Folder = "/work", IsIsolated = true });
         await model.Load();
 
+        int told = 0;
+        model.Isolated += () => told++;
+
         Assert.True(model.CanMake);
         await Run(model.MakeCommand);
+
+        Assert.Equal(("Make this workspace isolated?", "Make Isolated"), (model.Warning, model.ConfirmText));
+        Assert.True(model.HasWarningDetail);
+        connection.Verify(x => x.MakeIsolated(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        await Run(model.ConfirmCommand);
+
+        Assert.Equal(1, told);
 
         Assert.True(model.IsIsolated);
         Assert.False(model.CanMake);

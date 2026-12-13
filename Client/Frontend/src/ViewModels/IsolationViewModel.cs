@@ -15,10 +15,30 @@ internal sealed class IsolationViewModel : ViewModelBase
         this.connection = connection;
         this.workspaceId = workspaceId;
         CanManage = connection.Guest is null;
-        MakeCommand = new AsyncCommand(_ => Make());
+        MakeCommand = new AsyncCommand(_ =>
+        {
+            Ask("Make this workspace isolated?", "It will work on a copy of the folder inside a virtual machine. This cannot be undone.", "Make Isolated", Make);
+            return Task.CompletedTask;
+        });
         SnapshotCommand = new AsyncCommand(_ => Snapshot());
-        ResetCommand = new AsyncCommand(name => Ask(name as string, $"Reset to '{name}'? Everything changed in the machine since then is lost.", Reset));
-        DeleteCommand = new AsyncCommand(name => Ask(name as string, $"Delete the snapshot '{name}'?", Delete));
+        ResetCommand = new AsyncCommand(parameter =>
+        {
+            if (parameter is string name)
+            {
+                Ask($"Reset to '{name}'?", "Everything changed in the machine since then is lost.", "Reset", () => Reset(name));
+            }
+
+            return Task.CompletedTask;
+        });
+        DeleteCommand = new AsyncCommand(parameter =>
+        {
+            if (parameter is string name)
+            {
+                Ask($"Delete the snapshot '{name}'?", null, "Delete", () => Delete(name));
+            }
+
+            return Task.CompletedTask;
+        });
         ConfirmCommand = new AsyncCommand(_ => Confirm());
         DeclineCommand = new AsyncCommand(_ =>
         {
@@ -47,9 +67,18 @@ internal sealed class IsolationViewModel : ViewModelBase
 
     private string? warning;
 
+    private string? warningDetail;
+
+    private string confirmText = string.Empty;
+
     private string? progress;
 
     private Func<Task>? pending;
+
+    /// <summary>
+    /// Raised once the workspace was moved into its own machine.
+    /// </summary>
+    public event Action? Isolated;
 
     /// <summary>
     /// Gets a value indicating whether isolation can be managed, which a guest's connection cannot.
@@ -103,7 +132,7 @@ internal sealed class IsolationViewModel : ViewModelBase
     public bool HasNotice => notice is not null;
 
     /// <summary>
-    /// Gets the question to confirm before a snapshot is restored or deleted, or <see langword="null" />.
+    /// Gets the question to confirm before the workspace is isolated or a snapshot is restored or deleted, or <see langword="null" />.
     /// </summary>
     public string? Warning
     {
@@ -121,6 +150,35 @@ internal sealed class IsolationViewModel : ViewModelBase
     /// Gets a value indicating whether a question waits to be confirmed.
     /// </summary>
     public bool HasWarning => warning is not null;
+
+    /// <summary>
+    /// Gets what confirming the question does, or <see langword="null" /> when the question says it all.
+    /// </summary>
+    public string? WarningDetail
+    {
+        get => warningDetail;
+        private set
+        {
+            if (Set(ref warningDetail, value))
+            {
+                Raise(nameof(HasWarningDetail));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether there is more to say about what waits to be confirmed.
+    /// </summary>
+    public bool HasWarningDetail => warningDetail is not null;
+
+    /// <summary>
+    /// Gets the text of the button that confirms.
+    /// </summary>
+    public string ConfirmText
+    {
+        get => confirmText;
+        private set => Set(ref confirmText, value);
+    }
 
     /// <summary>
     /// Gets what is taking a while, or <see langword="null" />.
@@ -189,7 +247,7 @@ internal sealed class IsolationViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets the command that moves the workspace into its own machine.
+    /// Gets the command that asks whether to move the workspace into its own machine.
     /// </summary>
     public AsyncCommand MakeCommand { get; }
 
@@ -255,6 +313,7 @@ internal sealed class IsolationViewModel : ViewModelBase
         if (succeeded && made is not null)
         {
             await Load();
+            Isolated?.Invoke();
         }
     }
 
@@ -275,15 +334,12 @@ internal sealed class IsolationViewModel : ViewModelBase
         }
     }
 
-    private Task Ask(string? name, string question, Func<string, Task> action)
+    private void Ask(string question, string? detail, string confirm, Func<Task> action)
     {
-        if (name is not null)
-        {
-            Warning = question;
-            pending = () => action(name);
-        }
-
-        return Task.CompletedTask;
+        WarningDetail = detail;
+        ConfirmText = confirm;
+        pending = action;
+        Warning = question;
     }
 
     private async Task Confirm()

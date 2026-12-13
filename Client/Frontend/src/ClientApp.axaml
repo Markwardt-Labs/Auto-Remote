@@ -23,55 +23,14 @@
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
-    <Style Selector="Expander.section">
-      <Style.Resources>
-        <SolidColorBrush x:Key="ExpanderHeaderBackground" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderHeaderBackgroundDisabled" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderHeaderBorderBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderHeaderBorderBrushPressed" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderContentBackground" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderContentBorderBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderChevronBackground" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderChevronBackgroundPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderChevronBackgroundPressed" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderChevronBorderBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderChevronBorderBrushPointerOver" Color="Transparent" />
-        <SolidColorBrush x:Key="ExpanderChevronBorderBrushPressed" Color="Transparent" />
-      </Style.Resources>
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0,0,0,1" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
-      <Setter Property="Padding" Value="0" />
-    </Style>
-    <Style Selector="Expander.section /template/ ToggleButton#ExpanderHeader">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
-      <Setter Property="BorderThickness" Value="0,0,0,1" />
-      <Setter Property="CornerRadius" Value="0" />
-      <Setter Property="Padding" Value="4,12" />
-      <Setter Property="FontSize" Value="16" />
+    <!-- The settings screens: a heading for each group of settings and the labels of their fields. -->
+    <Style Selector="TextBlock.group">
       <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="Margin" Value="0,12,0,0" />
     </Style>
-    <Style Selector="Expander.section /template/ ToggleButton#ExpanderHeader /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Expander.section /template/ ToggleButton#ExpanderHeader:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Expander.section /template/ ToggleButton#ExpanderHeader:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Expander.section /template/ ToggleButton#ExpanderHeader:checked /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Expander.section /template/ Border#ExpanderContent">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
+    <Style Selector="local|FieldRow > TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style Selector="TextBox">
@@ -186,6 +145,10 @@
     </Style>
     <Style Selector="Button.tab.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Background}" />
+    </Style>
+
+    <Style Selector="Button.tab.alert">
+      <Setter Property="Foreground" Value="{DynamicResource Danger}" />
     </Style>
 
     <Style Selector="GridSplitter.separator">

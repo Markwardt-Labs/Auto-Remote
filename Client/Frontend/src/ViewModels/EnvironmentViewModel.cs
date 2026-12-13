@@ -17,6 +17,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         Resources = new ResourcesViewModel(connection) { IsOnScreen = false };
         Swarm = new SwarmViewModel(connection);
         IsolationSetup = new IsolationSetupViewModel(connection);
+        Tabs.PropertyChanged += (_, _) => Resources.IsExpanded = Tabs.Selected == "System";
         selectedDefault = Services[0];
         selectedImage = ImageKinds[0];
         selectedWorkMode = WorkModes[0];
@@ -106,6 +107,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     /// Gets what the workspaces take of the server's computer.
     /// </summary>
     public ResourcesViewModel Resources { get; }
+
+    /// <summary>
+    /// Gets the tabs of the screen.
+    /// </summary>
+    public SettingsTabsViewModel Tabs { get; } = new("General");
 
     /// <summary>
     /// Gets the swarm section: this server in the swarm, the paired servers and the delegated tasks.

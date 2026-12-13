@@ -153,36 +153,17 @@ public sealed class GuestKeysViewModelTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
-    [Fact]
-    public async Task CreateKey_CanMakeTheWorkspaceIsolatedFirst()
-    {
-        WorkspaceInfo isolated = new() { Id = workspaceId, Folder = "/work", IsIsolated = true };
-        connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        connection.Setup(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = true });
-        connection.Setup(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(isolated);
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Ada", "guest@example.com", null, null, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.secret", []));
-        await model.Load();
-        model.Label = "Ada";
-        model.Email = "guest@example.com";
-        model.Isolate = true;
-
-        Assert.True(model.CanIsolate);
-        await Run(model.CreateCommand);
-
-        connection.Verify(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
-        Assert.False(model.CanIsolate);
-        Assert.True(model.HasInvitation);
-    }
-
-    [Fact]
-    public async Task Load_OffersNoIsolationWhenTheServerCannotRunMachines()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Load_BlocksCreatingAKeyWhileTheWorkspaceHasToBeIsolatedFirst(bool allowed)
     {
         connection.Setup(x => x.ListGuestKeys(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        connection.Setup(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = false, Notice = "Incus is not installed." });
+        connection.Setup(x => x.GetIsolation(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new IsolationStatus { Available = true, AllowsGuestKeys = allowed });
 
         await model.Load();
 
-        Assert.False(model.CanIsolate);
+        Assert.Equal(!allowed, model.NeedsIsolation);
     }
 
     [Fact]
