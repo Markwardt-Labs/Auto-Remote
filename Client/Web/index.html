@@ -5337,10 +5337,12 @@ class WorkspaceView {
 
   async loadChat(reach = null, characters = 0) {
     this.loading = true;
+    const limitHeard = this.limitHeard;
+    // Asked for first and with the rest, so the conversation is not a round trip or two behind.
+    const newest = attempt(() => this.connection.getHistory(this.info.id, null, chatChunkMessages, chatChunkCharacters), this.chatError);
     const saved = await attempt(() => this.connection.getSavedInputs(this.info.id), this.chatError);
     let unshown = saved.ok ? saved.value : null;
-    const limitHeard = this.limitHeard;
-    const result = await attempt(() => this.connection.getHistory(this.info.id, null, chatChunkMessages, chatChunkCharacters), this.chatError);
+    const result = await newest;
     let lost = false;
 
     if (result.ok) {

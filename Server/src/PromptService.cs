@@ -369,61 +369,59 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
         int? cursor = Decode(before);
         Live live = lives.GetOrAdd(id, _ => new Live());
-        await live.Gate.WaitAsync(cancellation);
+        // A chat that is stored is read beside whatever holds the workspace, such as the AI starting, which can take long.
+        IReadOnlyList<ChatMessage>? stored = await Stored(id, live, cancellation);
 
-        try
+        if (stored is null)
         {
-            Task writing;
+            await live.Gate.WaitAsync(cancellation);
 
-            lock (live.Sync)
+            try
             {
-                writing = live.Writing;
-            }
+                stored = await Stored(id, live, cancellation);
 
-            await writing.ContinueWith(static _ => { }, TaskScheduler.Default);
-            IReadOnlyList<ChatMessage>? stored = await store.LoadMessages(id, cancellation);
-
-            if (stored is null)
-            {
-                // The AI of a side session knows what main's knew before it was made, which is not part of its chat.
-                if (workspace.Side is not null || live.Session is null && workspace.SessionId is null)
+                if (stored is null)
                 {
-                    return new ChatHistory { Messages = [], Working = live.Working, ShowWork = workspace.ShowWork };
-                }
-
-                IPromptSession session = await Session(id, workspace, live, cancellation);
-                List<ChatMessage> imported = await Import(session, cancellation);
-                stored = [.. imported, .. await store.LoadMessages(id, cancellation) ?? []];
-                await store.SaveMessages(id, stored, cancellation);
-
-                if (!live.Working)
-                {
-                    lock (live.Sync)
+                    // The AI of a side session knows what main's knew before it was made, which is not part of its chat.
+                    if (workspace.Side is not null || live.Session is null && workspace.SessionId is null)
                     {
-                        Expire(id, live);
+                        return new ChatHistory { Messages = [], Working = live.Working, ShowWork = workspace.ShowWork };
+                    }
+
+                    IPromptSession session = await Session(id, workspace, live, cancellation);
+                    List<ChatMessage> imported = await Import(session, cancellation);
+                    stored = [.. imported, .. await store.LoadMessages(id, cancellation) ?? []];
+                    await store.SaveMessages(id, stored, cancellation);
+
+                    if (!live.Working)
+                    {
+                        lock (live.Sync)
+                        {
+                            Expire(id, live);
+                        }
                     }
                 }
             }
-
-            IReadOnlyList<ChatMessage> shown = workspace.ShowWork ? stored : [.. stored.Where(message => !message.IsWork)];
-            int end = cursor is { } point ? Math.Min(point, shown.Count) : shown.Count;
-            int most = Math.Clamp(limit ?? defaultChunk, 1, maxChunk);
-            int budget = Math.Clamp(characters ?? defaultCharacters, 1, maxCharacters);
-            int start = end;
-            int weight = 0;
-
-            while (start > 0 && end - start < most && (start == end || weight + shown[start - 1].Text.Length <= budget))
+            finally
             {
-                weight += shown[start - 1].Text.Length;
-                start--;
+                live.Gate.Release();
             }
+        }
 
-            return new ChatHistory { Messages = [.. shown.Skip(start).Take(end - start)], Older = start > 0 ? start.ToString(CultureInfo.InvariantCulture) : null, Working = live.Working, ShowWork = workspace.ShowWork };
-        }
-        finally
+        IReadOnlyList<ChatMessage> shown = workspace.ShowWork ? stored : [.. stored.Where(message => !message.IsWork)];
+        int end = cursor is { } point ? Math.Min(point, shown.Count) : shown.Count;
+        int most = Math.Clamp(limit ?? defaultChunk, 1, maxChunk);
+        int budget = Math.Clamp(characters ?? defaultCharacters, 1, maxCharacters);
+        int start = end;
+        int weight = 0;
+
+        while (start > 0 && end - start < most && (start == end || weight + shown[start - 1].Text.Length <= budget))
         {
-            live.Gate.Release();
+            weight += shown[start - 1].Text.Length;
+            start--;
         }
+
+        return new ChatHistory { Messages = [.. shown.Skip(start).Take(end - start)], Older = start > 0 ? start.ToString(CultureInfo.InvariantCulture) : null, Working = live.Working, ShowWork = workspace.ShowWork };
     }
 
     /// <inheritdoc />
@@ -1529,6 +1527,20 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             Say(id, live, new ChatMessage { Role = MessageRole.Assistant, Text = text.Length > thoughtLimit ? $"{text[..thoughtLimit]}... ({text.Length - thoughtLimit} more characters)" : text, Time = started, IsWork = true, IsThought = true });
         }
+    }
+
+    // What is stored, once what was said before now is written.
+    private async Task<IReadOnlyList<ChatMessage>?> Stored(Guid id, Live live, CancellationToken cancellation)
+    {
+        Task writing;
+
+        lock (live.Sync)
+        {
+            writing = live.Writing;
+        }
+
+        await writing.ContinueWith(static _ => { }, TaskScheduler.Default);
+        return await store.LoadMessages(id, cancellation);
     }
 
     private void Say(Guid id, Live live, ChatMessage message)

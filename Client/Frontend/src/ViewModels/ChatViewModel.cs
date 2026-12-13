@@ -1418,11 +1418,13 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     {
         ChatHistory? history = null;
         IReadOnlyList<SavedInput>? saved = null;
+        // Asked for first and with the rest, so the conversation is not a round trip or two behind.
+        Task<ChatHistory> newest = connection.GetHistory(workspaceId, null, ChunkMessages, ChunkCharacters, CancellationToken.None);
         await Attempt(async () => saved = await connection.GetSavedInputs(workspaceId, CancellationToken.None));
         Agenda? next = null;
         await Attempt(async () => next = await connection.GetAgenda(workspaceId, CancellationToken.None));
 
-        if (await Attempt(async () => history = await connection.GetHistory(workspaceId, null, ChunkMessages, ChunkCharacters, CancellationToken.None)))
+        if (await Attempt(async () => history = await newest))
         {
             List<ChatMessage> window = [.. history!.Messages];
             string? older = history.Older;

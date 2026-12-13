@@ -1689,6 +1689,25 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task History_OfAStoredChatDoesNotWaitForTheAiServiceToStart()
+    {
+        await service.Prompt(workspace.Id, "q1", CancellationToken.None);
+        await Until(() => !service.IsBusy(workspace.Id));
+        await Saved(service);
+        PromptService restarted = Restart();
+        TaskCompletionSource starting = new();
+        host.Mock.Setup(x => x.Prepare(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(starting.Task);
+        Task<WorkspaceSettings> settings = restarted.GetSettings(workspace.Id, CancellationToken.None);
+
+        ChatHistory history = await restarted.History(workspace.Id, null, null, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(settings.IsCompleted);
+        Assert.Equal("q1", history.Messages[0].Text);
+        starting.SetResult();
+        await settings;
+    }
+
+    [Fact]
     public async Task History_IsKeptByTheServerAcrossARestartWithoutReadingTheAiServiceAgain()
     {
         prompter.OnCreate = session => session.ReplyWith(prompt => [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);

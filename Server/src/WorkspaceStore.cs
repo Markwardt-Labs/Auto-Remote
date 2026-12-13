@@ -153,6 +153,13 @@ internal sealed class WorkspaceStore : IWorkspaceStore
 
     private readonly ConcurrentDictionary<Guid, int> counts = new();
 
+    // The chats read last, parsed, so that opening one and scrolling up in it does not read its whole file each time.
+    private readonly Dictionary<Guid, Parsed> parsed = [];
+
+    private readonly int keptChats = 8;
+
+    private long reads;
+
     private readonly int maxMessages;
 
     private readonly long maxBytes;
@@ -229,9 +236,17 @@ internal sealed class WorkspaceStore : IWorkspaceStore
 
         try
         {
-            if (!File.Exists(ChatPath(id)))
+            FileInfo chat = new(ChatPath(id));
+
+            if (!chat.Exists)
             {
                 return null;
+            }
+
+            if (parsed.TryGetValue(id, out Parsed? known) && known.Matches(chat))
+            {
+                known.Read = ++reads;
+                return [.. known.Messages];
             }
 
             List<ChatMessage> messages = [];
@@ -250,7 +265,14 @@ internal sealed class WorkspaceStore : IWorkspaceStore
                 }
             }
 
-            return messages;
+            parsed[id] = new Parsed(messages) { Length = chat.Length, Written = chat.LastWriteTimeUtc, Read = ++reads };
+
+            if (parsed.Count > keptChats)
+            {
+                parsed.Remove(parsed.MinBy(pair => pair.Value.Read).Key);
+            }
+
+            return [.. messages];
         }
         finally
         {
@@ -267,8 +289,19 @@ internal sealed class WorkspaceStore : IWorkspaceStore
         {
             Directory.CreateDirectory(Path.GetDirectoryName(ChatPath(id))!);
             int before = counts.TryGetValue(id, out int known) ? known : File.Exists(ChatPath(id)) ? File.ReadLines(ChatPath(id)).Count() : 0;
+            Parsed? current = parsed.TryGetValue(id, out Parsed? held) && held.Matches(new FileInfo(ChatPath(id))) ? held : null;
+            // Dropped until the message is written, so a write that fails part way leaves the file to be read again.
+            parsed.Remove(id);
             await File.AppendAllTextAsync(ChatPath(id), JsonSerializer.Serialize(message, lines) + "\n", cancellation);
             counts[id] = before + 1;
+
+            if (current is not null)
+            {
+                FileInfo chat = new(ChatPath(id));
+                current.Messages.Add(message);
+                (current.Length, current.Written) = (chat.Length, chat.LastWriteTimeUtc);
+                parsed[id] = current;
+            }
 
             if (before + 1 > maxMessages + maxMessages / 5)
             {
@@ -300,6 +333,16 @@ internal sealed class WorkspaceStore : IWorkspaceStore
     public void DeleteMessages(Guid id)
     {
         counts.TryRemove(id, out _);
+        chats.Wait();
+
+        try
+        {
+            parsed.Remove(id);
+        }
+        finally
+        {
+            chats.Release();
+        }
 
         if (File.Exists(ChatPath(id)))
         {
@@ -329,6 +372,7 @@ internal sealed class WorkspaceStore : IWorkspaceStore
         Directory.CreateDirectory(Path.GetDirectoryName(ChatPath(id))!);
         string temporary = ChatPath(id) + ".tmp";
         await File.WriteAllLinesAsync(temporary, all.Where((_, index) => !dropped[index]), cancellation);
+        parsed.Remove(id);
         File.Move(temporary, ChatPath(id), true);
         counts[id] = count;
     }
@@ -525,5 +569,18 @@ internal sealed class WorkspaceStore : IWorkspaceStore
                 workspace["disabledPrompts"] = disabled;
             }
         }
+    }
+
+    private sealed class Parsed(List<ChatMessage> messages)
+    {
+        public List<ChatMessage> Messages { get; } = messages;
+
+        public required long Length { get; set; }
+
+        public required DateTime Written { get; set; }
+
+        public required long Read { get; set; }
+
+        public bool Matches(FileInfo chat) => chat.Exists && chat.Length == Length && chat.LastWriteTimeUtc == Written;
     }
 }

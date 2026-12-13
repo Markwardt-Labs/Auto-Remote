@@ -135,6 +135,35 @@ public sealed class WorkspaceStoreTests
     }
 
     [Fact]
+    public async Task LoadMessages_KeepsUpWithWhatIsWrittenAfterAChatWasRead()
+    {
+        using TempFolder temp = new();
+        WorkspaceStore store = new();
+        store.Open(temp.Combine("workspaces.json"));
+        // More chats than are kept parsed, so some are read from their files again.
+        Guid[] ids = [.. Enumerable.Range(0, 12).Select(_ => Guid.NewGuid())];
+
+        foreach (Guid id in ids)
+        {
+            await store.AppendMessage(id, new ChatMessage { Role = MessageRole.User, Text = "first" }, CancellationToken.None);
+            Assert.Single((await store.LoadMessages(id, CancellationToken.None))!);
+        }
+
+        foreach (Guid id in ids)
+        {
+            IReadOnlyList<ChatMessage> before = (await store.LoadMessages(id, CancellationToken.None))!;
+            await store.AppendMessage(id, new ChatMessage { Role = MessageRole.Assistant, Text = "second" }, CancellationToken.None);
+
+            Assert.Single(before);
+            Assert.Equal(["first", "second"], (await store.LoadMessages(id, CancellationToken.None))!.Select(message => message.Text));
+        }
+
+        // A file changed by something else is read again.
+        await File.AppendAllTextAsync(temp.Combine($"chats/{ids[^1]:N}.jsonl"), "{\"role\":\"User\",\"text\":\"by hand\"}\n");
+        Assert.Equal(3, (await store.LoadMessages(ids[^1], CancellationToken.None))!.Count);
+    }
+
+    [Fact]
     public async Task AppendMessage_PurgesTheOldestMessagesOnceTheChatGrowsPastItsLimit()
     {
         using TempFolder temp = new();
