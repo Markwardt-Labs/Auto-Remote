@@ -854,7 +854,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         lock (gate)
         {
-            return following.Values.SelectMany(entry => entry.Backlog.Append(entry.Step).Append(entry.Expected).Append(entry.Retry).Append(entry.Offered)).Any(step => step?.Text.Contains(name, StringComparison.Ordinal) == true);
+            return following.Values.SelectMany(entry => entry.Backlog.Append(entry.Step).Append(entry.Expected).Append(entry.Retry)).Any(step => step?.Text.Contains(name, StringComparison.Ordinal) == true);
         }
     }
 

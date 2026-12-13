@@ -72,6 +72,22 @@ public sealed class ActivityLogTests : IDisposable
     }
 
     [Fact]
+    public async Task Purge_RemovesWhatEndedBeforeTheTimeButNotWorkThatRunsOrWaits()
+    {
+        DateTimeOffset old = DateTimeOffset.UtcNow.AddDays(-40);
+        log.Add(id, Entry("done long ago") with { StartedAt = old, Outcome = ActivityOutcome.Done });
+        log.Add(id, Entry("ended lately") with { StartedAt = old, EndedAt = DateTimeOffset.UtcNow, Outcome = ActivityOutcome.Done });
+        log.Add(id, Entry("running") with { StartedAt = old });
+        log.Add(id, Entry("waiting") with { StartedAt = old, Outcome = ActivityOutcome.Waiting });
+
+        await log.Purge(DateTimeOffset.UtcNow.AddDays(-30), CancellationToken.None);
+
+        ActivityLog restarted = new(events.Object);
+        restarted.Open(temp.Path);
+        Assert.Equal(["waiting", "running", "ended lately"], (await Read(restarted)).Entries.Select(entry => entry.Title).ToList());
+    }
+
+    [Fact]
     public async Task Delete_RemovesTheActivityOfAWorkspace()
     {
         log.Add(id, Entry("one"));

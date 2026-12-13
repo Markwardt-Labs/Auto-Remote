@@ -45,6 +45,14 @@ internal interface IActivityLog
     Task<ActivityPage> Read(Guid id, string? before, int? limit, CancellationToken cancellation);
 
     /// <summary>
+    /// Removes the entries of every workspace that ended before a time; work that runs or waits stays.
+    /// </summary>
+    /// <param name="before">The time.</param>
+    /// <param name="cancellation">Cancels waiting for the removal.</param>
+    /// <returns>A task that completes once they are removed.</returns>
+    Task Purge(DateTimeOffset before, CancellationToken cancellation);
+
+    /// <summary>
     /// Removes the activity of a workspace that is gone.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -155,6 +163,33 @@ internal sealed class ActivityLog(IEventHub events, ILog? log = null, int maxEnt
     });
 
     /// <inheritdoc />
+    public async Task Purge(DateTimeOffset before, CancellationToken cancellation)
+    {
+        Queue(async () =>
+        {
+            if (folder is null || !Directory.Exists(folder))
+            {
+                return;
+            }
+
+            foreach (string file in Directory.GetFiles(folder, "*.json"))
+            {
+                if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out Guid id))
+                {
+                    continue;
+                }
+
+                List<ActivityEntry> list = await Load(id);
+
+                if (list.RemoveAll(entry => entry.Outcome is not (ActivityOutcome.Running or ActivityOutcome.Waiting) && (entry.EndedAt ?? entry.StartedAt) < before) > 0)
+                {
+                    await Save(id, list);
+                }
+            }
+        });
+        await Flush().WaitAsync(cancellation);
+    }
+
     public Task Flush()
     {
         lock (gate)

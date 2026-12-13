@@ -46,6 +46,11 @@ internal sealed class ConfigLoader : IConfigLoader
             throw new InvalidDataException("Config 'port' must be between 1 and 65535.");
         }
 
+        if (config.HistoryDays < 1)
+        {
+            throw new InvalidDataException("Config 'historyDays' must be at least 1.");
+        }
+
         if (string.IsNullOrEmpty(config.Key))
         {
             throw new InvalidDataException("Config 'key' must not be empty.");

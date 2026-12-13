@@ -89,12 +89,20 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Says_TellsWhetherAMessageOfTheChatNamesSomething()
+    public async Task Holds_WhatAMessageNamesUntilTheWorkOnItEnds()
     {
-        chats[workspace.Id] = [new ChatMessage { Role = MessageRole.User, Text = "look\nAttached file: /data/0123abcd-a.txt", Time = DateTimeOffset.UtcNow }];
+        TaskCompletionSource release = new();
+        prompter.OnCreate = session => session.ReplyWith(_ => Slow(release.Task, "seen"));
 
-        Assert.Equal((true, false), (await service.Says(workspace.Id, "0123abcd-a.txt", CancellationToken.None), await service.Says(workspace.Id, "0123abcd-b.txt", CancellationToken.None)));
-        Assert.False(await service.Says(Guid.NewGuid(), "0123abcd-a.txt", CancellationToken.None));
+        await service.Prompt(workspace.Id, "look\nAttached file: /data/0123abcd-a.txt", CancellationToken.None);
+
+        Assert.Equal((true, false), (service.Holds(workspace.Id, "0123abcd-a.txt"), service.Holds(workspace.Id, "0123abcd-b.txt")));
+        Assert.False(service.Holds(Guid.NewGuid(), "0123abcd-a.txt"));
+
+        release.SetResult();
+        await Settled();
+
+        Assert.False(service.Holds(workspace.Id, "0123abcd-a.txt"));
     }
 
     private FakePromptSession Session => prompter.Sessions[^1];

@@ -44,6 +44,14 @@ internal interface IWorkspaceStore
     string AttachmentsFolder(Guid id);
 
     /// <summary>
+    /// Sets when some of a workspace's attachments count as written, which is what tells how long one no work needs yet is kept.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="names">The file names as stored; those that are not there are passed over.</param>
+    /// <param name="written">The time, in UTC.</param>
+    void StampAttachments(Guid id, IReadOnlyList<string> names, DateTime written);
+
+    /// <summary>
     /// Deletes a workspace's attachments.
     /// </summary>
     /// <param name="id">The workspace.</param>
@@ -72,6 +80,13 @@ internal interface IWorkspaceStore
     /// <param name="messages">The messages, oldest first.</param>
     /// <param name="cancellation">Cancels the write.</param>
     Task SaveMessages(Guid id, IReadOnlyList<ChatMessage> messages, CancellationToken cancellation);
+
+    /// <summary>
+    /// Removes the messages of every chat that are older than a time. A chat that loses all of them stays as an empty one, so it is not filled again from what its AI remembers.
+    /// </summary>
+    /// <param name="before">The time.</param>
+    /// <param name="cancellation">Cancels the removal.</param>
+    Task PurgeMessages(DateTimeOffset before, CancellationToken cancellation);
 
     /// <summary>
     /// Deletes a workspace's chat.
@@ -221,6 +236,21 @@ internal sealed class WorkspaceStore : IWorkspaceStore
     public string AttachmentsFolder(Guid id) => Path.Combine(Path.GetDirectoryName(path)!, "attachments", id.ToString("N"));
 
     /// <inheritdoc />
+    public void StampAttachments(Guid id, IReadOnlyList<string> names, DateTime written)
+    {
+        foreach (string file in names.Select(name => Path.Combine(AttachmentsFolder(id), name)).Where(File.Exists))
+        {
+            try
+            {
+                File.SetLastWriteTimeUtc(file, written);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    /// <inheritdoc />
     public void DeleteAttachments(Guid id)
     {
         if (Directory.Exists(AttachmentsFolder(id)))
@@ -303,7 +333,7 @@ internal sealed class WorkspaceStore : IWorkspaceStore
                 parsed[id] = current;
             }
 
-            if (before + 1 > maxMessages + maxMessages / 5)
+            if (before + 1 > maxMessages + maxMessages / 5 || new FileInfo(ChatPath(id)).Length > maxBytes + maxBytes / 5)
             {
                 await Rewrite(id, await File.ReadAllLinesAsync(ChatPath(id), cancellation), cancellation);
             }
@@ -330,6 +360,47 @@ internal sealed class WorkspaceStore : IWorkspaceStore
     }
 
     /// <inheritdoc />
+    public async Task PurgeMessages(DateTimeOffset before, CancellationToken cancellation)
+    {
+        string folder = Path.GetDirectoryName(ChatPath(Guid.Empty))!;
+
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+
+        foreach (string file in Directory.GetFiles(folder, "*.jsonl"))
+        {
+            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out Guid id))
+            {
+                continue;
+            }
+
+            await chats.WaitAsync(cancellation);
+
+            try
+            {
+                if (!File.Exists(file))
+                {
+                    continue;
+                }
+
+                string[] all = await File.ReadAllLinesAsync(file, cancellation);
+                string[] left = [.. all.Where(line => !IsOlder(line, before))];
+
+                if (left.Length < all.Length)
+                {
+                    await Rewrite(id, left, cancellation);
+                }
+            }
+            finally
+            {
+                chats.Release();
+            }
+        }
+    }
+
+    /// <inheritdoc />
     public void DeleteMessages(Guid id)
     {
         counts.TryRemove(id, out _);
@@ -347,6 +418,19 @@ internal sealed class WorkspaceStore : IWorkspaceStore
         if (File.Exists(ChatPath(id)))
         {
             File.Delete(ChatPath(id));
+        }
+    }
+
+    // A line that cannot be read says nothing about its age and is dropped with the old ones.
+    private bool IsOlder(string line, DateTimeOffset before)
+    {
+        try
+        {
+            return line.Length == 0 || JsonSerializer.Deserialize<ChatMessage>(line, options) is not { } message || message.Time < before;
+        }
+        catch (JsonException)
+        {
+            return true;
         }
     }
 

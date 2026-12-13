@@ -175,13 +175,12 @@ internal interface IPromptService
     Task<string> Place(Guid id, string path, CancellationToken cancellation);
 
     /// <summary>
-    /// Checks whether the chat of a workspace names something.
+    /// Checks whether the AI of a workspace is at work on a message that names something.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="name">What may be named.</param>
-    /// <param name="cancellation">Cancels reading the chat.</param>
-    /// <returns><see langword="true" /> if a message of it does.</returns>
-    Task<bool> Says(Guid id, string name, CancellationToken cancellation);
+    /// <returns><see langword="true" /> if a message sent since it started working does.</returns>
+    bool Holds(Guid id, string name);
 
     /// <summary>
     /// Stores a file the user attached to a prompt, so the AI can read it by its path.
@@ -589,6 +588,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow, Sender = senders?.Current.Label });
             }
 
+            // The files it names are used now, so they go as soon as no work needs them.
+            store.StampAttachments(id, text.AttachedNames, DateTime.UnixEpoch);
+
             // New work is told what it has to know, which the chat does not show; a message that joins work is told nothing.
             string sent = started && completion?.Invoke()?.Brief(id, text) is { } brief ? $"{text}\n\n{brief}" : text;
 
@@ -629,6 +631,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     live.Asked = text;
                 }
 
+                live.Given.Add(text);
                 SetWorking(id, live, true);
             }
 
@@ -1024,10 +1027,17 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         => (await workspaces.Get(id, cancellation)).IsIsolated ? await IntoMachine(id, path, cancellation) : path;
 
     /// <inheritdoc />
-    public async Task<bool> Says(Guid id, string name, CancellationToken cancellation)
+    public bool Holds(Guid id, string name)
     {
-        IReadOnlyList<ChatMessage>? messages = lives.TryGetValue(id, out Live? live) ? await Stored(id, live, cancellation) : await store.LoadMessages(id, cancellation);
-        return messages?.Any(message => message.Text.Contains(name, StringComparison.Ordinal)) == true;
+        if (!lives.TryGetValue(id, out Live? live))
+        {
+            return false;
+        }
+
+        lock (live.Sync)
+        {
+            return live.Given.Any(text => text.Contains(name, StringComparison.Ordinal));
+        }
     }
 
     /// <inheritdoc />
@@ -1959,6 +1969,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             else
             {
                 EndThought(id, live);
+                live.Given.Clear();
 
                 if (activity.Get(id) == WorkspaceState.Working)
                 {
@@ -2065,6 +2076,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         public List<(string Text, PromptSendOptions Options)> Steered { get; } = [];
 
         public HashSet<string> Withdrawn { get; } = [];
+
+        public List<string> Given { get; } = [];
 
         public Dictionary<string, List<IDisposable>> Grants { get; } = [];
 

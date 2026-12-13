@@ -1184,12 +1184,13 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         await connection.SaveInput(workspace.Id, new() { Text = "first" }, first.Id, CancellationToken.None);
 
-        Assert.Equal((false, true, true, true), (File.Exists(dropped), File.Exists(shared), File.Exists(said), File.Exists(looped)));
+        // The chat only shows the name of what was sent, so it keeps no file.
+        Assert.Equal((false, true, false, true), (File.Exists(dropped), File.Exists(shared), File.Exists(said), File.Exists(looped)));
         await connection.DiscardSavedInput(workspace.Id, second.Id, CancellationToken.None);
         Assert.False(File.Exists(shared));
-        Assert.True(File.Exists(said));
+        await Assert.ThrowsAsync<RemoteException>(() => connection.Prompt(workspace.Id, With("again", said), CancellationToken.None));
 
-        // A file the loop gives up stays while the chat shows that a run sent it.
+        // A file the loop gives up stays while the run that sent it works.
         DateTimeOffset started = (await Loop(workspace.Id))!.StartedAt;
         string unsent = await Upload("unsent.txt");
         await connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = With("gate filed", looped, unsent), IntervalSeconds = 600 }, started, CancellationToken.None);

@@ -21,6 +21,11 @@ internal sealed record ServerConfig
     public string DataFolder { get; init; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AutoRemote");
 
     /// <summary>
+    /// Gets how many days chat messages and activity are kept before they are removed; at least 1.
+    /// </summary>
+    public int HistoryDays { get; init; } = 30;
+
+    /// <summary>
     /// Gets the folder the side sessions of workspaces are stored in, which must be outside every workspace; the <c>sessions</c> folder of <see cref="DataFolder" /> unless set. A change applies to sessions made afterwards.
     /// </summary>
     public string? SessionsFolder { get; init; }

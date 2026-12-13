@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -140,6 +140,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         // Once the restored work is known, so nothing that is about to go on is taken for over.
         await finishedWork.Open(config.DataFolder, cancellation);
         resources.Open(cancellation);
+        // Only now, so whatever still needs a file is known.
+        retention?.Open(config, cancellation);
+        attachments?.Open(cancellation);
 
         if (changes is not null)
         {
@@ -536,12 +539,14 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     RequireAiInput(request);
                 }
 
+                RequireFiles(request.Loop?.Prompt);
                 await WithLoop(RequireWorkspace(request), Requester(owner), true, () => loops.Start(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), cancellation));
 
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.UpdateLoop:
                 // It only changes what the loop does from its next run on, so it is taken whatever the workspace does.
                 string? sent = loops.Get(RequireWorkspace(request))?.Settings.Prompt;
+                RequireFiles(request.Loop?.Prompt);
                 await WithLoop(RequireWorkspace(request), Requester(owner), false, () => loops.Update(RequireWorkspace(request), request.Loop ?? throw new RequestException("The request needs a loop."), request.LoopStartedAt, cancellation));
                 await Release(sent);
 
@@ -688,6 +693,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.Prompt:
                 RequireAiInput(request);
+                RequireFiles(request.Text);
                 return await Credited(RequireWorkspace(request), Requester(owner), () => Prompt(RequireWorkspace(request), Require(request.Text, "text"), request.IgnoreLimit == true, request.AutoCommit == true, cancellation));
             case RemoteCommand.UploadAttachment:
                 // An upload only keeps a file aside, which an input that is queued may need while git works.
@@ -852,6 +858,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.SaveInput:
                 InputOptions drafted = Options(request, request.Text ?? string.Empty);
+                RequireFiles(drafted.Text);
                 string? rewritten = await TextOf(RequireWorkspace(request), request.InputId, cancellation);
                 IReadOnlyList<SavedInput> drafts = await savedInputs.Save(RequireWorkspace(request), drafted, request.InputId, cancellation);
                 followUps.Reconsider(RequireWorkspace(request));
@@ -1139,6 +1146,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         {
             await savedInputs.Keep(id, removed.Text, cancellation);
         }
+        else if (removed is not null)
+        {
+            // It goes back into the message box of the client, which may send it again.
+            attachments?.Keep(removed.Text);
+        }
 
         return removed;
     }
@@ -1223,6 +1235,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     {
         Guid id = RequireWorkspace(request);
         InputOptions input = Options(request, Require(request.Text, "text"));
+        RequireFiles(input.Text);
 
         // Said now rather than when its turn comes, which nobody may be watching.
         if (input.Repeat is { } repeat)
@@ -1240,6 +1253,14 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
 
         return waiting;
+    }
+
+    private void RequireFiles(string? prompt)
+    {
+        if (prompt is not null)
+        {
+            attachments?.Require(prompt);
+        }
     }
 
     // What a stored input says before it is changed or removed, which tells what files it may give up.

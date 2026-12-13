@@ -75,6 +75,7 @@ public sealed class ConfigLoaderTests : IDisposable
     [InlineData("""{ "port": 8123 }""")]
     [InlineData("""{ "port": 0, "key": "abc" }""")]
     [InlineData("""{ "port": 70000, "key": "abc" }""")]
+    [InlineData("""{ "key": "abc", "historyDays": 0 }""")]
     [InlineData("""{ "port": 80, "key": "" }""")]
     public async Task Load_RejectsInvalidConfig(string json)
     {

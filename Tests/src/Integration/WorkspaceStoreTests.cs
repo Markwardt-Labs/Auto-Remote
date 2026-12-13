@@ -164,6 +164,42 @@ public sealed class WorkspaceStoreTests
     }
 
     [Fact]
+    public async Task PurgeMessages_RemovesWhatIsOlderAndLeavesAnEmptiedChatInPlace()
+    {
+        using TempFolder temp = new();
+        WorkspaceStore store = new();
+        store.Open(temp.Combine("workspaces.json"));
+        Guid mixed = Guid.NewGuid();
+        Guid old = Guid.NewGuid();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        await store.PurgeMessages(now, CancellationToken.None);
+        await store.SaveMessages(mixed, [new ChatMessage { Role = MessageRole.User, Text = "old", Time = now.AddDays(-40) }, new ChatMessage { Role = MessageRole.User, Text = "new", Time = now }], CancellationToken.None);
+        await store.SaveMessages(old, [new ChatMessage { Role = MessageRole.User, Text = "old", Time = now.AddDays(-40) }], CancellationToken.None);
+
+        await store.PurgeMessages(now.AddDays(-30), CancellationToken.None);
+
+        Assert.Equal("new", Assert.Single((await store.LoadMessages(mixed, CancellationToken.None))!).Text);
+        Assert.Empty((await store.LoadMessages(old, CancellationToken.None))!);
+    }
+
+    [Fact]
+    public async Task AppendMessage_DropsTheOldestOnceTheChatIsPastItsSize()
+    {
+        using TempFolder temp = new();
+        WorkspaceStore store = new(1000, 1000);
+        store.Open(temp.Combine("workspaces.json"));
+        Guid id = Guid.NewGuid();
+
+        for (int number = 1; number <= 30; number++)
+        {
+            await store.AppendMessage(id, new ChatMessage { Role = MessageRole.User, Text = $"m{number} {new string('x', 90)}" }, CancellationToken.None);
+        }
+
+        Assert.True(new FileInfo(temp.Combine($"chats/{id:N}.jsonl")).Length <= 1200);
+        Assert.StartsWith("m30 ", (await store.LoadMessages(id, CancellationToken.None))![^1].Text);
+    }
+
+    [Fact]
     public async Task AppendMessage_PurgesTheOldestMessagesOnceTheChatGrowsPastItsLimit()
     {
         using TempFolder temp = new();
