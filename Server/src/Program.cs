@@ -61,7 +61,7 @@ internal static class Program
         ISwarmBringIns? bringIns = null;
         IFollowUps? followUps = null;
         IShellCommandLog shellCommands = new ShellCommandLog();
-        IPromptService prompts = new PromptService(workspaces, store, host, events, activity, snapshots, usage, () => tools, shellCommands, () => followUps, isolation, senders);
+        IPromptService prompts = new PromptService(workspaces, store, host, events, activity, snapshots, usage, () => tools, shellCommands, () => followUps, isolation, senders, names);
         ISpeechService speech = new SpeechService(new WhisperEngine());
         ISavedInputs savedInputs = new SavedInputs(store, workspaces, events, speech, senders);
         IWorkQueue queue = new WorkQueue(workspaces, prompts, host, activity, savedInputs, events, () => followUps, senders);
@@ -102,7 +102,7 @@ internal static class Program
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
         IGuestPermissions guestPermissions = new GuestPermissions(id => workspaces.GetSide(id)?.ParentId);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents, names);
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops));
         IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys, guestPermissions), Console.Out);
         int code;
 

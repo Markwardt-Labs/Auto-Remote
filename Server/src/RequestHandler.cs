@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -172,7 +172,13 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await names.Prepare(asked, cancellation);
             }
 
+            Action? record = records?.Prepare(request, Requester(owner));
             RemoteResponse answer = await Dispatch(request, owner, cancellation);
+
+            if (answer.Error is null)
+            {
+                record?.Invoke();
+            }
 
             if (names is not null && request.WorkspaceId is { } session)
             {
@@ -928,6 +934,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 // With nothing under way, stopping is about work that waits to be tried again, which nothing else could end.
                 if (activity.Get(RequireWorkspace(request)) == WorkspaceState.Ready && followUps.StopRetries(RequireWorkspace(request)))
                 {
+                    records?.StoppedRetrying(RequireWorkspace(request), Requester(owner));
                     return new RemoteResponse { Id = 0 };
                 }
 

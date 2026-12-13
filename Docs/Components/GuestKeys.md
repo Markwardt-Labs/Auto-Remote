@@ -16,6 +16,10 @@ A guest does in its workspace what the owner does, in the main session and in it
 
 While a workspace has a key that is not revoked, its chat, activity and queued inputs name everyone, the owner too (the workspace's Commit Name, the server's, or what git calls them); what happens by itself, such as auto commits, automatic pauses and a side session brought in once finished, has no name. A loop's runs are named after who set it, and a bring-in after who asked. Without such a key nothing is named. `SenderScope` carries who asked from the request to where the work is sent, and is no longer seen by background work once the request is over. What is stored always says who it was; `SenderNames` applies the rule as responses and events leave (`NamedEventHub`), so names appear and go with the keys, and clients read the chat again after a change to them.
 
+The AI is told too: each message sent by someone in a shared workspace carries a host note naming them as the owner or a guest (with the message's beginning, since several queued messages can go as one). It is a note beside the text, so the chat shows only what was typed.
+
+What people do themselves (git actions, running or stopping a script, stops and cancellations, merging, marking complete or deleting a session) is kept in the Activity by `RequestRecords`, only once the request succeeded, and in every workspace, shared or not. Syncing with the remote is left out, since clients do it by themselves. What happens to a side session is recorded in its workspace, which outlasts it.
+
 ## Isolation policy
 
 A key needs an isolated workspace: creation is refused otherwise, and a request with `isolated` makes the workspace isolated first (clients offer Make Isolated beside the key's fields). An isolated workspace needs no confirmation. The owner can opt out with `guestKeysWithoutIsolation` (default off); keys for a non-isolated workspace then need the client to confirm the warning (`force`).

@@ -213,7 +213,7 @@ internal sealed class ActivityViewModel : ViewModelBase
 
     private Task Open(object? parameter)
     {
-        if (parameter is ActivityEntryViewModel row)
+        if (parameter is ActivityEntryViewModel { IsAction: false } row)
         {
             Opened?.Invoke(row.Entry);
         }

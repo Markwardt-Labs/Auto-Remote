@@ -5565,6 +5565,11 @@ class WorkspaceView {
 
   // Shows where an entry of the activity is in the chat, reading older messages until it is among them.
   async jumpToEntry(entry) {
+    // What someone did beside giving the AI work has nothing of it in the chat.
+    if (["Git", "Script", "Stop", "Action"].includes(entry.source)) {
+      return;
+    }
+
     this.showSide("chat");
     this.closePanel();
 
@@ -8397,7 +8402,7 @@ class WorkspaceView {
   activityElement(entry) {
     const open = this.activity.open.has(entry.id);
     // A pause or resume is no work, and has nothing more to show than its line.
-    const kinds = { Pause: ["Auto Pause", "pause"], Resume: ["Auto Resume", "resume"], UserPause: ["Pause", "pause"], UserResume: ["Resume", "resume"] };
+    const kinds = { Pause: ["Auto Pause", "pause"], Resume: ["Auto Resume", "resume"], UserPause: ["Pause", "pause"], UserResume: ["Resume", "resume"], Git: ["Git", "Done"], Script: ["Script", "Done"], Stop: ["Stop", "Done"], Action: ["Action", "Done"] };
     const auto = kinds[entry.source] ?? null;
     const jump = h("button", { class: "open", onclick: () => this.jumpToEntry(entry) },
       h("div", { class: "line" },

@@ -357,6 +357,31 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
         Assert.Equal([ada.Name, owner.Name, ada.Name], history.Messages.Where(message => message.Role == MessageRole.User).Select(message => message.Sender));
         Assert.Equal(ada.Name, (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.First(entry => entry.Text == "write queued.txt 3").Sender);
+
+        // The AI is told the same, the queued message too.
+        FakePrompt[] asked = [.. server.Prompter.Sessions.SelectMany(session => session.Prompts)];
+        Assert.Contains(asked, prompt => prompt.Text.StartsWith("write guest.txt 1", StringComparison.Ordinal) && prompt.Notes.Any(note => note.EndsWith($"was sent by {ada.Name} (a guest).", StringComparison.Ordinal)));
+        Assert.Contains(asked, prompt => prompt.Text.StartsWith("write owner.txt 2", StringComparison.Ordinal) && prompt.Notes.Any(note => note.EndsWith($"was sent by {owner.Name} (the owner).", StringComparison.Ordinal)));
+        Assert.Contains(asked, prompt => prompt.Text.StartsWith("write queued.txt 3", StringComparison.Ordinal) && prompt.Notes.Any(note => note.EndsWith($"was sent by {ada.Name} (a guest).", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task WhatPeopleDoThemselvesShowsInTheActivityWithWhoDidIt()
+    {
+        CancellationToken none = CancellationToken.None;
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
+        await using IServerConnection guest = await Guest(workspace.Id, ada);
+
+        await guest.GitCreateBranch(workspace.Id, "feature", none);
+        await Idle(workspace.Id);
+        await Assert.ThrowsAnyAsync<Exception>(() => guest.GitCreateBranch(workspace.Id, "feature", none));
+        await Connection.GitCheckout(workspace.Id, "main", false, none);
+        await Idle(workspace.Id);
+        await Connection.GitDeleteBranch(workspace.Id, "feature", none);
+
+        ActivityEntry[] entries = [];
+        await SwarmTestServer.Until(async () => (entries = [.. (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.Where(entry => entry.Source == ActivitySource.Git)]).Length >= 3);
+        Assert.Equal([("Created branch feature", ada.Name), ("Checked out main", owner.Name), ("Deleted branch feature", owner.Name)], entries.OrderBy(entry => entry.StartedAt).Select(entry => (entry.Title, entry.Sender!)));
     }
 
     [Fact]

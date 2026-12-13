@@ -190,7 +190,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
         ISideIntegrations? integrations = null;
         ISwarmBringIns? bringIns = null;
         ShellCommandLog shellCommands = new();
-        prompts = new PromptService(workspaces, store, host, events, activity, snapshots, null, () => delegation, shellCommands, () => followUps, null, senders);
+        prompts = new PromptService(workspaces, store, host, events, activity, snapshots, null, () => delegation, shellCommands, () => followUps, null, senders, names);
         SpeechService speech = new(Mock.Of<IWhisperEngine>());
         SavedInputs savedInputs = new(store, workspaces, events, speech, senders);
         Queue = new WorkQueue(workspaces, prompts, host, activity, savedInputs, events, () => followUps, senders);
@@ -226,7 +226,7 @@ internal sealed class SwarmTestServer : IAsyncDisposable
             await finishedWork.Flush();
         };
         GuestPermissions guestPermissions = new(id => workspaces.GetSide(id)?.ParentId);
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, swarm, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, Agents, names);
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, swarm, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, Agents, names, new RequestRecords(journal, workspaces, activity, loops));
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, link, guestKeys, guestPermissions);
         TaskCompletionSource<int> listening = new();

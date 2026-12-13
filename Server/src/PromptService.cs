@@ -252,7 +252,7 @@ internal interface IPromptService
 }
 
 /// <inheritdoc />
-internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISenderScope? senders = null) : IPromptService
+internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISenderScope? senders = null, ISenderNames? names = null) : IPromptService
 {
     private readonly ConcurrentDictionary<Guid, Live> lives = new();
 
@@ -540,6 +540,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkspacesChanged, WorkspaceId = Guid.Empty });
             PromptSendOptions options = await Options(text, workspace, cancellation);
+
+            // In a shared workspace the AI is told whose message it has, which the chat shows beside it.
+            if (names?.Introduce(id, senders?.Current ?? []) is { } from)
+            {
+                string start = text.Trim().ReplaceLineEndings(" ");
+                options = options with { Notes = [.. options.Notes, $"Several people share this workspace. The message that begins \"{(start.Length > 60 ? start[..60] : start)}\" was sent by {from}."] };
+            }
 
             if (onlyWhenIdle && (live.Working || session.State != PromptSessionState.Waiting))
             {

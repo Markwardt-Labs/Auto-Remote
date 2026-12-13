@@ -14,6 +14,14 @@ internal interface ISenderNames
     Task Prepare(Guid id, CancellationToken cancellation);
 
     /// <summary>
+    /// Tells the AI who sent a message.
+    /// </summary>
+    /// <param name="id">The session.</param>
+    /// <param name="senders">Who sent it.</param>
+    /// <returns>Their names, saying whether they are the owner or a guest, or <see langword="null" /> when nobody is to be named.</returns>
+    string? Introduce(Guid id, IReadOnlyList<Contributor> senders);
+
+    /// <summary>
     /// Names the senders in an event.
     /// </summary>
     /// <param name="heard">The event as stored.</param>
@@ -74,6 +82,9 @@ internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerso
             }
         }
     }
+
+    /// <inheritdoc />
+    public string? Introduce(Guid id, IReadOnlyList<Contributor> senders) => senders.Count == 0 || !isShared(id) ? null : string.Join(" and ", senders.Select(sender => sender.Guest is { } guest ? $"{guest.Name} (a guest)" : $"{Owner(id)} (the owner)").Distinct());
 
     /// <inheritdoc />
     public RemoteEvent Name(RemoteEvent heard) => heard with

@@ -25,6 +25,17 @@ public sealed class SenderNamesTests
     }
 
     [Fact]
+    public void Introduce_SaysWhoSentInASharedWorkspaceOnly()
+    {
+        Assert.Equal("Ada (a guest)", Names().Introduce(id, [ada]));
+        Assert.Equal("Boss (the owner)", Names().Introduce(id, [owns]));
+        Assert.Null(Names().Introduce(id, []));
+
+        shared = false;
+        Assert.Null(Names().Introduce(id, [ada]));
+    }
+
+    [Fact]
     public void Name_ShowsEveryoneInASharedWorkspaceAndNobodyElsewhere()
     {
         Assert.Equal("Boss", Shown(Names(), new[] { owns }.Label));

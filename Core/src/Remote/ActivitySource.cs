@@ -49,5 +49,25 @@ public enum ActivitySource
     /// <summary>
     /// No work: the user resumed what they paused.
     /// </summary>
-    UserResume
+    UserResume,
+
+    /// <summary>
+    /// No AI work: someone did something with git.
+    /// </summary>
+    Git,
+
+    /// <summary>
+    /// No AI work: someone ran or stopped a script.
+    /// </summary>
+    Script,
+
+    /// <summary>
+    /// No AI work: someone stopped or cancelled something.
+    /// </summary>
+    Stop,
+
+    /// <summary>
+    /// No AI work: someone did something to a side session, a change or the workspace's machine.
+    /// </summary>
+    Action
 }

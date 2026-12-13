@@ -86,7 +86,7 @@ public sealed record ActivityEntry
     public bool NeedsAttention { get; init; }
 
     /// <summary>
-    /// Gets the name of the guest whose work it is, or <see langword="null" /> for the owner's and the server's own.
+    /// Gets who asked for it, the owner too, or <see langword="null" /> for what happened by itself and in a workspace that is not shared.
     /// </summary>
     public string? Sender { get; init; }
 }
