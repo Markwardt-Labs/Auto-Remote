@@ -52,9 +52,9 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
     /// <inheritdoc />
     public IReadOnlySet<RemoteCommand> Scoped { get; } = new HashSet<RemoteCommand>
     {
-        RemoteCommand.GetWorkspaceState, RemoteCommand.GetHistory, RemoteCommand.GetLoop, RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.MoveQueuedInput, RemoteCommand.EditQueuedInput, RemoteCommand.GetQueuedWork, RemoteCommand.CancelQueuedWork,
+        RemoteCommand.GetWorkspaceState, RemoteCommand.GetHistory, RemoteCommand.GetLoop, RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.MoveQueuedInput, RemoteCommand.GetQueuedWork, RemoteCommand.CancelQueuedWork,
         RemoteCommand.StopWorkspace, RemoteCommand.CancelWorkspace, RemoteCommand.PauseWorkspace, RemoteCommand.ResumeAutomation, RemoteCommand.CancelLimitPause, RemoteCommand.ContinueLimitPause, RemoteCommand.SetAutoCommit,
-        RemoteCommand.GetSavedInputs, RemoteCommand.GetSavedPrompts, RemoteCommand.SaveInput, RemoteCommand.TakeSavedInput, RemoteCommand.DiscardSavedInput, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.TranscribeSavedInput, RemoteCommand.UploadAttachment,
+        RemoteCommand.GetSavedInputs, RemoteCommand.GetSavedPrompts, RemoteCommand.SaveInput, RemoteCommand.DiscardSavedInput, RemoteCommand.TranscribeSavedInput, RemoteCommand.UploadAttachment,
         RemoteCommand.ListFiles, RemoteCommand.SearchFiles, RemoteCommand.ReadFile, RemoteCommand.WatchWorkspace, RemoteCommand.GetGitStatus, RemoteCommand.GetGitChanges,
         RemoteCommand.GetScripts, RemoteCommand.RunScript, RemoteCommand.StopScript, RemoteCommand.SendScriptInput, RemoteCommand.RemoveScript,
         RemoteCommand.GetErrors, RemoteCommand.GetActivity, RemoteCommand.GetAgenda, RemoteCommand.MarkOpened,

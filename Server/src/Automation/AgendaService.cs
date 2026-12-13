@@ -67,20 +67,20 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
             items.Add(new AgendaItem { Kind = AgendaKind.DelegatedResults, Title = "Results of delegated tasks", Waiting = "The tasks are still under way" });
         }
 
+        if (loop is not null)
+        {
+            items.Add(new AgendaItem { Kind = AgendaKind.Loop, Title = $"Loop: {Title(loop.Settings.Prompt)}", At = loop.NextRunAt });
+        }
+
         if (savedInputs.HasQueued(id))
         {
             bool first = true;
 
             foreach (SavedInput input in (await savedInputs.List(id, cancellation)).Where(input => input.IsQueued))
             {
-                items.Add(new AgendaItem { Kind = AgendaKind.Queued, Id = input.Id, Title = Title(input.Text), AutoCommit = input.AutoCommit, Waiting = first ? state.HoldReason : null, At = first ? state.HoldUntil : null });
+                items.Add(new AgendaItem { Kind = AgendaKind.Queued, Id = input.Id, Title = Title(input.Text), AutoCommit = input.AutoCommit, Waiting = first ? state.HoldReason ?? (loop is null ? null : "After the loop ends") : null, At = first ? state.HoldUntil : null });
                 first = false;
             }
-        }
-
-        if (loop is not null)
-        {
-            items.Add(new AgendaItem { Kind = AgendaKind.Loop, Title = $"Loop: {Title(loop.Settings.Prompt)}", At = loop.NextRunAt });
         }
 
         if (local is not null)

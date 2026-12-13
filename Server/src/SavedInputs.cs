@@ -47,47 +47,36 @@ internal interface ISavedInputs
     void Forget(Guid id);
 
     /// <summary>
-    /// Adds a queued input behind those already queued, resumes them all and tells every client.
+    /// Queues an input behind those already queued, or in place of a stored one: a queued one keeps its place and a draft goes to the end. Every client is told.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
-    /// <param name="text">The input.</param>
-    /// <param name="autoCommit">Whether the changes are committed after its work.</param>
+    /// <param name="input">The input and what was chosen about it.</param>
+    /// <param name="replaced">The stored input it takes the place of, or <see langword="null" /> for a new one.</param>
     /// <param name="cancellation">Cancels the save.</param>
     /// <returns>The saved inputs now.</returns>
-    /// <exception cref="RequestException">No such workspace exists, or the text is empty or too long.</exception>
-    Task<IReadOnlyList<SavedInput>> Queue(Guid id, string text, bool autoCommit, CancellationToken cancellation);
+    /// <exception cref="RequestException">No such workspace exists, the text is empty or too long, or the input to replace is gone.</exception>
+    Task<IReadOnlyList<SavedInput>> Queue(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation);
 
     /// <summary>
-    /// Sends the next queued input that is not paused and removes it once it was sent; nothing else can take or delete it meanwhile.
+    /// Sends the next queued input and removes it once it was sent; nothing else can take or delete it meanwhile.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
-    /// <param name="send">Sends the input. When it throws, the input stays queued. It must not use the saved inputs itself.</param>
+    /// <param name="send">Sends the input and answers <see langword="true" />, or answers <see langword="false" /> for one that cannot run as it is, which then is set aside as a draft. When it throws, the input stays queued. It must not use the saved inputs itself.</param>
     /// <param name="cancellation">Cancels the wait.</param>
     /// <returns><see langword="true" /> if there was one.</returns>
     /// <exception cref="RequestException">No such workspace exists, or what <paramref name="send" /> throws.</exception>
-    Task<bool> SendNext(Guid id, Func<SavedInput, Task> send, CancellationToken cancellation);
+    Task<bool> SendNext(Guid id, Func<SavedInput, Task<bool>> send, CancellationToken cancellation);
 
     /// <summary>
-    /// Saves a chat input as the newest saved input and tells every client; the oldest entries are dropped beyond the limit.
+    /// Stores an input as a draft, the newest one or in place of a stored input, which then is a draft. Every client is told and the oldest drafts are dropped beyond the limit.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
-    /// <param name="text">The chat input.</param>
-    /// <param name="autoCommit">Whether the changes are committed after the work it starts.</param>
+    /// <param name="input">The input and what was chosen about it.</param>
+    /// <param name="replaced">The stored input it takes the place of, or <see langword="null" /> for a new one.</param>
     /// <param name="cancellation">Cancels the save.</param>
     /// <returns>The saved inputs now.</returns>
-    /// <exception cref="RequestException">No such workspace exists, or the text is empty or too long.</exception>
-    Task<IReadOnlyList<SavedInput>> Save(Guid id, string text, bool autoCommit, CancellationToken cancellation);
-
-    /// <summary>
-    /// Sets whether the changes are committed after the work a saved input starts, and tells every client.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="inputId">The saved input.</param>
-    /// <param name="autoCommit">Whether they are.</param>
-    /// <param name="cancellation">Cancels the change.</param>
-    /// <returns>The saved inputs now.</returns>
-    /// <exception cref="RequestException">No such workspace exists, or the saved input is gone.</exception>
-    Task<IReadOnlyList<SavedInput>> SetAutoCommit(Guid id, Guid inputId, bool autoCommit, CancellationToken cancellation);
+    /// <exception cref="RequestException">No such workspace exists, the text is empty or too long, or the input to replace is gone.</exception>
+    Task<IReadOnlyList<SavedInput>> Save(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation);
 
     /// <summary>
     /// Moves a queued input among the queued ones, which changes when it is sent, and tells every client.
@@ -101,17 +90,6 @@ internal interface ISavedInputs
     Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation);
 
     /// <summary>
-    /// Replaces the text of a queued input, which keeps its place in the queue, and tells every client.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="inputId">The queued input.</param>
-    /// <param name="text">The new text.</param>
-    /// <param name="cancellation">Cancels the change.</param>
-    /// <returns>The saved inputs now.</returns>
-    /// <exception cref="RequestException">No such workspace exists, the input is no longer queued, or the text is empty or too long.</exception>
-    Task<IReadOnlyList<SavedInput>> Edit(Guid id, Guid inputId, string text, CancellationToken cancellation);
-
-    /// <summary>
     /// Saves a prompt that will not run, whatever its length, since waiting prompts joined together can be longer than a saved input a client may send.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -120,16 +98,6 @@ internal interface ISavedInputs
     /// <returns>The saved inputs now.</returns>
     /// <exception cref="RequestException">No such workspace exists, or the text is empty.</exception>
     Task<IReadOnlyList<SavedInput>> Keep(Guid id, string text, CancellationToken cancellation);
-
-    /// <summary>
-    /// Removes a saved input and tells every client, so only one caller gets it.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="inputId">The saved input.</param>
-    /// <param name="cancellation">Cancels the removal.</param>
-    /// <returns>The saved input that was removed.</returns>
-    /// <exception cref="RequestException">No such workspace exists, or the saved input is gone.</exception>
-    Task<SavedInput> Take(Guid id, Guid inputId, CancellationToken cancellation);
 
     /// <summary>
     /// Adds an entry that is a recording being turned into text, and returns at once; the conversion goes on in the background and every client is told as the entry changes. When the text is ready the entry becomes a saved input like any other, and when it fails it stays with the reason until it is discarded.
@@ -203,44 +171,10 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<SavedInput>> Queue(Guid id, string text, bool autoCommit, CancellationToken cancellation)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            throw new RequestException("There is nothing to queue.");
-        }
-
-        if (text.Length > maxLength)
-        {
-            throw new RequestException($"The input is longer than {maxLength} characters.");
-        }
-
-        await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = Gate(id);
-        await gate.WaitAsync(cancellation);
-
-        try
-        {
-            IReadOnlyList<SavedInput> stored = await Load(id, cancellation);
-
-            if (stored.Count(input => input.IsQueued) >= maxEntries)
-            {
-                throw new RequestException($"{maxEntries} inputs are queued already.");
-            }
-
-            SavedInput added = new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, IsQueued = true, AutoCommit = autoCommit, Sender = senders?.Current.FirstOrDefault()?.Guest };
-            IReadOnlyList<SavedInput> saved = Trim(Newest([.. stored, added]), added.Id);
-            await store.SaveInputs(id, saved, cancellation);
-            return Publish(id, Current(id, Track(id, saved)));
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
+    public Task<IReadOnlyList<SavedInput>> Queue(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation) => Put(id, input, replaced, true, cancellation);
 
     /// <inheritdoc />
-    public async Task<bool> SendNext(Guid id, Func<SavedInput, Task> send, CancellationToken cancellation)
+    public async Task<bool> SendNext(Guid id, Func<SavedInput, Task<bool>> send, CancellationToken cancellation)
     {
         await workspaces.Get(id, cancellation);
         SemaphoreSlim gate = Gate(id);
@@ -255,7 +189,14 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
                 return false;
             }
 
-            await send(next);
+            if (!await send(next))
+            {
+                IReadOnlyList<SavedInput> aside = [.. stored.Select(input => input.Id == next.Id ? input with { IsQueued = false } : input)];
+                await store.SaveInputs(id, aside, cancellation);
+                Publish(id, Current(id, Track(id, aside)));
+                return true;
+            }
+
             IReadOnlyList<SavedInput> left = [.. stored.Where(input => input.Id != next.Id)];
             // It was sent, so it goes however the wait for it ends, also when that cannot be written down.
             try
@@ -277,97 +218,10 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<SavedInput>> Save(Guid id, string text, bool autoCommit, CancellationToken cancellation) => text.Length > maxLength
-        ? Task.FromException<IReadOnlyList<SavedInput>>(new RequestException($"The input is longer than {maxLength} characters."))
-        : Add(id, text, autoCommit, cancellation);
+    public Task<IReadOnlyList<SavedInput>> Save(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation) => Put(id, input, replaced, false, cancellation);
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<SavedInput>> Keep(Guid id, string text, CancellationToken cancellation) => Add(id, text, true, cancellation);
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<SavedInput>> SetAutoCommit(Guid id, Guid inputId, bool autoCommit, CancellationToken cancellation)
-    {
-        await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = Gate(id);
-        await gate.WaitAsync(cancellation);
-
-        try
-        {
-            IReadOnlyList<SavedInput> stored = await Load(id, cancellation);
-
-            if (Conversions(id).TryGetValue(inputId, out Conversion? conversion))
-            {
-                conversion.Entry = conversion.Entry with { AutoCommit = autoCommit };
-            }
-            else if (stored.Any(input => input.Id == inputId))
-            {
-                stored = [.. stored.Select(input => input.Id == inputId ? input with { AutoCommit = autoCommit } : input)];
-                await store.SaveInputs(id, stored, cancellation);
-            }
-            else
-            {
-                throw new RequestException("That saved input is gone.");
-            }
-
-            return Publish(id, Current(id, Track(id, stored)));
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
-    /// <inheritdoc />
-    public Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation) => ChangeQueue(id, inputId, (queue, index) =>
-    {
-        SavedInput moved = queue[index];
-        queue.RemoveAt(index);
-        queue.Insert((int)Math.Clamp((long)index + offset, 0, queue.Count), moved);
-    }, cancellation);
-
-    /// <inheritdoc />
-    public Task<IReadOnlyList<SavedInput>> Edit(Guid id, Guid inputId, string text, CancellationToken cancellation)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return Task.FromException<IReadOnlyList<SavedInput>>(new RequestException("There is nothing to queue."));
-        }
-
-        return text.Length > maxLength
-            ? Task.FromException<IReadOnlyList<SavedInput>>(new RequestException($"The input is longer than {maxLength} characters."))
-            : ChangeQueue(id, inputId, (queue, index) => queue[index] = queue[index] with { Text = text }, cancellation);
-    }
-
-    // The queue is kept in the order it is stored in, so a change of that order or of one entry is written as it is.
-    private async Task<IReadOnlyList<SavedInput>> ChangeQueue(Guid id, Guid inputId, Action<List<SavedInput>, int> change, CancellationToken cancellation)
-    {
-        await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = Gate(id);
-        await gate.WaitAsync(cancellation);
-
-        try
-        {
-            IReadOnlyList<SavedInput> stored = Newest(await Load(id, cancellation));
-            List<SavedInput> queue = [.. stored.Where(input => input.IsQueued)];
-            int index = queue.FindIndex(input => input.Id == inputId);
-
-            if (index < 0)
-            {
-                throw new RequestException("That input is no longer queued.");
-            }
-
-            change(queue, index);
-            IReadOnlyList<SavedInput> saved = [.. queue, .. stored.Where(input => !input.IsQueued)];
-            await store.SaveInputs(id, saved, cancellation);
-            return Publish(id, Current(id, Track(id, saved)));
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
-
-    private async Task<IReadOnlyList<SavedInput>> Add(Guid id, string text, bool autoCommit, CancellationToken cancellation)
+    public async Task<IReadOnlyList<SavedInput>> Keep(Guid id, string text, CancellationToken cancellation)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -375,12 +229,12 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
         }
 
         await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = gates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = Gate(id);
         await gate.WaitAsync(cancellation);
 
         try
         {
-            SavedInput added = new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, AutoCommit = autoCommit };
+            SavedInput added = new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow };
             IReadOnlyList<SavedInput> saved = Trim(Newest([.. await Load(id, cancellation), added]), added.Id);
             await store.SaveInputs(id, saved, cancellation);
             return Publish(id, Current(id, Track(id, saved)));
@@ -392,27 +246,99 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
     }
 
     /// <inheritdoc />
-    public async Task<SavedInput> Take(Guid id, Guid inputId, CancellationToken cancellation)
+    public async Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation)
     {
         await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = gates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = Gate(id);
         await gate.WaitAsync(cancellation);
 
         try
         {
-            IReadOnlyList<SavedInput> saved = Newest(await Load(id, cancellation));
+            // The queue is kept in the order it is stored in, so a change of that order is written as it is.
+            IReadOnlyList<SavedInput> stored = Newest(await Load(id, cancellation));
+            List<SavedInput> queue = [.. stored.Where(input => input.IsQueued)];
+            int index = queue.FindIndex(input => input.Id == inputId);
 
-            if (Conversions(id).TryGetValue(inputId, out Conversion? conversion))
+            if (index < 0)
             {
-                throw new RequestException(conversion.Entry.IsConverting ? "That input is still being turned into text." : "That recording could not be turned into text, discard it instead.");
+                throw new RequestException("That input is no longer queued.");
             }
 
-            SavedInput taken = saved.FirstOrDefault(input => input.Id == inputId) ?? throw new RequestException("That saved input is gone.");
-            IReadOnlyList<SavedInput> left = [.. saved.Where(input => input.Id != inputId)];
-            await store.SaveInputs(id, left, cancellation);
-            Publish(id, Current(id, Track(id, left)));
-            // One that is taken back is the user's to edit and send like any other.
-            return taken with { IsQueued = false };
+            SavedInput moved = queue[index];
+            queue.RemoveAt(index);
+            queue.Insert((int)Math.Clamp((long)index + offset, 0, queue.Count), moved);
+            IReadOnlyList<SavedInput> saved = [.. queue, .. stored.Where(input => !input.IsQueued)];
+            await store.SaveInputs(id, saved, cancellation);
+            return Publish(id, Current(id, Track(id, saved)));
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<SavedInput>> Put(Guid id, InputOptions input, Guid? replaced, bool isQueued, CancellationToken cancellation)
+    {
+        if (string.IsNullOrWhiteSpace(input.Text))
+        {
+            throw new RequestException(isQueued ? "There is nothing to queue." : "There is nothing to save.");
+        }
+
+        if (input.Text.Length > maxLength)
+        {
+            throw new RequestException($"The input is longer than {maxLength} characters.");
+        }
+
+        await workspaces.Get(id, cancellation);
+        SemaphoreSlim gate = Gate(id);
+        await gate.WaitAsync(cancellation);
+
+        try
+        {
+            List<SavedInput> stored = [.. Newest(await Load(id, cancellation))];
+            int index = replaced is null ? -1 : stored.FindIndex(entry => entry.Id == replaced);
+
+            if (replaced is not null && index < 0)
+            {
+                throw new RequestException("That input is no longer there.");
+            }
+
+            SavedInput? old = index < 0 ? null : stored[index];
+
+            if (isQueued && old?.IsQueued != true && stored.Count(entry => entry.IsQueued) >= maxEntries)
+            {
+                throw new RequestException($"{maxEntries} inputs are queued already.");
+            }
+
+            IReadOnlyList<PromptPart>? parts = PromptPart.Kept(input.Text, input.Parts);
+            SavedInput entry = (old ?? new() { Id = Guid.NewGuid(), Text = input.Text, Time = DateTimeOffset.UtcNow }) with
+            {
+                Text = input.Text,
+                AutoCommit = input.AutoCommit,
+                Parts = parts,
+                Repeat = input.Repeat is { } repeat ? repeat with { Prompt = input.Text, Parts = parts, AutoCommit = input.AutoCommit } : null,
+                IsQueued = isQueued,
+                // Whoever queues it is who it is sent for, which rewording one that is queued already does not change.
+                Sender = old?.IsQueued == true ? old.Sender : isQueued ? senders?.Current.FirstOrDefault()?.Guest : null
+            };
+
+            if (old is null)
+            {
+                stored.Add(entry);
+            }
+            else if (old.IsQueued || !isQueued)
+            {
+                stored[index] = entry;
+            }
+            else
+            {
+                stored.RemoveAt(index);
+                stored.Insert(stored.FindLastIndex(other => other.IsQueued) + 1, entry);
+            }
+
+            IReadOnlyList<SavedInput> saved = Trim(Newest(stored), entry.Id);
+            await store.SaveInputs(id, saved, cancellation);
+            return Publish(id, Current(id, Track(id, saved)));
         }
         finally
         {

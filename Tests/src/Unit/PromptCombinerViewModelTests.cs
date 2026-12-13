@@ -96,7 +96,7 @@ public sealed class PromptCombinerViewModelTests
 
         await Continue(view);
 
-        Assert.Equal((false, "Ship + Docs + Custom", true), (combiner.IsOpen, string.Join(" + ", view.SendOptions.PromptLabels.Select(label => label.Title)), view.SendOptions.IsNow));
+        Assert.Equal((false, "Ship + Docs + Custom", true), (combiner.IsOpen, string.Join(" + ", view.SendOptions.PromptLabels.Select(label => label.Title)), view.SendOptions.IsSend));
         Assert.Empty(sent);
 
         view.SendOptions.ConfirmCommand.Execute(null);
@@ -172,10 +172,10 @@ public sealed class PromptCombinerViewModelTests
     {
         WorkspaceViewModel view = await Started();
         List<(string Text, bool Commit)> queued = [];
-        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .Returns((Guid _, string text, bool commit, CancellationToken _) =>
+        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>()))
+            .Returns((Guid _, InputOptions input, Guid? _, CancellationToken _) =>
             {
-                queued.Add((text, commit));
+                queued.Add((input.Text, input.AutoCommit));
                 return refused ? Task.FromException<IReadOnlyList<SavedInput>>(new RemoteException("The queue is full.")) : Task.FromResult<IReadOnlyList<SavedInput>>([]);
             });
         PromptCombinerViewModel combiner = await Opened(view);
@@ -183,7 +183,7 @@ public sealed class PromptCombinerViewModelTests
         combiner.Rows[1].IsSelected = true;
         await Continue(view);
 
-        view.SendOptions.IsNext = true;
+        view.SendOptions.IsQueue = true;
         view.SendOptions.ConfirmCommand.Execute(null);
         await Until(() => queued.Count == 1 && (!refused || view.Chat.Error is not null));
         await Task.Delay(20);

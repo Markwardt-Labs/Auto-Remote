@@ -406,12 +406,12 @@ public sealed class EndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, string folder) = await Repository("queued");
         await connection.Prompt(workspace.Id, "gate current", CancellationToken.None);
         await Working(workspace.Id);
-        await connection.SaveInput(workspace.Id, "kept for later", true, CancellationToken.None);
+        await connection.SaveInput(workspace.Id, new() { Text = "kept for later" }, null, CancellationToken.None);
         // Neither sending a message nor keeping a draft turns the commit on.
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
-        await connection.QueueInput(workspace.Id, "gate next", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate next" }, null, CancellationToken.None);
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
-        IReadOnlyList<SavedInput> saved = await connection.QueueInput(workspace.Id, "gate last", true, CancellationToken.None);
+        IReadOnlyList<SavedInput> saved = await connection.QueueInput(workspace.Id, new() { Text = "gate last" }, null, CancellationToken.None);
 
         Assert.Equal([("gate next", true), ("gate last", true), ("kept for later", false)], saved.Select(input => (input.Text, input.IsQueued)));
         File.WriteAllText(Path.Combine(folder, "gated-current.txt"), "current\n");
@@ -444,24 +444,24 @@ public sealed class EndToEndTests : IAsyncLifetime
         await connection.Prompt(workspace.Id, "gate thinking", CancellationToken.None);
         await Working(workspace.Id);
 
-        Guid toggled = (await connection.QueueInput(workspace.Id, "gate toggled", true, CancellationToken.None))[0].Id;
+        Guid toggled = (await connection.QueueInput(workspace.Id, new() { Text = "gate toggled" }, null, CancellationToken.None))[0].Id;
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
-        await connection.SetSavedInputAutoCommit(workspace.Id, toggled, false, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate toggled", AutoCommit = false }, toggled, CancellationToken.None);
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
-        Guid deleted = (await connection.QueueInput(workspace.Id, "gate deleted", true, CancellationToken.None))[1].Id;
+        Guid deleted = (await connection.QueueInput(workspace.Id, new() { Text = "gate deleted" }, null, CancellationToken.None))[1].Id;
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
         await connection.DiscardSavedInput(workspace.Id, deleted, CancellationToken.None);
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
-        Guid loaded = (await connection.QueueInput(workspace.Id, "gate loaded", true, CancellationToken.None))[1].Id;
-        await connection.TakeSavedInput(workspace.Id, loaded, CancellationToken.None);
+        Guid loaded = (await connection.QueueInput(workspace.Id, new() { Text = "gate loaded" }, null, CancellationToken.None))[1].Id;
+        await connection.SaveInput(workspace.Id, new() { Text = "gate loaded" }, loaded, CancellationToken.None);
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
 
         await connection.SetAutoCommit(workspace.Id, true, CancellationToken.None);
-        Guid own = (await connection.QueueInput(workspace.Id, "gate own", true, CancellationToken.None))[1].Id;
+        Guid own = (await connection.QueueInput(workspace.Id, new() { Text = "gate own" }, null, CancellationToken.None))[1].Id;
         await connection.DiscardSavedInput(workspace.Id, own, CancellationToken.None);
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
         await connection.SetAutoCommit(workspace.Id, false, CancellationToken.None);
-        Guid refused = (await connection.QueueInput(workspace.Id, "gate refused", true, CancellationToken.None))[1].Id;
+        Guid refused = (await connection.QueueInput(workspace.Id, new() { Text = "gate refused" }, null, CancellationToken.None))[1].Id;
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
 
         await connection.DiscardSavedInput(workspace.Id, refused, CancellationToken.None);
@@ -476,7 +476,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     {
         (WorkspaceInfo workspace, string folder) = await Repository("immediate");
 
-        await connection.QueueInput(workspace.Id, "gate now", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate now" }, null, CancellationToken.None);
 
         await Working(workspace.Id);
         await Eventually(async () => (await connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Count == 0, "The removal from the queue");
@@ -496,7 +496,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, string folder) = await Repository("failing");
         await connection.Prompt(workspace.Id, "gate goes badly", CancellationToken.None);
         await Working(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate after", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate after" }, null, CancellationToken.None);
         File.WriteAllText(Path.Combine(folder, "gated-broken.txt"), "broken\n");
         Gate("gate goes badly").Release();
 
@@ -524,8 +524,8 @@ public sealed class EndToEndTests : IAsyncLifetime
     public async Task AQueuedInputThatFails_PausesTheQueueIsDoneAgainOnEachResumeAndCanBeSkipped()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("retried");
-        await connection.QueueInput(workspace.Id, "gate broken badly", true, CancellationToken.None);
-        await connection.QueueInput(workspace.Id, "gate following", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate broken badly" }, null, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate following" }, null, CancellationToken.None);
 
         for (int attempt = 1; attempt <= 3; attempt++)
         {
@@ -564,8 +564,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, _) = await Repository("outage");
         outages = 2;
 
-        await connection.QueueInput(workspace.Id, "outage one", true, CancellationToken.None);
-        await connection.QueueInput(workspace.Id, "two", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "outage one" }, null, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "two" }, null, CancellationToken.None);
 
         for (int attempt = 1; attempt <= 2; attempt++)
         {
@@ -597,9 +597,9 @@ public sealed class EndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, string folder) = await Repository("stopped");
         await connection.Prompt(workspace.Id, "gate stopped", CancellationToken.None);
         await Working(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate taken", true, CancellationToken.None);
-        await connection.QueueInput(workspace.Id, "gate deleted", true, CancellationToken.None);
-        await connection.QueueInput(workspace.Id, "gate kept", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate taken" }, null, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate deleted" }, null, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate kept" }, null, CancellationToken.None);
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
         File.WriteAllText(Path.Combine(folder, "gated-half.txt"), "half\n");
 
@@ -616,11 +616,12 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal((true, false, "Stopped · 3 up next"), (held.IsStopped, held.IsPending, held.Status));
         IReadOnlyList<SavedInput> waiting = await connection.GetSavedInputs(workspace.Id, CancellationToken.None);
         Assert.All(waiting, input => Assert.True(input.IsQueued));
-        SavedInput taken = await connection.TakeSavedInput(workspace.Id, waiting[0].Id, CancellationToken.None);
-        Assert.Equal(("gate taken", false), (taken.Text, taken.IsQueued));
+        SavedInput taken = (await connection.SaveInput(workspace.Id, new() { Text = "gate taken" }, waiting[0].Id, CancellationToken.None)).Single(input => input.Id == waiting[0].Id);
+        Assert.False(taken.IsQueued);
+        await connection.DiscardSavedInput(workspace.Id, taken.Id, CancellationToken.None);
         await connection.DiscardSavedInput(workspace.Id, waiting[1].Id, CancellationToken.None);
 
-        await connection.QueueInput(workspace.Id, "gate new", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate new" }, null, CancellationToken.None);
         await Task.Delay(300);
         Assert.Equal(["gate stopped"], await Said(workspace.Id));
 
@@ -652,7 +653,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, string folder) = await Repository("resumed");
         await connection.Prompt(workspace.Id, "gate given up", CancellationToken.None);
         await Working(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate resumed", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate resumed" }, null, CancellationToken.None);
         Task stopping = connection.StopWorkspace(workspace.Id, CancellationToken.None);
         // Only once the stop has the work, or the AI could end it before the stop arrives.
         await Halting(workspace.Id);
@@ -801,9 +802,10 @@ public sealed class EndToEndTests : IAsyncLifetime
         Gate("gate restored").Release();
         await Eventually(async () => await Loop(workspace.Id) is { IsRunning: false }, "The end of the run");
         await Idle(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate interrupted", true, CancellationToken.None);
+        await connection.Prompt(workspace.Id, "gate interrupted", CancellationToken.None);
         await Sent(workspace.Id, "gate interrupted");
-        await connection.QueueInput(workspace.Id, "gate waiting", true, CancellationToken.None);
+        await connection.SetAutoCommit(workspace.Id, true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate waiting" }, null, CancellationToken.None);
         File.WriteAllText(Path.Combine(folder, "gated-interrupted.txt"), "interrupted\n");
 
         await Restart("gate interrupted");
@@ -818,14 +820,18 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(("gate restored", 600, 1), (restored.Settings.Prompt, restored.Settings.IntervalSeconds, restored.Runs));
         Assert.Equal(["gate waiting"], (await connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Select(input => input.Text));
         Gate("gate interrupted").Release();
-        await Sent(workspace.Id, "gate waiting");
+        await Idle(workspace.Id);
         Assert.Equal(["Add gated-interrupted", "first"], await Commits(workspace.Id));
         ActivityEntry resumed = Assert.Single(await Activity(workspace.Id), entry => entry.Title == "gate interrupted");
         Assert.Equal((ActivityOutcome.Done, "Add gated-interrupted"), (resumed.Outcome, resumed.Commit));
         Assert.Contains(resumed.Notes, note => note.Contains("The server restarted"));
+        // What is queued waits for the restored loop to end.
+        Assert.Equal(0, await SaidTimes(workspace.Id, "gate waiting"));
+        Assert.NotNull(await Loop(workspace.Id));
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
+        await Sent(workspace.Id, "gate waiting");
         Gate("gate waiting").Release();
         await Idle(workspace.Id);
-        Assert.NotNull(await Loop(workspace.Id));
         Assert.Equal(1, await SaidTimes(workspace.Id, "gate restored"));
         await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
     }
@@ -835,9 +841,9 @@ public sealed class EndToEndTests : IAsyncLifetime
     {
         (WorkspaceInfo workspace, string folder) = await Repository("updated");
         updater.Setup(x => x.Update(It.IsAny<CancellationToken>())).Returns(() => updatesOf.Pause());
-        await connection.QueueInput(workspace.Id, "gate updated", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate updated" }, null, CancellationToken.None);
         await Sent(workspace.Id, "gate updated");
-        await connection.QueueInput(workspace.Id, "gate behind", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate behind" }, null, CancellationToken.None);
         File.WriteAllText(Path.Combine(folder, "gated-updated.txt"), "updated\n");
 
         Task updating = connection.UpdateServer(CancellationToken.None);
@@ -870,9 +876,9 @@ public sealed class EndToEndTests : IAsyncLifetime
     public async Task APausedWorkspace_TellsTheAiToPauseHoldsTheQueueAndResumesBothWithNotesInPlaceOfInput()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("userpaused");
-        await connection.QueueInput(workspace.Id, "gate paused", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate paused" }, null, CancellationToken.None);
         await Sent(workspace.Id, "gate paused");
-        await connection.QueueInput(workspace.Id, "gate behind", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate behind" }, null, CancellationToken.None);
         File.WriteAllText(Path.Combine(folder, "gated-paused.txt"), "paused\n");
 
         await connection.PauseWorkspace(workspace.Id, CancellationToken.None);
@@ -905,7 +911,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     {
         (WorkspaceInfo workspace, string folder) = await Repository("interrupted");
         await Pushable(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate finished", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate finished" }, null, CancellationToken.None);
         await Sent(workspace.Id, "gate finished");
         File.WriteAllText(Path.Combine(folder, "gated-finished.txt"), "finished\n");
         SemaphoreSlim writing = commitGate = new SemaphoreSlim(0);
@@ -933,7 +939,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, _) = await Repository("stayed");
         await connection.Prompt(workspace.Id, "gate before", CancellationToken.None);
         await Working(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate held back", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate held back" }, null, CancellationToken.None);
         Task stopping = connection.StopWorkspace(workspace.Id, CancellationToken.None);
         await Halting(workspace.Id);
         Gate("gate before").Release();
@@ -959,7 +965,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal((0, null, false), Summary(await connection.GetAgenda(workspace.Id, CancellationToken.None)));
         await connection.Prompt(workspace.Id, "gate observed", CancellationToken.None);
         await Working(workspace.Id);
-        Guid planned = (await connection.QueueInput(workspace.Id, "gate planned\nand more", true, CancellationToken.None))[0].Id;
+        Guid planned = (await connection.QueueInput(workspace.Id, new() { Text = "gate planned\nand more" }, null, CancellationToken.None))[0].Id;
 
         Agenda agenda = await connection.GetAgenda(workspace.Id, CancellationToken.None);
 
@@ -989,7 +995,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         // A push that fails is flagged, and the AI hears of it with its next turn.
         await connection.GitSetRemote(workspace.Id, "/nonexistent/app.git", CancellationToken.None);
-        await connection.QueueInput(workspace.Id, "gate unpushed", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate unpushed" }, null, CancellationToken.None);
         await Sent(workspace.Id, "gate unpushed");
         File.WriteAllText(Path.Combine(folder, "gated-unpushed.txt"), "unpushed\n");
         Gate("gate unpushed").Release();
@@ -1075,68 +1081,65 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task QueuedInputs_GoAheadOfTheNextRunOfALoopWhichGoesOnAfterThem()
+    public async Task QueuedInputs_WaitForALoopToEndBeforeTheyRun()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("looped");
-        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate looped" }, CancellationToken.None);
+        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate looped", Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
         await Sent(workspace.Id, "gate looped");
         await Eventually(async () => (await Loop(workspace.Id))?.IsRunning == true, "The run counting as under way");
         // A run of the loop is not committed unless the loop says so, but the user may turn that on for the run under way.
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
         await connection.SetAutoCommit(workspace.Id, true, CancellationToken.None);
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
-        await connection.QueueInput(workspace.Id, "gate first", true, CancellationToken.None);
-        await connection.QueueInput(workspace.Id, "gate second", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate first" }, null, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate second" }, null, CancellationToken.None);
         File.WriteAllText(Path.Combine(folder, "gated-run.txt"), "run\n");
         await Task.Delay(200);
         Assert.Equal(["gate looped"], await Said(workspace.Id));
 
         Gate("gate looped").Release();
 
+        await Sent(workspace.Id, "gate looped", 2);
+        Assert.Equal(["Add gated-run", "first"], await Commits(workspace.Id));
+        await Task.Delay(200);
+        Assert.Equal(["gate looped", "gate looped"], await Said(workspace.Id));
+        Gate("gate looped").Release();
+
         await Sent(workspace.Id, "gate first");
-        Assert.False((await Loop(workspace.Id))!.IsRunning);
+        Assert.Null(await Loop(workspace.Id));
         Assert.Equal(AutoCommitState.On, (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).AutoCommit);
         File.WriteAllText(Path.Combine(folder, "gated-first.txt"), "first\n");
         Gate("gate first").Release();
         await Sent(workspace.Id, "gate second");
-        Assert.Equal(["Add gated-first", "Add gated-run", "first"], await Commits(workspace.Id));
         File.WriteAllText(Path.Combine(folder, "gated-second.txt"), "second\n");
         Gate("gate second").Release();
-
-        await Sent(workspace.Id, "gate looped", 2);
-        Assert.Equal(["gate looped", "gate first", "gate second", "gate looped"], await Said(workspace.Id));
+        await Idle(workspace.Id);
         Assert.Equal(["Add gated-second", "Add gated-first", "Add gated-run", "first"], await Commits(workspace.Id));
 
-        // One queued between two runs does not wait for the loop's turn to come round.
-        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
-        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
-        Gate("gate looped").Release();
-        await Idle(workspace.Id);
+        // One queued between two runs waits as well, until the loop is cancelled.
         await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate resting", IntervalSeconds = 600 }, CancellationToken.None);
         await Sent(workspace.Id, "gate resting");
         Gate("gate resting").Release();
         await Eventually(async () => (await Loop(workspace.Id)) is { IsRunning: false }, "The end of the run");
+        await Idle(workspace.Id);
 
-        await connection.QueueInput(workspace.Id, "gate between", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate between" }, null, CancellationToken.None);
+        await Task.Delay(200);
+        Assert.Equal(0, await SaidTimes(workspace.Id, "gate between"));
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
 
         await Sent(workspace.Id, "gate between");
-        await connection.SetAutoCommit(workspace.Id, false, CancellationToken.None);
-        await connection.SetAutoCommit(workspace.Id, true, CancellationToken.None);
-        File.WriteAllText(Path.Combine(folder, "gated-between.txt"), "between\n");
         Gate("gate between").Release();
         await Idle(workspace.Id);
-        Assert.Equal("Add gated-between", (await Commits(workspace.Id))[0]);
-        Assert.NotNull(await Loop(workspace.Id));
-        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
     }
 
     [Fact]
-    public async Task ALoopStartedWhileQueuedInputsRunMakesItsFirstRunOnceTheyAreDoneEvenWhenStartedDuringACommit()
+    public async Task ALoopStartedWhileQueuedInputsRunMakesItsFirstRunAheadOfThoseWaitingEvenWhenStartedDuringACommit()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("started");
-        await connection.QueueInput(workspace.Id, "gate one", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate one" }, null, CancellationToken.None);
         await Sent(workspace.Id, "gate one");
-        await connection.QueueInput(workspace.Id, "gate two", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate two" }, null, CancellationToken.None);
         File.WriteAllText(Path.Combine(folder, "gated-one.txt"), "one\n");
         commitGate = new SemaphoreSlim(0);
         Gate("gate one").Release();
@@ -1147,39 +1150,37 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Task.Delay(200);
         Assert.Equal(["gate one"], await Said(workspace.Id));
         commitGate.Release(10);
+        await Sent(workspace.Id, "gate loop");
+        await Task.Delay(200);
+        Assert.Equal(["gate one", "gate loop"], await Said(workspace.Id));
+        Gate("gate loop").Release();
+
         await Sent(workspace.Id, "gate two");
+        Assert.Null(await Loop(workspace.Id));
         // Starting a loop leaves the queued work to be committed.
         Assert.Equal(AutoCommitState.On, (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).AutoCommit);
-        await Task.Delay(200);
-        Assert.Equal(["gate one", "gate two"], await Said(workspace.Id));
         File.WriteAllText(Path.Combine(folder, "gated-two.txt"), "two\n");
         Gate("gate two").Release();
-
-        await Sent(workspace.Id, "gate loop");
-        Assert.Equal(["Add gated-two", "Add gated-one", "first"], await Commits(workspace.Id));
-        File.WriteAllText(Path.Combine(folder, "gated-loop.txt"), "loop\n");
-        Gate("gate loop").Release();
-        await Eventually(async () => await Loop(workspace.Id) is null, "The end of the loop");
         await Idle(workspace.Id);
-        Assert.Equal(3, (await Commits(workspace.Id)).Length);
+        Assert.Equal(["Add gated-two", "Add gated-one", "first"], await Commits(workspace.Id));
     }
 
     [Fact]
     public async Task SavedInputs_KeepTheirOwnAutoCommitWhichQueuedAndSentWorkGoesBy()
     {
         (WorkspaceInfo workspace, string folder) = await Repository("choosing");
-        SavedInput plain = Assert.Single(await connection.SaveInput(workspace.Id, "saved", true, CancellationToken.None));
+        SavedInput plain = Assert.Single(await connection.SaveInput(workspace.Id, new() { Text = "saved" }, null, CancellationToken.None));
         Assert.True(plain.AutoCommit);
 
-        Assert.False(Assert.Single(await connection.SetSavedInputAutoCommit(workspace.Id, plain.Id, false, CancellationToken.None)).AutoCommit);
-        Assert.False((await connection.TakeSavedInput(workspace.Id, plain.Id, CancellationToken.None)).AutoCommit);
-        await Assert.ThrowsAsync<RemoteException>(() => connection.SetSavedInputAutoCommit(workspace.Id, plain.Id, true, CancellationToken.None));
+        Assert.False(Assert.Single(await connection.SaveInput(workspace.Id, new() { Text = "saved", AutoCommit = false }, plain.Id, CancellationToken.None)).AutoCommit);
+        Assert.Empty(await connection.DiscardSavedInput(workspace.Id, plain.Id, CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => connection.SaveInput(workspace.Id, new() { Text = "saved" }, plain.Id, CancellationToken.None));
 
         await connection.Prompt(workspace.Id, "gate current", CancellationToken.None);
         await Working(workspace.Id);
-        await connection.QueueInput(workspace.Id, "gate quiet", false, CancellationToken.None);
-        SavedInput later = (await connection.QueueInput(workspace.Id, "gate loud", false, CancellationToken.None))[1];
-        await connection.SetSavedInputAutoCommit(workspace.Id, later.Id, true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate quiet", AutoCommit = false }, null, CancellationToken.None);
+        SavedInput later = (await connection.QueueInput(workspace.Id, new() { Text = "gate loud", AutoCommit = false }, null, CancellationToken.None))[1];
+        await connection.QueueInput(workspace.Id, new() { Text = "gate loud" }, later.Id, CancellationToken.None);
         // The sent work under way is to be committed before the queued input that now is, as if it had been queued so.
         Assert.Equal(AutoCommitState.On, await AutoCommit(workspace.Id));
         Gate("gate current").Release();
@@ -1187,12 +1188,12 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Sent(workspace.Id, "gate quiet");
         Assert.Equal(AutoCommitState.Off, (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).AutoCommit);
         // A queued input kept uncommitted goes with the next one, whatever is queued behind it.
-        SavedInput third = (await connection.QueueInput(workspace.Id, "gate thrid", true, CancellationToken.None))[1];
-        SavedInput extra = (await connection.QueueInput(workspace.Id, "gate extra", true, CancellationToken.None))[2];
+        SavedInput third = (await connection.QueueInput(workspace.Id, new() { Text = "gate thrid" }, null, CancellationToken.None))[1];
+        SavedInput extra = (await connection.QueueInput(workspace.Id, new() { Text = "gate extra" }, null, CancellationToken.None))[2];
         // What is queued can be put in another order and reworded, and stays queued.
         Assert.Equal(["gate loud", "gate extra", "gate thrid"], (await connection.MoveQueuedInput(workspace.Id, extra.Id, -1, CancellationToken.None)).Select(input => input.Text).ToList());
         Assert.Equal(["gate loud", "gate thrid", "gate extra"], (await connection.MoveQueuedInput(workspace.Id, extra.Id, 1, CancellationToken.None)).Select(input => input.Text).ToList());
-        Assert.Equal(["gate loud", "gate third", "gate extra"], (await connection.EditQueuedInput(workspace.Id, third.Id, "gate third", CancellationToken.None)).Select(input => input.Text).ToList());
+        Assert.Equal(["gate loud", "gate third", "gate extra"], (await connection.QueueInput(workspace.Id, new() { Text = "gate third" }, third.Id, CancellationToken.None)).Select(input => input.Text).ToList());
         await connection.DiscardSavedInput(workspace.Id, extra.Id, CancellationToken.None);
         Assert.Equal(AutoCommitState.Off, await AutoCommit(workspace.Id));
         File.WriteAllText(Path.Combine(folder, "gated-quiet.txt"), "quiet\n");
@@ -1306,16 +1307,15 @@ public sealed class EndToEndTests : IAsyncLifetime
             }
         };
 
-        await connection.SaveInput(workspace.Id, "first", true, CancellationToken.None);
-        IReadOnlyList<SavedInput> saved = await connection.SaveInput(workspace.Id, "second\nline", true, CancellationToken.None);
+        await connection.SaveInput(workspace.Id, new() { Text = "first" }, null, CancellationToken.None);
+        IReadOnlyList<SavedInput> saved = await connection.SaveInput(workspace.Id, new() { Text = "second\nline" }, null, CancellationToken.None);
 
         Assert.Equal(["second\nline", "first"], saved.Select(input => input.Text).ToList());
         Assert.Equal(["second\nline", "first"], (await other.GetSavedInputs(workspace.Id, CancellationToken.None)).Select(input => input.Text).ToList());
-        SavedInput taken = await other.TakeSavedInput(workspace.Id, saved[0].Id, CancellationToken.None);
-        Assert.Equal("second\nline", taken.Text);
-        await Assert.ThrowsAsync<RemoteException>(() => connection.TakeSavedInput(workspace.Id, saved[0].Id, CancellationToken.None));
+        await other.DiscardSavedInput(workspace.Id, saved[0].Id, CancellationToken.None);
+        await Assert.ThrowsAsync<RemoteException>(() => connection.SaveInput(workspace.Id, new() { Text = "too late" }, saved[0].Id, CancellationToken.None));
         Assert.Equal(["first"], (await connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Select(input => input.Text).ToList());
-        await Assert.ThrowsAsync<RemoteException>(() => connection.SaveInput(workspace.Id, "  ", true, CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => connection.SaveInput(workspace.Id, new() { Text = "  " }, null, CancellationToken.None));
 
         for (int attempt = 0; attempt < 100; attempt++)
         {
@@ -1369,8 +1369,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         Assert.Equal("said 3", done?.Text);
         Assert.Equal(started.Single().Id, done!.Id);
-        SavedInput taken = await connection.TakeSavedInput(workspace.Id, done.Id, CancellationToken.None);
-        Assert.Equal("said 3", taken.Text);
+        Assert.DoesNotContain(await connection.DiscardSavedInput(workspace.Id, done.Id, CancellationToken.None), input => input.Id == done.Id);
         lock (seen)
         {
             Assert.Contains(seen, inputs => inputs.Any(input => input.Id == done.Id && input.IsReady));
@@ -1382,7 +1381,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     {
         FolderListing app = await connection.CreateFolder((await connection.ListFolders(temp.Path, CancellationToken.None)).Path, "discard", CancellationToken.None);
         WorkspaceInfo workspace = await connection.CreateWorkspace(app.Path, null, null, null, CancellationToken.None);
-        IReadOnlyList<SavedInput> saved = await connection.SaveInput(workspace.Id, "keep me", true, CancellationToken.None);
+        IReadOnlyList<SavedInput> saved = await connection.SaveInput(workspace.Id, new() { Text = "keep me" }, null, CancellationToken.None);
 
         IReadOnlyList<SavedInput> left = await connection.DiscardSavedInput(workspace.Id, saved[0].Id, CancellationToken.None);
 
@@ -1569,7 +1568,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         Use(50);
         (WorkspaceInfo workspace, string folder) = await Repository("quota");
-        await connection.QueueInput(workspace.Id, "gate quota", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate quota" }, null, CancellationToken.None);
         await Sent(workspace.Id, "gate quota");
         File.WriteAllText(Path.Combine(folder, "gated-quota.txt"), "quota\n");
 
@@ -1607,7 +1606,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         await Eventually(async () => (await connection.GetHistory(workspace.Id, null, null, null, CancellationToken.None)).LimitPause is not null && await SaidTimes(workspace.Id, "pause current work") == 1, "The pause");
         Gate("gate quota").Release();
         await Eventually(async () => await connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Ready, "The paused turn");
-        await connection.QueueInput(workspace.Id, "gate queued", true, CancellationToken.None);
+        await connection.QueueInput(workspace.Id, new() { Text = "gate queued" }, null, CancellationToken.None);
         await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "gate looped", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 80 }, CancellationToken.None);
         await Task.Delay(1500);
         Assert.Equal((0, 0, 0), (await SaidTimes(workspace.Id, "gate queued"), await SaidTimes(workspace.Id, "gate looped"), await SaidTimes(workspace.Id, "resume unfinished work")));
@@ -1615,12 +1614,12 @@ public sealed class EndToEndTests : IAsyncLifetime
         Use(40);
 
         await Sent(workspace.Id, "resume unfinished work");
-        await Sent(workspace.Id, "gate queued");
-        Assert.Equal(0, await SaidTimes(workspace.Id, "gate looped"));
-        Gate("gate queued").Release();
         await Sent(workspace.Id, "gate looped");
+        Assert.Equal(0, await SaidTimes(workspace.Id, "gate queued"));
         await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
         Gate("gate looped").Release();
+        await Sent(workspace.Id, "gate queued");
+        Gate("gate queued").Release();
         await Idle(workspace.Id);
     }
 

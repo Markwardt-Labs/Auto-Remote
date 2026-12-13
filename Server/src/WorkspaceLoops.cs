@@ -14,6 +14,16 @@ internal interface IWorkspaceLoops
     Task Open(string dataFolder, CancellationToken cancellation);
 
     /// <summary>
+    /// Checks that a loop could be started with some settings, without starting one.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="settings">What the loop would run with.</param>
+    /// <param name="cancellation">Cancels the check.</param>
+    /// <returns>A task that completes once they are checked.</returns>
+    /// <exception cref="RequestException">No such workspace exists, or the settings do not make a loop.</exception>
+    Task Check(Guid id, LoopSettings settings, CancellationToken cancellation);
+
+    /// <summary>
     /// Starts a loop in a workspace. The first run starts as soon as the workspace and the AI are free.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -143,6 +153,13 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     /// <inheritdoc />
     public bool IsRunning(Guid id) => loops.TryGetValue(id, out LoopRun? run) && run.Running;
+
+    /// <inheritdoc />
+    public async Task Check(Guid id, LoopSettings settings, CancellationToken cancellation)
+    {
+        Prompt(settings);
+        await Condition((await workspaces.Get(id, cancellation)).Service, settings, DateTimeOffset.UtcNow, cancellation);
+    }
 
     /// <inheritdoc />
     public async Task Start(Guid id, LoopSettings settings, CancellationToken cancellation)
@@ -442,7 +459,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             while (!run.Over)
             {
                 run.LastWindowCheck = DateTimeOffset.MinValue;
-                // A side session waiting to be brought in goes first, and so do a commit, work to try again and queued inputs. A stopped chat and one waiting for delegated tasks wait.
+                // A side session waiting to be brought in goes first, and so do a commit and work to try again. Queued inputs wait for the loop to end. A stopped chat and one waiting for delegated tasks wait.
                 string? reason = await Wait(run, () => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && queue?.Get(id) is null && guard?.IsPaused(id) != true && delivering?.Invoke(id) != true && !MustWait(id));
 
                 if (run.Over || reason is not null)

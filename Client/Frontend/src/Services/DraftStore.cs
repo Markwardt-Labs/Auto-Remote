@@ -20,22 +20,6 @@ internal interface IDraftStore
     /// <param name="text">The draft.</param>
     /// <param name="cancellation">Cancels the write.</param>
     Task Save(Guid workspaceId, string text, CancellationToken cancellation);
-
-    /// <summary>
-    /// Reads what auto commit of the draft is, which a draft that holds a saved input took with it.
-    /// </summary>
-    /// <param name="workspaceId">The workspace.</param>
-    /// <param name="cancellation">Cancels the read.</param>
-    /// <returns>Whether the draft is committed after, or <see langword="null" /> when it holds no saved input.</returns>
-    Task<bool?> LoadAutoCommit(Guid workspaceId, CancellationToken cancellation);
-
-    /// <summary>
-    /// Saves what auto commit of the draft is; <see langword="null" /> removes it.
-    /// </summary>
-    /// <param name="workspaceId">The workspace.</param>
-    /// <param name="autoCommit">Whether the draft is committed after, or <see langword="null" /> when it holds no saved input.</param>
-    /// <param name="cancellation">Cancels the write.</param>
-    Task SaveAutoCommit(Guid workspaceId, bool? autoCommit, CancellationToken cancellation);
 }
 
 /// <inheritdoc />
@@ -51,17 +35,7 @@ internal sealed class DraftStore(string path) : IDraftStore
     /// <inheritdoc />
     public Task Save(Guid workspaceId, string text, CancellationToken cancellation) => Put(Key(workspaceId), text, cancellation);
 
-    /// <inheritdoc />
-    public async Task<bool?> LoadAutoCommit(Guid workspaceId, CancellationToken cancellation)
-        => await Get(CommitKey(workspaceId), cancellation) switch { "on" => true, "off" => false, _ => null };
-
-    /// <inheritdoc />
-    public Task SaveAutoCommit(Guid workspaceId, bool? autoCommit, CancellationToken cancellation)
-        => Put(CommitKey(workspaceId), autoCommit switch { true => "on", false => "off", null => string.Empty }, cancellation);
-
     private string Key(Guid workspaceId) => workspaceId.ToString("N");
-
-    private string CommitKey(Guid workspaceId) => $"{Key(workspaceId)}:autocommit";
 
     private async Task<string> Get(string key, CancellationToken cancellation)
     {

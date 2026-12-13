@@ -980,7 +980,7 @@ public sealed class RequestHandlerTests
     public async Task Handle_QueueInputAndSetAutoCommit_GoToWhatFollowsTheWorkAndTheHistorySaysTheState()
     {
         SavedInput[] saved = [new SavedInput { Id = Guid.NewGuid(), Text = "next", Time = DateTimeOffset.UtcNow, IsQueued = true }];
-        followUps.Setup(x => x.Queue(workspace.Id, "next", true, It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        followUps.Setup(x => x.Queue(workspace.Id, new InputOptions { Text = "next" }, null, It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         followUps.Setup(x => x.Get(workspace.Id)).Returns(AutoCommitState.On);
         prompts.Setup(x => x.History(workspace.Id, null, null, null, It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
 
@@ -1013,32 +1013,16 @@ public sealed class RequestHandlerTests
     }
 
     [Theory]
-    [InlineData(RemoteCommand.TakeSavedInput)]
     [InlineData(RemoteCommand.DiscardSavedInput)]
-    [InlineData(RemoteCommand.SetSavedInputAutoCommit)]
+    [InlineData(RemoteCommand.SaveInput)]
     public async Task Handle_ChangesToTheSavedInputs_AreLookedAtAgainByWhatFollowsTheWork(RemoteCommand command)
     {
-        savedInputs.Setup(x => x.Take(workspace.Id, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SavedInput { Id = Guid.NewGuid(), Text = "x", Time = DateTimeOffset.UtcNow });
         savedInputs.Setup(x => x.Discard(workspace.Id, It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        savedInputs.Setup(x => x.SetAutoCommit(workspace.Id, It.IsAny<Guid>(), false, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        savedInputs.Setup(x => x.Save(workspace.Id, It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
 
-        await handler.Handle(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspace.Id, InputId = Guid.NewGuid(), Enabled = false }, owner, CancellationToken.None);
+        await handler.Handle(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspace.Id, InputId = Guid.NewGuid(), Text = "x" }, owner, CancellationToken.None);
 
         followUps.Verify(x => x.Reconsider(workspace.Id), Times.Once);
-    }
-
-    [Theory]
-    [InlineData(true, true, 1)]
-    [InlineData(true, false, 0)]
-    [InlineData(false, true, 0)]
-    public async Task Handle_TurningTheCommitOnForAQueuedInput_CommitsTheWorkUnderWayBeforeIt(bool queuedInput, bool enabled, int times)
-    {
-        Guid input = Guid.NewGuid();
-        savedInputs.Setup(x => x.SetAutoCommit(workspace.Id, input, enabled, It.IsAny<CancellationToken>())).ReturnsAsync([new SavedInput { Id = input, Text = "x", Time = DateTimeOffset.UtcNow, IsQueued = queuedInput, AutoCommit = enabled }]);
-
-        await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.SetSavedInputAutoCommit, WorkspaceId = workspace.Id, InputId = input, Enabled = enabled }, owner, CancellationToken.None);
-
-        followUps.Verify(x => x.CommitBefore(workspace.Id), Times.Exactly(times));
     }
 
     [Fact]
@@ -1095,38 +1079,37 @@ public sealed class RequestHandlerTests
     }
 
     [Fact]
-    public async Task Handle_SetSavedInputAutoCommit_GoesToTheSavedInputs()
-    {
-        Guid input = Guid.NewGuid();
-        savedInputs.Setup(x => x.SetAutoCommit(workspace.Id, input, false, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-
-        RemoteResponse set = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.SetSavedInputAutoCommit, WorkspaceId = workspace.Id, InputId = input, Enabled = false }, owner, CancellationToken.None);
-        RemoteResponse unsaid = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.SetSavedInputAutoCommit, WorkspaceId = workspace.Id, InputId = input }, owner, CancellationToken.None);
-
-        Assert.Null(set.Error);
-        Assert.NotNull(unsaid.Error);
-        savedInputs.Verify(x => x.SetAutoCommit(workspace.Id, input, false, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task Handle_MoveAndEditQueuedInput_GoToTheSavedInputs()
+    public async Task Handle_MoveQueuedInput_GoesToTheSavedInputs()
     {
         Guid input = Guid.NewGuid();
         SavedInput queued = new() { Id = input, Text = "changed", Time = DateTimeOffset.UtcNow, IsQueued = true };
         savedInputs.Setup(x => x.Move(workspace.Id, input, -1, It.IsAny<CancellationToken>())).ReturnsAsync([queued]);
-        savedInputs.Setup(x => x.Edit(workspace.Id, input, "changed", It.IsAny<CancellationToken>())).ReturnsAsync([queued]);
 
         RemoteResponse moved = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.MoveQueuedInput, WorkspaceId = workspace.Id, InputId = input, Offset = -1 }, owner, CancellationToken.None);
-        RemoteResponse edited = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.EditQueuedInput, WorkspaceId = workspace.Id, InputId = input, Text = "changed" }, owner, CancellationToken.None);
         RemoteResponse nowhere = await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.MoveQueuedInput, WorkspaceId = workspace.Id, InputId = input }, owner, CancellationToken.None);
-        RemoteResponse unworded = await handler.Handle(new RemoteRequest { Id = 4, Command = RemoteCommand.EditQueuedInput, WorkspaceId = workspace.Id, InputId = input }, owner, CancellationToken.None);
 
         Assert.Equal([queued], moved.SavedInputs);
-        Assert.Equal([queued], edited.SavedInputs);
         Assert.NotNull(nowhere.Error);
-        Assert.NotNull(unworded.Error);
         savedInputs.Verify(x => x.Move(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
-        savedInputs.Verify(x => x.Edit(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_QueueInputWithALoop_ChecksItAndReplacesTheStoredInput()
+    {
+        Guid input = Guid.NewGuid();
+        LoopSettings loop = new() { Prompt = "old", Condition = LoopCondition.Runs, Runs = 3 };
+        followUps.Setup(x => x.Queue(workspace.Id, It.IsAny<InputOptions>(), input, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        RemoteRequest request = new() { Id = 1, Command = RemoteCommand.QueueInput, WorkspaceId = workspace.Id, Text = "next", AutoCommit = false, Loop = loop, InputId = input };
+
+        RemoteResponse queued = await handler.Handle(request, owner, CancellationToken.None);
+        loops.Setup(x => x.Check(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Choose how many runs the loop makes."));
+        RemoteResponse refused = await handler.Handle(request, owner, CancellationToken.None);
+
+        Assert.Null(queued.Error);
+        Assert.Equal("Choose how many runs the loop makes.", refused.Error);
+        LoopSettings checkedLoop = loop with { Prompt = "next" };
+        loops.Verify(x => x.Check(workspace.Id, checkedLoop, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        followUps.Verify(x => x.Queue(workspace.Id, new InputOptions { Text = "next", AutoCommit = false, Repeat = loop }, input, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -1344,15 +1327,12 @@ public sealed class RequestHandlerTests
     {
         SavedInput entry = new() { Id = Guid.NewGuid(), Text = "later", Time = DateTimeOffset.UnixEpoch };
         savedInputs.Setup(x => x.List(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([entry]);
-        savedInputs.Setup(x => x.Save(workspace.Id, "later", true, It.IsAny<CancellationToken>())).ReturnsAsync([entry]);
-        savedInputs.Setup(x => x.Save(workspace.Id, "", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("There is nothing to save."));
-        savedInputs.Setup(x => x.Take(workspace.Id, entry.Id, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        savedInputs.Setup(x => x.Save(workspace.Id, new InputOptions { Text = "later" }, null, It.IsAny<CancellationToken>())).ReturnsAsync([entry]);
+        savedInputs.Setup(x => x.Save(workspace.Id, new InputOptions { Text = "" }, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("There is nothing to save."));
 
         Assert.Equal([entry], (await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GetSavedInputs, WorkspaceId = workspace.Id }, owner, CancellationToken.None)).SavedInputs);
         Assert.Equal([entry], (await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.SaveInput, WorkspaceId = workspace.Id, Text = "later" }, owner, CancellationToken.None)).SavedInputs);
-        Assert.Equal(entry, (await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.TakeSavedInput, WorkspaceId = workspace.Id, InputId = entry.Id }, owner, CancellationToken.None)).SavedInput);
         Assert.Equal("There is nothing to save.", (await handler.Handle(new RemoteRequest { Id = 4, Command = RemoteCommand.SaveInput, WorkspaceId = workspace.Id }, owner, CancellationToken.None)).Error);
-        Assert.NotNull((await handler.Handle(new RemoteRequest { Id = 5, Command = RemoteCommand.TakeSavedInput, WorkspaceId = workspace.Id }, owner, CancellationToken.None)).Error);
         Assert.NotNull((await handler.Handle(new RemoteRequest { Id = 6, Command = RemoteCommand.GetSavedInputs }, owner, CancellationToken.None)).Error);
     }
 

@@ -44,7 +44,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, OpenSaved);
         PromptEditor = new PromptCombinerViewModel(PromptPicker, () => delegation is null);
         PromptCombiner = new PromptCombinerViewModel(PromptPicker, () => delegation is null, OpenCombined);
-        SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping, PromptEditor);
+        SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping, PromptEditor, () => IsNoChange);
         LoopEditor = new LoopEditorViewModel(connection, workspace, Git, () => ActiveLoop, () => LoopNext, PromptEditor);
         EditLoopCommand = new AsyncCommand(_ => LoopEditor.Open(), () => delegation is null, false);
         // The editor says what the loop does, which moves on with it and with the time.
@@ -70,9 +70,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             bool done = await Attempt(() => connection.SetChangeComplete(Workspace.Id, !IsChangeComplete, CancellationToken.None));
             Chat.Show(done ? null : Error);
         }, () => CanToggleComplete, false);
-        RunInNewSessionCommand = new AsyncCommand(RunInNewSession, () => delegation is null, false);
-        QueueDraftCommand = new AsyncCommand(QueueDraft, () => delegation is null, false);
-        DraftOptionsCommand = new AsyncCommand(OpenDraftOptions, () => delegation is null, false);
+        OpenStoredCommand = new AsyncCommand(OpenStored, () => delegation is null, false);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.HasContent))
@@ -106,11 +104,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         };
         Chat.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(ChatViewModel.HasLoadedInput) or nameof(ChatViewModel.IsLoadedAutoCommitOn))
-            {
-                RaiseFollowUps();
-            }
-
             if (args.PropertyName == nameof(ChatViewModel.AutoCommit))
             {
                 Chat.BlockReason = BlockReason(State);
@@ -257,10 +250,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private bool missedReconnect;
 
-    private bool runningInNewSession;
-
-    private readonly HashSet<Guid> queuingDrafts = [];
-
     private readonly ClientLayout layout;
 
     private readonly IServerConnection connection;
@@ -293,7 +282,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets or sets how the names the sessions of the main workspace have are told, so one made after an input gets a name of its own.
     /// </summary>
-    public Func<IEnumerable<string>>? SessionNames { get; set; }
+    public Func<IEnumerable<string>>? SessionNames
+    {
+        get => SendOptions.SessionNames;
+        set => SendOptions.SessionNames = value;
+    }
 
     /// <summary>
     /// Gets the activity of the workspace.
@@ -455,19 +448,9 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public AsyncCommand SubmitCommand { get; }
 
     /// <summary>
-    /// Gets the command that takes the draft, or the queued input of the <see cref="AgendaRowViewModel" />, given as its parameter and runs it in a new side session.
+    /// Gets the command that opens Send Options on the stored input given as its parameter, which stays as it is until what was chosen there takes its place.
     /// </summary>
-    public AsyncCommand RunInNewSessionCommand { get; }
-
-    /// <summary>
-    /// Gets the command that queues the draft given as its parameter to be committed after its work.
-    /// </summary>
-    public AsyncCommand QueueDraftCommand { get; }
-
-    /// <summary>
-    /// Gets the command that opens Send Options on the draft given as its parameter, which stays a draft until what was chosen there took it.
-    /// </summary>
-    public AsyncCommand DraftOptionsCommand { get; }
+    public AsyncCommand OpenStoredCommand { get; }
 
     /// <summary>
     /// Gets the command that cancels the loop without stopping the run in progress.
@@ -903,9 +886,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         PromptCombiner.OpenCommand.Refresh();
         EditLoopCommand.Refresh();
         SubmitCommand.Refresh();
-        RunInNewSessionCommand.Refresh();
-        QueueDraftCommand.Refresh();
-        DraftOptionsCommand.Refresh();
+        OpenStoredCommand.Refresh();
 
         if (delegation is not null)
         {
@@ -936,121 +917,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(ShowAutoCommitButton));
     }
 
-    // The input leaves its list before the session is made, so nothing else sends it meanwhile; one that no session could be made for goes back where it was.
-    private async Task RunInNewSession(object? parameter)
-    {
-        if (parameter is not SavedInput { IsReady: true } chosen || delegation is not null || runningInNewSession)
-        {
-            return;
-        }
-
-        runningInNewSession = true;
-        Guid main = side?.ParentId ?? Workspace.Id;
-
-        try
-        {
-            SavedInput? taken = null;
-
-            if (!await Attempt(async () => taken = await connection.TakeSavedInput(Workspace.Id, chosen.Id, CancellationToken.None)))
-            {
-                Chat.Show(Error!);
-                return;
-            }
-
-            Chat.IsStoredInputsOpen = false;
-
-            WorkspaceInfo? made = null;
-
-            if (await Attempt(async () =>
-            {
-                if (SendOptions.PrepareMain is not null && !await SendOptions.PrepareMain(main))
-                {
-                    throw new RemoteException("The workspace's settings could not be saved.");
-                }
-
-                made = await connection.CreateSideSession(main, taken!.Text.ToSessionName(SessionNames?.Invoke() ?? []), SideSessionStart.Files, taken.Text, true, CancellationToken.None);
-            }))
-            {
-                SessionMade?.Invoke(made!);
-                return;
-            }
-
-            string failure = Error!;
-
-            if (!await Attempt(() => chosen.IsQueued
-                ? connection.QueueInput(Workspace.Id, taken!.Text, taken.AutoCommit, CancellationToken.None)
-                : connection.SaveInput(Workspace.Id, taken!.Text, taken.AutoCommit, CancellationToken.None)))
-            {
-                // It is not to be lost, whatever else fails.
-                Chat.Input = Chat.Input.Length == 0 ? taken!.Text : $"{taken!.Text}\n{Chat.Input}";
-            }
-
-            Chat.Show(failure);
-        }
-        finally
-        {
-            runningInNewSession = false;
-        }
-    }
-
-    // The draft leaves its list first, so nothing else sends it meanwhile; one that could not be queued is a draft again.
-    private async Task QueueDraft(object? parameter)
-    {
-        if (parameter is not SavedInput { IsReady: true, IsQueued: false } chosen || delegation is not null || !queuingDrafts.Add(chosen.Id))
-        {
-            return;
-        }
-
-        try
-        {
-            SavedInput? taken = null;
-
-            if (!await Attempt(async () => taken = await connection.TakeSavedInput(Workspace.Id, chosen.Id, CancellationToken.None)))
-            {
-                Chat.IsStoredInputsOpen = false;
-                Chat.Show(Error!);
-                return;
-            }
-
-            bool queued = false;
-            await Chat.QueuePrompt(taken!.Text, true, () => queued = true);
-
-            if (!queued && !await Attempt(() => connection.SaveInput(Workspace.Id, taken.Text, taken.AutoCommit, CancellationToken.None)))
-            {
-                // It is not to be lost, whatever else fails.
-                Chat.Input = Chat.Input.Length == 0 ? taken.Text : $"{taken.Text}\n{Chat.Input}";
-            }
-        }
-        finally
-        {
-            queuingDrafts.Remove(chosen.Id);
-        }
-    }
-
-    private Task OpenDraftOptions(object? parameter)
-    {
-        if (parameter is not SavedInput { IsReady: true, IsQueued: false } draft || delegation is not null)
-        {
-            return Task.CompletedTask;
-        }
-
-        return SendOptions.Open([new PromptPart { Text = draft.Text }], parts =>
-        {
-            // Taken out of what is sent, the draft was not used and stays.
-            if (parts.Any(part => part.IsCustom && part.Text.Length > 0))
-            {
-                _ = DiscardDraft(draft.Id);
-            }
-        }, null, draft.AutoCommit);
-    }
-
-    private async Task DiscardDraft(Guid draftId)
-    {
-        if (!await Attempt(() => connection.DiscardSavedInput(Workspace.Id, draftId, CancellationToken.None)))
-        {
-            Chat.Show(Error!);
-        }
-    }
+    private Task OpenStored(object? parameter) => parameter is SavedInput { IsReady: true } input && delegation is null ? SendOptions.OpenStored(input) : Task.CompletedTask;
 
     // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
     private Task SubmitSaved(SavedPrompt prompt) => delegation is not null ? Task.CompletedTask : Chat.BlockReason is not null ? OpenSaved(prompt) : Chat.SendPrompt(prompt.Prompt, false);
@@ -1257,7 +1124,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private string Describe(LoopSettings settings) => settings.Condition switch
     {
-        LoopCondition.UntilTime => $"until {settings.Until?.ToLocalTime():t}",
+        LoopCondition.UntilTime => $"until {settings.Until?.ToLocalTime():g}",
         LoopCondition.ForDuration => $"for {(int)TimeSpan.FromSeconds(settings.DurationSeconds ?? 0).TotalHours}:{TimeSpan.FromSeconds(settings.DurationSeconds ?? 0).Minutes:00} h",
         LoopCondition.Runs => $"{settings.Runs} runs in all",
         LoopCondition.UntilWindow => $"until {settings.Window} reaches {settings.Percent:0.#}%",

@@ -45,24 +45,6 @@ public sealed partial class HomeView : UserControl
             };
         }
 
-        if (this.FindControl<Border>("EditQueuedInputDialog") is { } editor && this.FindControl<TextBox>("EditQueuedText") is { } edited)
-        {
-            editor.PropertyChanged += (_, args) =>
-            {
-                if (args.Property == Visual.IsVisibleProperty && editor.IsVisible)
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                    {
-                        if (edited.IsEffectivelyVisible)
-                        {
-                            edited.Focus();
-                            edited.CaretIndex = edited.Text?.Length ?? 0;
-                        }
-                    }, Avalonia.Threading.DispatcherPriority.Background);
-                }
-            };
-        }
-
         if (this.FindControl<Border>("SessionDialogOverlay") is { } asking && this.FindControl<TextBox>("SessionName") is { } named && this.FindControl<Border>("SessionDialogCard") is { } dialogCard)
         {
             // The dialog takes the keyboard: its name, or where there is none itself, so that Enter confirms nothing.
@@ -466,7 +448,7 @@ public sealed partial class HomeView : UserControl
         {
             args.Handled = true;
 
-            // Shift+Enter is the send button; Alt+Enter queues, as Send Options does for Next when nothing is changed.
+            // Shift+Enter is the send button; Alt+Enter queues, as Send Options does for Queue when nothing is changed.
             if ((DataContext as HomeViewModel)?.Active is { } active && (args.KeyModifiers == Avalonia.Input.KeyModifiers.Shift ? active.SubmitCommand : active.Chat.QueueCommand) is { } command && command.CanExecute(null))
             {
                 command.Execute(null);

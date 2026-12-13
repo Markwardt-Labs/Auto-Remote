@@ -200,7 +200,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Task.Delay(50);
     }
 
-    private Task<IReadOnlyList<SavedInput>> Queue(string text, bool commit = true) => followUps.Queue(workspace.Id, text, commit, CancellationToken.None);
+    private Task<IReadOnlyList<SavedInput>> Queue(string text, bool commit = true) => followUps.Queue(workspace.Id, new InputOptions { Text = text, AutoCommit = commit }, null, CancellationToken.None);
 
     private async Task Until(Func<bool> condition)
     {
@@ -412,7 +412,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
         SavedInput queued = Assert.Single(await Queue("next"));
         Assert.Equal(AutoCommitState.On, followUps.Get(workspace.Id));
 
-        await savedInputs.Take(workspace.Id, queued.Id, CancellationToken.None);
+        await savedInputs.Discard(workspace.Id, queued.Id, CancellationToken.None);
         followUps.Reconsider(workspace.Id);
 
         Assert.Equal(expected, followUps.Get(workspace.Id));
@@ -521,6 +521,51 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
         await Until(() => Sent().Count == 2);
         Assert.Equal("expand", Sent()[1]);
+    }
+
+    [Fact]
+    public async Task AQueuedInputThatIsRepeated_StartsItsLoopAndTheQueueWaitsUntilThatEnds()
+    {
+        LoopInfo? running = null;
+        LoopSettings? started = null;
+        loops.Setup(x => x.Get(workspace.Id)).Returns(() => running);
+        loops.Setup(x => x.Start(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Returns((Guid _, LoopSettings settings, CancellationToken _) =>
+        {
+            started = settings;
+            running = new LoopInfo { Settings = settings, StartedAt = DateTimeOffset.UtcNow };
+            return Task.CompletedTask;
+        });
+        await Open();
+
+        await followUps.Queue(workspace.Id, new InputOptions { Text = "expand", AutoCommit = false, Repeat = new LoopSettings { Prompt = "expand", Condition = LoopCondition.Runs, Runs = 3 } }, null, CancellationToken.None);
+        await Queue("after");
+        await Until(() => started is not null);
+        await Task.Delay(150);
+
+        Assert.Equal(("expand", 3, false), (started!.Prompt, started.Runs, started.AutoCommit));
+        Assert.Empty(Sent());
+        Assert.Equal(["after"], (await savedInputs.List(workspace.Id, CancellationToken.None)).Select(input => input.Text).ToList());
+        Assert.False(followUps.GoesFirst(workspace.Id));
+
+        running = null;
+        await Until(() => Sent().Count == 1);
+
+        Assert.Equal(["after"], Sent());
+    }
+
+    [Fact]
+    public async Task AQueuedLoopWhoseEndHasPassed_GoesToTheDraftsAndTheQueueGoesOn()
+    {
+        await Open();
+
+        await followUps.Queue(workspace.Id, new InputOptions { Text = "late", Repeat = new LoopSettings { Prompt = "late", Condition = LoopCondition.UntilTime, Until = DateTimeOffset.UtcNow.AddMinutes(-1) } }, null, CancellationToken.None);
+        await Queue("next");
+        await Until(() => Sent().Count == 1);
+
+        Assert.Equal(["next"], Sent());
+        Assert.Contains(await savedInputs.List(workspace.Id, CancellationToken.None), input => input is { Text: "late", IsQueued: false });
+        loops.Verify(x => x.Start(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+        prompts.Verify(x => x.NoteNotice(workspace.Id, "A queued loop was moved to the drafts: its end time passed before its turn."), Times.Once);
     }
 
     [Fact]

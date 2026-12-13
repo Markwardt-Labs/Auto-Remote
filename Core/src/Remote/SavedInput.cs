@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// A chat input a user set aside in a workspace to use later, which every client of the server sees.
+/// An input a user stored in a workspace, as a draft or in the queue, with what was chosen about how it runs. Every client of the server sees it.
 /// </summary>
 public sealed record SavedInput
 {
@@ -27,12 +27,24 @@ public sealed record SavedInput
     public bool IsConverting { get; init; }
 
     /// <summary>
-    /// Gets whether the changes are committed after the work the input starts, which the input takes with it into the message box and into the queue. On unless it was turned off.
+    /// Gets whether the changes are committed after the work the input starts, after every run of one that is repeated. On unless it was turned off.
     /// </summary>
     public bool AutoCommit { get; init; } = true;
 
     /// <summary>
-    /// Gets whether the input is queued: the server sends it by itself once the work of the workspace is over, and commits the changes after it.
+    /// Gets the saved prompts and the user's own that <see cref="Text" /> is made of, or <see langword="null" /> when it is the user's own as a whole.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PromptPart>? Parts { get; init; }
+
+    /// <summary>
+    /// Gets how the input is repeated as a loop once it runs, or <see langword="null" /> when it is sent once.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LoopSettings? Repeat { get; init; }
+
+    /// <summary>
+    /// Gets whether the input is queued: the server sends it, or starts its loop, by itself once the work of the workspace is over.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsQueued { get; init; }
@@ -61,12 +73,6 @@ public sealed record SavedInput
     /// </summary>
     [JsonIgnore]
     public bool HasError => Error is not null;
-
-    /// <summary>
-    /// Gets what the auto commit button of a listed input says it does.
-    /// </summary>
-    [JsonIgnore]
-    public string AutoCommitTip => AutoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.";
 
     /// <summary>
     /// Gets the guest who queued it, or <see langword="null" /> for the owner.

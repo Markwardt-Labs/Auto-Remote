@@ -342,14 +342,9 @@ public enum RemoteCommand
     GetSavedPrompts,
 
     /// <summary>
-    /// Saves the chat input <see cref="RemoteRequest.Text" /> in <see cref="RemoteRequest.WorkspaceId" /> as the newest saved input and answers the list in <see cref="RemoteResponse.SavedInputs" />; every client is told with a <see cref="RemoteEventKind.SavedInputsChanged" /> event. Fails for an empty or too long text.
+    /// Stores <see cref="RemoteRequest.Text" /> in <see cref="RemoteRequest.WorkspaceId" /> as a draft, with <see cref="RemoteRequest.AutoCommit" />, <see cref="RemoteRequest.Parts" /> and <see cref="RemoteRequest.Loop" /> as what was chosen about it: as the newest draft, or in place of the entry <see cref="RemoteRequest.InputId" />, which then is a draft. It answers the list in <see cref="RemoteResponse.SavedInputs" />; every client is told with a <see cref="RemoteEventKind.SavedInputsChanged" /> event. Fails for an empty or too long text.
     /// </summary>
     SaveInput,
-
-    /// <summary>
-    /// Removes the saved input <see cref="RemoteRequest.InputId" /> from <see cref="RemoteRequest.WorkspaceId" /> and answers it in <see cref="RemoteResponse.SavedInput" />, so one client alone gets it; every client is told with a <see cref="RemoteEventKind.SavedInputsChanged" /> event. Fails when it was already taken, and for an entry that is still being converted from speech or failed to be.
-    /// </summary>
-    TakeSavedInput,
 
     /// <summary>
     /// Lists the errors the AI of <see cref="RemoteRequest.WorkspaceId" /> ended with in the last 30 days, the newest first; answered in <see cref="RemoteResponse.Errors" />.
@@ -527,7 +522,7 @@ public enum RemoteCommand
     GetResources,
 
     /// <summary>
-    /// Queues <see cref="RemoteRequest.Text" /> for <see cref="RemoteRequest.WorkspaceId" />: it is sent once the work of the workspace is over, at once when there is none, and committed after it unless <see cref="RemoteRequest.AutoCommit" /> is <see langword="false" />. Work under way is then committed before it too. A stopped or paused workspace keeps it until it is resumed. Answered in <see cref="RemoteResponse.SavedInputs" />.
+    /// Queues <see cref="RemoteRequest.Text" /> for <see cref="RemoteRequest.WorkspaceId" />, with <see cref="RemoteRequest.Parts" />: it is sent once the work of the workspace is over, at once when there is none, or with <see cref="RemoteRequest.Loop" /> starts a loop then, which what is queued behind it waits for. <see cref="RemoteRequest.InputId" /> names the stored entry this replaces: a queued one keeps its place and a draft goes to the end. It is and committed after it unless <see cref="RemoteRequest.AutoCommit" /> is <see langword="false" />. Work under way is then committed before it too. A stopped or paused workspace keeps it until it is resumed, and so does a running loop until it ends. Answered in <see cref="RemoteResponse.SavedInputs" />.
     /// </summary>
     QueueInput,
 
@@ -535,11 +530,6 @@ public enum RemoteCommand
     /// Sets with <see cref="RemoteRequest.Enabled" /> whether the changes of <see cref="RemoteRequest.WorkspaceId" /> are committed once the AI's work is over.
     /// </summary>
     SetAutoCommit,
-
-    /// <summary>
-    /// Sets with <see cref="RemoteRequest.Enabled" /> whether the changes are committed after the work the saved input <see cref="RemoteRequest.InputId" /> of <see cref="RemoteRequest.WorkspaceId" /> starts, queued or not. Answered in <see cref="RemoteResponse.SavedInputs" />.
-    /// </summary>
-    SetSavedInputAutoCommit,
 
     /// <summary>
     /// Pauses <see cref="RemoteRequest.WorkspaceId" />: the AI is told to pause its work when it has any, and queued inputs, loop runs, retries and bring-ins wait until <see cref="ResumeAutomation" />. Changes nothing when it is paused already.
@@ -585,11 +575,6 @@ public enum RemoteCommand
     /// Moves the queued input <see cref="RemoteRequest.InputId" /> of <see cref="RemoteRequest.WorkspaceId" /> by <see cref="RemoteRequest.Offset" /> places in the queue: negative is sooner, positive later. Answered in <see cref="RemoteResponse.SavedInputs" />.
     /// </summary>
     MoveQueuedInput,
-
-    /// <summary>
-    /// Replaces the text of the queued input <see cref="RemoteRequest.InputId" /> of <see cref="RemoteRequest.WorkspaceId" /> with <see cref="RemoteRequest.Text" />, leaving it queued where it is. Answered in <see cref="RemoteResponse.SavedInputs" />.
-    /// </summary>
-    EditQueuedInput,
 
     /// <summary>
     /// Creates a guest key for a workspace; owner only.

@@ -576,12 +576,6 @@
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource ResumeIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
-                <local:TouchButton Name="SaveDraftButton" Classes="action" Command="{Binding SaveInputCommand}" ToolTip.Tip="Save Draft" ToolTip.Placement="Top"
-                        Width="34" Height="34" CornerRadius="4" Padding="0"
-                        IsVisible="{Binding HasText}"
-                        VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                  <Path Classes="lineIcon" Data="{StaticResource SaveInputIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                </local:TouchButton>
                 <local:TouchButton Name="SendButton" Content="↑" Command="{Binding $parent[local:HomeView].DataContext.Active.SubmitCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.OpenSendOptionsCommand}" ToolTip.Tip="Send. Right-click or hold for Send Options" ToolTip.Placement="Top" Classes="primary" Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowSendButton, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="18" />
@@ -595,20 +589,6 @@
             </Grid>
            </Grid>
            <local:StoredInputsView Name="StoredInputsPanel" DataContext="{Binding Chat}" IsVisible="{Binding IsStoredInputsOpen}" />
-           <Border Name="EditQueuedInputDialog" DataContext="{Binding Chat}" IsVisible="{Binding IsEditingQueuedInput}" Background="{DynamicResource Scrim}">
-              <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="16" MaxWidth="640" VerticalAlignment="Center">
-                <Grid RowDefinitions="Auto,*,Auto,Auto,Auto">
-                  <TextBlock Text="Edit Queued Input" Classes="serif" FontSize="18" TextWrapping="Wrap" />
-                  <TextBox Name="EditQueuedText" Grid.Row="1" Margin="0,12,0,0" Text="{Binding EditText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxHeight="320" />
-                  <TextBlock Name="EditQueuedFiles" Grid.Row="2" Margin="0,12,0,0" Text="{Binding EditAttachments}" IsVisible="{Binding HasEditAttachments}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Name="EditQueuedError" Grid.Row="3" Margin="0,12,0,0" Text="{Binding EditError}" IsVisible="{Binding HasEditError}" Classes="error" TextWrapping="Wrap" />
-                  <Grid Grid.Row="4" ColumnDefinitions="*,*" ColumnSpacing="12" Margin="0,12,0,0">
-                    <local:TouchButton Name="CancelEditQueuedButton" Content="Cancel" Command="{Binding CancelEditQueuedInputCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                    <local:TouchButton Name="SaveEditQueuedButton" Grid.Column="1" Content="Save" Command="{Binding ConfirmEditQueuedInputCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  </Grid>
-                </Grid>
-              </Border>
-            </Border>
            <Border Name="DeleteSavedInputDialog" DataContext="{Binding Chat}" IsVisible="{Binding IsAskingDelete}" Background="{DynamicResource Scrim}">
               <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="24" MaxWidth="420" VerticalAlignment="Center">
                 <StackPanel Spacing="12">
@@ -1356,20 +1336,32 @@
           <TextBlock DockPanel.Dock="Top" Text="Send Options" Classes="serif" FontSize="16" Margin="0,0,0,4" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel Spacing="8" Margin="0,0,14,0">
-            <local:PromptLabelsView Name="SendOptionsPrompt" />
+            <local:PromptLabelsView Name="SendOptionsPrompt" IsVisible="{Binding ShowParts}" />
+            <StackPanel Name="SendOptionsText" IsVisible="{Binding ShowText}" Spacing="4">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Prompt" Classes="muted" VerticalAlignment="Center" />
+                <local:TouchButton Name="SendOptionsAddPrompts" Grid.Column="1" Classes="icon" ToolTip.Tip="Edit Prompt" Command="{Binding EditPromptCommand}">
+                  <Path Classes="lineIcon" Data="{StaticResource EditIconGeometry}" MaxWidth="14" MaxHeight="14" />
+                </local:TouchButton>
+              </Grid>
+              <TextBox Name="SendOptionsPromptText" Text="{Binding PromptText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="200" />
+              <TextBlock Name="SendOptionsFiles" Text="{Binding FileNames}" IsVisible="{Binding ShowFileNames}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
             <StackPanel Spacing="8">
-              <TextBlock Text="When" Classes="muted" Margin="0,6,0,0" />
-              <WrapPanel>
-                <RadioButton GroupName="SendWhen" Content="Now" IsChecked="{Binding IsNow, Mode=TwoWay}" IsEnabled="{Binding CanChooseNow}" Margin="0,0,16,0" />
-                <RadioButton GroupName="SendWhen" Content="Next" IsChecked="{Binding IsNext, Mode=TwoWay}" Margin="0,0,16,0" />
-                <RadioButton GroupName="SendWhen" Content="Repeat" IsChecked="{Binding IsRepeat, Mode=TwoWay}" IsEnabled="{Binding CanRepeat}" />
-              </WrapPanel>
-              <TextBlock Text="Where" Classes="muted" Margin="0,6,0,0" />
-              <WrapPanel>
-                <RadioButton GroupName="SendWhere" Content="This Chat" IsChecked="{Binding IsThisChat, Mode=TwoWay}" IsEnabled="{Binding CanChooseThisChat}" Margin="0,0,16,0" />
-                <RadioButton GroupName="SendWhere" Content="New Session" IsChecked="{Binding IsNewSession, Mode=TwoWay}" IsEnabled="{Binding CanChooseNewSession}" />
+              <WrapPanel Margin="0,6,0,0">
+                <RadioButton Name="SubmitSend" GroupName="SubmitMode" Content="Send" IsChecked="{Binding IsSend, Mode=TwoWay}" IsEnabled="{Binding CanSend}" Margin="0,0,16,0" />
+                <RadioButton Name="SubmitQueue" GroupName="SubmitMode" Content="Queue" IsChecked="{Binding IsQueue, Mode=TwoWay}" IsVisible="{Binding ShowQueue}" Margin="0,0,16,0" />
+                <RadioButton Name="SubmitDraft" GroupName="SubmitMode" Content="Draft" IsChecked="{Binding IsDraft, Mode=TwoWay}" Margin="0,0,16,0" />
+                <RadioButton Name="SubmitFork" GroupName="SubmitMode" Content="Fork" IsChecked="{Binding IsFork, Mode=TwoWay}" IsVisible="{Binding ShowFork}" IsEnabled="{Binding CanFork}" />
               </WrapPanel>
               <TextBlock Name="SendOptionsUnavailable" Text="{Binding UnavailableNote}" IsVisible="{Binding HasUnavailableNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel Name="SendOptionsRepeat" IsVisible="{Binding ShowRepeat}" Spacing="4">
+              <TextBlock Text="Repeat" Classes="muted" Margin="0,6,0,0" />
+              <WrapPanel>
+                <RadioButton Name="SendOnce" GroupName="SendRepeat" Content="Once" IsChecked="{Binding IsOnce, Mode=TwoWay}" Margin="0,0,16,0" />
+                <RadioButton Name="SendRepeating" GroupName="SendRepeat" Content="Repeat" IsChecked="{Binding IsRepeat, Mode=TwoWay}" IsEnabled="{Binding CanRepeat}" />
+              </WrapPanel>
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
               <TextBlock Name="SendOptionsCommitHeading" Text="{Binding CommitHeading}" Classes="muted" Margin="0,6,0,0" />
@@ -1379,10 +1371,10 @@
               </WrapPanel>
               <TextBlock Name="SendOptionsJoinsCommit" Text="The running work still commits." IsVisible="{Binding ShowJoinsCommit}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
-            <StackPanel IsVisible="{Binding ShowLoop}" Spacing="8">
+            <StackPanel IsVisible="{Binding ShowLoop}">
               <local:LoopSettingsView DataContext="{Binding Loop}" />
             </StackPanel>
-            <StackPanel IsVisible="{Binding IsNewSession}" Spacing="8">
+            <StackPanel IsVisible="{Binding ShowSession}" Spacing="8">
               <TextBlock Name="SessionNameLabel" Text="{Binding NameLabel}" Classes="muted" Margin="0,6,0,0" />
               <TextBox Name="NewSessionName" Text="{Binding Name}" />
               <TextBlock Text="Run On" Classes="muted" Margin="0,6,0,0" />

@@ -25,7 +25,9 @@ internal sealed class LoopViewModel : ViewModelBase
 
     private LoopConditionChoice selectedCondition;
 
-    private TimeSpan? endTime = new(TimeSpan.FromHours(23).Ticks);
+    private DateTimeOffset? endDate;
+
+    private TimeSpan? endTime;
 
     private decimal? hours = 2;
 
@@ -80,7 +82,7 @@ internal sealed class LoopViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets a value indicating whether the loop ends at a time of day.
+    /// Gets a value indicating whether the loop ends at a date and time.
     /// </summary>
     public bool IsUntilTime => selectedCondition.Condition == LoopCondition.UntilTime;
 
@@ -100,7 +102,16 @@ internal sealed class LoopViewModel : ViewModelBase
     public bool IsWindow => selectedCondition.Condition == LoopCondition.UntilWindow;
 
     /// <summary>
-    /// Gets or sets the time of day the loop ends, the next time it is that time.
+    /// Gets or sets the date the loop ends.
+    /// </summary>
+    public DateTimeOffset? EndDate
+    {
+        get => endDate;
+        set => Set(ref endDate, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the time of that date the loop ends.
     /// </summary>
     public TimeSpan? EndTime
     {
@@ -156,7 +167,7 @@ internal sealed class LoopViewModel : ViewModelBase
     private IReadOnlyList<LoopConditionChoice> All { get; } =
     [
         new(LoopCondition.Forever, "Until I cancel it"),
-        new(LoopCondition.UntilTime, "Until a time of day"),
+        new(LoopCondition.UntilTime, "Until a date and time"),
         new(LoopCondition.ForDuration, "For a length of time"),
         new(LoopCondition.Runs, "For a number of runs"),
         new(LoopCondition.UntilWindow, "Until a usage limit reaches a share")
@@ -170,7 +181,7 @@ internal sealed class LoopViewModel : ViewModelBase
     {
         original = null;
         IntervalMinutes = 15;
-        EndTime = new TimeSpan(TimeSpan.FromHours(23).Ticks);
+        ShowEnd(NextEvening(DateTimeOffset.Now));
         Hours = 2;
         Minutes = 0;
         Runs = 5;
@@ -196,7 +207,7 @@ internal sealed class LoopViewModel : ViewModelBase
     {
         original = settings;
         IntervalMinutes = settings.IntervalSeconds / 60m;
-        EndTime = settings.Until is { } until ? TimeOfDay(until) : new TimeSpan(TimeSpan.FromHours(23).Ticks);
+        ShowEnd(settings.Until ?? NextEvening(DateTimeOffset.Now));
         Hours = settings.DurationSeconds is { } seconds ? seconds / 3600 : 2;
         Minutes = settings.DurationSeconds % 3600 / 60 ?? 0;
         Runs = settings.Runs ?? 5;
@@ -239,13 +250,25 @@ internal sealed class LoopViewModel : ViewModelBase
         Raise(nameof(SelectedCondition));
     }
 
+    private DateTimeOffset NextEvening(DateTimeOffset now)
+    {
+        DateTime evening = now.LocalDateTime.Date.AddHours(23);
+        return new DateTimeOffset(evening <= now.LocalDateTime ? evening.AddDays(1) : evening);
+    }
+
+    private void ShowEnd(DateTimeOffset end)
+    {
+        EndDate = new DateTimeOffset(end.ToLocalTime().Date);
+        EndTime = TimeOfDay(end);
+    }
+
     // A time of day as the time picker holds it, to the minute.
     private TimeSpan TimeOfDay(DateTimeOffset time) => new(time.ToLocalTime().Hour, time.ToLocalTime().Minute, 0);
 
     /// <summary>
     /// Builds the settings of the loop.
     /// </summary>
-    /// <param name="now">The current time, which a time of day is counted from.</param>
+    /// <param name="now">The current time, which the end of the loop must be ahead of.</param>
     /// <param name="prompt">What every run sends.</param>
     /// <returns>The settings, which leave every run uncommitted.</returns>
     /// <exception cref="InvalidOperationException">What is chosen is not enough for a loop; the message says what is missing.</exception>
@@ -268,14 +291,21 @@ internal sealed class LoopViewModel : ViewModelBase
         switch (selectedCondition.Condition)
         {
             case LoopCondition.UntilTime:
-                // An end that was not touched stays the same moment, however far off it is.
-                if (original is { Condition: LoopCondition.UntilTime, Until: { } kept } && kept > now && endTime == TimeOfDay(kept))
+                if (endDate is not { } date || endTime is not { } time)
                 {
-                    return settings with { Until = kept };
+                    throw new InvalidOperationException("Choose the date and time the loop ends.");
                 }
 
-                DateTimeOffset end = new DateTimeOffset(now.LocalDateTime.Date + (endTime ?? throw new InvalidOperationException("Choose the time the loop ends.")));
-                return settings with { Until = end <= now ? end.AddDays(1) : end };
+                DateTime chosen = date.Date + time;
+                // An end that was not touched stays the same moment, seconds included.
+                DateTimeOffset end = original is { Condition: LoopCondition.UntilTime, Until: { } kept } && chosen == kept.ToLocalTime().Date + TimeOfDay(kept) ? kept : new DateTimeOffset(chosen);
+
+                if (end <= now)
+                {
+                    throw new InvalidOperationException("Choose a time ahead.");
+                }
+
+                return end - now > TimeSpan.FromDays(24) ? throw new InvalidOperationException("The loop must end within the next 24 days.") : settings with { Until = end };
             case LoopCondition.ForDuration:
                 // The boxes hold whole minutes, so a length left alone keeps the seconds they do not show.
                 if (original is { Condition: LoopCondition.ForDuration, DurationSeconds: { } length } && hours == length / 3600 && minutes == length % 3600 / 60)

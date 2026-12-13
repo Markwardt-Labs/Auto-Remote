@@ -184,7 +184,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         await guest.Prompt(workspace.Id, "write guest.txt 1", none);
         await SwarmTestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "guest.txt"))));
         await Idle(workspace.Id);
-        await Connection.QueueInput(workspace.Id, "write owner.txt 2", true, none);
+        await Connection.QueueInput(workspace.Id, new() { Text = "write owner.txt 2" }, null, none);
 
         Credited(await Newest(workspace.Id, "Save the work"), ada, owner, owner);
 
@@ -310,7 +310,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
 
         await guest.Prompt(workspace.Id, "what is this?", none);
         await Idle(workspace.Id);
-        await Connection.QueueInput(workspace.Id, "write owner.txt 2", true, none);
+        await Connection.QueueInput(workspace.Id, new() { Text = "write owner.txt 2" }, null, none);
 
         Credited(await Newest(workspace.Id, "Save the work"), owner, owner);
     }
@@ -351,7 +351,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         await Idle(workspace.Id);
         await Connection.Prompt(workspace.Id, "write owner.txt 2", none);
         await Idle(workspace.Id);
-        await guest.QueueInput(workspace.Id, "write queued.txt 3", false, none);
+        await guest.QueueInput(workspace.Id, new() { Text = "write queued.txt 3", AutoCommit = false }, null, none);
         await SwarmTestServer.Until(async () => (await Connection.GetActivity(workspace.Id, null, 50, none)).Entries.Count(entry => entry.Text == "write queued.txt 3") > 0);
 
         ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
@@ -443,7 +443,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         await Connection.Prompt(workspace.Id, "write owner.txt 1", none);
         await Idle(workspace.Id);
         await Connection.PauseWorkspace(workspace.Id, none);
-        await Connection.QueueInput(workspace.Id, "write queued.txt 2", false, none);
+        await Connection.QueueInput(workspace.Id, new() { Text = "write queued.txt 2", AutoCommit = false }, null, none);
 
         Assert.All((await Connection.GetHistory(workspace.Id, null, null, null, none)).Messages, message => Assert.Null(message.Sender));
         Assert.All((await Connection.GetActivity(workspace.Id, null, 50, none)).Entries, entry => Assert.Null(entry.Sender));
@@ -470,7 +470,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         await Connection.Prompt(workspace.Id, "write owner.txt 2", none);
         await Idle(workspace.Id);
         await Connection.PauseWorkspace(workspace.Id, none);
-        await Connection.QueueInput(workspace.Id, "write queued.txt 3", false, none);
+        await Connection.QueueInput(workspace.Id, new() { Text = "write queued.txt 3", AutoCommit = false }, null, none);
 
         ChatHistory history = await Connection.GetHistory(workspace.Id, null, null, null, none);
         Assert.Equal([owner.Name, owner.Name], history.Messages.Where(message => message.Role == MessageRole.User).Select(message => message.Sender));
@@ -502,7 +502,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, _) = await Project(TrackingMode.Full);
         await using IServerConnection guest = await Guest(workspace.Id, ada);
 
-        await Connection.QueueInput(workspace.Id, "write owner.txt 1", true, none);
+        await Connection.QueueInput(workspace.Id, new() { Text = "write owner.txt 1" }, null, none);
         await Newest(workspace.Id, "Save the work");
         await Idle(workspace.Id);
 

@@ -52,7 +52,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
     [
-        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.SetSavedInputAutoCommit, RemoteCommand.MoveQueuedInput, RemoteCommand.EditQueuedInput, RemoteCommand.PauseWorkspace, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
+        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.MoveQueuedInput, RemoteCommand.PauseWorkspace, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
         RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
     ];
 
@@ -660,8 +660,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.GetHistory:
                 return new RemoteResponse { Id = 0, History = (await prompts.History(RequireWorkspace(request), request.Before, request.Limit, request.Characters, cancellation)) with { LimitPause = guard.Get(RequireWorkspace(request)), AutoCommit = followUps.Get(RequireWorkspace(request)) } };
             case RemoteCommand.QueueInput:
-                IReadOnlyList<SavedInput> waiting = await followUps.Queue(RequireWorkspace(request), Require(request.Text, "text"), request.AutoCommit ?? true, cancellation);
-                return new RemoteResponse { Id = 0, SavedInputs = waiting };
+                return new RemoteResponse { Id = 0, SavedInputs = await QueueInput(request, owner, cancellation) };
             case RemoteCommand.PauseWorkspace:
                 RequireAiInput(request);
                 await workspaces.Get(RequireWorkspace(request), cancellation);
@@ -847,33 +846,12 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.GetSavedInputs:
                 return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.SaveInput:
-                return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.Save(RequireWorkspace(request), request.Text ?? string.Empty, request.AutoCommit ?? true, cancellation) };
-            case RemoteCommand.SetSavedInputAutoCommit:
-                IReadOnlyList<SavedInput> toggled = await savedInputs.SetAutoCommit(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs a saved input."), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation);
-
-                if (request.Enabled == true && toggled.Any(input => input.Id == request.InputId && input.IsQueued))
-                {
-                    followUps.CommitBefore(RequireWorkspace(request));
-                }
-
+                InputOptions drafted = Options(request, request.Text ?? string.Empty);
+                IReadOnlyList<SavedInput> drafts = await savedInputs.Save(RequireWorkspace(request), drafted, request.InputId, cancellation);
                 followUps.Reconsider(RequireWorkspace(request));
-                return new RemoteResponse { Id = 0, SavedInputs = toggled };
+                return new RemoteResponse { Id = 0, SavedInputs = drafts };
             case RemoteCommand.MoveQueuedInput:
                 return new RemoteResponse { Id = 0, SavedInputs = await savedInputs.Move(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs a saved input."), request.Offset ?? throw new RequestException("The request needs an offset."), cancellation) };
-            case RemoteCommand.EditQueuedInput:
-                Guid edited = request.InputId ?? throw new RequestException("The request needs a saved input.");
-                IReadOnlyList<SavedInput> reworded = await savedInputs.Edit(RequireWorkspace(request), edited, Require(request.Text, "text"), cancellation);
-
-                if (credits is not null)
-                {
-                    await credits.RecordQueued(RequireWorkspace(request), edited, Requester(owner));
-                }
-
-                return new RemoteResponse { Id = 0, SavedInputs = reworded };
-            case RemoteCommand.TakeSavedInput:
-                SavedInput taken = await savedInputs.Take(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs a saved input."), cancellation);
-                followUps.Reconsider(RequireWorkspace(request));
-                return new RemoteResponse { Id = 0, SavedInput = taken };
             case RemoteCommand.GenerateCommitMessage:
                 RequireReady(request);
                 return new RemoteResponse { Id = 0, CommitMessage = await versioning.CommitMessage(await WorkspaceOf(request, cancellation), cancellation) };
@@ -1230,6 +1208,29 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await credits.Withdraw(id, [ticket]);
             }
         }
+    }
+
+    private InputOptions Options(RemoteRequest request, string text) => new() { Text = text, AutoCommit = request.AutoCommit ?? true, Parts = request.Parts, Repeat = request.Loop };
+
+    private async Task<IReadOnlyList<SavedInput>> QueueInput(RemoteRequest request, object owner, CancellationToken cancellation)
+    {
+        Guid id = RequireWorkspace(request);
+        InputOptions input = Options(request, Require(request.Text, "text"));
+
+        // Said now rather than when its turn comes, which nobody may be watching.
+        if (input.Repeat is { } repeat)
+        {
+            await loops.Check(id, repeat with { Prompt = input.Text }, cancellation);
+        }
+
+        IReadOnlyList<SavedInput> waiting = await followUps.Queue(id, input, request.InputId, cancellation);
+
+        if (request.InputId is { } replaced && credits is not null)
+        {
+            await credits.RecordQueued(id, replaced, Requester(owner));
+        }
+
+        return waiting;
     }
 
     // Recorded before the loop is told, since it may run at once.

@@ -81,7 +81,7 @@ button.primary:disabled { background: var(--elevated); color: var(--muted); opac
 button.danger { background: var(--danger); color: #fff; border: 0; }
 button.danger:hover:not(:disabled) { background: #D9604B; }
 button.block { width: 100%; text-align: center; }
-input[type=text], input[type=password], input[type=number], textarea, select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; min-height: 40px; outline: none; }
+input[type=text], input[type=password], input[type=number], input[type=date], input[type=time], textarea, select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; min-height: 40px; outline: none; }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 label.check { display: flex; gap: 10px; align-items: center; cursor: pointer; }
@@ -485,6 +485,7 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .stored-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; padding: 10px 12px 6px; font-size: 13px; }
 .saved-inputs .stored-files { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
 .saved-inputs .stored-text + .stored-files { margin-top: 6px; }
+.saved-inputs .stored-repeat { margin-top: 6px; color: var(--muted); font-size: 11px; }
 .saved-inputs .stored-files svg { flex: none; width: 11px; height: 11px; }
 .saved-inputs .stored-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-inputs .stored-pending { padding: 10px 12px 6px; font-size: 13px; }
@@ -498,10 +499,6 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .confirm { position: absolute; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 24px; }
 .saved-inputs .confirm .card { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
 .saved-inputs .confirm h3 { margin: 0; font-size: 18px; }
-.saved-inputs .confirm.edit-queued { padding: 16px; }
-.saved-inputs .confirm.edit-queued .card { max-width: 640px; max-height: 100%; overflow-y: auto; }
-.saved-inputs .confirm.edit-queued textarea { flex: none; min-height: 96px; max-height: 320px; resize: vertical; }
-.saved-inputs .confirm.edit-queued .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .saved-inputs .confirm .preview-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .saved-inputs .bar { height: 3px; margin-top: 6px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--accent), transparent) 0 0 / 40% 100% no-repeat, var(--elevated); animation: saved-bar 1.2s linear infinite; }
 @keyframes saved-bar { from { background-position: -40% 0, 0 0; } to { background-position: 140% 0, 0 0; } }
@@ -583,9 +580,13 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .segments button:disabled.on { opacity: .8; }
 .dialog .note { font-size: 12px; color: var(--muted); }
 .dialog .unavailable { white-space: pre-line; }
+.dialog .stored-files { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
+.dialog .stored-files svg { flex: none; width: 11px; height: 11px; }
+.dialog .stored-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dialog:focus { outline: none; }
 /* The parts of a prompt by name with the button that edits them. Each shows its whole text in a tooltip of its own, since that of the browser cuts a long one off. */
 .prompt-parts { display: flex; align-items: flex-start; gap: 6px; }
+.prompt-parts > textarea { flex: 1; min-width: 0; resize: vertical; }
 .prompt-labels { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; }
 .part { display: inline-flex; max-width: 100%; }
 .part > button.part-name { max-width: 240px; padding: 3px 8px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
@@ -692,7 +693,6 @@ function writeNumbered(workspaceId, files) {
   }
 }
 const draftKey = "autoRemote.draft.";
-const draftCommitKey = "autoRemote.draftCommit.";
 const historyChunk = 30;
 const chatChunkMessages = 100;
 const chatChunkCharacters = 20000;
@@ -835,27 +835,49 @@ function sessionName(text, taken) {
   return candidate;
 }
 
-// One of a few choices, shown side by side.
+// What a stored input that starts a loop says about how long it goes on.
+function repeatLine(repeat) {
+  const ends = {
+    UntilTime: () => `until ${new Date(repeat.until).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`,
+    ForDuration: () => [[Math.floor(repeat.durationSeconds / 3600), "h"], [Math.floor(repeat.durationSeconds % 3600 / 60), "min"]].filter(([count]) => count > 0).map(([count, unit]) => `${count} ${unit}`).join(" ") || "0 min",
+    Runs: () => `${repeat.runs} run${repeat.runs === 1 ? "" : "s"}`,
+    UntilWindow: () => `until ${repeat.window} ${repeat.percent}%`
+  }[repeat.condition];
+  return ends ? `Repeats · ${ends()}` : "Repeats";
+}
+
 // How often a loop runs and when it ends by itself, for Send Options and the editor of a running loop, which shows what that one runs with.
 function loopFields(field, windows, running = null) {
-  const clock = time => { const at = new Date(time); return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`; };
+  const two = number => String(number).padStart(2, "0");
+  const day = at => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  const clock = at => `${two(at.getHours())}:${two(at.getMinutes())}`;
+  const next = new Date();
+  next.setHours(23, 0, 0, 0);
+
+  if (next.getTime() <= Date.now()) {
+    next.setDate(next.getDate() + 1);
+  }
+
+  const ending = running?.until ? new Date(running.until) : next;
   const length = running?.durationSeconds ?? null;
   // What shows for the values of a running loop; one left alone keeps its value exactly, which what shows may round.
   const shown = {
     interval: running ? String(Math.round(running.intervalSeconds / 0.6) / 100) : "15",
-    time: running?.until ? clock(running.until) : "23:00",
+    date: day(ending),
+    time: clock(ending),
     hours: length === null ? "2" : String(Math.floor(length / 3600)),
     minutes: length === null ? "0" : String(Math.floor(length % 3600 / 60))
   };
   const interval = h("input", { type: "number", min: "0", max: "1440", step: "1", value: shown.interval });
-  const time = h("input", { type: "time", value: shown.time });
+  const date = h("input", { type: "date", value: shown.date, ariaLabel: "Date" });
+  const time = h("input", { type: "time", value: shown.time, ariaLabel: "Time" });
   const hours = h("input", { type: "number", min: "0", max: "576", step: "1", value: shown.hours });
   const minutes = h("input", { type: "number", min: "0", max: "59", step: "5", value: shown.minutes });
   const runs = h("input", { type: "number", min: "1", max: "100000", step: "1", value: String(running?.runs ?? 5) });
   const windowSelect = h("select", {});
   const percent = h("input", { type: "number", min: "1", max: "100", step: "5", value: String(running?.percent ?? 90) });
   const boxes = {
-    UntilTime: field("Time of day", time),
+    UntilTime: field("Date and time", h("div", { style: "display:flex;gap:8px" }, date, time)),
     ForDuration: field("Hours and minutes", h("div", { style: "display:flex;gap:8px" }, hours, minutes)),
     Runs: field("Runs", runs),
     UntilWindow: field("Usage window and share of its limit (%)", windowSelect, percent)
@@ -870,7 +892,7 @@ function loopFields(field, windows, running = null) {
     const condition = kind.value || running?.condition || "Forever";
     windowSelect.replaceChildren(...offered.map(name => h("option", { value: name }, name)));
     windowSelect.value = offered.includes(chosen) ? chosen : offered[0] ?? "";
-    const conditions = [["Forever", "Until I cancel it"], ["UntilTime", "Until a time of day"], ["ForDuration", "For a length of time"], ["Runs", "For a number of runs"], ...(offered.length > 0 ? [["UntilWindow", "Until a usage limit reaches a share"]] : [])];
+    const conditions = [["Forever", "Until I cancel it"], ["UntilTime", "Until a date and time"], ["ForDuration", "For a length of time"], ["Runs", "For a number of runs"], ...(offered.length > 0 ? [["UntilWindow", "Until a usage limit reaches a share"]] : [])];
     kind.replaceChildren(...conditions.map(([value, label]) => h("option", { value }, label)));
     kind.value = conditions.some(([value]) => value === condition) ? condition : "Forever";
     showCondition();
@@ -891,23 +913,24 @@ function loopFields(field, windows, running = null) {
     const loop = { prompt, intervalSeconds: running && interval.value === shown.interval ? running.intervalSeconds : Math.round(minutesBetween * 60), condition };
 
     if (condition === "UntilTime") {
-      // An end that was not touched stays the same moment, however far off it is.
-      if (running?.condition === "UntilTime" && time.value === shown.time && Date.parse(running.until) > Date.now()) {
+      // An end that was not touched stays the same moment, to the second.
+      if (running?.condition === "UntilTime" && date.value === shown.date && time.value === shown.time && Date.parse(running.until) > Date.now()) {
         loop.until = running.until;
         return { loop };
       }
 
-      const [hour, minute] = (time.value || "").split(":").map(Number);
+      const end = new Date(`${date.value}T${time.value}`);
 
-      if (Number.isNaN(hour) || Number.isNaN(minute)) {
-        return { error: "Choose the time the loop ends." };
+      if (!date.value || !time.value || Number.isNaN(end.getTime())) {
+        return { error: "Choose the date and time the loop ends." };
       }
 
-      const end = new Date();
-      end.setHours(hour, minute, 0, 0);
-
       if (end.getTime() <= Date.now()) {
-        end.setDate(end.getDate() + 1);
+        return { error: "Choose a time ahead." };
+      }
+
+      if (end.getTime() - Date.now() > 24 * 86400000) {
+        return { error: "The loop must end within the next 24 days." };
       }
 
       loop.until = end.toISOString();
@@ -945,6 +968,7 @@ function loopFields(field, windows, running = null) {
   return { element, build, setWindows };
 }
 
+// One of a few choices, shown side by side.
 function segments(options, value, onchange = () => {}) {
   const buttons = new Map();
   const control = {
@@ -2155,15 +2179,11 @@ class Connection {
   gitAutoCommit(workspaceId, text) { return this.request("GitCommit", { workspaceId, text, autoCommit: true }); }
   getSavedInputs(workspaceId) { return this.request("GetSavedInputs", { workspaceId }).then(r => r.savedInputs); }
   getSavedPrompts(workspaceId) { return this.request("GetSavedPrompts", { workspaceId }).then(r => r.savedPrompts); }
-  saveInput(workspaceId, text, autoCommit) { return this.request("SaveInput", { workspaceId, text, autoCommit }).then(r => r.savedInputs); }
-  queueInput(workspaceId, text, autoCommit) { return this.request("QueueInput", { workspaceId, text, autoCommit }).then(r => r.savedInputs); }
-  setSavedInputAutoCommit(workspaceId, inputId, enabled) { return this.request("SetSavedInputAutoCommit", { workspaceId, inputId, enabled }).then(r => r.savedInputs); }
-  setAutoCommit(workspaceId, enabled) { return this.request("SetAutoCommit", { workspaceId, enabled }); }
+  saveInput(workspaceId, input) { return this.request("SaveInput", { workspaceId, ...input }).then(r => r.savedInputs); }
+  queueInput(workspaceId, input) { return this.request("QueueInput", { workspaceId, ...input }).then(r => r.savedInputs); }
   moveQueuedInput(workspaceId, inputId, offset) { return this.request("MoveQueuedInput", { workspaceId, inputId, offset }).then(r => r.savedInputs); }
-  editQueuedInput(workspaceId, inputId, text) { return this.request("EditQueuedInput", { workspaceId, inputId, text }).then(r => r.savedInputs); }
   pauseWorkspace(workspaceId) { return this.request("PauseWorkspace", { workspaceId }); }
   resumeAutomation(workspaceId) { return this.request("ResumeAutomation", { workspaceId }); }
-  takeSavedInput(workspaceId, inputId) { return this.request("TakeSavedInput", { workspaceId, inputId }).then(r => r.savedInput); }
   setShowWork(workspaceId, showWork) { return this.request("SetShowWork", { workspaceId, showWork }); }
   getErrors(workspaceId) { return this.request("GetErrors", { workspaceId }).then(r => r.errors); }
   generateCommitMessage(workspaceId) { return this.request("GenerateCommitMessage", { workspaceId }).then(r => r.commitMessage); }
@@ -2317,7 +2337,6 @@ const icons = {
   collapse: ["M2,6 L7,1 L12,6 M2,13 L7,8 L12,13", "2 1 10 12", 13],
   up: ["M7,13 L7,2 M2,7 L7,2 L12,7", "2 2 10 11", 13],
   down: ["M7,2 L7,13 M2,8 L7,13 L12,8", "2 2 10 11", 13],
-  edit: ["M2,12 L2.7,9 L9.7,2 L12,4.3 L5,11.3 Z M8.3,3.4 L10.6,5.7", "1 1 12 12", 14],
   find: ["M1,5 A4,4 0 1,1 9,5 A4,4 0 1,1 1,5 Z M7.83,7.83 L13,13", "1 1 12 12", 13],
   close: ["M1,1 L13,13 M13,1 L1,13", "1 1 12 12", 10],
   back: ["M8.5,1.5 L3,7 L8.5,12.5", "-0.25 1 12 12", 12],
@@ -2340,8 +2359,6 @@ const icons = {
   savedPrompts: ["M3.5,1.5 L10.5,1.5 L10.5,12.5 L7,9.5 L3.5,12.5 Z M5.5,4.5 L8.5,4.5 M5.5,6.5 L8.5,6.5", "2.5 0.5 9 13", 14],
   autoCommit: ["M1,10 L4,10 M10,10 L13,10 M10,10 A3,3 0 1 1 4,10 A3,3 0 1 1 10,10 Z M4.5,3 L6.5,5 L10,1", "0 0 14 14", 14],
   trash: ["M1.5,3.5 L12.5,3.5 M5,3.5 L5,1.5 L9,1.5 L9,3.5 M3.5,3.5 L4,12.5 L10,12.5 L10.5,3.5 M5.8,6 L5.8,10 M8.2,6 L8.2,10", "0.5 0.5 13 13", 14],
-  saveInput: ["M2,2 L10,2 L12,4 L12,12 L2,12 Z M4.5,2 L4.5,5.5 L9,5.5 L9,2 M4.5,12 L4.5,8 L9.5,8 L9.5,12", "1 1 12 12", 14],
-  queueDraft: ["M1.5,3 L12.5,3 M1.5,7 L6.5,7 M1.5,11 L6.5,11 M10.5,7.5 L10.5,12.5 M8,10 L13,10", "1 1 12 12", 14],
   storedInputs: ["M1.5,8 L1.5,12.5 L12.5,12.5 L12.5,8 M1.5,8 L4.5,8 L5.5,10 L8.5,10 L9.5,8 L12.5,8 M7,1.5 L7,7 M4.5,4.5 L7,7 L9.5,4.5", "1 1 12 12", 14],
   mic: ["M7,1 A2.5,2.5 0 0 1 9.5,3.5 L9.5,7 A2.5,2.5 0 0 1 4.5,7 L4.5,3.5 A2.5,2.5 0 0 1 7,1 Z M2.5,6.5 A4.5,4.5 0 0 0 11.5,6.5 M7,11 L7,13.5 M4.5,13.5 L9.5,13.5", "2 0.75 10 13", 14],
   foldAll: ["M1,7 L13,7 M4,2 L7,5 L10,2 M4,12 L7,9 L10,12", "1 1.5 12 11", 13],
@@ -3509,14 +3526,9 @@ class WorkspaceView {
     offerOnHold(this.promptsButton, () => this.openCombinePrompts());
 
     this.deletingInput = null;
-    // The editor of a queued input while it is open, which is kept as it is while the list around it is built anew.
-    this.editing = null;
-    // What auto commit of a draft loaded into the box is, or null when it holds nothing that was loaded.
-    this.loadedAutoCommit = null;
     this.savedInputs = [];
     this.panelOpen = false;
     this.savedPanel = h("div", { class: "saved-inputs", hidden: true });
-    this.saveInputButton = h("button", { class: "act", hidden: true, title: "Save Draft: keep the input for later and clear it", onclick: () => this.saveInput() }, icon("saveInput"));
     this.queuedBadge = h("span", { class: "badge", hidden: true });
     this.storedButton = h("button", { class: "act stored", title: "Stored Inputs", onclick: () => this.toggleStoredInputs() }, icon("storedInputs"), this.queuedBadge);
     this.stopButton = h("button", { class: "primary act", hidden: true, title: "Stop the work and keep what it did", onclick: () => this.home.confirmHalt(this) }, icon("stop"));
@@ -3571,7 +3583,7 @@ class WorkspaceView {
       h("div", { class: "chat-error" }, this.chatError.element),
       this.grip,
       this.savedPanel,
-      h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.storedButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.saveInputButton, this.sendButton, this.stopButton)), this.fileInput));
+      h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.storedButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.sendButton, this.stopButton)), this.fileInput));
     this.historyList = h("div", { class: "items" });
     this.historyBody = h("div", { class: "pane-body history", hidden: true },
       h("div", { class: "head" }, h("div", {}, this.remoteButton = h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo || this.isSimple(), onclick: () => this.beginGit("remote") }, icon("remote")), this.fetchButton = h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo || this.isSimple(), onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
@@ -4212,12 +4224,9 @@ class WorkspaceView {
 
     try {
       const saved = localStorage.getItem(`${draftKey}${this.info.id}`);
-      const commit = localStorage.getItem(`${draftCommitKey}${this.info.id}`);
 
       if (saved && !this.input.value) {
         this.input.value = saved;
-        // A loaded input is not taken for a typed one after a restart.
-        this.loadedAutoCommit = commit === "on" ? true : commit === "off" ? false : null;
         this.inputChanged();
       }
     } catch (exception) {
@@ -4230,12 +4239,6 @@ class WorkspaceView {
         localStorage.setItem(`${draftKey}${this.info.id}`, this.input.value);
       } else {
         localStorage.removeItem(`${draftKey}${this.info.id}`);
-      }
-
-      if (this.input.value && this.loadedAutoCommit !== null) {
-        localStorage.setItem(`${draftCommitKey}${this.info.id}`, this.loadedAutoCommit ? "on" : "off");
-      } else {
-        localStorage.removeItem(`${draftCommitKey}${this.info.id}`);
       }
     } catch (exception) {
     }
@@ -4322,13 +4325,6 @@ class WorkspaceView {
 
   hasContent() {
     return this.input.value.trim().length > 0 || this.attachments.length > 0;
-  }
-
-  // A loaded draft keeps whether it is committed for queuing for as long as any of it is in the box.
-  renderLoaded() {
-    if (!this.hasContent()) {
-      this.loadedAutoCommit = null;
-    }
   }
 
   queuedInputs() {
@@ -4439,19 +4435,6 @@ class WorkspaceView {
     if (!(await attempt(() => this.connection.resumeAutomation(this.info.id), this.chatError)).ok) {
       this.settleNotify(waited);
     }
-  }
-
-  restoreLoaded(loaded) {
-    if (loaded !== null && this.hasContent()) {
-      this.loadedAutoCommit = loaded;
-      this.renderLoaded();
-      this.saveDraft();
-    }
-  }
-
-  async toggleSavedAutoCommit(entry) {
-    // The list is left to what the server tells, since it may send a queued input meanwhile.
-    await attempt(() => this.connection.setSavedInputAutoCommit(this.info.id, entry.id, !entry.autoCommit), this.chatError);
   }
 
   async toggleBringInCommit(item) {
@@ -4588,7 +4571,7 @@ class WorkspaceView {
 
     const settings = loop.settings;
     const ends = {
-      UntilTime: () => `until ${new Date(settings.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+      UntilTime: () => `until ${new Date(settings.until).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`,
       ForDuration: () => `for ${Math.floor(settings.durationSeconds / 3600)}:${String(Math.floor(settings.durationSeconds % 3600 / 60)).padStart(2, "0")} h`,
       Runs: () => `${settings.runs} runs in all`,
       UntilWindow: () => `until ${settings.window} reaches ${settings.percent}%`
@@ -4633,9 +4616,9 @@ class WorkspaceView {
     await attempt(() => this.connection.cancelLoop(this.info.id, this.loop?.startedAt), this.chatError);
   }
 
-  // The choices of when and where something is sent and what happens afterwards.
-  async openSendOptions({ parts = null, sent = null, edited = null, commitsNext = null } = {}) {
-    if (this.openingOptions || this.delegation() || this.isNoChange()) {
+  // The choices of how something is sent and what happens afterwards, also for a stored input, whose choices they start from.
+  async openSendOptions({ parts = null, sent = null, edited = null, entry = null } = {}) {
+    if (this.openingOptions || this.delegation() || this.isNoChange() && !entry) {
       return;
     }
 
@@ -4655,15 +4638,15 @@ class WorkspaceView {
       const swarm = await read(() => this.connection.swarm("GetSwarm"));
 
       if (this.home.active === this) {
-        this.showSendOptions({ parts, sent, edited, commitsNext, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
+        this.showSendOptions({ parts, sent, edited, entry, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
       }
     } finally {
       this.openingOptions = false;
     }
   }
 
-  // Shows what is submitted (the parts of a saved or combined prompt, or what is in the message box) and when and where it goes.
-  showSendOptions({ parts: given, sent, edited, commitsNext, windows, peers }) {
+  // Shows what is submitted (the parts of a saved or combined prompt or of a stored input, or what is in the message box) and how it goes.
+  showSendOptions({ parts: given, sent, edited, entry, windows, peers }) {
     const home = this.home;
     const main = home.workspaces.find(workspace => workspace.id === home.mainOf(this.info.id));
 
@@ -4672,56 +4655,76 @@ class WorkspaceView {
     }
 
     const repo = this.showsVersion();
+    // Where a change is still to be started, a stored input can only start one or stay a draft.
+    const startsChange = this.isNoChange();
     const ofBox = given === null;
+    // The files a stored input was given stay with it.
+    const kept = entry ? splitAttachments(entry.text).files : [];
     // Where it was opened for the message box, a prompt of the user's own among the parts is what the box holds.
     let parts = given ?? [{ text: "" }];
     const current = () => ofBox ? parts.map(part => isCustom(part) ? { ...part, text: this.input.value.trim() } : part) : parts;
     const usesBox = () => ofBox && parts.some(isCustom);
     const submitted = () => joinParts(current());
-    // Makes the prompt out of what the box holds as it is taken, with the parts as they are now.
+    const prompt = () => this.written(submitted(), kept.map(file => file.path));
+    const savedParts = () => keptParts(submitted(), current().filter(part => part.text.length > 0));
+    // Makes the parts out of what the box holds as it is taken, with the parts as they are now.
     const composer = () => {
       const now = parts;
-      return typed => joinParts(now.map(part => isCustom(part) ? { ...part, text: typed } : part));
+      return typed => now.map(part => isCustom(part) ? { ...part, text: typed } : part);
     };
-    // What to run once what is submitted now was taken.
+    // What to run once what is submitted now was used: a stored input is gone then.
     const taken = () => {
       const now = current();
-      return () => sent?.(now);
+      return () => entry ? this.discardStored(entry.id) : sent?.(now);
     };
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const note = text => h("div", { class: "note" }, text);
     const canSendNow = () => this.takesAiInput();
-    // Attached files can only go to this chat, now or next, and only with what is in the message box.
-    const hasFiles = () => usesBox() && this.attachments.length > 0;
-    const canRepeat = () => this.loop === null && !hasFiles() && (canSendNow() || this.autoCommitState === "Committing");
+    // A loop waits by itself for a commit to be over.
+    const canLoopNow = () => this.loop === null && !this.delegation() && (canSendNow() || this.autoCommitState === "Committing");
+    // Attached files cannot be repeated or forked.
+    const hasFiles = () => kept.length > 0 || usesBox() && this.attachments.length > 0;
     let update = () => {};
 
+    // A stored input that is one prompt of the user's own is edited where it shows.
+    const isOwnText = () => entry !== null && parts.length === 1 && isCustom(parts[0]);
     const labels = () => current().map(part => ({
       title: partTitle(part),
       text: isCustom(part) && ofBox ? [part.text, ...this.attachments.map(attachment => `Attached file: ${attachment.name}`)].filter(Boolean).join("\n") : part.text
     }));
     const made = promptLabels(() => edit());
-    const when = segments([["Now", "Now"], ["Next", "Next"], ["Repeat", "Repeat"]], canSendNow() && !this.limitPause ? "Now" : "Next", value => {
-      // Where this chat takes nothing at once, Now is about a new session.
-      where.set(value === "Now" && !canSendNow() ? "New" : value === "Now" ? where.value : "Chat");
+    const text = h("textarea", { rows: 6, placeholder: "Prompt", ariaLabel: "Prompt", value: isOwnText() ? parts[0].text : "", oninput: () => { parts = [{ ...parts[0], text: text.value.trim() }]; update(); } });
+    made.element.prepend(text);
+    const files = h("div", { class: "stored-files", hidden: kept.length === 0 }, icon("attach"), h("span", {}, kept.map(file => file.name).join(", ")));
+
+    const usual = () => startsChange || canSendNow() && !this.limitPause ? "Send" : "Queue";
+    const choices = startsChange ? ["Send", "Draft"] : ["Send", "Queue", "Draft", "Fork"];
+    const mode = segments(choices.map(choice => [choice, choice]), entry ? entry.isQueued && !startsChange ? "Queue" : "Draft" : usual(), () => {
+      home.dialogError.set(null);
       update();
     });
-    const where = segments([["Chat", "This Chat"], ["New", "New Session"]], "Chat", () => update());
     const unavailable = h("div", { class: "note unavailable" });
-    const whenField = field("When", when.element);
-    const whereField = field("Where", where.element, unavailable);
+    const repeat = segments([["Once", "Once"], ["Repeat", "Repeat"]], entry?.repeat && !startsChange ? "Repeat" : "Once", () => {
+      home.dialogError.set(null);
+      update();
+    });
+    const repeatField = field("Repeat", repeat.element);
+    const repeats = () => !startsChange && mode.value !== "Fork" && repeat.value === "Repeat";
 
-    // Kept apart for each choice of when.
-    const commits = { Now: "Keep", Next: (commitsNext ?? !(ofBox && this.loadedAutoCommit === false)) ? "Commit" : "Keep", Repeat: "Keep" };
-    const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[when.value] = value; });
+    // Kept apart for each choice.
+    const commits = Object.fromEntries(["Send", "Queue", "Repeat"].map(choice => [choice, (entry ? entry.autoCommit === true : choice === "Queue") ? "Commit" : "Keep"]));
+    const commitChoice = () => repeats() ? "Repeat" : mode.value === "Draft" ? "Queue" : mode.value;
+    // Where there is no choice, what is stored keeps what it had.
+    const committed = () => repo ? commits[commitChoice()] === "Commit" : mode.value !== "Send" && !repeats() && (entry ? entry.autoCommit === true : true);
+    const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[commitChoice()] = value; });
     const joinsCommit = note("The running work still commits.");
     const doneField = field("When Done", done.element, joinsCommit);
 
-    const repeating = loopFields(field, windows);
-    const repeatBox = repeating.element;
+    const settings = loopFields(field, windows, entry?.repeat ?? null);
 
     const nameLabel = h("div", { class: "muted" });
-    const name = h("input", { type: "text" });
+    // A stored input starts out with a name of its own for the session it could become.
+    const name = h("input", { type: "text", value: entry ? sessionName(entry.text, home.sideSessions.filter(session => session.side.parentId === main.id).map(session => session.side.name)) : "" });
     const runOn = h("select", { onchange: () => update() }, h("option", { value: "" }, "This Server"), ...peers.map(peer => h("option", { value: `peer:${peer.id}` }, peer.name)), peers.length > 0 ? h("option", { value: "any" }, "Any Server") : null);
     // Decided as the dialog opens and left alone after that: unfinished work of a busy AI is best left behind.
     const working = home.busy.has(main.id) || !!home.opened.get(main.id)?.working;
@@ -4743,35 +4746,44 @@ class WorkspaceView {
     const confirm = h("button", { class: "primary block confirm-send" });
     let element = null;
     let running = false;
-    const mode = () => where.value === "New" ? runOn.value ? "Delegate" : "Session" : when.value === "Now" ? "Send" : when.value === "Next" ? "Queue" : "Loop";
+    // Whether what is sent at once can be.
+    const sendable = () => startsChange || (repeats() ? canLoopNow() : canSendNow());
     update = () => {
-      const now = canSendNow();
-      const files = hasFiles();
-      when.enable("Now", now || !files);
-      when.enable("Repeat", canRepeat());
+      const attached = hasFiles();
 
-      if (when.value !== "Now") {
-        where.set("Chat");
+      if (attached) {
+        repeat.set("Once");
+
+        if (mode.value === "Fork") {
+          mode.set(usual());
+        }
       }
 
-      where.enable("Chat", when.value !== "Now" || now);
-      where.enable("New", when.value === "Now" && !files);
+      const repeating = repeats();
+      const forking = mode.value === "Fork";
+      mode.enable("Send", sendable());
+
+      if (!startsChange) {
+        mode.enable("Fork", !attached);
+      }
+
+      repeat.enable("Repeat", !attached && (mode.value !== "Send" || canLoopNow()));
       const reason = this.blockReason();
-      unavailable.textContent = [
+      unavailable.textContent = startsChange ? "" : [
         reason ? `This chat cannot take it now: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : null,
-        this.loop !== null ? "A loop already runs, so Repeat is not offered." : null,
-        files ? "Attached files can only be sent to this chat, now or next." : null
+        this.loop !== null ? "A loop already runs, so a new one can only be queued." : null,
+        attached ? "Attached files cannot be repeated or forked." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
-      const chosen = mode();
-      const remote = chosen === "Delegate";
-      doneField.hidden = !(repo && where.value === "Chat");
+      repeatField.hidden = forking || startsChange;
+      doneField.hidden = !repo || forking || startsChange;
       // For a loop the choice is about every run, which "When Done" would not say.
-      doneField.firstChild.textContent = when.value === "Repeat" ? "After Each Run" : "When Done";
-      done.set(commits[when.value]);
-      joinsCommit.hidden = !(when.value === "Now" && this.state() === "Working" && this.autoCommitState === "On");
-      repeatBox.hidden = chosen !== "Loop";
-      newBox.hidden = where.value !== "New";
+      doneField.firstChild.textContent = repeating ? "After Each Run" : "When Done";
+      done.set(commits[commitChoice()] ?? "Keep");
+      joinsCommit.hidden = !(mode.value === "Send" && !repeating && this.state() === "Working" && this.autoCommitState === "On");
+      settings.element.hidden = !repeating;
+      newBox.hidden = !forking;
+      const remote = runOn.value !== "";
       nameLabel.textContent = remote ? "Title" : "Name";
       name.placeholder = remote ? "Title" : "Name";
       startingField.hidden = remote;
@@ -4779,10 +4791,22 @@ class WorkspaceView {
       afterwards.element.firstChild.textContent = remote ? home.bringInLabel(this.info.id) : "Bring Into Main";
       // A new session is brought in when it is done, unless the user says otherwise.
       afterwards.set(chosenAfterwards ?? "Bring");
-      confirm.textContent = { Send: "Send", Queue: "Queue", Loop: "Start Loop", Session: "Start Session", Delegate: "Delegate Task" }[chosen];
-      made.show(labels());
-      const nothing = !files && !submitted();
-      confirm.disabled = running || nothing || (chosen === "Send" && !now) || (chosen === "Loop" && !canRepeat()) || ((chosen === "Session" || chosen === "Delegate") && files);
+      confirm.textContent = {
+        Send: startsChange ? "Start Change" : repeating ? "Start Loop" : "Send",
+        Queue: "Queue",
+        Draft: "Save Draft",
+        Fork: remote ? "Delegate Task" : "Start Session"
+      }[mode.value];
+      const own = isOwnText();
+      text.hidden = !own;
+      made.element.querySelector(".prompt-labels").hidden = own;
+
+      if (!own) {
+        made.show(labels());
+      }
+
+      const nothing = !attached && !submitted();
+      confirm.disabled = running || nothing || mode.value === "Send" && !sendable();
     };
     const fail = message => {
       if (home.dialogHost.firstChild === element) {
@@ -4809,46 +4833,27 @@ class WorkspaceView {
         this.inputChanged();
       }
 
-      // Attached files, which come and go with the message box, rule some choices out.
-      if (when.value === "Repeat" && !canRepeat() || when.value === "Now" && !canSendNow() && hasFiles()) {
-        when.set(canSendNow() ? "Now" : "Next");
+      if (isOwnText()) {
+        text.value = parts[0].text;
       }
 
-      where.set(when.value === "Now" && (where.value === "New" && !hasFiles() || !canSendNow()) ? "New" : "Chat");
       update();
     };
     const edit = () => {
       const now = current();
       // The box of a prompt that came from the message box holds what that does, also while it is left out.
       const custom = ofBox ? this.input.value.trim() : now.find(isCustom)?.text ?? "";
-      this.editPrompt(now, custom, ofBox && this.attachments.length > 0, chosen => {
+      this.editPrompt(now, custom, kept.length > 0 || ofBox && this.attachments.length > 0, chosen => {
         if (home.dialogHost.firstChild === element) {
           apply(chosen);
         }
       });
     };
 
-    const startLoop = async () => {
+    const startLoop = async loop => {
       const box = this.input.value;
       const fromBox = usesBox();
-      const done = taken();
-      // A prompt of the user's own that holds nothing is no part of what is sent.
-      const sending = current().filter(part => part.text.length > 0);
-      const text = submitted();
-
-      if (!text) {
-        return fail("There is nothing for the loop to send.");
-      }
-
-      const built = repeating.build(text);
-
-      if (built.error) {
-        return fail(built.error);
-      }
-
-      const loop = { ...built.loop, parts: keptParts(built.loop.prompt, sending), autoCommit: repo && commits.Repeat === "Commit" };
-
-      home.dialogError.set(null);
+      const used = taken();
       await this.connection.startLoop(this.info.id, loop);
       this.chatNotice.hidden = true;
 
@@ -4856,8 +4861,38 @@ class WorkspaceView {
         this.clearSent(box);
       }
 
-      done();
+      used();
       close();
+    };
+
+    // What is not in the message box, such as a saved prompt or a stored input, which it then replaces.
+    const store = async (queued, loop) => {
+      const input = { text: prompt(), autoCommit: committed(), parts: savedParts(), loop, inputId: entry?.id };
+      const used = taken();
+
+      if (queued) {
+        await this.queueWork(() => this.connection.queueInput(this.info.id, input));
+      } else {
+        this.setSavedInputs(await this.connection.saveInput(this.info.id, input));
+      }
+
+      if (!entry) {
+        used();
+      }
+
+      close();
+    };
+
+    const startChange = async () => {
+      if (hasFiles()) {
+        return fail("Attached files cannot start a change.");
+      }
+
+      const used = taken();
+      const session = await this.connection.startChange(this.info.id, submitted());
+      close();
+      used();
+      home.awaitSession(session, true);
     };
 
     const startSession = async () => {
@@ -4869,8 +4904,8 @@ class WorkspaceView {
 
       const box = this.input.value;
       const fromBox = usesBox();
-      const done = taken();
-      const text = submitted();
+      const used = taken();
+      const task = submitted();
       const start = starting.value;
       const bringIn = afterwards.value === "Bring";
       // Browsers ask only while the user is clicking.
@@ -4882,13 +4917,13 @@ class WorkspaceView {
         return fail("The workspace's settings could not be saved.");
       }
 
-      const session = await this.connection.createSideSession(main.id, called, start, text, bringIn);
+      const session = await this.connection.createSideSession(main.id, called, start, task, bringIn);
 
       if (fromBox) {
         this.clearSent(box);
       }
 
-      done();
+      used();
       close();
       home.awaitSession(session, true);
     };
@@ -4897,15 +4932,15 @@ class WorkspaceView {
       const title = name.value.trim();
       const box = this.input.value;
       const fromBox = usesBox();
-      const done = taken();
-      const text = submitted();
+      const used = taken();
+      const instructions = submitted();
 
       if (!title) {
         return fail("Enter a title.");
       }
 
       requestNotifications();
-      const task = { title, instructions: text, expectedResult: expected.value.trim(), capability: capability.value, peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
+      const task = { title, instructions, expectedResult: expected.value.trim(), capability: capability.value, peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
       const before = new Set(home.swarmTasks.map(item => item.id));
       const status = await this.connection.swarm("DelegateTask", { workspaceId: this.info.id, task });
 
@@ -4913,7 +4948,7 @@ class WorkspaceView {
         this.clearSent(box);
       }
 
-      done();
+      used();
       close();
       this.chatNotice.textContent = "The task was delegated.";
       this.chatNotice.hidden = false;
@@ -4921,35 +4956,57 @@ class WorkspaceView {
     };
 
     confirm.addEventListener("click", async () => {
-      const chosen = mode();
+      const chosen = mode.value;
+      const repeating = repeats();
       home.dialogError.set(null);
 
-      if (chosen === "Send") {
-        if (!canSendNow()) {
-          return fail("The AI cannot take input right now. Queue it instead.");
+      if (entry && !this.savedInputs.some(other => other.id === entry.id)) {
+        return fail("That input is no longer there.");
+      }
+
+      if (chosen === "Send" && !sendable()) {
+        return fail(repeating ? "A loop cannot be started right now." : "The AI cannot take input right now. Queue it instead.");
+      }
+
+      // Where only a draft can be kept, nothing shows how it repeats, which therefore stays as it was.
+      let loop = startsChange ? entry?.repeat ?? undefined : undefined;
+
+      if (repeating) {
+        const built = submitted() ? settings.build(submitted()) : { error: "There is nothing for the loop to send." };
+
+        if (built.error) {
+          return fail(built.error);
         }
 
-        const commit = repo && commits.Now === "Commit";
+        loop = { ...built.loop, parts: savedParts(), autoCommit: committed() };
+      }
+
+      if (chosen === "Send" && !repeating && !startsChange) {
+        const commit = committed();
         close();
         // The list of stored inputs would hide what was sent.
         this.closePanel();
-        return usesBox() ? this.send(commit, composer()) : this.deliver(submitted(), [], null, null, commit, taken());
+        const compose = composer();
+        return usesBox() ? this.send(commit, typed => joinParts(compose(typed))) : this.deliver(prompt(), [], null, commit, taken());
       }
 
-      if (chosen === "Queue") {
+      if ((chosen === "Queue" || chosen === "Draft") && usesBox()) {
+        const options = { draft: chosen === "Draft", autoCommit: committed(), compose: composer(), loop };
         close();
-        return usesBox() ? this.queueInput(repo ? commits.Next === "Commit" : undefined, composer()) : this.queuePrompt(submitted(), commits.Next === "Commit", taken());
-      }
-
-      if (chosen === "Loop" && !canRepeat()) {
-        return fail("A loop cannot be started right now.");
+        return this.storeTyped(options);
       }
 
       running = true;
       confirm.disabled = true;
 
       try {
-        await (chosen === "Loop" ? startLoop() : chosen === "Session" ? startSession() : delegate());
+        if (chosen === "Queue" || chosen === "Draft") {
+          await store(chosen === "Queue", loop);
+        } else if (chosen === "Fork") {
+          await (runOn.value ? delegate() : startSession());
+        } else {
+          await (startsChange ? startChange() : startLoop(loop));
+        }
       } catch (exception) {
         fail(exception.message);
       } finally {
@@ -4959,7 +5016,7 @@ class WorkspaceView {
     });
 
     const focused = document.activeElement === this.input;
-    home.dialog("Send Options", null, made.element, whenField, whereField, doneField, repeatBox, newBox, confirm);
+    home.dialog("Send Options", null, made.element, files, mode.element, unavailable, repeatField, doneField, settings.element, newBox, confirm);
     element = home.dialogHost.firstChild;
     element.dataset.view = this.info.id;
     // Enter starts what is chosen and Escape cancels it.
@@ -6113,11 +6170,6 @@ class WorkspaceView {
       this.deletingInput = null;
     }
 
-    // One that was sent or taken meanwhile closes an editor nothing was typed in; otherwise what was typed stays, with why it cannot be saved.
-    if (this.editing && !this.isStillQueued(this.editing.entry.id) && this.editing.box.value === this.editing.parts.body) {
-      this.editing = null;
-    }
-
     this.renderSaved();
     this.home.updateNotify(this);
   }
@@ -6126,7 +6178,7 @@ class WorkspaceView {
     return h("button", { class: `flat icon saved-commit${on ? " toggled" : ""}`, title, disabled: !!this.delegation(), onclick: action }, icon("autoCommit"));
   }
 
-  // A queued input or a draft: its text takes it into the message box, and the buttons are the same wherever it is listed. A queued one also says why it waits.
+  // A queued input or a draft, which opens its Send Options. A queued one also says why it waits.
   storedCard(entry, waits = "", place = null) {
     const delegated = !!this.delegation();
     const when = h("div", { title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time));
@@ -6135,165 +6187,42 @@ class WorkspaceView {
 
     if (ready) {
       const parts = splitAttachments(entry.text);
-      content = h("button", { class: "load", disabled: delegated, onclick: () => this.takeSaved(entry) },
+      content = h("button", { class: "load", disabled: delegated, onclick: () => this.openStored(entry) },
         parts.body ? h("div", { class: "stored-text" }, parts.body) : null,
-        parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null);
+        parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null,
+        entry.repeat ? h("div", { class: "stored-repeat" }, repeatLine(entry.repeat)) : null);
     } else {
       content = h("div", { class: "stored-pending" },
         entry.isConverting ? h("div", { class: "muted" }, "Turning speech into text...") : h("div", { class: "error" }, entry.error),
         entry.isConverting ? h("div", { class: "bar" }) : null);
     }
 
-    const draft = ready && !entry.isQueued;
-    const card = h("div", { class: "stored-card" },
+    return h("div", { class: "stored-card" },
       content,
       h("div", { class: "stored-foot" },
         h("div", { class: "stored-meta" }, when, entry.sender ? h("div", { class: "sender" }, entry.sender.name) : null, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
         h("div", { class: "stored-actions" },
           place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || place.first, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
           place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || place.last, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
-          place ? h("button", { class: "flat icon edit-queued", title: "Edit", disabled: delegated, onclick: () => this.editQueued(entry) }, icon("edit")) : null,
-          this.showsVersion() && !entry.error ? this.commitToggle(entry.autoCommit, entry.autoCommit ? "Auto commit is on for this input. Press to turn it off." : "Auto commit is off for this input. Press to turn it on.", () => this.toggleSavedAutoCommit(entry)) : null,
-          this.showsVersion() && draft ? h("button", { class: "flat icon queue-saved", title: "Queue with Auto Commit", disabled: delegated, onclick: () => this.queueDraft(entry) }, icon("queueDraft")) : null,
-          this.showsVersion() && ready ? h("button", { class: "flat icon run-saved", title: "Run in New Session", disabled: delegated, onclick: () => this.runInNewSession(entry) }, icon("session")) : null,
           h("button", { class: "flat icon delete", title: "Delete", disabled: delegated, onclick: () => this.askDelete(entry) }, icon("trash")))));
-
-    if (draft && !delegated) {
-      offerOnHold(card, () => this.openDraftOptions(entry));
-    }
-
-    return card;
   }
 
-  isStillQueued(inputId) {
-    return this.queuedInputs().some(entry => entry.id === inputId);
-  }
-
-  // The list is left to what the server tells, as with the commit of an input.
+  // The list is left to what the server tells, since it may send a queued input meanwhile.
   async moveQueued(entry, offset) {
     await attempt(() => this.connection.moveQueuedInput(this.info.id, entry.id, offset), this.chatError);
   }
 
-  // The input stays queued while it is edited; the lines that name its attached files are left out of the box and kept.
-  editQueued(entry) {
-    if (this.delegation()) {
-      return;
-    }
-
-    const parts = splitAttachments(entry.text);
-    const box = h("textarea", { rows: 6, value: parts.body, oninput: () => this.renderEditing() });
-    const error = h("div", { class: "error", hidden: true });
-    const save = h("button", { class: "primary block", onclick: () => this.saveEdit() }, "Save");
-    const element = h("div", { class: "confirm edit-queued" },
-      h("div", { class: "card" },
-        h("h3", { class: "serif" }, "Edit Queued Input"),
-        box,
-        parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null,
-        error,
-        h("div", { class: "buttons" }, h("button", { class: "block", onclick: () => this.cancelEdit() }, "Cancel"), save)));
-    this.editing = { entry, parts, box, error, save, element, failure: null, saving: false };
-    this.renderSaved();
-    box.focus();
-    box.setSelectionRange(box.value.length, box.value.length);
+  openStored(entry) {
+    const { body } = splitAttachments(entry.text);
+    return this.openSendOptions({ parts: partsOf(body, entry.parts), entry });
   }
 
-  renderEditing() {
-    const editing = this.editing;
-
-    if (!editing) {
-      return;
-    }
-
-    const gone = !this.isStillQueued(editing.entry.id);
-    const failure = gone ? "That input is no longer queued." : editing.failure;
-    editing.error.textContent = failure ?? "";
-    editing.error.hidden = !failure;
-    editing.save.disabled = gone || editing.saving || !!this.delegation() || (!editing.box.value.trim() && editing.parts.files.length === 0);
-  }
-
-  async saveEdit() {
-    const editing = this.editing;
-
-    if (!editing || editing.saving) {
-      return;
-    }
-
-    editing.saving = true;
-    editing.failure = null;
-    this.renderEditing();
-    const text = this.written(editing.box.value.trim(), editing.parts.files.map(file => file.path));
-    const result = await attempt(() => this.connection.editQueuedInput(this.info.id, editing.entry.id, text), { set: message => editing.failure = message });
-    editing.saving = false;
-
-    // Another editor may have been opened while this one was being saved.
-    if (this.editing !== editing) {
-      return;
-    }
+  async discardStored(inputId) {
+    const result = await attempt(() => this.connection.discardSavedInput(this.info.id, inputId), this.chatError);
 
     if (result.ok) {
-      this.cancelEdit();
-    } else {
-      this.renderEditing();
+      this.setSavedInputs(result.value);
     }
-  }
-
-  cancelEdit() {
-    this.editing = null;
-    this.renderSaved();
-  }
-
-  // The draft leaves its list first, so nothing else sends it meanwhile; one that could not be queued is a draft again.
-  async queueDraft(entry) {
-    this.queuingDrafts ??= new Set();
-
-    if (this.delegation() || this.queuingDrafts.has(entry.id)) {
-      return;
-    }
-
-    this.queuingDrafts.add(entry.id);
-
-    try {
-      const taken = await attempt(() => this.connection.takeSavedInput(this.info.id, entry.id), this.chatError);
-
-      if (!taken.ok) {
-        this.closePanel();
-        await this.reloadSaved();
-        return;
-      }
-
-      const input = taken.value;
-      let queued = false;
-      await this.queuePrompt(input.text, true, () => queued = true);
-
-      if (!queued) {
-        try {
-          this.setSavedInputs(await this.connection.saveInput(this.info.id, input.text, input.autoCommit));
-        } catch (exception) {
-          // It is not to be lost, whatever else fails.
-          this.giveBack(input.text, []);
-        }
-      }
-    } finally {
-      this.queuingDrafts.delete(entry.id);
-    }
-  }
-
-  // Send Options on a draft, which stays a draft until what was chosen there took it.
-  openDraftOptions(entry) {
-    return this.openSendOptions({
-      parts: [{ text: entry.text }],
-      commitsNext: entry.autoCommit,
-      // Taken out of what is sent, the draft was not used and stays.
-      sent: async parts => {
-        if (parts.some(part => isCustom(part) && part.text.length > 0)) {
-          const result = await attempt(() => this.connection.discardSavedInput(this.info.id, entry.id), this.chatError);
-
-          if (result.ok) {
-            this.setSavedInputs(result.value);
-          }
-        }
-      }
-    });
   }
 
   waitText(item) {
@@ -6315,7 +6244,7 @@ class WorkspaceView {
   queueCards() {
     const items = this.agenda.items;
     const waits = new Map(items.filter(item => item.kind === "Queued").map(item => [item.id, this.waitText(item)]));
-    const after = ["Loop", "LocalAi"];
+    const after = ["LocalAi"];
     return [
       ...items.filter(item => item.kind !== "Queued" && !after.includes(item.kind)).map(item => this.automaticCard(item)),
       ...this.queuedInputs().map((entry, index, all) => this.storedCard(entry, waits.get(entry.id) ?? "", { first: index === 0, last: index === all.length - 1 })),
@@ -6333,7 +6262,6 @@ class WorkspaceView {
     this.savedPanel.hidden = !this.panelOpen;
 
     if (!this.panelOpen) {
-      this.editing = null;
       this.savedPanel.replaceChildren();
       return;
     }
@@ -6358,17 +6286,7 @@ class WorkspaceView {
           h("button", { class: "block danger", onclick: () => this.confirmDelete() }, "Delete"),
           h("button", { class: "block", onclick: () => this.askDelete(null) }, "Cancel"))) : null
     ].filter(node => node !== null);
-    const editor = this.editing?.element;
-
-    // The editor stays where it is, since taking it out and putting it back would take the keyboard from its box.
-    if (editor?.parentNode === this.savedPanel) {
-      [...this.savedPanel.children].filter(child => child !== editor).forEach(child => child.remove());
-      editor.before(...built);
-    } else {
-      this.savedPanel.replaceChildren(...built, ...(editor ? [editor] : []));
-    }
-
-    this.renderEditing();
+    this.savedPanel.replaceChildren(...built);
     this.savedPanel.querySelector(".list").scrollTop = scrolled;
   }
 
@@ -6395,122 +6313,60 @@ class WorkspaceView {
     }
 
     this.askDelete(null);
-    const result = await attempt(() => this.connection.discardSavedInput(this.info.id, entry.id), this.chatError);
-
-    if (result.ok) {
-      this.setSavedInputs(result.value);
-    }
-  }
-
-  // An input is taken from the list and given to a session of its own, which is brought in when it is done. Should that fail, it goes back.
-  async runInNewSession(entry) {
-    const main = this.home.workspaces.find(workspace => workspace.id === this.home.mainOf(this.info.id));
-
-    if (!main) {
-      return;
-    }
-
-    requestNotifications();
-    this.closePanel();
-    this.chatError.set(null);
-    const view = this.home.opened.get(main.id);
-
-    if (view && !await view.applySettings()) {
-      this.chatError.set("The workspace's settings could not be saved.");
-      return;
-    }
-
-    const taken = await attempt(() => this.connection.takeSavedInput(this.info.id, entry.id), this.chatError);
-
-    if (!taken.ok) {
-      await this.reloadSaved();
-      return;
-    }
-
-    const input = taken.value;
-
-    try {
-      const names = this.home.sideSessions.filter(session => session.side.parentId === main.id).map(session => session.side.name);
-      this.home.awaitSession(await this.connection.createSideSession(main.id, sessionName(input.text, names), "Files", input.text, true), true);
-    } catch (exception) {
-      const queued = entry.isQueued === true;
-
-      try {
-        this.setSavedInputs(await (queued ? this.connection.queueInput(this.info.id, input.text, input.autoCommit) : this.connection.saveInput(this.info.id, input.text, input.autoCommit)));
-        this.chatError.set(exception.message);
-      } catch (again) {
-        // It is not to be lost, whatever else fails.
-        this.giveBack(input.text, []);
-        this.chatError.set(exception.message);
-      }
-    }
-  }
-
-  // A list that could not be acted on is read again, keeping what went wrong on screen.
-  async reloadSaved() {
-    const message = this.chatError.message;
-    const again = await attempt(() => this.connection.getSavedInputs(this.info.id), this.chatError);
-
-    if (again.ok) {
-      this.setSavedInputs(again.value);
-      this.chatError.set(message);
-    }
+    await this.discardStored(entry.id);
   }
 
   // Queuing gives the workspace work like sending does, only that the server sends it when the work before it is over.
-  // What is typed is queued as it is, or as a part of the prompt that is made out of it.
-  async queueInput(commits = undefined, compose = null) {
+  async queueWork(queue) {
+    this.chatNotice.hidden = true;
+    const waited = this.notifyWhenReady;
+    this.notifyWhenReady = true;
+    this.clearReady();
+    requestNotifications().then(() => this.home.updateNotify(this));
+
+    try {
+      await queue();
+    } catch (exception) {
+      this.settleNotify(waited);
+      throw exception;
+    }
+  }
+
+  // What is typed is queued or kept as a draft, as it is or as a part of the prompt that is made out of it.
+  async storeTyped({ draft = false, autoCommit = true, compose = null, loop = undefined } = {}) {
     const text = this.input.value.trim();
-    const written = compose ? compose(text) : text;
+    const parts = compose?.(text) ?? [{ text }];
+    const written = joinParts(parts);
 
     if (this.delegation() || this.isNoChange() || (written.length === 0 && this.attachments.length === 0)) {
       return;
     }
 
     const sending = this.attachments;
-    const loaded = this.loadedAutoCommit;
     this.input.value = "";
     this.attachments = [];
     this.renderAttachments();
     this.inputChanged();
-    this.chatNotice.hidden = true;
-    const waited = this.notifyWhenReady;
-    this.notifyWhenReady = true;
-    this.clearReady();
-    requestNotifications().then(() => this.home.updateNotify(this));
 
-    // The list is left to what the server tells, since it may send the input before this is answered.
-    const result = await attempt(async () => {
+    const store = async () => {
       const paths = [];
 
       for (const attachment of sending) {
         paths.push(attachment.serverPath ?? await this.connection.uploadAttachment(this.info.id, attachment.name, await this.encode(attachment.file)));
       }
 
-      await this.connection.queueInput(this.info.id, this.written(written, paths), commits ?? loaded ?? true);
-    }, this.chatError);
+      const input = { text: this.written(written, paths), autoCommit, parts: keptParts(written, parts.filter(part => part.text.length > 0)), loop };
 
-    if (!result.ok) {
-      this.settleNotify(waited);
+      // The queue is left to what the server tells, since it may send the input before this is answered.
+      if (draft) {
+        this.setSavedInputs(await this.connection.saveInput(this.info.id, input));
+      } else {
+        await this.connection.queueInput(this.info.id, input);
+      }
+    };
+
+    if (!(await attempt(() => draft ? store() : this.queueWork(store), this.chatError)).ok) {
       this.giveBack(text, sending);
-      this.restoreLoaded(loaded);
-    }
-  }
-
-  // Queues a prompt that is not in the message box, such as a saved prompt.
-  async queuePrompt(text, commits, sent = null) {
-    this.chatNotice.hidden = true;
-    const waited = this.notifyWhenReady;
-    this.notifyWhenReady = true;
-    this.clearReady();
-    requestNotifications().then(() => this.home.updateNotify(this));
-
-    if ((await attempt(() => this.connection.queueInput(this.info.id, text, commits), this.chatError)).ok) {
-      sent?.();
-    } else {
-      // The list of stored inputs would hide why.
-      this.closePanel();
-      this.settleNotify(waited);
     }
   }
 
@@ -6535,42 +6391,6 @@ class WorkspaceView {
   openStoredInputs() {
     this.showPanel(true);
     this.loadAgenda();
-  }
-
-  async saveInput() {
-    const text = this.input.value;
-    const commits = this.loadedAutoCommit ?? true;
-    const result = await attempt(() => this.connection.saveInput(this.info.id, text, commits), this.chatError);
-
-    if (result.ok) {
-      this.setSavedInputs(result.value);
-
-      if (this.input.value === text) {
-        this.input.value = "";
-        this.inputChanged();
-      }
-    }
-  }
-
-  async takeSaved(entry) {
-    // A second press before the answer would be told the input is gone.
-    if (this.takingSaved) {
-      return;
-    }
-
-    this.takingSaved = true;
-    const result = await attempt(() => this.connection.takeSavedInput(this.info.id, entry.id), this.chatError);
-    this.takingSaved = false;
-    this.closePanel();
-
-    if (result.ok) {
-      this.input.value = this.input.value.trim().length > 0 ? `${result.value.text}\n${this.input.value}` : result.value.text;
-      this.loadedAutoCommit = result.value.autoCommit;
-      this.inputChanged();
-      this.input.focus();
-    } else {
-      await this.reloadSaved();
-    }
   }
 
   inputChanged() {
@@ -6623,9 +6443,7 @@ class WorkspaceView {
     this.pauseButton.hidden = !(empty && !this.agenda.isPaused && !this.agenda.isStopped && (state === "Working" || state === "Ready" && this.agenda.items.length > 0));
     this.resumeButton.disabled = !!this.delegation();
     this.resumeButton.hidden = !(empty && this.agenda.isPaused);
-    this.renderLoaded();
     this.cancelLoopButton.hidden = this.loop === null;
-    this.saveInputButton.hidden = this.input.value.trim().length === 0;
     this.renderStoredButton();
 
     this.autoCommitButton.hidden = !!this.delegation() || !this.showsVersion() || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
@@ -6774,11 +6592,11 @@ class WorkspaceView {
 
     event.preventDefault();
 
-    // Alt+Enter queues, as Send Options does for Next when nothing is changed.
+    // Alt+Enter queues, as Send Options does for Queue when nothing is changed.
     if (event.shiftKey) {
       this.submit();
     } else {
-      this.queueInput();
+      this.storeTyped();
     }
   }
 
@@ -6791,17 +6609,14 @@ class WorkspaceView {
       return;
     }
 
-    const loaded = this.loadedAutoCommit;
     this.input.value = "";
     this.fitInput();
     this.saveDraft();
     this.attachments = [];
     this.renderAttachments();
-    this.renderLoaded();
 
-    if (!await this.deliver(written, sending, text, loaded, commit)) {
+    if (!await this.deliver(written, sending, text, commit)) {
       this.giveBack(text, sending);
-      this.restoreLoaded(loaded);
     }
   }
 
@@ -7031,7 +6846,7 @@ class WorkspaceView {
 
   // What is to run once the server has the prompt also does when that takes going past a usage limit.
   // What was taken from the message box to make the prompt, or null when it was not made from it, goes back there if need be.
-  async deliver(text, sending, typed = null, loaded = null, commit = false, sent = null) {
+  async deliver(text, sending, typed = null, commit = false, sent = null) {
     this.chatNotice.hidden = true;
     const waited = this.notifyWhenReady;
     this.notifyWhenReady = true;
@@ -7059,7 +6874,7 @@ class WorkspaceView {
           throw exception;
         }
 
-        refused = { pause: exception.overLimit, prompt, typed: typed ?? "", attachments: sending, loaded, commit, sent };
+        refused = { pause: exception.overLimit, prompt, typed: typed ?? "", attachments: sending, commit, sent };
       }
     }, this.chatError);
 
@@ -7111,10 +6926,8 @@ class WorkspaceView {
 
       const echo = queued ? null : this.echo(ask.prompt);
 
-      this.renderLoaded();
-
-      // Queued as the message box queues: committed unless what it was loaded from said otherwise.
-      const send = () => queued ? this.connection.queueInput(this.info.id, ask.prompt, ask.commit || (ask.loaded ?? true))
+      // Queued as the message box queues, which commits.
+      const send = () => queued ? this.connection.queueInput(this.info.id, { text: ask.prompt, autoCommit: true })
         : ask.commit ? this.connection.promptWithCommit(this.info.id, ask.prompt, true) : this.connection.promptOverLimit(this.info.id, ask.prompt);
 
       if ((await attempt(send, this.chatError)).ok) {
@@ -7126,7 +6939,6 @@ class WorkspaceView {
         }
 
         this.giveBack(boxed ? ask.typed : "", taken);
-        this.restoreLoaded(ask.loaded);
       }
     };
 

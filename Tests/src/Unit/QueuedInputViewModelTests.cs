@@ -80,118 +80,18 @@ public sealed class QueuedInputViewModelTests
         Assert.True(view.ShowAutoCommitButton);
     }
 
-    private async Task Load(SavedInput saved)
-    {
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, saved.Id, It.IsAny<CancellationToken>())).ReturnsAsync(saved with { IsQueued = false });
-        Saved(saved);
-        Chat.LoadSavedInputCommand.Execute(saved);
-        await Task.Delay(50);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LoadedInput_KeepsItsCommitSettingForQueuingWhileEditedAndLosesItOnceTheBoxIsEmptied(bool commits)
-    {
-        await Started();
-
-        await Load(Input("loaded") with { AutoCommit = commits });
-        Chat.Input = "loaded and edited";
-
-        Assert.Equal((bool?)commits, Chat.LoadedAutoCommit);
-
-        Chat.Input = string.Empty;
-        Chat.Input = "typed anew";
-
-        Assert.Null(Chat.LoadedAutoCommit);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Send_NeverTurnsOnAutoCommitAlsoForALoadedInput(bool commits)
-    {
-        await Started();
-        await Load(Input("loaded") with { AutoCommit = commits });
-
-        Chat.SendCommand.Execute(null);
-        await Task.Delay(50);
-
-        connection.Verify(x => x.Prompt(workspace.Id, "loaded", It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.SetAutoCommit(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Null(Chat.LoadedAutoCommit);
-    }
-
     [Fact]
-    public async Task TypedInput_IsSentAsEverAndQueuedOrSavedWithAutoCommitOn()
+    public async Task TypedInput_IsSentAsEverAndQueuedWithAutoCommitOn()
     {
         await Started();
         Chat.Input = "typed";
         Chat.SendCommand.Execute(null);
         Chat.Input = "queued";
         Chat.QueueCommand.Execute(null);
-        connection.Setup(x => x.SaveInput(workspace.Id, "saved", true, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        Chat.Input = "saved";
-        Chat.SaveInputCommand.Execute(null);
         await Task.Delay(50);
 
         connection.Verify(x => x.Prompt(workspace.Id, "typed", It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.QueueInput(workspace.Id, "queued", true, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.SaveInput(workspace.Id, "saved", true, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task LoadedInput_KeepsItsAutoCommitWhenQueuedOrSavedAgain()
-    {
-        await Started();
-        await Load(Input("one") with { AutoCommit = false });
-        Chat.QueueCommand.Execute(null);
-        await Task.Delay(50);
-        await Load(Input("two") with { AutoCommit = false });
-        connection.Setup(x => x.SaveInput(workspace.Id, "two", false, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        Chat.SaveInputCommand.Execute(null);
-        await Task.Delay(50);
-
-        connection.Verify(x => x.QueueInput(workspace.Id, "one", false, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.SaveInput(workspace.Id, "two", false, It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Null(Chat.LoadedAutoCommit);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LoadedInput_ThatCouldNotBeSentComesBackWithItsAutoCommit(bool queued)
-    {
-        await Started();
-        connection.Setup(x => x.Prompt(workspace.Id, "loaded", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
-        connection.Setup(x => x.QueueInput(workspace.Id, "loaded", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
-        await Load(Input("loaded"));
-
-        (queued ? Chat.QueueCommand : Chat.SendCommand).Execute(null);
-        await Task.Delay(50);
-
-        Assert.Equal("loaded", Chat.Input);
-        Assert.True(Chat.LoadedAutoCommit);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task LoadedInput_ComesBackWithItsAutoCommitAfterARestart(bool commits)
-    {
-        Mock<IDraftStore> drafts = new();
-        drafts.Setup(x => x.Load(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync("loaded before");
-        drafts.Setup(x => x.LoadAutoCommit(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(commits);
-        ChatViewModel chat = new(connection.Object, workspace.Id, drafts.Object);
-
-        await chat.Start();
-        await Task.Delay(50);
-
-        Assert.Equal(("loaded before", (bool?)commits), (chat.Input, chat.LoadedAutoCommit));
-
-        chat.Input = string.Empty;
-
-        drafts.Verify(x => x.SaveAutoCommit(workspace.Id, null, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.QueueInput(workspace.Id, new InputOptions { Text = "queued" }, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -267,6 +167,29 @@ public sealed class QueuedInputViewModelTests
         Assert.Equal((text, text.Length > 0, files, files.Length > 0, false), (row.Text, row.HasText, row.Attachments, row.HasAttachments, row.HasDetail));
     }
 
+    [Theory]
+    [InlineData(LoopCondition.Forever, "Repeats")]
+    [InlineData(LoopCondition.Runs, "Repeats · 3 runs")]
+    [InlineData(LoopCondition.ForDuration, "Repeats · 1 h 30 min")]
+    [InlineData(LoopCondition.UntilWindow, "Repeats · until Week 40%")]
+    public void StoredInputRow_SaysHowItIsRepeated(LoopCondition condition, string expected)
+    {
+        LoopSettings repeat = new() { Prompt = "x", Condition = condition, Runs = 3, DurationSeconds = 5400, Window = "Week", Percent = 40 };
+        StoredInputRowViewModel row = new(Input("x") with { Repeat = repeat });
+
+        Assert.Equal((expected, true), (row.Repeat, row.IsRepeated));
+        Assert.Equal((string.Empty, false), (new StoredInputRowViewModel(Input("x")).Repeat, new StoredInputRowViewModel(Input("x")).IsRepeated));
+    }
+
+    [Fact]
+    public void StoredInputRow_SaysWhenARepeatEnds()
+    {
+        DateTimeOffset until = new(2026, 5, 4, 12, 30, 0, TimeSpan.Zero);
+        StoredInputRowViewModel row = new(Input("x") with { Repeat = new LoopSettings { Prompt = "x", Condition = LoopCondition.UntilTime, Until = until } });
+
+        Assert.Equal($"Repeats · until {until.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)}", row.Repeat);
+    }
+
     [Fact]
     public async Task ListOfStoredInputs_ClosesWithItsQuestionAndTheStatusLineOnlyOpensIt()
     {
@@ -297,16 +220,17 @@ public sealed class QueuedInputViewModelTests
         Saved(draft);
         Chat.OpenStoredInputsCommand.Execute(null);
 
-        Chat.IsDelegated = true;
+        model.Active!.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
 
         Assert.False(Chat.IsStoredInputsOpen);
-        Assert.Equal((false, false, false), (Chat.MoveQueuedUpCommand.CanExecute(draft), Chat.MoveQueuedDownCommand.CanExecute(draft), Chat.AskEditQueuedInputCommand.CanExecute(draft)));
-        Assert.Equal((false, false, false, false), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.LoadSavedInputCommand.CanExecute(draft), Chat.ToggleSavedInputAutoCommitCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
+        Assert.Equal((false, false), (Chat.MoveQueuedUpCommand.CanExecute(draft), Chat.MoveQueuedDownCommand.CanExecute(draft)));
+        Assert.Equal((false, false, false), (Chat.ToggleStoredInputsCommand.CanExecute(null), model.Active!.OpenStoredCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
         Assert.Equal((true, true), (Chat.OpenStoredInputsCommand.CanExecute(null), Chat.CloseStoredInputsCommand.CanExecute(null)));
 
-        Chat.IsDelegated = false;
+        model.Active.Delegation = null;
 
-        Assert.Equal((true, true, true, true), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.LoadSavedInputCommand.CanExecute(draft), Chat.ToggleSavedInputAutoCommitCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
+        Assert.True(model.Active.OpenStoredCommand.CanExecute(draft));
+        Assert.Equal((true, true), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
     }
 
     [Fact]
@@ -389,11 +313,11 @@ public sealed class QueuedInputViewModelTests
         Told(Pending(
             Item(AgendaKind.Retry, "again") with { Waiting = "usage limit reached", At = now },
             Item(AgendaKind.BringIn, "Bring in fix", Guid.NewGuid(), true),
+            Item(AgendaKind.Loop, "Loop: check"),
             Item(AgendaKind.Queued, "a title", next.Id, false) with { Waiting = "it could not be sent" },
-            Item(AgendaKind.Queued, "gone", Guid.NewGuid(), false),
-            Item(AgendaKind.Loop, "Loop: check")));
+            Item(AgendaKind.Queued, "gone", Guid.NewGuid(), false)));
 
-        Assert.Equal(["again", "Bring in fix", "next", "later", "Loop: check"], Queue());
+        Assert.Equal(["again", "Bring in fix", "Loop: check", "next", "later"], Queue());
         AgendaRowViewModel retry = Assert.IsType<AgendaRowViewModel>(Chat.QueueRows[0]);
         Assert.Equal($"usage limit reached - at {now.ToStamp(now)}", retry.Describe(now));
         Assert.Equal([(false, false), (true, true), (false, false)], Chat.QueueRows.OfType<AgendaRowViewModel>().Select(row => (row.HasCommitChoice, row.IsCommitOn)));
@@ -402,7 +326,7 @@ public sealed class QueuedInputViewModelTests
         // What was just taken or deleted goes at once, though the agenda says so a moment later.
         Saved(later);
 
-        Assert.Equal(["again", "Bring in fix", "later", "Loop: check"], Queue());
+        Assert.Equal(["again", "Bring in fix", "Loop: check", "later"], Queue());
     }
 
     [Fact]
@@ -435,200 +359,15 @@ public sealed class QueuedInputViewModelTests
     }
 
     [Fact]
-    public async Task QueuedInput_IsTakenIntoTheMessageBoxLikeADraftAndDeletingItAsksFirst()
-    {
-        await Started();
-        SavedInput edited = Input("edit me", true) with { AutoCommit = false };
-        SavedInput deleted = Input("delete me", true);
-        Saved(edited, deleted);
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, edited.Id, It.IsAny<CancellationToken>())).ReturnsAsync(edited with { IsQueued = false });
-        Chat.ToggleStoredInputsCommand.Execute(null);
-
-        Chat.AskDeleteSavedInputCommand.Execute(((StoredInputRowViewModel)Chat.QueueRows[1]).Input);
-
-        Assert.Equal(("Delete this queued input? It will not be sent.", "delete me"), (Chat.DeleteQuestion, Chat.DeletePreview));
-        connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-
-        Chat.LoadSavedInputCommand.Execute(((StoredInputRowViewModel)Chat.QueueRows[0]).Input);
-        await Task.Delay(50);
-
-        Assert.Equal(("edit me", (bool?)false, false, false), (Chat.Input, Chat.LoadedAutoCommit, Chat.IsStoredInputsOpen, Chat.IsAskingDelete));
-    }
-
-    private WorkspaceInfo Made() => new() { Id = Guid.NewGuid(), Folder = "/data/sessions/new", Side = new SideSession { ParentId = workspace.Id, ParentName = "app", Name = "new", State = SideSessionState.Creating } };
-
-    [Fact]
-    public async Task RunInNewSession_TakesTheInputAndStartsASessionNamedAfterItFromTheCurrentFilesToBeBroughtIn()
+    public async Task AStoredInput_IsNamedForASessionAfterItsFirstWords()
     {
         WorkspaceViewModel view = await Started();
         SavedInput draft = Input("fix the login page today please now\nand test it");
         Saved(draft);
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
-        connection.Setup(x => x.CreateSideSession(workspace.Id, "fix the login page today", SideSessionStart.Files, draft.Text, true, It.IsAny<CancellationToken>())).ReturnsAsync(Made());
-        WorkspaceInfo? made = null;
-        view.SessionMade += session => made = session;
 
-        view.Chat.OpenStoredInputsCommand.Execute(null);
+        view.OpenStoredCommand.Execute(draft);
 
-        view.RunInNewSessionCommand.Execute(draft);
-        await Task.Delay(50);
-
-        Assert.False(view.Chat.IsStoredInputsOpen);
-        Assert.NotNull(made);
-        connection.Verify(x => x.SaveInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RunInNewSession_ThatFailsPutsTheInputBackWhereItWasAndSaysWhy(bool queued)
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput input = Input("do it", queued) with { AutoCommit = false };
-        Saved(input);
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, input.Id, It.IsAny<CancellationToken>())).ReturnsAsync(input with { IsQueued = false });
-        connection.Setup(x => x.CreateSideSession(workspace.Id, It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("not a repository"));
-
-        view.RunInNewSessionCommand.Execute(input);
-        await Task.Delay(50);
-
-        connection.Verify(x => x.QueueInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>()), queued ? Times.Once() : Times.Never());
-        connection.Verify(x => x.SaveInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>()), queued ? Times.Never() : Times.Once());
-        Assert.Equal(("not a repository", string.Empty), (Chat.Error, Chat.Input));
-    }
-
-    [Fact]
-    public async Task RunInNewSession_ThatCanNotEvenPutTheInputBackKeepsItInTheMessageBox()
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput draft = Input("do it");
-        Saved(draft);
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
-        connection.Setup(x => x.CreateSideSession(workspace.Id, It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
-        connection.Setup(x => x.SaveInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
-
-        view.RunInNewSessionCommand.Execute(draft);
-        await Task.Delay(50);
-
-        Assert.Equal(("do it", "down"), (Chat.Input, Chat.Error));
-    }
-
-    [Fact]
-    public async Task QueueDraft_TakesTheDraftAndQueuesItToBeCommittedWhateverItsCommitChoiceSays()
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput draft = Input("do it") with { AutoCommit = false };
-        Saved(draft);
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
-        view.Chat.OpenStoredInputsCommand.Execute(null);
-
-        view.QueueDraftCommand.Execute(draft);
-        await Task.Delay(50);
-
-        connection.Verify(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.SaveInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.True(view.Chat.IsStoredInputsOpen);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task QueueDraft_ThatFailsLeavesItADraftOrElseInTheMessageBoxAndSaysWhy(bool lost)
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput draft = Input("do it") with { AutoCommit = false };
-        Saved(draft);
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
-        connection.Setup(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("full"));
-
-        if (lost)
-        {
-            connection.Setup(x => x.SaveInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("down"));
-        }
-
-        view.Chat.OpenStoredInputsCommand.Execute(null);
-
-        view.QueueDraftCommand.Execute(draft);
-        await Task.Delay(50);
-
-        connection.Verify(x => x.SaveInput(workspace.Id, "do it", false, It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal((lost ? "do it" : string.Empty, "full", false), (view.Chat.Input, view.Chat.Error, view.Chat.IsStoredInputsOpen));
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DraftOptions_OpenSendOptionsOnTheDraftWhichIsRemovedOnlyOnceItWasTaken(bool commits)
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput draft = Input("do it") with { AutoCommit = commits };
-        Saved(draft);
-
-        view.DraftOptionsCommand.Execute(draft);
-        await Task.Delay(50);
-        view.SendOptions.IsNext = true;
-
-        Assert.Equal((true, "do it", commits), (view.SendOptions.IsOpen, Assert.Single(view.SendOptions.PromptLabels).Text, view.SendOptions.CommitsAfter));
-        connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-
-        view.SendOptions.ConfirmCommand.Execute(null);
-        await Task.Delay(50);
-
-        connection.Verify(x => x.QueueInput(workspace.Id, "do it", commits, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.DiscardSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DraftOptions_CloseTheStoredInputsOnlyForWhatIsSentNow(bool now)
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput draft = Input("do it");
-        Saved(draft);
-        view.Chat.IsStoredInputsOpen = true;
-
-        view.DraftOptionsCommand.Execute(draft);
-        await Task.Delay(50);
-
-        if (!now)
-        {
-            view.SendOptions.IsNext = true;
-        }
-
-        view.SendOptions.ConfirmCommand.Execute(null);
-        await Task.Delay(50);
-
-        Assert.Equal((false, !now), (view.SendOptions.IsOpen, view.Chat.IsStoredInputsOpen));
-    }
-
-    [Fact]
-    public async Task DraftOptions_KeepTheDraftWhenSendingFailsOrTheyAreCancelledAndAreNotOfferedForAQueuedInput()
-    {
-        WorkspaceViewModel view = await Started();
-        SavedInput draft = Input("do it");
-        SavedInput queued = Input("waiting", true);
-        Saved(queued, draft);
-
-        view.DraftOptionsCommand.Execute(queued);
-        view.QueueDraftCommand.Execute(queued);
-
-        Assert.False(view.SendOptions.IsOpen);
-
-        view.DraftOptionsCommand.Execute(draft);
-        await Task.Delay(50);
-        view.SendOptions.CancelCommand.Execute(null);
-        connection.Setup(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("full"));
-        view.DraftOptionsCommand.Execute(draft);
-        await Task.Delay(50);
-        view.SendOptions.IsNext = true;
-        view.SendOptions.ConfirmCommand.Execute(null);
-        await Task.Delay(50);
-
-        Assert.Equal("full", view.Chat.Error);
-        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal((true, "fix the login page today"), (view.SendOptions.IsOpen, view.SendOptions.Name));
     }
 
     [Theory]
@@ -680,83 +419,6 @@ public sealed class QueuedInputViewModelTests
         Saved(second);
 
         Assert.Equal([(false, false)], Chat.QueueRows.Cast<StoredInputRowViewModel>().Select(row => (row.Place!.CanMoveUp, row.Place.CanMoveDown)).ToList());
-    }
-
-    [Fact]
-    public async Task QueuedInput_IsEditedWhereItIsAndKeepsItsAttachedFiles()
-    {
-        await Started();
-        SavedInput queued = Input("look\nAttached file: /data/0123abcd-notes.txt", true);
-        Saved(queued);
-        Chat.OpenStoredInputsCommand.Execute(null);
-
-        Chat.AskEditQueuedInputCommand.Execute(queued);
-
-        Assert.Equal((true, "look", "notes.txt", true), (Chat.IsEditingQueuedInput, Chat.EditText, Chat.EditAttachments, Chat.ConfirmEditQueuedInputCommand.CanExecute(null)));
-
-        Chat.EditText = "look closely";
-        Chat.ConfirmEditQueuedInputCommand.Execute(null);
-
-        connection.Verify(x => x.EditQueuedInput(workspace.Id, queued.Id, "look closely\nAttached file: /data/0123abcd-notes.txt", It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Equal((false, true, string.Empty), (Chat.IsEditingQueuedInput, Chat.IsStoredInputsOpen, Chat.Input));
-    }
-
-    [Fact]
-    public async Task QueuedInputEditor_NeedsSomethingToQueueAndStaysWithTheReasonWhenItCannotSave()
-    {
-        connection.Setup(x => x.EditQueuedInput(workspace.Id, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The input is longer than 100000 characters."));
-        await Started();
-        SavedInput queued = Input("queued", true);
-        Saved(queued);
-        Chat.AskEditQueuedInputCommand.Execute(queued);
-
-        Chat.EditText = " ";
-
-        Assert.False(Chat.ConfirmEditQueuedInputCommand.CanExecute(null));
-
-        Chat.EditText = "long";
-        Chat.ConfirmEditQueuedInputCommand.Execute(null);
-
-        Assert.Equal((true, "long", "The input is longer than 100000 characters."), (Chat.IsEditingQueuedInput, Chat.EditText, Chat.EditError));
-
-        Chat.CancelEditQueuedInputCommand.Execute(null);
-
-        Assert.Equal((false, false), (Chat.IsEditingQueuedInput, Chat.HasEditError));
-    }
-
-    [Fact]
-    public async Task QueuedInputEditor_ClosesWhenItsInputIsSentUnlessSomethingWasTyped()
-    {
-        await Started();
-        SavedInput first = Input("first", true);
-        SavedInput second = Input("second", true);
-        Saved(first, second);
-        Chat.AskEditQueuedInputCommand.Execute(first);
-
-        Saved(second);
-
-        Assert.False(Chat.IsEditingQueuedInput);
-
-        Chat.AskEditQueuedInputCommand.Execute(second);
-        Chat.EditText = "second, reworded";
-        // It could not be sent and is a draft now.
-        Saved(second with { IsQueued = false });
-
-        Assert.Equal((true, "second, reworded", "That input is no longer queued.", false), (Chat.IsEditingQueuedInput, Chat.EditText, Chat.EditError, Chat.ConfirmEditQueuedInputCommand.CanExecute(null)));
-        connection.Verify(x => x.EditQueuedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task SavedInput_AutoCommitIsToggledOnTheServer()
-    {
-        await Started();
-        SavedInput saved = Input("saved");
-        Saved(saved);
-
-        Chat.ToggleSavedInputAutoCommitCommand.Execute(saved);
-
-        connection.Verify(x => x.SetSavedInputAutoCommit(workspace.Id, saved.Id, false, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -817,7 +479,7 @@ public sealed class QueuedInputViewModelTests
         WorkspaceViewModel view = await Started();
         Assert.False(view.ShowSendButton);
         connection.Setup(x => x.UploadAttachment(workspace.Id, "a.txt", It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync("/data/0123abcd-a.txt");
-        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<string>(), true, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         Chat.Input = "  do it  ";
         Chat.Attach("a.txt", new byte[] { 1 });
         Assert.True(view.ShowSendButton);
@@ -825,7 +487,7 @@ public sealed class QueuedInputViewModelTests
         Chat.QueueCommand.Execute(null);
         await Task.Delay(50);
 
-        connection.Verify(x => x.QueueInput(workspace.Id, "do it\nAttached file: /data/0123abcd-a.txt", true, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.QueueInput(workspace.Id, new InputOptions { Text = "do it\nAttached file: /data/0123abcd-a.txt" }, null, It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Equal(string.Empty, Chat.Input);
         Assert.Empty(Chat.Attachments);
@@ -839,7 +501,7 @@ public sealed class QueuedInputViewModelTests
     public async Task Queue_GivesBackWhatCouldNotBeQueued()
     {
         WorkspaceViewModel view = await Started();
-        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<string>(), true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
+        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
         Chat.Input = "do it";
 
         Chat.QueueCommand.Execute(null);

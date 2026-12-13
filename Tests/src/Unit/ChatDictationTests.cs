@@ -179,26 +179,6 @@ public sealed class ChatDictationTests
     }
 
     [Fact]
-    public void LoadSavedInputCommand_IgnoresAnEntryThatIsStillBeingConvertedOrFailedAndStaysEnabledWhileATakeRuns()
-    {
-        TaskCompletionSource<SavedInput> pending = new();
-        SavedInput ready = new() { Id = Guid.NewGuid(), Text = "ready", Time = DateTimeOffset.UtcNow };
-        connection.Setup(x => x.TakeSavedInput(workspaceId, ready.Id, It.IsAny<CancellationToken>())).Returns(pending.Task);
-
-        chat.LoadSavedInputCommand.Execute(Converting());
-        chat.LoadSavedInputCommand.Execute(Converting() with { IsConverting = false, Error = "x" });
-        chat.LoadSavedInputCommand.Execute(ready);
-        chat.LoadSavedInputCommand.Execute(ready);
-
-        Assert.True(chat.LoadSavedInputCommand.CanExecute(ready));
-        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once);
-
-        pending.SetResult(ready);
-
-        Assert.Equal("ready", chat.Input);
-    }
-
-    [Fact]
     public void Dispose_ReleasesTheMicrophoneOfARecordingInProgress()
     {
         chat.DictateCommand.Execute(null);

@@ -12,7 +12,7 @@ public sealed class PromptEditingTests
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer(), Peers = [] });
         connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => sent.Add(text)).Returns(Task.CompletedTask);
-        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Callback<Guid, string, bool, CancellationToken>((_, text, _, _) => queued.Add(text)).ReturnsAsync([]);
+        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).Callback<Guid, InputOptions, Guid?, CancellationToken>((_, input, _, _) => queued.Add(input.Text)).ReturnsAsync([]);
         connection.Setup(x => x.StartLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Callback<Guid, LoopSettings, CancellationToken>((_, settings, _) => loops.Add(settings)).Returns(Task.CompletedTask);
         connection.Setup(x => x.UploadAttachment(workspace.Id, It.IsAny<string>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, string name, ReadOnlyMemory<byte> _, CancellationToken _) => $"/uploads/{name}");
         offered = [ship, docs];
@@ -112,8 +112,8 @@ public sealed class PromptEditingTests
         int told = 0;
         view.SendOptions.PropertyChanged += (_, args) => told += args.PropertyName == nameof(SendOptionsViewModel.PromptLabels) ? 1 : 0;
 
-        view.SendOptions.IsNext = true;
-        view.SendOptions.IsNow = true;
+        view.SendOptions.IsQueue = true;
+        view.SendOptions.IsSend = true;
 
         Assert.Equal(0, told);
     }
@@ -195,7 +195,7 @@ public sealed class PromptEditingTests
         });
         Assert.Equal([("Ship", "ship it"), ("Custom", "Attached file: log.txt")], Shown(view.SendOptions.PromptLabels));
 
-        view.SendOptions.IsNext = queues;
+        view.SendOptions.IsQueue = queues;
         Send(view);
         List<string> given = queues ? queued : sent;
         await Until(() => given.Count == 1);
@@ -209,24 +209,24 @@ public sealed class PromptEditingTests
     {
         WorkspaceViewModel view = await Typed("typed", "log.txt");
         SendOptionsViewModel options = view.SendOptions;
-        Assert.Equal((false, false), (options.CanRepeat, options.CanChooseNewSession));
+        Assert.Equal((false, false), (options.CanRepeat, options.CanFork));
         await EditSubmission(view, listing =>
         {
             Tick(listing, "Ship");
             listing.IsCustomSelected = false;
         });
-        Assert.Equal((true, true, false), (options.CanRepeat, options.CanChooseNewSession, options.HasUnavailableNote));
+        Assert.Equal((true, true, false), (options.CanRepeat, options.CanFork, options.HasUnavailableNote));
 
         options.IsRepeat = true;
         await EditSubmission(view, listing => listing.IsCustomSelected = true);
 
-        Assert.Equal((false, true, false), (options.IsRepeat, options.IsNow, options.CanRepeat));
+        Assert.Equal((false, true, false), (options.IsRepeat, options.IsSend, options.CanRepeat));
 
         await EditSubmission(view, listing => listing.IsCustomSelected = false);
-        options.IsNewSession = true;
+        options.IsFork = true;
         await EditSubmission(view, listing => listing.IsCustomSelected = true);
 
-        Assert.Equal((false, true, "Send"), (options.IsNewSession, options.IsThisChat, options.ConfirmText));
+        Assert.Equal((false, true, "Send"), (options.IsFork, options.IsSend, options.ConfirmText));
     }
 
     [Theory]
@@ -236,10 +236,10 @@ public sealed class PromptEditingTests
     {
         WorkspaceViewModel view = await Typed("typed", "log.txt");
         connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("no"));
-        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("no"));
+        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("no"));
         await EditSubmission(view, listing => Tick(listing, "Ship"));
 
-        view.SendOptions.IsNext = queues;
+        view.SendOptions.IsQueue = queues;
         Send(view);
         await Until(() => view.Chat.Error is not null && view.Chat.Input.Length > 0);
 

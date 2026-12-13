@@ -50,19 +50,52 @@ public sealed class LoopViewModelTests
     }
 
     [Fact]
-    public void Build_EndsAtTheNextTimeItIsTheChosenTimeOfDay()
+    public void Build_EndsAtTheChosenDateAndTime()
     {
         LoopViewModel panel = Opened();
         panel.SelectedCondition = panel.Conditions.Single(choice => choice.Condition == LoopCondition.UntilTime);
         DateTimeOffset local = new(new DateTime(2026, 11, 3, 15, 0, 0));
 
+        panel.EndDate = new DateTimeOffset(new DateTime(2026, 11, 3));
         panel.EndTime = new TimeSpan(17, 30, 0);
-        DateTimeOffset later = panel.Build(local, "go").Until!.Value;
+        DateTimeOffset today = panel.Build(local, "go").Until!.Value;
+        panel.EndDate = new DateTimeOffset(new DateTime(2026, 11, 6));
         panel.EndTime = new TimeSpan(9, 0, 0);
-        DateTimeOffset tomorrow = panel.Build(local, "go").Until!.Value;
+        DateTimeOffset later = panel.Build(local, "go").Until!.Value;
 
-        Assert.Equal(new DateTime(2026, 11, 3, 17, 30, 0), later.LocalDateTime);
-        Assert.Equal(new DateTime(2026, 11, 4, 9, 0, 0), tomorrow.LocalDateTime);
+        Assert.Equal(new DateTime(2026, 11, 3, 17, 30, 0), today.LocalDateTime);
+        Assert.Equal(new DateTime(2026, 11, 6, 9, 0, 0), later.LocalDateTime);
+    }
+
+    [Theory]
+    [InlineData(0, 15, "Choose a time ahead.")]
+    [InlineData(-1, 17, "Choose a time ahead.")]
+    [InlineData(25, 17, "The loop must end within the next 24 days.")]
+    [InlineData(null, 17, "Choose the date and time the loop ends.")]
+    [InlineData(1, null, "Choose the date and time the loop ends.")]
+    public void Build_RefusesAnEndThatIsNoneIsPastOrIsTooFarOff(int? days, int? hour, string message)
+    {
+        LoopViewModel panel = Opened();
+        panel.SelectedCondition = panel.Conditions.Single(choice => choice.Condition == LoopCondition.UntilTime);
+        DateTimeOffset local = new(new DateTime(2026, 11, 3, 15, 0, 0));
+        panel.EndDate = days is { } ahead ? new DateTimeOffset(new DateTime(2026, 11, 3).AddDays(ahead)) : null;
+        panel.EndTime = hour is { } chosen ? new TimeSpan(chosen, 0, 0) : null;
+
+        Assert.Equal(message, Assert.Throws<InvalidOperationException>(() => panel.Build(local, "go")).Message);
+    }
+
+    [Fact]
+    public async Task Prepare_EndsAtTheNextElevenInTheEveningUntilAnotherTimeIsChosen()
+    {
+        Windows();
+        LoopViewModel panel = Panel();
+        DateTime before = DateTime.Now;
+
+        await panel.Prepare();
+
+        DateTime end = panel.EndDate!.Value.Date + panel.EndTime!.Value;
+        Assert.Equal(new TimeSpan(23, 0, 0), panel.EndTime);
+        Assert.InRange(end, before, before.AddDays(1).AddMinutes(1));
     }
 
     [Theory]
@@ -182,6 +215,7 @@ public sealed class LoopViewModelTests
         await panel.Load(Running(LoopCondition.UntilTime));
 
         Assert.Equal((Shown(now.AddDays(3)), 2m, 0m), (panel.EndTime, panel.Hours, panel.Minutes));
+        Assert.Equal(now.AddDays(3).ToLocalTime().Date, panel.EndDate!.Value.Date);
 
         await panel.Load(Running(LoopCondition.UntilWindow));
 
@@ -203,8 +237,8 @@ public sealed class LoopViewModelTests
 
         Assert.Equal(9000, longer.DurationSeconds);
         Assert.Equal(chosen, Shown(later.Until!.Value));
-        // The next time it is that time of day, not days ahead as before.
-        Assert.InRange(later.Until!.Value - now, TimeSpan.Zero, TimeSpan.FromHours(25));
+        // The date stays as it was.
+        Assert.Equal(panel.EndDate!.Value.Date, later.Until!.Value.LocalDateTime.Date);
     }
 
     [Fact]

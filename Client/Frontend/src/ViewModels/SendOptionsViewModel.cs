@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Send Options panel of a workspace: what is submitted (what is in the message box, or a saved prompt or a combination of prompts, as what it is opened from says, with parts that can then be added and removed), when it is given to the AI (now, next or over and over), where (in this chat or in a new session, on this server or a paired one) and what happens once it is done.
+/// The Send Options panel of a workspace: what is submitted (what is in the message box, a saved prompt or a combination of prompts, or a stored input, as what it is opened from says, with parts that can then be added and removed), what is done with it (sent, queued, kept as a draft, or forked into a new session on this server or a paired one), whether it is repeated and what happens once it is done.
 /// </summary>
 internal sealed class SendOptionsViewModel : ViewModelBase
 {
@@ -14,7 +14,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <param name="git">Its git state, since what is about commits only shows for a repository.</param>
     /// <param name="isLooping">Tells whether a loop runs in the workspace, which rules out starting another.</param>
     /// <param name="editor">The listing that edits what is submitted.</param>
-    public SendOptionsViewModel(IServerConnection connection, WorkspaceInfo workspace, ChatViewModel chat, GitViewModel git, Func<bool> isLooping, PromptCombinerViewModel editor)
+    /// <param name="startsChange">Tells whether what is sent starts a change, as in a workspace that tracks changes simply with none focused.</param>
+    public SendOptionsViewModel(IServerConnection connection, WorkspaceInfo workspace, ChatViewModel chat, GitViewModel git, Func<bool> isLooping, PromptCombinerViewModel editor, Func<bool>? startsChange = null)
     {
         this.connection = connection;
         this.workspace = workspace;
@@ -22,6 +23,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         this.git = git;
         this.isLooping = isLooping;
         this.editor = editor;
+        noChange = startsChange;
         Loop = new LoopViewModel(connection, workspace);
         Targets.Add(local);
         target = local;
@@ -77,6 +79,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private readonly PromptCombinerViewModel editor;
 
+    private readonly Func<bool>? noChange;
+
     private readonly RunTarget local = new() { Name = "This Server", IsLocal = true };
 
     // Counts the times the panel was opened, so what a slow request ends with is not taken for the one on screen by then.
@@ -96,9 +100,17 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private Action<IReadOnlyList<PromptPart>>? changed;
 
-    private SendWhen when;
+    private SubmitMode mode;
 
-    private bool isNewSession;
+    private bool repeats;
+
+    // Whether what is sent from the panel as it was opened starts a change, which rules out every other choice but keeping a draft.
+    private bool startsChange;
+
+    // The stored input the panel was opened on, and the files attached to it.
+    private SavedInput? stored;
+
+    private IReadOnlyList<string> storedFiles = [];
 
     private bool commitsNow;
 
@@ -129,9 +141,14 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public event Action<IReadOnlyList<Guid>>? Delegated;
 
     /// <summary>
-    /// Gets the settings of a loop, which Repeat takes.
+    /// Gets the settings of the loop that repeating it starts.
     /// </summary>
     public LoopViewModel Loop { get; }
+
+    /// <summary>
+    /// Gets or sets how the names the sessions of the main workspace have are told, so a session made of a stored input starts out with a name of its own.
+    /// </summary>
+    public Func<IEnumerable<string>>? SessionNames { get; set; }
 
     /// <summary>
     /// Gets or sets how the main workspace is made ready before a session is made of it, such as by sending what was edited of its settings.
@@ -170,90 +187,109 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public AsyncCommand EditPromptCommand { get; }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the work is given to the AI at once. Setting it to <see langword="false" /> changes nothing: another choice is made by setting that one.
+    /// Gets or sets a value indicating whether it is given to the AI at once. Setting it to <see langword="false" /> changes nothing: another choice is made by setting that one.
     /// </summary>
-    public bool IsNow
+    public bool IsSend
     {
-        get => when == SendWhen.Now;
-        set => Choose(SendWhen.Now, value);
+        get => mode == SubmitMode.Send;
+        set => Choose(SubmitMode.Send, value);
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the work is queued behind the current one. Setting it to <see langword="false" /> changes nothing.
+    /// Gets or sets a value indicating whether it is queued behind the current work. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
-    public bool IsNext
+    public bool IsQueue
     {
-        get => when == SendWhen.Next;
-        set => Choose(SendWhen.Next, value);
+        get => mode == SubmitMode.Queue;
+        set => Choose(SubmitMode.Queue, value);
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the work is repeated as a loop. Setting it to <see langword="false" /> changes nothing.
+    /// Gets or sets a value indicating whether it is kept as a draft. Setting it to <see langword="false" /> changes nothing.
+    /// </summary>
+    public bool IsDraft
+    {
+        get => mode == SubmitMode.Draft;
+        set => Choose(SubmitMode.Draft, value);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether it starts a new session. Setting it to <see langword="false" /> changes nothing.
+    /// </summary>
+    public bool IsFork
+    {
+        get => mode == SubmitMode.Fork;
+        set => Choose(SubmitMode.Fork, value);
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether it can be sent at once: not while this chat takes nothing at once, though a loop can be started while a commit that follows work is made, and not repeated while a loop runs.
+    /// </summary>
+    public bool CanSend => startsChange || (IsRepeating ? !isLooping() && (CanSendNow || chat.IsCommitting) : CanSendNow);
+
+    /// <summary>
+    /// Gets a value indicating whether queuing is offered at all.
+    /// </summary>
+    public bool ShowQueue => !startsChange;
+
+    /// <summary>
+    /// Gets a value indicating whether a new session is offered at all.
+    /// </summary>
+    public bool ShowFork => !startsChange;
+
+    /// <summary>
+    /// Gets a value indicating whether a new session can be chosen, which cannot take attached files.
+    /// </summary>
+    public bool CanFork => !HasFiles;
+
+    /// <summary>
+    /// Gets a value indicating whether it can be chosen whether it is repeated, which a new session is not.
+    /// </summary>
+    public bool ShowRepeat => !startsChange && mode != SubmitMode.Fork;
+
+    /// <summary>
+    /// Gets a value indicating whether it can be repeated: not with attached files, which a loop cannot send, nor sent at once while a loop runs or this chat takes nothing for the AI, other than during a commit that follows work.
+    /// </summary>
+    public bool CanRepeat => !HasFiles && (mode != SubmitMode.Send || !isLooping() && (CanSendNow || chat.IsCommitting));
+
+    /// <summary>
+    /// Gets or sets a value indicating whether it is sent once. Setting it to <see langword="false" /> changes nothing.
+    /// </summary>
+    public bool IsOnce
+    {
+        get => !repeats;
+        set
+        {
+            if (value)
+            {
+                SetRepeats(false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether it is repeated as a loop. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool IsRepeat
     {
-        get => when == SendWhen.Repeat;
-        set => Choose(SendWhen.Repeat, value);
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether a loop can be started: not while one runs, nor with attached files, which a loop cannot send, nor while the server takes nothing for the AI, other than during a commit that follows work.
-    /// </summary>
-    public bool CanRepeat => !isLooping() && !HasFiles && (CanSendNow || chat.IsCommitting);
-
-    /// <summary>
-    /// Gets a value indicating whether Now can be chosen, which takes this chat taking a message at once or else a new session.
-    /// </summary>
-    public bool CanChooseNow => CanSendNow || !HasFiles;
-
-    /// <summary>
-    /// Gets a value indicating whether this chat can be chosen, which it cannot for Now while it takes nothing at once.
-    /// </summary>
-    public bool CanChooseThisChat => when != SendWhen.Now || CanSendNow;
-
-    /// <summary>
-    /// Gets or sets a value indicating whether the work goes to the chat on screen. Setting it to <see langword="false" /> changes nothing.
-    /// </summary>
-    public bool IsThisChat
-    {
-        get => !isNewSession;
+        get => repeats;
         set
         {
-            if (value && CanChooseThisChat)
+            if (value && CanRepeat)
             {
-                SetNewSession(false);
+                SetRepeats(true);
             }
         }
     }
-
-    /// <summary>
-    /// Gets or sets a value indicating whether the work starts a new session. Setting it to <see langword="false" /> changes nothing.
-    /// </summary>
-    public bool IsNewSession
-    {
-        get => isNewSession;
-        set
-        {
-            if (value && CanChooseNewSession)
-            {
-                SetNewSession(true);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether a new session can be chosen, which only work that is given at once can start, and which cannot take attached files.
-    /// </summary>
-    public bool CanChooseNewSession => when == SendWhen.Now && !HasFiles;
 
     /// <summary>
     /// Gets why choices are not offered, a line for each reason, or an empty text when all are.
     /// </summary>
-    public string UnavailableNote => string.Join('\n', new[]
+    public string UnavailableNote => startsChange ? string.Empty : string.Join('\n', new[]
     {
         chat.BlockReason is { Length: > 0 } reason ? $"This chat cannot take it now: {char.ToLowerInvariant(reason[0])}{reason[1..]}." : null,
-        isLooping() ? "A loop already runs, so Repeat is not offered." : null,
-        HasFiles ? "Attached files can only be sent to this chat, now or next." : null
+        isLooping() ? "A loop already runs, so a new one can only be queued." : null,
+        HasFiles ? "Attached files cannot be repeated or forked." : null
     }.OfType<string>());
 
     /// <summary>
@@ -264,44 +300,84 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <summary>
     /// Gets a value indicating whether it can be chosen whether work in this chat is committed once it is done.
     /// </summary>
-    public bool ShowCommitChoice => !isNewSession && git.ShowVersion;
+    public bool ShowCommitChoice => !startsChange && mode != SubmitMode.Fork && git.ShowVersion;
 
     /// <summary>
     /// Gets the heading of the commit choice, which for a loop says that it is about every run rather than the end of the loop.
     /// </summary>
-    public string CommitHeading => when == SendWhen.Repeat ? "After Each Run" : "When Done";
+    public string CommitHeading => IsRepeating ? "After Each Run" : "When Done";
 
     /// <summary>
     /// Gets a value indicating whether the panel says that what is sent now joins work that is committed anyway.
     /// </summary>
-    public bool ShowJoinsCommit => ShowCommitChoice && when == SendWhen.Now && chat.IsAiWorking && chat.IsAutoCommitOn;
+    public bool ShowJoinsCommit => ShowCommitChoice && mode == SubmitMode.Send && !IsRepeating && chat.IsAiWorking && chat.IsAutoCommitOn;
 
     /// <summary>
     /// Gets a value indicating whether the settings of a loop show.
     /// </summary>
-    public bool ShowLoop => when == SendWhen.Repeat;
+    public bool ShowLoop => IsRepeating;
+
+    /// <summary>
+    /// Gets a value indicating whether the settings of a new session show.
+    /// </summary>
+    public bool ShowSession => mode == SubmitMode.Fork;
 
     /// <summary>
     /// Gets a value indicating whether the new session goes to a paired server.
     /// </summary>
-    public bool IsRemote => isNewSession && !target.IsLocal;
+    public bool IsRemote => ShowSession && !target.IsLocal;
 
     /// <summary>
     /// Gets a value indicating whether it can be chosen what the files of the new session start from, which only a session on this server offers.
     /// </summary>
-    public bool ShowStartingFiles => isNewSession && target.IsLocal;
+    public bool ShowStartingFiles => ShowSession && target.IsLocal;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the changes are committed after the work, kept apart for each choice of when: off for Now and for the runs of Repeat, and on for Next, unless a loaded draft says otherwise. Setting it to <see langword="false" /> changes nothing.
+    /// Gets a value indicating whether the text of a stored input is edited in the panel, which it is while it is the user's own as a whole.
+    /// </summary>
+    public bool ShowText => stored is not null && chosen is [{ IsCustom: true }];
+
+    /// <summary>
+    /// Gets a value indicating whether the parts of what is submitted are named instead.
+    /// </summary>
+    public bool ShowParts => !ShowText;
+
+    /// <summary>
+    /// Gets or sets the text of a stored input that is edited in the panel.
+    /// </summary>
+    public string PromptText
+    {
+        get => ShowText ? chosen[0].Text : string.Empty;
+        set
+        {
+            // The text box tells of its text again as it closes, which is not a change.
+            if (ShowText && value is not null && value != chosen[0].Text)
+            {
+                chosen = [chosen[0] with { Text = value }];
+                Error = null;
+                Raise(nameof(PromptText));
+                ShowLabels();
+                ConfirmCommand.Refresh();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the names of the files attached to a stored input, in one line.
+    /// </summary>
+    public string FileNames => string.Join(", ", storedFiles.Select(path => Path.GetFileName(path)));
+
+    /// <summary>
+    /// Gets a value indicating whether files are attached to a stored input whose text is edited in the panel.
+    /// </summary>
+    public bool ShowFileNames => ShowText && storedFiles.Count > 0;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the changes are committed after the work, kept apart for sending, for queuing or keeping, and for the runs of a loop: off, on and off, unless a stored input says otherwise. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool CommitsAfter
     {
-        get => when switch
-        {
-            SendWhen.Next => commitsQueued,
-            SendWhen.Repeat => commitsRuns,
-            _ => commitsNow
-        };
+        get => IsRepeating ? commitsRuns : mode == SubmitMode.Send ? commitsNow : commitsQueued;
         set
         {
             if (value)
@@ -451,11 +527,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <summary>
     /// Gets what the button that goes ahead says, which is what happens.
     /// </summary>
-    public string ConfirmText => isNewSession ? IsRemote ? "Delegate Task" : "Start Session" : when switch
+    public string ConfirmText => mode switch
     {
-        SendWhen.Next => "Queue",
-        SendWhen.Repeat => "Start Loop",
-        _ => "Send"
+        SubmitMode.Fork => IsRemote ? "Delegate Task" : "Start Session",
+        SubmitMode.Queue => "Queue",
+        SubmitMode.Draft => "Save Draft",
+        _ => startsChange ? "Start Change" : IsRepeating ? "Start Loop" : "Send"
     };
 
     /// <summary>
@@ -479,8 +556,10 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private string SubmittedText => PromptPart.Join(Parts);
 
-    // Attached files can only go to this chat, now or next, and only with what is in the message box.
-    private bool HasFiles => UsesBox && chat.HasAttachments;
+    // Attached files can only go to this chat, once, with the message box or the stored input they belong to.
+    private bool HasFiles => UsesBox && chat.HasAttachments || storedFiles.Count > 0;
+
+    private bool IsRepeating => repeats && ShowRepeat;
 
     /// <summary>
     /// Takes note that a loop started or ended.
@@ -488,40 +567,69 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public void LoopChanged() => RaiseModes();
 
     /// <summary>
-    /// Opens the panel on sending to this chat now, or next while the chat takes nothing at once or is paused at the usage limit.
+    /// Opens the panel on sending to this chat, or queuing while the chat takes nothing at once or is paused at the usage limit.
     /// </summary>
     /// <param name="parts">The parts of the saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
-    /// <param name="sent">Run with the parts once what they make was sent, queued, made a loop or given to a new session, if anything is to be.</param>
+    /// <param name="sent">Run with the parts once what they make was sent, queued, kept, made a loop or given to a new session, if anything is to be.</param>
     /// <param name="edited">Run with the parts when they were edited, if anything is to be.</param>
-    /// <param name="commitsNext">Whether queuing starts out set to commit, or <see langword="null" /> for what the message box or the prompt calls for.</param>
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
-    public async Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null, bool? commitsNext = null)
+    public Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null)
     {
-        int mine = ++turn;
+        Reset(parts ?? [new PromptPart { Text = string.Empty }], parts is null, null, sent, edited);
+        // While paused at the usage limit, what is queued waits for the AI to resume.
+        mode = startsChange || CanSendNow && !chat.HasLimitPause ? SubmitMode.Send : SubmitMode.Queue;
+        return Show(Loop.Prepare());
+    }
+
+    /// <summary>
+    /// Opens the panel on what was chosen about a stored input, which what is then done takes the place of.
+    /// </summary>
+    /// <param name="input">The queued input or draft.</param>
+    /// <returns>A task that completes once what the panel shows and offers is read.</returns>
+    public Task OpenStored(SavedInput input)
+    {
+        (string body, IReadOnlyList<string> files) = (MessageParts.Parse(input.Text).Body, [.. MessageParts.Parse(input.Text).Files.Select(file => file.Path)]);
+        Reset(input.Parts ?? [new PromptPart { Text = body }], false, input, used => _ = Discard(input.Id), null);
+        storedFiles = files;
+        mode = input.IsQueued && !startsChange ? SubmitMode.Queue : SubmitMode.Draft;
+        repeats = input.Repeat is not null;
+        commitsNow = commitsQueued = commitsRuns = input.AutoCommit;
+        Name = body.ToSessionName(SessionNames?.Invoke() ?? []);
+        return Show(input.Repeat is { } repeat ? Loop.Load(repeat) : Loop.Prepare());
+    }
+
+    private void Reset(IReadOnlyList<PromptPart> parts, bool ofBox, SavedInput? input, Action<IReadOnlyList<PromptPart>>? sent, Action<IReadOnlyList<PromptPart>>? edited)
+    {
+        turn++;
         Error = null;
         editor.IsOpen = false;
-        isOfBox = parts is null;
-        chosen = parts ?? [new PromptPart { Text = string.Empty }];
+        startsChange = noChange?.Invoke() == true;
+        isOfBox = ofBox;
+        chosen = parts;
+        stored = input;
+        storedFiles = [];
         taken = sent;
         changed = edited;
-        ShowLabels();
-        // While paused at the usage limit, what is queued or repeated waits for the AI to resume.
-        when = CanSendNow && !chat.HasLimitPause ? SendWhen.Now : SendWhen.Next;
-        isNewSession = false;
+        repeats = false;
         commitsNow = false;
-        commitsQueued = commitsNext ?? (parts is not null || (chat.LoadedAutoCommit ?? true));
+        commitsQueued = true;
         commitsRuns = false;
         bringInChoice = null;
         Name = string.Empty;
         ExpectedResult = string.Empty;
         SelectedCapability = Capabilities.First(choice => choice.Value == AiCapability.Balanced);
         ShowTargets([]);
+    }
+
+    private async Task Show(Task loop)
+    {
         // Decided as the panel opens and left alone after that: unfinished work of a busy AI is best left behind.
         UseCurrentFiles = !(workspace.Side is null ? chat.IsAiWorking : IsMainWorking?.Invoke(MainId) == true);
         Raise(nameof(UseCurrentCommit));
+        ShowLabels();
         RaiseModes();
         IsOpen = true;
-        await Task.WhenAll(Loop.Prepare(), ReadTargets(mine));
+        await Task.WhenAll(loop, ReadTargets(turn));
     }
 
     private async Task ReadTargets(int mine)
@@ -564,25 +672,31 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Raise(nameof(Target));
     }
 
-    private void Choose(SendWhen chosen, bool selected)
+    private void Choose(SubmitMode wanted, bool selected)
     {
-        if (!selected || when == chosen || chosen == SendWhen.Repeat && !CanRepeat || chosen == SendWhen.Now && !CanChooseNow)
+        bool offered = wanted switch
+        {
+            SubmitMode.Send => CanSend,
+            SubmitMode.Queue => ShowQueue,
+            SubmitMode.Fork => ShowFork && CanFork,
+            _ => true
+        };
+
+        if (!selected || mode == wanted || !offered)
         {
             return;
         }
 
-        when = chosen;
-        // Where this chat takes nothing at once, Now is about a new session.
-        isNewSession = chosen == SendWhen.Now && (isNewSession || !CanSendNow);
+        mode = wanted;
         Error = null;
         RaiseModes();
     }
 
-    private void SetNewSession(bool value)
+    private void SetRepeats(bool value)
     {
-        if (isNewSession != value)
+        if (repeats != value)
         {
-            isNewSession = value;
+            repeats = value;
             Error = null;
             RaiseModes();
         }
@@ -590,17 +704,17 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private void SetCommits(bool value)
     {
-        switch (when)
+        if (IsRepeating)
         {
-            case SendWhen.Next:
-                commitsQueued = value;
-                break;
-            case SendWhen.Repeat:
-                commitsRuns = value;
-                break;
-            default:
-                commitsNow = value;
-                break;
+            commitsRuns = value;
+        }
+        else if (mode == SubmitMode.Send)
+        {
+            commitsNow = value;
+        }
+        else
+        {
+            commitsQueued = value;
         }
 
         Raise(nameof(CommitsAfter));
@@ -623,9 +737,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         foreach (string property in (string[])
         [
-            nameof(IsNow), nameof(IsNext), nameof(IsRepeat), nameof(CanChooseNow), nameof(CanRepeat), nameof(IsThisChat), nameof(IsNewSession), nameof(CanChooseThisChat), nameof(CanChooseNewSession),
-            nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop),
-            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText)
+            nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(CanFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
+            nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
+            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(FileNames), nameof(ShowFileNames)
         ])
         {
             Raise(property);
@@ -638,21 +752,19 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private bool CanConfirm()
     {
-        if (!HasFiles && SubmittedText.Length == 0)
+        if (!HasFiles && SubmittedText.Length == 0 || IsRepeating && HasFiles)
         {
             return false;
         }
 
-        if (isNewSession)
-        {
-            return CanChooseNewSession;
-        }
+        bool boxed = UsesBox && chat.HasContent;
 
-        return when switch
+        return mode switch
         {
-            SendWhen.Next => !UsesBox || !chat.HasContent || chat.QueueCommand.CanExecute(null),
-            SendWhen.Repeat => CanRepeat,
-            _ => UsesBox && chat.HasContent ? chat.SendCommand.CanExecute(null) : CanSendNow
+            SubmitMode.Fork => CanFork,
+            SubmitMode.Draft => true,
+            SubmitMode.Queue => !boxed || chat.QueueCommand.CanExecute(null),
+            _ => IsRepeating || startsChange || !boxed ? CanSend : chat.SendCommand.CanExecute(null)
         };
     }
 
@@ -665,36 +777,103 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
         Error = null;
 
-        if (isNewSession)
+        // What was chosen about a stored input takes its place, so nothing is done once it was sent or removed elsewhere.
+        if (stored is { } input && chat.SavedInputs.All(entry => entry.Id != input.Id))
         {
-            await StartSession();
+            Error = "That input is no longer there.";
+            return;
         }
-        else if (when == SendWhen.Repeat)
+
+        switch (mode)
         {
-            await StartLoop();
+            case SubmitMode.Fork:
+                await StartSession();
+                break;
+            case SubmitMode.Queue or SubmitMode.Draft:
+                await Store(mode == SubmitMode.Queue);
+                break;
+            default:
+                if (startsChange)
+                {
+                    await StartChangeOfSubmitted();
+                }
+                else if (IsRepeating)
+                {
+                    await StartLoop();
+                }
+                else
+                {
+                    await SendOnce();
+                }
+
+                break;
         }
-        else
+    }
+
+    private async Task SendOnce()
+    {
+        bool commit = git.ShowVersion && commitsNow;
+        IsOpen = false;
+        // The list of stored inputs would hide what was sent.
+        chat.IsStoredInputsOpen = false;
+
+        if (UsesBox)
         {
-            bool queues = when == SendWhen.Next;
-            bool commit = queues ? commitsQueued : git.ShowVersion && commitsNow;
-            IsOpen = false;
+            await chat.SendTyped(commit, Composer());
+            return;
+        }
 
-            if (!queues)
-            {
-                // The list of stored inputs would hide what was sent.
-                chat.IsStoredInputsOpen = false;
-            }
+        await chat.SendPrompt(Written(SubmittedText), commit, Taken());
+    }
 
-            if (UsesBox)
-            {
-                Func<string, string> compose = Composer();
-                await (queues ? chat.QueueTyped(commit, compose) : chat.SendTyped(commit, compose));
-                return;
-            }
+    private async Task Store(bool queue)
+    {
+        bool commit = IsRepeating ? commitsRuns && git.ShowVersion : commitsQueued;
+        // A prompt of the user's own that holds nothing is no part of what is stored.
+        List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
+        // Where only a draft can be kept, nothing shows how it repeats, which therefore stays as it was.
+        LoopSettings? repeat = startsChange ? stored?.Repeat : null;
 
-            string text = SubmittedText;
-            Action? sent = Taken();
-            await (queues ? chat.QueuePrompt(text, commit, sent) : chat.SendPrompt(text, commit, sent));
+        if (IsRepeating && (repeat = Repetition()) is null)
+        {
+            return;
+        }
+
+        InputOptions Chosen(string text) => new() { Text = text, AutoCommit = commit, Parts = PromptPart.Kept(text, parts), Repeat = repeat is null ? null : repeat with { Prompt = text, Parts = PromptPart.Kept(text, parts), AutoCommit = commit } };
+
+        if (stored is { } input)
+        {
+            InputOptions options = Chosen(Written(SubmittedText));
+            await Request(async () => await (queue ? connection.QueueInput(workspace.Id, options, input.Id, CancellationToken.None) : connection.SaveInput(workspace.Id, options, input.Id, CancellationToken.None)), () => { });
+            return;
+        }
+
+        IsOpen = false;
+
+        if (UsesBox)
+        {
+            Func<string, string> compose = Composer();
+            await chat.StoreTyped(queue, typed => Chosen(compose(typed)));
+            return;
+        }
+
+        await chat.StorePrompt(queue, Chosen(SubmittedText), Taken());
+    }
+
+    // The files of a stored input go with whatever is made of it.
+    private string Written(string text) => string.Join('\n', (string[])[.. text.Length == 0 ? [] : (string[])[text], .. storedFiles.Select(path => $"Attached file: {path}")]);
+
+    // The loop as it is chosen, or null when that is not enough for one, which the panel then says.
+    private LoopSettings? Repetition()
+    {
+        try
+        {
+            return Loop.Build(DateTimeOffset.Now, SubmittedText);
+        }
+        catch (InvalidOperationException exception)
+        {
+            Error = exception.Message;
+            return null;
         }
     }
 
@@ -728,7 +907,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         IReadOnlyList<PromptPart> parts = Parts;
         // The box of a prompt that came from the message box holds what that does, also while it is left out.
         string custom = isOfBox ? chat.Input.Trim() : parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty;
-        return editor.Edit(parts, custom, isOfBox && chat.HasAttachments, edited =>
+        return editor.Edit(parts, custom, isOfBox && chat.HasAttachments || storedFiles.Count > 0, edited =>
         {
             if (mine == turn && isOpen)
             {
@@ -750,12 +929,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         changed?.Invoke(parts);
 
         // Attached files, which come and go with the message box, rule some choices out.
-        if (when == SendWhen.Repeat && !CanRepeat || when == SendWhen.Now && !CanSendNow && !CanChooseNow)
+        if (HasFiles)
         {
-            when = CanSendNow ? SendWhen.Now : SendWhen.Next;
+            repeats = false;
+            mode = mode == SubmitMode.Fork ? CanSendNow ? SubmitMode.Send : SubmitMode.Queue : mode;
         }
 
-        isNewSession = when == SendWhen.Now && (isNewSession && !HasFiles || !CanSendNow);
         ShowLabels();
         RaiseModes();
     }
@@ -767,7 +946,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             .. Parts.Select(part => new PromptLabel
             {
                 Title = part.Title,
-                Text = part.IsCustom && isOfBox ? string.Join('\n', new[] { part.Text }.Where(text => text.Length > 0).Concat(chat.Attachments.Select(attachment => $"Attached file: {attachment.Name}"))) : part.Text
+                Text = part.IsCustom ? string.Join('\n', new[] { part.Text }.Where(text => text.Length > 0).Concat((isOfBox ? chat.Attachments.Select(attachment => attachment.Name) : storedFiles.Select(path => Path.GetFileName(path))).Select(name => $"Attached file: {name}"))) : part.Text
             })
         ];
 
@@ -786,15 +965,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Action? sent = Taken();
         // A prompt of the user's own that holds nothing is no part of what is sent.
         List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
-        LoopSettings settings;
 
-        try
+        if (Repetition() is not { } settings)
         {
-            settings = Loop.Build(DateTimeOffset.Now, SubmittedText);
-        }
-        catch (InvalidOperationException exception)
-        {
-            Error = exception.Message;
             return;
         }
 
@@ -810,6 +983,39 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
             sent?.Invoke();
         });
+    }
+
+    private async Task StartChangeOfSubmitted()
+    {
+        if (HasFiles)
+        {
+            Error = "Attached files cannot start a change.";
+            return;
+        }
+
+        string typed = chat.Input;
+        string request = SubmittedText;
+        bool fromBox = UsesBox;
+        Action? sent = Taken();
+        WorkspaceInfo? made = null;
+        await Request(async () => made = await connection.StartChange(MainId, request, CancellationToken.None), () =>
+        {
+            if (fromBox)
+            {
+                Take(typed);
+            }
+
+            sent?.Invoke();
+            SessionMade?.Invoke(made!);
+        });
+    }
+
+    private async Task Discard(Guid inputId)
+    {
+        if (!await Attempt(() => connection.DiscardSavedInput(workspace.Id, inputId, CancellationToken.None)))
+        {
+            chat.Show(Error!);
+        }
     }
 
     /// <summary>

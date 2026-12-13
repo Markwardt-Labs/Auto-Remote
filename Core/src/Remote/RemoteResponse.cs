@@ -131,7 +131,7 @@ public sealed record RemoteResponse
     public string? CommitMessage { get; init; }
 
     /// <summary>
-    /// Gets the saved inputs, the queued ones first and then the others, the last saved first, answering <see cref="RemoteCommand.GetSavedInputs" />, <see cref="RemoteCommand.SaveInput" />, <see cref="RemoteCommand.QueueInput" />, <see cref="RemoteCommand.TranscribeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" />, <see cref="RemoteCommand.SetSavedInputAutoCommit" />, <see cref="RemoteCommand.MoveQueuedInput" /> or <see cref="RemoteCommand.EditQueuedInput" />.
+    /// Gets the saved inputs, the queued ones first and then the others, the last saved first, answering <see cref="RemoteCommand.GetSavedInputs" />, <see cref="RemoteCommand.SaveInput" />, <see cref="RemoteCommand.QueueInput" />, <see cref="RemoteCommand.TranscribeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" /> or <see cref="RemoteCommand.MoveQueuedInput" />.
     /// </summary>
     public IReadOnlyList<SavedInput>? SavedInputs { get; init; }
 
@@ -139,11 +139,6 @@ public sealed record RemoteResponse
     /// Gets the saved prompts a workspace offers, answering <see cref="RemoteCommand.GetSavedPrompts" />.
     /// </summary>
     public IReadOnlyList<SavedPrompt>? SavedPrompts { get; init; }
-
-    /// <summary>
-    /// Gets the saved input that was taken, answering <see cref="RemoteCommand.TakeSavedInput" />.
-    /// </summary>
-    public SavedInput? SavedInput { get; init; }
 
     /// <summary>
     /// Gets the errors of the workspace, the newest first, answering <see cref="RemoteCommand.GetErrors" />.

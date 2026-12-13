@@ -76,7 +76,7 @@ public sealed class QueuedLoopTests
     }
 
     [Fact]
-    public async Task AWaitingRunGivesItsPlaceToAQueuedInputAndTakesANewOneOnceThatIsDone()
+    public async Task AWaitingRunGivesItsPlaceToWhatGoesFirstAndTakesANewOneOnceThatIsDone()
     {
         TaskCompletionSource<bool> second = new(TaskCreationOptions.RunContinuationsAsynchronously);
         queue.Setup(x => x.Submit(workspace.Id, "again", WorkSource.Loop, It.IsAny<CancellationToken>())).ReturnsAsync(() => new WorkTicket(true, Interlocked.Increment(ref submitted) == 1 ? started.Task : second.Task));

@@ -1055,7 +1055,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string[] first = Done();
             string Heading() => screen.Named<TextBlock>("SendOptionsCommitHeading").Text!;
             string repeating = Heading();
-            options.IsNext = true;
+            options.IsQueue = true;
+            options.IsOnce = true;
             screen.Settle();
             string[] headings = [repeating, Heading()];
             options.IsRepeat = true;
@@ -2605,7 +2606,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Click(window, confirm);
             Wait(() => options.IsOpen && options.ConfirmCommand.CanExecute(null), 10000);
             screen.Settle();
-            bool[] continued = [!panel.IsVisible, MadeOf(screen, "SendOptionsPanel") == $"{offered[0].Name} + {offered[1].Name} + Custom", options.IsNow, sent.Count == 0];
+            bool[] continued = [!panel.IsVisible, MadeOf(screen, "SendOptionsPanel") == $"{offered[0].Name} + {offered[1].Name} + Custom", options.IsSend, sent.Count == 0];
             string[] titleProblems = screen.Misplaced(screen.Named<Border>("SendOptionsCard"));
 
             window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
@@ -2683,10 +2684,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Settle();
             shown.Add($"toggle that is on {Over(hidden)}");
             screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
-            Wait(() => screen.Window.GetVisualDescendants().OfType<TouchButton>().Any(button => button.Name == "LoadStoredInputButton" && button.IsEffectivelyVisible), 5000);
+            Wait(() => screen.Window.GetVisualDescendants().OfType<TouchButton>().Any(button => button.Name == "OpenStoredInputButton" && button.IsEffectivelyVisible), 5000);
             screen.Settle();
             // The whole card highlights, not only the part that takes the input.
-            TouchButton load = screen.Named<TouchButton>("LoadStoredInputButton");
+            TouchButton load = screen.Named<TouchButton>("OpenStoredInputButton");
             string part = Over(load);
             Avalonia.Media.Color card = ((Avalonia.Media.ISolidColorBrush)screen.Named<Border>("StoredInput").Background!).Color;
             shown.Add($"stored input {(card == Of("Hover") ? "Hover" : card.ToString())} {(part == Avalonia.Media.Colors.Transparent.ToString() ? "alone" : part)}");
@@ -2752,7 +2753,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Settle();
             bool opened = ToolTip.GetIsOpen(labels[2]);
             // The next press anywhere closes it, which a finger has no other way to do.
-            Click(window, screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<TextBlock>().First(block => block.Text == "When"));
+            Click(window, screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<TextBlock>().First(block => block.Text == "Repeat"));
             screen.Settle();
             bool[] tapped = [opened, !ToolTip.GetIsOpen(labels[2]), options.IsOpen];
 
@@ -2813,7 +2814,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             RightClick(WindowOf(review), review);
             screen.Settle();
             SendOptionsViewModel panel = model.Active!.SendOptions;
-            bool opened = panel.IsOpen && panel.IsNow && MadeOf(screen, "SendOptionsPanel") == "Review" && !PanelShows(screen, "review it");
+            bool opened = panel.IsOpen && panel.IsSend && MadeOf(screen, "SendOptionsPanel") == "Review" && !PanelShows(screen, "review it");
             panel.IsRepeat = true;
             screen.Settle();
             Grid shown = screen.Named<Grid>("SendOptionsPanel");
@@ -2823,7 +2824,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool fixedPrompt = !shown.GetVisualDescendants().OfType<RadioButton>().Any(radio => radio.IsEffectivelyVisible && radio.Content is "Review" or "Expand" or "Custom") && !shown.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.AcceptsReturn);
             panel.Loop.SelectedCondition = panel.Loop.Conditions.Single(choice => choice.Condition == LoopCondition.UntilTime);
             screen.Settle();
-            bool timePicker = Shown<TimePicker>();
+            bool timePicker = Shown<DatePicker>() && Shown<TimePicker>();
             panel.Loop.SelectedCondition = panel.Loop.Conditions.Single(choice => choice.Condition == LoopCondition.UntilWindow);
             screen.Settle();
             bool windowPicker = shown.GetVisualDescendants().OfType<ComboBox>().Any(box => box.IsEffectivelyVisible && box.ItemsSource is IReadOnlyList<string>);
@@ -2835,7 +2836,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool[] looping = [Find("Cancel the loop") is not null, Indicator(), model.Active.LoopTip.Contains("2 runs so far", StringComparison.Ordinal)];
             model.Active.OpenSendOptionsCommand.Execute(null);
             screen.Settle();
-            bool repeat = shown.GetVisualDescendants().OfType<RadioButton>().Single(radio => Equals(radio.Content, "Repeat")).IsEffectivelyEnabled;
+            bool repeat = Within<RadioButton>(screen, "SendOptionsPanel", "SendRepeating").IsEffectivelyEnabled;
             panel.CancelCommand.Execute(null);
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id });
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
@@ -2967,12 +2968,12 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             Wait(() => panel.ConfirmCommand.CanExecute(null), 10000);
             screen.Settle();
-            return (panel.IsOpen, panel.IsNow, MadeOf(screen, "SendOptionsPanel"), panel.ConfirmCommand.CanExecute(null), PanelShows(screen, submitted), screen.Model.Active.Chat.Input);
+            return (panel.IsOpen, panel.IsSend, MadeOf(screen, "SendOptionsPanel"), panel.ConfirmCommand.CanExecute(null), PanelShows(screen, submitted), screen.Model.Active.Chat.Input);
         });
 
         Assert.Equal((true, true, kind, true, false, typed), (open, now, shownKind, ready, showsContent, input));
         connection.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -2987,7 +2988,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         WorkspaceInfo workspace = Repository();
         List<string> did = [];
         connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback(() => did.Add("sent")).Returns(Task.CompletedTask);
-        connection.Setup(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).Callback(() => did.Add("queued")).ReturnsAsync([]);
+        connection.Setup(x => x.QueueInput(workspace.Id, new InputOptions { Text = "do it" }, null, It.IsAny<CancellationToken>())).Callback(() => did.Add("queued")).ReturnsAsync([]);
 
         if (gitWorks)
         {
@@ -3044,7 +3045,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         WorkspaceInfo workspace = Repository();
         List<string> did = [];
         connection.Setup(x => x.Prompt(workspace.Id, "do it", It.IsAny<CancellationToken>())).Callback(() => did.Add("sent")).Returns(Task.CompletedTask);
-        connection.Setup(x => x.QueueInput(workspace.Id, "do it", true, It.IsAny<CancellationToken>())).Callback(() => did.Add("queued")).ReturnsAsync([]);
+        connection.Setup(x => x.QueueInput(workspace.Id, new InputOptions { Text = "do it" }, null, It.IsAny<CancellationToken>())).Callback(() => did.Add("queued")).ReturnsAsync([]);
         connection.Setup(x => x.StartLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Callback((Guid _, LoopSettings settings, CancellationToken _) => did.Add($"looped {settings.IntervalSeconds / 60}")).Returns(Task.CompletedTask);
 
         (bool tookKeyboard, bool open, bool gaveBack, string input) = await fixture.Run(() =>
@@ -3066,7 +3067,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             switch (how)
             {
                 case "enter on a choice":
-                    RadioButton next = card.GetVisualDescendants().OfType<RadioButton>().Single(radio => Equals(radio.Content, "Next"));
+                    RadioButton next = card.GetVisualDescendants().OfType<RadioButton>().Single(radio => Equals(radio.Content, "Queue"));
                     next.Focus();
                     next.IsChecked = true;
                     break;
@@ -3132,7 +3133,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             // The panel takes the keyboard once it shows, which must not happen after the box was chosen.
             Border card = screen.Named<Border>("SendOptionsCard");
             Wait(() => card.IsFocused, 10000);
-            panel.IsNewSession = true;
+            panel.IsFork = true;
             Wait(() => panel.Targets.Count > 1, 10000);
             panel.Target = panel.Targets[1];
             panel.Name = "docs";
@@ -4425,7 +4426,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_OffersStoredInputsWhileTheMessageBoxIsEmptyAndSaveDraftOnceSomethingIsTypedAndListsDraftsNewestFirst()
+    public async Task HomeView_OffersStoredInputsWhileTheMessageBoxIsEmptyAndListsDraftsNewestFirst()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
         SavedInput older = new() { Id = Guid.NewGuid(), Text = "older text", Time = DateTimeOffset.UtcNow.AddHours(-2) };
@@ -4445,7 +4446,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             window.Show();
             TouchButton? Find(string tip) => window.GetVisualDescendants().OfType<TouchButton>().FirstOrDefault(button => button.IsEffectivelyVisible && ToolTip.GetTip(button)?.ToString()?.StartsWith(tip, StringComparison.Ordinal) == true);
             bool Panel() => window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "Stored Inputs");
-            bool[] empty = [Find("Stored Inputs") is not null, Find("Save Draft") is null, Panel()];
+            bool[] empty = [Find("Stored Inputs") is not null, Panel()];
 
             model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -4455,7 +4456,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             model.Active.Chat.Input = "something";
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            bool[] typed = [Find("Stored Inputs") is null, Find("Save Draft") is not null, Find("Saved Prompts") is null, Panel()];
+            bool[] typed = [Find("Stored Inputs") is null, Find("Saved Prompts") is null, Panel()];
             model.Active.Chat.Input = string.Empty;
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             bool[] closed = [Find("Stored Inputs") is not null, Panel()];
@@ -4463,10 +4464,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (empty, typed, listed, order, closed);
         });
 
-        Assert.Equal([true, true, false], empty);
+        Assert.Equal([true, false], empty);
         Assert.True(listed);
         Assert.Equal(["newer text", "older text"], order);
-        Assert.Equal([true, true, true, false], typed);
+        Assert.Equal([true, true, false], typed);
         Assert.Equal([true, false], closed);
     }
 
@@ -4695,7 +4696,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             model.Active.Chat.Input = "do it";
             model.Active.OpenSendOptionsCommand.Execute(null);
             Settle();
-            model.Active.SendOptions.IsNewSession = true;
+            model.Active.SendOptions.IsFork = true;
             Settle();
             Grid panel = Named<Grid>("SendOptionsPanel");
             Assert.True(panel.IsEffectivelyVisible);
@@ -4866,7 +4867,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (shown, problems, box, above, across);
         });
 
-        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SaveDraftButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton"];
+        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton"];
         Assert.Equal(expected, shown);
         Assert.Empty(problems);
         Assert.True(box >= 70, $"The message box is {box} wide.");
@@ -5228,7 +5229,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             List<string> choices = [];
             List<string> problems = [];
 
-            foreach (Action choose in new Action[] { () => options.IsNow = true, () => options.IsNext = true, () => options.IsRepeat = true, () => { options.IsNow = true; options.IsNewSession = true; }, () => options.Target = options.Targets[1] })
+            foreach (Action choose in new Action[] { () => options.IsSend = true, () => options.IsQueue = true, () => { options.IsSend = true; options.IsRepeat = true; }, () => options.IsFork = true, () => options.Target = options.Targets[1], () => options.IsDraft = true })
             {
                 choose();
                 screen.Settle();
@@ -5240,38 +5241,46 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (confirms.ToArray(), choices.ToArray(), options.Targets.Select(found => found.Name).ToArray(), problems.ToArray());
         });
 
-        Assert.Equal(["Send", "Queue", "Start Loop", "Start Session", "Delegate Task"], confirms);
-        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate"], choices);
+        Assert.Equal(["Send", "Queue", "Start Loop", "Start Session", "Delegate Task", "Save Draft"], confirms);
+        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate", "Commit,Don't Commit*"], choices);
         Assert.Equal(["This Server", "a-server-with-a-rather-long-name", "Any Server"], targets);
         Assert.Empty(problems);
     }
 
     [Theory]
-    [InlineData("LoadStoredInputButton", false, true)]
-    [InlineData("StoredInputTime", false, true)]
-    [InlineData("LoadStoredInputButton", true, false)]
-    [InlineData("StoredInputTime", true, false)]
-    public async Task StoredInputs_ARightClickAnywhereOnADraftOpensSendOptionsOnIt(string clicked, bool queued, bool opens)
+    [InlineData(360, false)]
+    [InlineData(360, true)]
+    [InlineData(1280, false)]
+    [InlineData(1280, true)]
+    public async Task StoredInputs_ClickingACardOpensSendOptionsOnItWithEverythingOnScreen(int width, bool queued)
     {
         WorkspaceInfo workspace = Repository();
-        SavedInput input = queued ? Queued("fix it") : Kept("fix it");
+        SavedInput input = (queued ? Queued("fix it\nAttached file: /data/0123abcd-a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt") : Kept("fix it")) with { Repeat = queued ? null : new LoopSettings { Prompt = "fix it", Condition = LoopCondition.UntilTime, Until = DateTimeOffset.Now.AddDays(1) } };
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([input]);
         connection.Setup(x => x.GetUsage(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
 
-        (bool open, string made) = await fixture.Run(() =>
+        (bool[] shown, string text, string confirm, string[] problems) = await fixture.Run(() =>
         {
-            using Screen screen = new(connection.Object, 1280);
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
             screen.Settle();
-            RightClick(screen.Window, screen.Named<Control>(clicked));
+            Click(screen.Window, screen.Named<TextBlock>("StoredInputText"));
+            SendOptionsViewModel options = screen.Model.Active.SendOptions;
+            Wait(() => options.ConfirmCommand.CanExecute(null), 5000);
             screen.Settle();
-            bool open = screen.Named<Grid>("SendOptionsPanel").IsEffectivelyVisible;
-            return (open, string.Join(',', screen.Model.Active.SendOptions.PromptLabels.Select(label => label.Text)));
+            bool[] shown = [
+                screen.Named<Grid>("SendOptionsPanel").IsEffectivelyVisible,
+                Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText").IsEffectivelyVisible,
+                Within<TextBlock>(screen, "SendOptionsPanel", "SendOptionsFiles").IsEffectivelyVisible,
+                screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<DatePicker>().Any(picker => picker.IsEffectivelyVisible)
+            ];
+            return (shown, Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText").Text!, $"{screen.Named<Button>("SendOptionsConfirm").Content}", screen.Misplaced(screen.Named<Border>("SendOptionsCard")));
         });
 
-        Assert.Equal(opens, open);
-        Assert.Equal(opens ? "fix it" : string.Empty, opens ? made : string.Empty);
-        connection.Verify(x => x.TakeSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal([true, true, queued, !queued], shown);
+        Assert.Equal(("fix it", queued ? "Queue" : "Save Draft"), (text, confirm));
+        Assert.Empty(problems);
+        connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -5282,19 +5291,19 @@ public sealed class ViewTests(HeadlessFixture fixture)
         WorkspaceInfo workspace = Repository();
         SavedInput queued = Queued("queued one that goes on for long enough to need a second line also on the widest of the screens it is tried on, and a third on a phone");
         SavedInput attached = Queued("look at this\nAttached file: /data/0123abcd-a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt");
-        SavedInput kept = Kept("kept");
+        SavedInput kept = Kept("kept") with { Repeat = new LoopSettings { Prompt = "kept", Condition = LoopCondition.Runs, Runs = 3 } };
         SavedInput also = new() { Id = Guid.NewGuid(), Text = "also kept", Time = DateTimeOffset.UtcNow };
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([queued, attached, kept, also]);
 
-        (string[] headings, string[] queue, string[] drafts, string[] actions, bool[] commits, double[] sizes, string[] texts, bool below, string[] problems, string taken) = await fixture.Run(() =>
+        (string[] headings, string[] queue, string[] drafts, string[] actions, double[] sizes, string[] texts, bool below, string[] problems, string taken) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             Tell(workspace.Id, new Agenda
             {
                 Items =
                 [
-                    new AgendaItem { Kind = AgendaKind.Queued, Id = queued.Id, Title = "queued one", Waiting = "it could not be sent" },
-                    new AgendaItem { Kind = AgendaKind.Loop, Title = "Loop: check the work" }
+                    new AgendaItem { Kind = AgendaKind.Loop, Title = "Loop: check the work" },
+                    new AgendaItem { Kind = AgendaKind.Queued, Id = queued.Id, Title = "queued one", Waiting = "it could not be sent" }
                 ]
             });
             screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
@@ -5312,23 +5321,22 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Border[] inputs = [.. Cards(queuedList).Concat(Cards(draftList)).Where(card => card.Name == "StoredInput")];
             // The buttons of an input are the same wherever it is listed.
             string[] actions = [.. inputs.Select(card => string.Join(',', card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction")).Select(button => button.Classes.Last(name => name.EndsWith("Saved", StringComparison.Ordinal) || name.StartsWith("saved", StringComparison.Ordinal) || name.StartsWith("move", StringComparison.Ordinal) || name == "editQueued"))))];
-            bool[] commits = [.. inputs.Select(card => card.GetVisualDescendants().OfType<TouchButton>().Single(button => button.Classes.Contains("savedCommit")).Classes.Contains("toggled"))];
             double[] sizes = [.. inputs.SelectMany(card => card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible && button.Classes.Contains("cardAction"))).SelectMany(button => new[] { button.Bounds.Width, button.Bounds.Height }).Distinct()];
             string[] texts = Texts(panel);
             bool below = Top(queuedList) < Top(screen.Named<StackPanel>("DraftsHeading")) && Top(screen.Named<StackPanel>("DraftsHeading")) < Top(draftList);
             string[] problems = screen.Misplaced(panel);
-            TouchButton load = Cards(draftList)[0].GetVisualDescendants().OfType<TouchButton>().Single(button => button.Name == "LoadStoredInputButton");
-            // The whole width of a card takes the input, not the words alone.
-            string taken = $"{load.Command == screen.Model.Active.Chat.LoadSavedInputCommand} {((SavedInput)load.CommandParameter!).Text} {load.Bounds.Width >= Cards(draftList)[0].Bounds.Width - 3}";
-            return (headings, queue, drafts, actions, commits, sizes, texts, below, problems, taken);
+            TouchButton load = Cards(draftList)[0].GetVisualDescendants().OfType<TouchButton>().Single(button => button.Name == "OpenStoredInputButton");
+            // The whole width of a card opens the input, not the words alone.
+            string taken = $"{load.Command == screen.Model.Active.OpenStoredCommand} {((SavedInput)load.CommandParameter!).Text} {load.Bounds.Width >= Cards(draftList)[0].Bounds.Width - 3}";
+            return (headings, queue, drafts, actions, sizes, texts, below, problems, taken);
         });
 
         Assert.Equal(["Queued 2", "Drafts 2"], headings);
-        Assert.Equal(["StoredInput queued", "StoredInput look", "AutomaticItem Loop:"], queue);
+        Assert.Equal(["AutomaticItem Loop:", "StoredInput queued", "StoredInput look"], queue);
         Assert.Equal(["StoredInput kept", "StoredInput also"], drafts);
-        // A queued input can be moved and edited, and a draft can also be queued.
-        Assert.Equal(["moveUp,moveDown,editQueued,savedCommit,runSaved,deleteSaved", "moveUp,moveDown,editQueued,savedCommit,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved", "savedCommit,queueSaved,runSaved,deleteSaved"], actions);
-        Assert.Equal([true, true, false, true], commits);
+        // A queued input can be moved, and everything else is chosen in Send Options.
+        Assert.Equal(["moveUp,moveDown,deleteSaved", "moveUp,moveDown,deleteSaved", "deleteSaved", "deleteSaved"], actions);
+        Assert.Contains("Repeats · 3 runs", texts);
         Assert.Equal([32], sizes);
         Assert.Contains("it could not be sent", texts);
         Assert.Contains("a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt", texts);
@@ -5341,14 +5349,14 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1280)]
-    public async Task StoredInputs_MoveQueuedInputsAndEditOneInADialogOverTheList(int width)
+    public async Task StoredInputs_MoveQueuedInputsAndLeaveTheTimeItsWidth(int width)
     {
         Repository();
         SavedInput first = Queued(string.Join(' ', Enumerable.Repeat("a long queued input", 40)));
         SavedInput second = Queued("second\nAttached file: /data/0123abcd-a-file-with-a-very-long-name-that-cannot-fit-in-one-line-of-a-phone.txt");
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([first, second]);
 
-        (string enabled, string shown, string[] problems, bool closed, bool oneLine) = await fixture.Run(() =>
+        (string enabled, string[] problems, bool oneLine) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             screen.Model.Active!.Chat.ToggleStoredInputsCommand.Execute(null);
@@ -5358,24 +5366,14 @@ public sealed class ViewTests(HeadlessFixture fixture)
             string enabled = string.Join(' ', new[] { "moveUp", "moveDown" }.Select(name => string.Join(',', Buttons(name).Select(button => button.IsEffectivelyEnabled))));
             TouchButton up = Buttons("moveUp")[1];
             up.Command!.Execute(up.CommandParameter);
-            TouchButton edit = Buttons("editQueued")[1];
-            edit.Command!.Execute(edit.CommandParameter);
-            screen.Settle();
-            Border dialog = screen.Named<Border>("EditQueuedInputDialog");
-            string shown = $"{dialog.IsEffectivelyVisible} {screen.Named<TextBox>("EditQueuedText").Text} {screen.Named<TextBlock>("EditQueuedFiles").IsEffectivelyVisible} {screen.Named<TextBlock>("EditQueuedError").IsEffectivelyVisible} {screen.Named<TouchButton>("SaveEditQueuedButton").IsEffectivelyEnabled}";
-            string[] problems = [.. screen.Misplaced(panel), .. screen.Misplaced(dialog)];
-            TouchButton cancel = screen.Named<TouchButton>("CancelEditQueuedButton");
-            cancel.Command!.Execute(null);
             screen.Settle();
             // The buttons leave the time its width, however many there are.
             bool oneLine = panel.GetVisualDescendants().OfType<TextBlock>().Where(block => block.Name == "StoredInputTime").All(block => block.Bounds.Height < 20);
-            return (enabled, shown, problems, !dialog.IsEffectivelyVisible, oneLine);
+            return (enabled, screen.Misplaced(panel), oneLine);
         });
 
         Assert.Equal("False,True True,False", enabled);
-        Assert.Equal("True second True False True", shown);
         Assert.Empty(problems);
-        Assert.True(closed);
         Assert.True(oneLine);
         connection.Verify(x => x.MoveQueuedInput(It.IsAny<Guid>(), second.Id, -1, It.IsAny<CancellationToken>()), Times.Once);
     }

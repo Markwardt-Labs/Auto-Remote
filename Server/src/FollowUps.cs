@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Schedules what a workspace does by itself and follows its work. Each chat does one thing at a time, in this order: the commit of work that ended, work that is tried again, bringing in other work, the queued inputs and the runs of a loop. The AI is trusted: nothing waits for approval and work it could not finish holds nothing else up. Only the user's stop does, and an error, either of which holds everything until the user resumes it.
+/// Schedules what a workspace does by itself and follows its work. Each chat does one thing at a time, in this order: the commit of work that ended, work that is tried again, bringing in other work, the runs of a loop and the queued inputs. A loop holds the queue until it ends, and a queued input that is repeated starts one when its turn comes. The AI is trusted: nothing waits for approval and work it could not finish holds nothing else up. Only the user's stop does, and an error, either of which holds everything until the user resumes it.
 /// </summary>
 internal interface IFollowUps : IWorkCompletion
 {
@@ -34,7 +34,7 @@ internal interface IFollowUps : IWorkCompletion
     void Disarm(Guid id);
 
     /// <summary>
-    /// Checks whether something of a workspace goes before the next run of its loop: a commit, work to try again or a queued input.
+    /// Checks whether something of a workspace goes before the next run of its loop: a commit or work to try again.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <returns><see langword="true" /> if something does.</returns>
@@ -65,20 +65,14 @@ internal interface IFollowUps : IWorkCompletion
     Task<T> SendToCommit<T>(Guid id, Func<Task<T>> send);
 
     /// <summary>
-    /// Queues an input. One that is to be committed has the work under way committed before it too, so the two stay apart, unless the user turned that work's commit off, or it is a queued step that is kept uncommitted to go with the next.
+    /// Queues an input. One that is to be committed has the work under way committed before it too, so the two stay apart, unless a loop runs, whose own choice stands, the user turned that work's commit off, or it is a queued step that is kept uncommitted to go with the next.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
-    /// <param name="text">The input.</param>
-    /// <param name="autoCommit">Whether its changes are committed after it.</param>
+    /// <param name="input">The input and what was chosen about it.</param>
+    /// <param name="replaced">The stored input it takes the place of, or <see langword="null" /> for a new one.</param>
     /// <param name="cancellation">Cancels the write.</param>
     /// <returns>The saved inputs now.</returns>
-    Task<IReadOnlyList<SavedInput>> Queue(Guid id, string text, bool autoCommit, CancellationToken cancellation);
-
-    /// <summary>
-    /// Takes note that an input that is already queued is now to be committed: the work under way is then committed before it, as when it is queued that way.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    void CommitBefore(Guid id);
+    Task<IReadOnlyList<SavedInput>> Queue(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation);
 
     /// <summary>
     /// Looks again after queued inputs were removed or changed: a commit turned on only for what was queued goes off once nothing queued is to be committed.
@@ -525,9 +519,9 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<SavedInput>> Queue(Guid id, string text, bool autoCommit, CancellationToken cancellation)
+    public async Task<IReadOnlyList<SavedInput>> Queue(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation)
     {
-        if (autoCommit && !string.IsNullOrWhiteSpace(text))
+        if (input.AutoCommit && !string.IsNullOrWhiteSpace(input.Text) && loops.Get(id) is null)
         {
             // Before the input is there to be sent, so the work under way cannot end in between.
             ArmForQueue(id);
@@ -537,7 +531,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         try
         {
-            saved = await savedInputs.Queue(id, text, autoCommit, cancellation);
+            saved = await savedInputs.Queue(id, input, replaced, cancellation);
         }
         catch
         {
@@ -545,15 +539,13 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             throw;
         }
 
+        if (replaced is not null)
+        {
+            Reconsider(id);
+        }
+
         Wake();
         return saved;
-    }
-
-    /// <inheritdoc />
-    public void CommitBefore(Guid id)
-    {
-        ArmForQueue(id);
-        Wake();
     }
 
     /// <inheritdoc />
@@ -861,7 +853,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
         }
 
-        return savedInputs.Waiting.Contains(id);
+        return false;
     }
 
     /// <inheritdoc />
@@ -2222,7 +2214,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     await Attend(id, () => LookAround(id));
                 }
 
-                // A commit that is due goes first, then work that is tried again, then the queued inputs.
+                // A commit that is due goes first, then work that is tried again, then the queued inputs, which a loop holds until it ends.
                 foreach (Guid id in due)
                 {
                     await Attend(id, () => CommitWhenOver(id));
@@ -2490,6 +2482,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         bool Wanted()
         {
+            if (loops.Get(id) is not null)
+            {
+                return false;
+            }
+
             lock (gate)
             {
                 return !following.TryGetValue(id, out Following? entry) || entry.Retry is null && !entry.IsAwaited && (entry.HoldUntil is not { } until || until <= DateTimeOffset.UtcNow);
@@ -2515,8 +2512,13 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         try
         {
-            await savedInputs.SendNext(id, async input =>
+            bool sent = await savedInputs.SendNext(id, async input =>
             {
+                if (input.Repeat is { } repeat)
+                {
+                    return await Repeat(workspace, input, repeat);
+                }
+
                 IReadOnlyList<Contributor> queuedBy = [new Contributor { Guest = input.Sender }];
                 step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit, Sender = queuedBy.Label };
                 Expect(id, step);
@@ -2533,12 +2535,17 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     await credits.Withdraw(id, tickets);
                     throw;
                 }
+
+                return true;
             }, stopping);
 
             if (step is not null)
             {
                 Sent(id, step.Id);
+            }
 
+            if (sent)
+            {
                 lock (gate)
                 {
                     Following entry = Entry(id);
@@ -2561,7 +2568,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
 
             // Work that got there first is not a failure, and the input is sent once it is over. Otherwise it stays queued where it is.
-            if (IsError(id))
+            // A loop started meanwhile is not an error either: a queued one waits for it.
+            if (IsError(id) && (step is not null || loops.Get(id) is null))
             {
                 PauseOnError(id, "A queued input could not be sent", exception.Message);
             }
@@ -2579,6 +2587,37 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             Keep();
             Wake();
         }
+    }
+
+    // Starts the loop a queued input is repeated as, which is from whoever queued it. One whose end passed while it waited can no longer run as it was chosen, so it is set aside.
+    private async Task<bool> Repeat(WorkspaceInfo workspace, SavedInput input, LoopSettings repeat)
+    {
+        Guid id = workspace.Id;
+
+        if (repeat is { Condition: LoopCondition.UntilTime, Until: { } until } && until <= DateTimeOffset.UtcNow)
+        {
+            prompts.NoteNotice(id, "A queued loop was moved to the drafts: its end time passed before its turn.");
+            return false;
+        }
+
+        if (workspace.Side is not null && reopen is not null)
+        {
+            await reopen(id);
+        }
+
+        IReadOnlyList<Contributor> previous = credits is null ? [] : await credits.RecordLoop(id, new Contributor { Guest = input.Sender }, true);
+
+        try
+        {
+            await loops.Start(id, repeat, stopping);
+        }
+        catch when (credits is not null)
+        {
+            await credits.SetLoop(id, previous);
+            throw;
+        }
+
+        return true;
     }
 
     // Whether a send that failed is an error: not when other work got there first, or when the usage limit or a server update holds the workspace.

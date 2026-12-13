@@ -90,8 +90,8 @@ public sealed class AgendaServiceTests
 
         Agenda current = await Get();
 
-        Assert.Equal([AgendaKind.Commit, AgendaKind.Retry, AgendaKind.BringIn, AgendaKind.DelegatedResults, AgendaKind.Queued, AgendaKind.Queued, AgendaKind.Loop], current.Items.Select(item => item.Kind).ToList());
-        Assert.Equal("first", current.Items[4].Title);
+        Assert.Equal([AgendaKind.Commit, AgendaKind.Retry, AgendaKind.BringIn, AgendaKind.DelegatedResults, AgendaKind.Loop, AgendaKind.Queued, AgendaKind.Queued], current.Items.Select(item => item.Kind).ToList());
+        Assert.Equal("first", current.Items[5].Title);
         Assert.True(current.IsPending);
         Assert.Equal("Waiting for delegated tasks · 4 up next", current.Status);
     }

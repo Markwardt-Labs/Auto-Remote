@@ -39,7 +39,30 @@ internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail =
     public bool HasAttachments => Attachments.Length > 0;
 
     /// <summary>
+    /// Gets how the input is repeated once it runs, or an empty text when it is sent once.
+    /// </summary>
+    public string Repeat => Input.Repeat is not { } repeat ? string.Empty : repeat.Condition switch
+    {
+        LoopCondition.UntilTime when repeat.Until is { } until => $"Repeats · until {until.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)}",
+        LoopCondition.ForDuration when repeat.DurationSeconds is { } seconds => $"Repeats · {Length(seconds)}",
+        LoopCondition.Runs when repeat.Runs is { } runs => $"Repeats · {runs} {(runs == 1 ? "run" : "runs")}",
+        LoopCondition.UntilWindow => $"Repeats · until {repeat.Window} {repeat.Percent:0.#}%",
+        _ => "Repeats"
+    };
+
+    /// <summary>
+    /// Gets a value indicating whether the input is repeated.
+    /// </summary>
+    public bool IsRepeated => Input.Repeat is not null;
+
+    /// <summary>
     /// Gets a value indicating whether there is anything to say about why it waits.
     /// </summary>
     public bool HasDetail => Detail.Length > 0;
+
+    private string Length(int seconds) => string.Join(' ', new[]
+    {
+        seconds >= 3600 ? $"{seconds / 3600} h" : null,
+        seconds % 3600 >= 60 ? $"{seconds % 3600 / 60} min" : null
+    }.OfType<string>());
 }

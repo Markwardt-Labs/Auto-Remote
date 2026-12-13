@@ -38,7 +38,7 @@ public sealed class ChatViewModelTests
 
         if (fails)
         {
-            connection.Setup(x => x.QueueInput(workspaceId, "keep going", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("No."));
+            connection.Setup(x => x.QueueInput(workspaceId, new InputOptions { Text = "keep going" }, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("No."));
         }
 
         chat.Input = "keep going";
@@ -49,7 +49,7 @@ public sealed class ChatViewModelTests
         await Task.Delay(50);
 
         Assert.Equal((false, fails ? "keep going" : string.Empty), (chat.IsAskingOverLimit, chat.Input));
-        connection.Verify(x => x.QueueInput(workspaceId, "keep going", true, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.QueueInput(workspaceId, new InputOptions { Text = "keep going" }, null, It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.PromptOverLimit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -321,83 +321,56 @@ public sealed class ChatViewModelTests
     private SavedInput Saved(string text, int minutes = 0) => new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UnixEpoch.AddMinutes(minutes) };
 
     [Fact]
-    public void HasText_OffersSavingWhileTextIsTypedAndOtherwiseLoading()
+    public void HasText_IsOnlyForTextThatSaysSomething()
     {
-        Assert.Equal((false, false), (chat.HasText, chat.SaveInputCommand.CanExecute(null)));
+        Assert.False(chat.HasText);
 
         chat.Input = "  ";
-        Assert.Equal((false, false), (chat.HasText, chat.SaveInputCommand.CanExecute(null)));
+        Assert.False(chat.HasText);
 
         chat.Input = "later";
-        Assert.Equal((true, true), (chat.HasText, chat.SaveInputCommand.CanExecute(null)));
+        Assert.True(chat.HasText);
     }
 
-    [Fact]
-    public async Task SaveInput_SavesTheTextOnTheServerShowsTheListAndClearsTheMessageBox()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StoreTyped_StoresTheTextOnTheServerAndClearsTheMessageBox(bool queue)
     {
         SavedInput entry = Saved("later");
-        connection.Setup(x => x.SaveInput(workspaceId, "later", true, It.IsAny<CancellationToken>())).ReturnsAsync([entry]);
+        connection.Setup(x => x.SaveInput(workspaceId, new InputOptions { Text = "later" }, null, It.IsAny<CancellationToken>())).ReturnsAsync([entry]);
+        connection.Setup(x => x.QueueInput(workspaceId, new InputOptions { Text = "later" }, null, It.IsAny<CancellationToken>())).ReturnsAsync([entry]);
+        int started = 0;
+        chat.PromptStarted += () => started++;
         chat.Input = "later";
 
-        chat.SaveInputCommand.Execute(null);
-        await Until(() => chat.Input.Length == 0);
+        await chat.StoreTyped(queue, text => new InputOptions { Text = text });
 
-        Assert.Equal([entry], chat.SavedInputs);
-        Assert.True(chat.HasDrafts);
-        Assert.Equal(entry, Assert.Single(chat.Drafts).Input);
+        Assert.Equal((string.Empty, queue ? 1 : 0), (chat.Input, started));
+        // What is queued may be sent before this is answered, so only what the server tells lists it.
+        Assert.Equal(queue ? [] : [entry], chat.SavedInputs);
     }
 
-    [Fact]
-    public async Task SaveInput_KeepsTheTextAndShowsTheErrorWhenTheServerRefuses()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StorePrompt_RunsWhatFollowsOnlyOnceTheServerHasIt(bool refused)
     {
-        connection.Setup(x => x.SaveInput(workspaceId, "later", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The input is too long."));
-        chat.Input = "later";
+        if (refused)
+        {
+            connection.Setup(x => x.SaveInput(workspaceId, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The input is too long."));
+        }
+        else
+        {
+            connection.Setup(x => x.SaveInput(workspaceId, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).ReturnsAsync([Saved("later")]);
+        }
 
-        chat.SaveInputCommand.Execute(null);
-        await Until(() => chat.Error is not null);
-
-        Assert.Equal(("later", "The input is too long."), (chat.Input, chat.Error));
-        Assert.Empty(chat.SavedInputs);
-    }
-
-    [Fact]
-    public async Task LoadSavedInput_TakesTheEntryOffTheServerAndPutsItIntoTheMessageBoxAndClosesTheList()
-    {
-        SavedInput entry = Saved("later");
-        connection.Setup(x => x.TakeSavedInput(workspaceId, entry.Id, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
-        chat.ToggleStoredInputsCommand.Execute(null);
-        Assert.True(chat.IsStoredInputsOpen);
-
-        chat.LoadSavedInputCommand.Execute(entry);
-        await Until(() => chat.Input == "later");
-
-        Assert.False(chat.IsStoredInputsOpen);
-    }
-
-    [Fact]
-    public async Task LoadSavedInput_ReadsTheListAgainAndKeepsTheErrorWhenAnotherClientTookTheEntryFirst()
-    {
-        SavedInput gone = Saved("gone");
-        SavedInput left = Saved("left");
-        connection.Setup(x => x.TakeSavedInput(workspaceId, gone.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("That saved input is gone."));
-        connection.Setup(x => x.GetSavedInputs(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync([left]);
-
-        chat.LoadSavedInputCommand.Execute(gone);
-        await Until(() => chat.SavedInputs.Count == 1);
-
-        Assert.Equal(("", "That saved input is gone."), (chat.Input, chat.Error));
-        Assert.Equal([left], chat.SavedInputs);
-    }
-
-    [Fact]
-    public async Task LoadSavedInput_KeepsWhatWasTypedMeanwhileBehindTheLoadedText()
-    {
-        SavedInput entry = Saved("saved");
-        connection.Setup(x => x.TakeSavedInput(workspaceId, entry.Id, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        bool stored = false;
         chat.Input = "typed";
 
-        chat.LoadSavedInputCommand.Execute(entry);
-        await Until(() => chat.Input == "saved\ntyped");
+        await chat.StorePrompt(false, new InputOptions { Text = "later" }, () => stored = true);
+
+        Assert.Equal((!refused, refused ? "The input is too long." : null, "typed", refused ? 0 : 1), (stored, chat.Error, chat.Input, chat.SavedInputs.Count));
     }
 
     [Fact]

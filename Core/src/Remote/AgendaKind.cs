@@ -32,14 +32,14 @@ public enum AgendaKind
     DelegatedResults,
 
     /// <summary>
-    /// A queued input is sent.
-    /// </summary>
-    Queued,
-
-    /// <summary>
     /// The loop makes its next run.
     /// </summary>
     Loop,
+
+    /// <summary>
+    /// A queued input is sent.
+    /// </summary>
+    Queued,
 
     /// <summary>
     /// Work waits for the local AI.

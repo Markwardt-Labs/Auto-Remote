@@ -57,7 +57,7 @@ public sealed class SideSessionViewModelTests : IDisposable
     {
         model.Active!.Chat.Input = task;
         model.Active.OpenSendOptionsCommand.Execute(null);
-        Options.IsNewSession = true;
+        Options.IsFork = true;
     }
 
     private SessionEntry Row(string name) => model.Sessions.Entries.Single(entry => entry.Name == name);
@@ -188,7 +188,7 @@ public sealed class SideSessionViewModelTests : IDisposable
 
         NewSession(" do it ");
 
-        Assert.Equal((true, true, true, "Start Session"), (Options.IsOpen, Options.IsNewSession, Options.UseCurrentFiles, Options.ConfirmText));
+        Assert.Equal((true, true, true, "Start Session"), (Options.IsOpen, Options.IsFork, Options.UseCurrentFiles, Options.ConfirmText));
 
         // What main does after the panel opened leaves the choice alone.
         Working(main.Id, true);

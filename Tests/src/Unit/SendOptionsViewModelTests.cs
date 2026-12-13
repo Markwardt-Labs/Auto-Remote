@@ -41,6 +41,38 @@ public sealed class SendOptionsViewModelTests
 
     private void Server(WorkspaceState state) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = workspace.Id, State = state });
 
+    // What is stored from here on, in the queue or as a draft, in place of the given entry.
+    private List<InputOptions> Stored(bool queue, Guid? replaced)
+    {
+        List<InputOptions> stored = [];
+
+        if (queue)
+        {
+            connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), replaced, It.IsAny<CancellationToken>())).Callback((Guid _, InputOptions input, Guid? _, CancellationToken _) => stored.Add(input)).ReturnsAsync([]);
+        }
+        else
+        {
+            connection.Setup(x => x.SaveInput(workspace.Id, It.IsAny<InputOptions>(), replaced, It.IsAny<CancellationToken>())).Callback((Guid _, InputOptions input, Guid? _, CancellationToken _) => stored.Add(input)).ReturnsAsync([]);
+        }
+
+        return stored;
+    }
+
+    private void Tell(params SavedInput[] inputs) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspace.Id, SavedInputs = inputs });
+
+    private SavedInput Input(string text, bool queued = false) => new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, IsQueued = queued };
+
+    private async Task<(WorkspaceViewModel View, SendOptionsViewModel Options)> OpenedStored(SavedInput input)
+    {
+        WorkspaceViewModel view = await Started();
+        Tell(input);
+        view.OpenStoredCommand.Execute(input);
+        await Task.Delay(20);
+        return (view, view.SendOptions);
+    }
+
+    private void VerifyDiscarded(SavedInput input, Times times) => connection.Verify(x => x.DiscardSavedInput(workspace.Id, input.Id, It.IsAny<CancellationToken>()), times);
+
     // The client learns from the git status that the server does git work.
     private async Task GitWorks(WorkspaceViewModel view)
     {
@@ -56,13 +88,13 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task ItOpensOnSendingNowToThisChatKeepingTheChangesAndNamesWhatItSubmits()
+    public async Task ItOpensOnSendingOnceKeepingTheChangesAndNamesWhatItSubmits()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" do it ");
 
-        Assert.Equal((true, true, true, true, "Send"), (options.IsOpen, options.IsNow, options.IsThisChat, options.KeepsChanges, options.ConfirmText));
+        Assert.Equal((true, true, true, true, "Send"), (options.IsOpen, options.IsSend, options.IsOnce, options.KeepsChanges, options.ConfirmText));
         Assert.Equal("Custom", string.Join(" + ", options.PromptLabels.Select(label => label.Title)));
-        Assert.Equal((true, false, false, false), (options.ShowCommitChoice, options.ShowLoop, options.IsNewSession, options.HasUnavailableNote));
+        Assert.Equal((true, false, false, false), (options.ShowCommitChoice, options.ShowLoop, options.ShowSession, options.HasUnavailableNote));
 
         Confirm(options);
 
@@ -73,7 +105,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WhilePausedAtTheUsageLimit_ItOpensOnNextAndARepeatCanBeChosen()
+    public async Task WhilePausedAtTheUsageLimit_ItOpensOnQueueAndARepeatCanBeChosen()
     {
         WorkspaceViewModel view = await Started();
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = workspace.Id, LimitPause = new LimitPause { Window = "5 hours", PercentUsed = 99, MaxPercent = 95, PausedAt = DateTimeOffset.UnixEpoch, NextCheckAt = DateTimeOffset.UnixEpoch } });
@@ -82,11 +114,11 @@ public sealed class SendOptionsViewModelTests
 
         await view.SendOptions.Open();
 
-        Assert.Equal((true, true), (view.SendOptions.IsNext, view.SendOptions.CanRepeat));
+        Assert.Equal((true, true), (view.SendOptions.IsQueue, view.SendOptions.CanRepeat));
     }
 
     [Fact]
-    public async Task Now_AskedToCommitSendsThePromptSoThatItIs()
+    public async Task Send_AskedToCommitSendsThePromptSoThatItIs()
     {
         (_, SendOptionsViewModel options) = await Opened();
         options.CommitsAfter = true;
@@ -98,7 +130,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task Now_AskedToCommitStillIsOnceTheUserConfirmsStartingOverTheUsageLimit()
+    public async Task Send_AskedToCommitStillIsOnceTheUserConfirmsStartingOverTheUsageLimit()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened();
         connection.Setup(x => x.PromptWithCommit(workspace.Id, "do it", false, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("over", new LimitPause { Window = "5 hours", PercentUsed = 99, MaxPercent = 95, PausedAt = DateTimeOffset.UnixEpoch, NextCheckAt = DateTimeOffset.UnixEpoch }));
@@ -114,32 +146,34 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WhenDone_IsKeptForEachChoiceOfWhenAndStartsAsCommitOnlyForNext()
+    public async Task WhenDone_IsKeptApartForSendingForQueuingOrKeepingAndForTheRunsOfALoop()
     {
         (_, SendOptionsViewModel options) = await Opened();
         List<bool> commits = [options.CommitsAfter];
-        options.IsNext = true;
+        options.IsQueue = true;
         commits.Add(options.CommitsAfter);
         options.IsRepeat = true;
         commits.Add(options.CommitsAfter);
         options.CommitsAfter = true;
-        options.IsNow = true;
+        options.IsSend = true;
         commits.Add(options.CommitsAfter);
-        options.IsNext = true;
+        options.IsOnce = true;
+        commits.Add(options.CommitsAfter);
+        options.IsQueue = true;
         options.KeepsChanges = true;
+        options.IsDraft = true;
+        commits.Add(options.CommitsAfter);
         options.IsRepeat = true;
         commits.Add(options.CommitsAfter);
-        options.IsNext = true;
-        commits.Add(options.CommitsAfter);
 
-        Assert.Equal([false, true, false, false, true, false], commits);
+        Assert.Equal([false, true, false, true, false, false, true], commits);
     }
 
     [Fact]
     public async Task WhenDone_IsOnlyOfferedInARepositoryAndForThisChat()
     {
         (_, SendOptionsViewModel options) = await Opened();
-        options.IsNewSession = true;
+        options.IsFork = true;
         bool forSession = options.ShowCommitChoice;
 
         connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new GitStatus { IsRepo = false });
@@ -149,7 +183,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task Now_SaysThatItJoinsWorkThatIsCommittedAnyway()
+    public async Task Send_SaysThatItJoinsWorkThatIsCommittedAnyway()
     {
         (_, SendOptionsViewModel options) = await Opened();
         bool before = options.ShowJoinsCommit;
@@ -158,54 +192,122 @@ public sealed class SendOptionsViewModelTests
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AutoCommitChanged, WorkspaceId = workspace.Id, AutoCommit = AutoCommitState.On });
 
         Assert.Equal((false, true), (before, options.ShowJoinsCommit));
-        options.IsNext = true;
+        options.IsQueue = true;
         Assert.False(options.ShowJoinsCommit);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Next_QueuesWithTheChosenCommitSettingWhichStartsAsCommit(bool commit)
+    public async Task Queue_QueuesWithTheChosenCommitSettingWhichStartsAsCommit(bool commit)
     {
         (_, SendOptionsViewModel options) = await Opened("later");
-        options.IsNext = true;
+        options.IsQueue = true;
         Assert.Equal((true, true, "Queue"), (options.ShowCommitChoice, options.CommitsAfter, options.ConfirmText));
         options.CommitsAfter = commit;
         options.KeepsChanges = !commit;
 
         Confirm(options);
 
-        connection.Verify(x => x.QueueInput(workspace.Id, "later", commit, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.QueueInput(workspace.Id, new InputOptions { Text = "later", AutoCommit = commit }, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact]
-    public async Task Next_StartsFromWhatALoadedDraftKeeps()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Draft_KeepsWhatIsTypedWithItsAttachedFilesAndEmptiesTheBox(bool commit)
     {
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" later ");
+        connection.Setup(x => x.UploadAttachment(workspace.Id, "a.txt", It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync("/data/a.txt");
+        connection.Setup(x => x.SaveInput(workspace.Id, It.IsAny<InputOptions>(), null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        view.Chat.Attach("a.txt", new byte[] { 1 });
+        options.IsDraft = true;
+        options.CommitsAfter = commit;
+        options.KeepsChanges = !commit;
+        Assert.Equal("Save Draft", options.ConfirmText);
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        connection.Verify(x => x.SaveInput(workspace.Id, new InputOptions { Text = "later\nAttached file: /data/a.txt", AutoCommit = commit }, null, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((false, string.Empty, 0), (options.IsOpen, view.Chat.Input, view.Chat.Attachments.Count));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueAndDraft_CanBeRepeatedWithWhatIsTyped(bool queue)
+    {
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" check the logs ");
+        List<InputOptions> stored = Stored(queue, null);
+        options.IsQueue = queue;
+        options.IsDraft = !queue;
+        options.IsRepeat = true;
+        options.CommitsAfter = true;
+        options.Loop.SelectedCondition = options.Loop.Conditions.Single(choice => choice.Condition == LoopCondition.Runs);
+        options.Loop.Runs = 3;
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        InputOptions given = Assert.Single(stored);
+        Assert.Equal(("check the logs", true, "check the logs", true, LoopCondition.Runs, (int?)3), (given.Text, given.AutoCommit, given.Repeat!.Prompt, given.Repeat.AutoCommit, given.Repeat.Condition, given.Repeat.Runs));
+        Assert.Equal((null, null), (given.Parts, given.Repeat.Parts));
+        Assert.Equal(string.Empty, view.Chat.Input);
+        connection.Verify(x => x.StartLoop(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QueueAndDraft_CanBeRepeatedWithASavedPromptWhoseNameStaysKnown(bool queue)
+    {
+        SavedPrompt saved = new() { Id = Guid.NewGuid(), Name = "Review", Prompt = "review it" };
         WorkspaceViewModel view = await Started();
-        SavedInput draft = new() { Id = Guid.NewGuid(), Text = "kept", Time = DateTimeOffset.UtcNow, AutoCommit = false };
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, draft.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
-        view.Chat.LoadSavedInputCommand.Execute(draft);
+        SendOptionsViewModel options = view.SendOptions;
+        List<InputOptions> stored = Stored(queue, null);
+        List<IReadOnlyList<PromptPart>> taken = [];
+        await options.Open([PromptPart.From(saved)], taken.Add);
+        options.IsQueue = queue;
+        options.IsDraft = !queue;
+        options.IsRepeat = true;
 
-        await view.SendOptions.Open();
-        view.SendOptions.IsNext = true;
+        Confirm(options);
+        await Task.Delay(20);
 
-        Assert.True(view.SendOptions.KeepsChanges);
+        InputOptions given = Assert.Single(stored);
+        Assert.Equal(("review it", false, "review it"), (given.Text, given.AutoCommit, given.Repeat!.Prompt));
+        Assert.Equal([PromptPart.From(saved)], given.Parts!);
+        Assert.Equal([PromptPart.From(saved)], given.Repeat.Parts!);
+        Assert.Single(taken);
     }
 
     [Fact]
-    public async Task NewSession_CanOnlyBeChosenForNowAndLeavingNowGoesBackToThisChat()
+    public async Task Repeat_ThatIsNotEnoughForALoopKeepsThePanelWithWhatIsMissingAndStoresNothing()
+    {
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("go");
+        options.IsQueue = true;
+        options.IsRepeat = true;
+        options.Loop.IntervalMinutes = 2000;
+
+        Confirm(options);
+
+        Assert.Equal((true, "go", true), (options.IsOpen, view.Chat.Input, options.HasError));
+        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Fork_IsChosenFromAnyOtherAndHidesRepeatWhichStaysAsItWas()
     {
         (_, SendOptionsViewModel options) = await Opened();
-        options.IsNext = true;
-
-        options.IsNewSession = true;
-
-        Assert.Equal((false, false), (options.CanChooseNewSession, options.IsNewSession));
-        options.IsNow = true;
-        options.IsNewSession = true;
-        Assert.True(options.IsNewSession);
+        options.IsQueue = true;
         options.IsRepeat = true;
-        Assert.Equal((true, false), (options.IsThisChat, options.IsNewSession));
+
+        options.IsFork = true;
+
+        Assert.Equal((true, false, false, false, true, "Start Session"), (options.IsFork, options.ShowRepeat, options.ShowLoop, options.ShowCommitChoice, options.ShowSession, options.ConfirmText));
+        options.IsDraft = true;
+        Assert.Equal((true, true, true, false, "Save Draft"), (options.ShowRepeat, options.IsRepeat, options.ShowLoop, options.ShowSession, options.ConfirmText));
     }
 
     [Theory]
@@ -245,32 +347,44 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WithAttachedFilesOnlyThisChatNowOrNextIsOffered()
+    public async Task WithAttachedFilesNeitherRepeatNorForkIsOffered()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("go");
 
         view.Chat.Attach("a.txt", new byte[] { 1 });
         options.IsRepeat = true;
-        options.IsNewSession = true;
+        options.IsFork = true;
 
-        Assert.Equal((false, false, true, true), (options.CanRepeat, options.CanChooseNewSession, options.IsNow, options.IsThisChat));
-        Assert.Equal("Attached files can only be sent to this chat, now or next.", options.UnavailableNote);
-        options.IsNext = true;
+        Assert.Equal((false, false, true, true), (options.CanRepeat, options.CanFork, options.IsSend, options.IsOnce));
+        Assert.Equal("Attached files cannot be repeated or forked.", options.UnavailableNote);
+        options.IsDraft = true;
+        Assert.True(options.ConfirmCommand.CanExecute(null));
+        options.IsQueue = true;
         Assert.True(options.ConfirmCommand.CanExecute(null));
     }
 
     [Fact]
-    public async Task Repeat_IsNotOfferedWhileALoopRuns()
+    public async Task SendingARepeat_IsNotOfferedWhileALoopRunsThoughQueuingAndKeepingOneAre()
     {
         (_, SendOptionsViewModel options) = await Opened("go");
         options.IsRepeat = true;
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id, Loop = new LoopInfo { Settings = new LoopSettings { Prompt = "x" }, StartedAt = DateTimeOffset.UtcNow } });
 
-        Assert.Equal((false, false), (options.CanRepeat, options.ConfirmCommand.CanExecute(null)));
-        options.IsNow = true;
+        Assert.Equal((false, false, false), (options.CanRepeat, options.CanSend, options.ConfirmCommand.CanExecute(null)));
+        Assert.Equal("A loop already runs, so a new one can only be queued.", options.UnavailableNote);
+        options.IsOnce = true;
+        Assert.Equal((false, true), (options.CanRepeat, options.ConfirmCommand.CanExecute(null)));
         options.IsRepeat = true;
-        Assert.True(options.IsNow);
+        Assert.True(options.IsOnce);
+
+        options.IsQueue = true;
+        options.IsRepeat = true;
+        options.IsSend = true;
+
+        Assert.Equal((true, true, true, true), (options.IsQueue, options.IsRepeat, options.CanRepeat, options.ConfirmCommand.CanExecute(null)));
+        options.IsDraft = true;
+        Assert.True(options.ConfirmCommand.CanExecute(null));
     }
 
     [Fact]
@@ -293,7 +407,7 @@ public sealed class SendOptionsViewModelTests
     public async Task ARemoteNewSessionDelegatesATaskThatIsBroughtInUnlessKeptSeparate(int target, string? peer)
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" port the parser ");
-        options.IsNewSession = true;
+        options.IsFork = true;
         options.Target = options.Targets[target];
 
         Assert.Equal(("Delegate Task", "Title", true, false), (options.ConfirmText, options.NameLabel, options.BringsIn, options.ShowStartingFiles));
@@ -328,7 +442,7 @@ public sealed class SendOptionsViewModelTests
     public async Task ANewSessionIsGivenWhatIsSubmittedAndBroughtInUnlessKeptSeparate(bool? chosen, bool expected)
     {
         (_, SendOptionsViewModel options) = await Opened(" work ");
-        options.IsNewSession = true;
+        options.IsFork = true;
         options.Name = "second";
 
         if (chosen is { } bringIn)
@@ -347,7 +461,7 @@ public sealed class SendOptionsViewModelTests
     public async Task ANewSessionIsNotMadeWithAttachedFilesNorAfterASettingsSaveThatFailed()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("work");
-        options.IsNewSession = true;
+        options.IsFork = true;
         options.Name = "second";
         view.Chat.Attach("a.txt", new byte[] { 1 });
 
@@ -395,26 +509,26 @@ public sealed class SendOptionsViewModelTests
         }
 
         await Open();
-        Assert.Equal((true, true, name), (options.IsOpen, options.IsNow, string.Join(" + ", options.PromptLabels.Select(label => label.Title))));
+        Assert.Equal((true, true, name), (options.IsOpen, options.IsSend, string.Join(" + ", options.PromptLabels.Select(label => label.Title))));
         Confirm(options);
         await Open();
         options.CommitsAfter = true;
         Confirm(options);
         await Open();
-        options.IsNext = true;
+        options.IsQueue = true;
         Confirm(options);
         await Open();
         options.IsRepeat = true;
         Confirm(options);
         await Open();
-        options.IsNewSession = true;
+        options.IsFork = true;
         options.Name = "second";
         Assert.True(options.BringsIn);
         Confirm(options);
 
         connection.Verify(x => x.Prompt(workspace.Id, prompt, It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.PromptWithCommit(workspace.Id, prompt, false, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.QueueInput(workspace.Id, prompt, true, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.QueueInput(workspace.Id, It.Is<InputOptions>(input => input.Text == prompt && input.AutoCommit && input.Repeat == null && input.Parts!.Single() == PromptPart.From(saved)), null, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal((prompt, false), (Assert.Single(loops).Prompt, loops[0].AutoCommit));
         // The loop keeps what its prompt is made of.
         Assert.Equal([PromptPart.From(saved)], loops[0].Parts!);
@@ -444,16 +558,17 @@ public sealed class SendOptionsViewModelTests
         await Task.Delay(20);
         SendOptionsViewModel options = view.SendOptions;
 
-        Assert.Equal((true, true, false, false), (options.IsOpen, options.IsNext, options.IsNow, options.CanRepeat));
+        Assert.Equal((true, true, false, true), (options.IsOpen, options.IsQueue, options.IsSend, options.CanRepeat));
         Assert.Equal(reason, options.UnavailableNote);
         connection.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-        // A new session is still made of it, which makes Now about that alone.
-        options.IsNow = true;
-        options.IsThisChat = true;
-        Assert.Equal((true, true, false, true), (options.IsNow, options.IsNewSession, options.CanChooseThisChat, options.CanChooseNewSession));
-        options.IsNext = true;
-        Assert.Equal((true, false), (options.IsThisChat, options.IsNewSession));
+        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+        // Sending stays ruled out, while a new session is still made of it and it can be kept.
+        options.IsSend = true;
+        Assert.True(options.IsQueue);
+        options.IsFork = true;
+        Assert.Equal((true, true), (options.IsFork, options.CanFork));
+        options.IsDraft = true;
+        Assert.True(options.IsDraft);
     }
 
     [Fact]
@@ -467,11 +582,14 @@ public sealed class SendOptionsViewModelTests
         view.SubmitCommand.Execute(null);
         await Task.Delay(20);
 
-        Assert.Equal((true, true, true), (view.SendOptions.IsOpen, view.SendOptions.IsNext, view.SendOptions.CanRepeat));
+        Assert.Equal((true, true, true), (view.SendOptions.IsOpen, view.SendOptions.IsQueue, view.SendOptions.CanRepeat));
+        view.SendOptions.IsRepeat = true;
+        view.SendOptions.IsSend = true;
+        Assert.Equal((true, "Start Loop"), (view.SendOptions.IsSend, view.SendOptions.ConfirmText));
     }
 
     [Fact]
-    public async Task WhileFilesAreAttachedAndTheChatTakesNothingAtOnceOnlyNextIsOffered()
+    public async Task WhileFilesAreAttachedAndTheChatTakesNothingAtOnceSendingAndRepeatingAreNotOffered()
     {
         WorkspaceViewModel view = await Started();
         view.Chat.Input = "do it";
@@ -480,9 +598,9 @@ public sealed class SendOptionsViewModelTests
 
         view.SubmitCommand.Execute(null);
         await Task.Delay(20);
-        view.SendOptions.IsNow = true;
+        view.SendOptions.IsSend = true;
 
-        Assert.Equal((true, false, false), (view.SendOptions.IsNext, view.SendOptions.CanChooseNow, view.SendOptions.CanRepeat));
+        Assert.Equal((true, false, false), (view.SendOptions.IsQueue, view.SendOptions.CanSend, view.SendOptions.CanRepeat));
     }
 
     [Fact]
@@ -492,7 +610,7 @@ public sealed class SendOptionsViewModelTests
 
         Server(WorkspaceState.Canceling);
 
-        Assert.Equal((true, false), (options.IsNow, options.ConfirmCommand.CanExecute(null)));
+        Assert.Equal((true, false), (options.IsSend, options.ConfirmCommand.CanExecute(null)));
         Server(WorkspaceState.Ready);
         Assert.True(options.ConfirmCommand.CanExecute(null));
     }
@@ -518,5 +636,301 @@ public sealed class SendOptionsViewModelTests
         view.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
 
         Assert.Equal((false, false, false), (options.IsOpen, view.OpenSendOptionsCommand.CanExecute(null), view.OpenSendOptionsCommand.CanExecute(SavedPrompt.DefaultReview)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStoredInput_OpensOnWhatWasChosenAboutItAndLeavesTheMessageBoxAlone(bool queued)
+    {
+        WorkspaceViewModel view = await Started();
+        view.Chat.Input = "typed";
+        SavedInput input = Input("fix the login page\nAttached file: /data/0123abcd-notes.txt", queued) with { AutoCommit = false };
+        Tell(input);
+
+        view.OpenStoredCommand.Execute(input);
+        await Task.Delay(20);
+        SendOptionsViewModel options = view.SendOptions;
+
+        Assert.Equal((true, queued, !queued, queued ? "Queue" : "Save Draft"), (options.IsOpen, options.IsQueue, options.IsDraft, options.ConfirmText));
+        Assert.Equal((true, false, "fix the login page", true, "0123abcd-notes.txt"), (options.ShowText, options.ShowParts, options.PromptText, options.ShowFileNames, options.FileNames));
+        Assert.Equal((true, true, false, false, false), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat, options.CanFork));
+        Assert.Equal(("fix the login page", "typed"), (options.Name, view.Chat.Input));
+
+        options.CancelCommand.Execute(null);
+
+        Assert.Equal((false, "typed"), (options.IsOpen, view.Chat.Input));
+        VerifyDiscarded(input, Times.Never());
+    }
+
+    [Fact]
+    public async Task AStoredRepeat_OpensWithTheSettingsOfItsLoopWhichOnceTakesAway()
+    {
+        SavedInput input = Input("check", true) with { AutoCommit = false, Repeat = new LoopSettings { Prompt = "check", Condition = LoopCondition.Runs, Runs = 7, IntervalSeconds = 120 } };
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(true, input.Id);
+
+        Assert.Equal((true, true, LoopCondition.Runs, (decimal?)7, (decimal?)2), (options.IsRepeat, options.ShowLoop, options.Loop.SelectedCondition.Condition, options.Loop.Runs, options.Loop.IntervalMinutes));
+        Confirm(options);
+        await Task.Delay(20);
+        Assert.Equal((LoopCondition.Runs, (int?)7, 120, "check"), (stored[0].Repeat!.Condition, stored[0].Repeat!.Runs, stored[0].Repeat!.IntervalSeconds, stored[0].Repeat!.Prompt));
+
+        options = (await OpenedStored(input)).Options;
+        Stored(true, input.Id).Clear();
+        List<InputOptions> once = Stored(true, input.Id);
+        options.IsOnce = true;
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Null(Assert.Single(once).Repeat);
+        VerifyDiscarded(input, Times.Never());
+    }
+
+    [Fact]
+    public async Task AStoredInputOfSavedPrompts_NamesItsPartsInsteadOfItsText()
+    {
+        PromptPart part = new() { SavedPromptId = Guid.NewGuid(), Name = "Review", Text = "review it" };
+        SavedInput input = Input("review it") with { Parts = [part] };
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(false, input.Id);
+
+        Assert.Equal((false, true, "Review"), (options.ShowText, options.ShowParts, string.Join(" + ", options.PromptLabels.Select(label => label.Title))));
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal([part], Assert.Single(stored).Parts!);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task QueuingOrKeepingAStoredInput_ReplacesItWithWhatIsChosen(bool queued, bool queue)
+    {
+        SavedInput input = Input("do it\nAttached file: /data/a.txt", queued);
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(queue, input.Id);
+        view.Chat.IsStoredInputsOpen = true;
+        options.IsQueue = queue;
+        options.IsDraft = !queue;
+        options.PromptText = "do it well";
+        options.KeepsChanges = true;
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal(new InputOptions { Text = "do it well\nAttached file: /data/a.txt", AutoCommit = false }, Assert.Single(stored));
+        Assert.Equal((false, true), (options.IsOpen, view.Chat.IsStoredInputsOpen));
+        VerifyDiscarded(input, Times.Never());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReplacingAStoredInput_ThatTheServerRefusesKeepsThePanelWithTheReason(bool queue)
+    {
+        SavedInput input = Input("do it");
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        connection.Setup(x => x.QueueInput(workspace.Id, It.IsAny<InputOptions>(), input.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("full"));
+        connection.Setup(x => x.SaveInput(workspace.Id, It.IsAny<InputOptions>(), input.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("full"));
+        options.IsQueue = queue;
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal((true, "full"), (options.IsOpen, options.Error));
+        VerifyDiscarded(input, Times.Never());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendingAStoredInput_DiscardsItOnlyOnceTheServerTookIt(bool refused)
+    {
+        SavedInput input = Input("do it\nAttached file: /data/a.txt", true) with { AutoCommit = false };
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+        TaskCompletionSource sending = new();
+        connection.Setup(x => x.Prompt(workspace.Id, "do it well\nAttached file: /data/a.txt", It.IsAny<CancellationToken>())).Returns(sending.Task);
+        view.Chat.Input = "typed";
+        view.Chat.IsStoredInputsOpen = true;
+        options.PromptText = "do it well";
+        options.IsSend = true;
+
+        Confirm(options);
+
+        Assert.Equal((false, false), (options.IsOpen, view.Chat.IsStoredInputsOpen));
+        VerifyDiscarded(input, Times.Never());
+
+        if (refused)
+        {
+            sending.SetException(new RemoteException("no"));
+        }
+        else
+        {
+            sending.SetResult();
+        }
+
+        await Task.Delay(50);
+
+        VerifyDiscarded(input, refused ? Times.Never() : Times.Once());
+        Assert.Equal("typed", view.Chat.Input);
+        connection.Verify(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SendingAStoredInput_ThatCannotBeDiscardedSaysSo()
+    {
+        SavedInput input = Input("do it");
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+        connection.Setup(x => x.DiscardSavedInput(workspace.Id, input.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("kept"));
+        options.IsSend = true;
+
+        Confirm(options);
+        await Task.Delay(50);
+
+        Assert.Equal("kept", view.Chat.Error);
+        // Sent as it was stored, which was to be committed.
+        connection.Verify(x => x.PromptWithCommit(workspace.Id, "do it", false, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendingAStoredInputOverTheUsageLimit_DiscardsItOnlyOnceItIsSentOrQueuedAnyway(bool queued)
+    {
+        SavedInput input = Input("do it") with { AutoCommit = false };
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+        connection.Setup(x => x.Prompt(workspace.Id, "do it", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("over", new LimitPause { Window = "5 hours", PercentUsed = 99, MaxPercent = 95, PausedAt = DateTimeOffset.UnixEpoch, NextCheckAt = DateTimeOffset.UnixEpoch }));
+        options.IsSend = true;
+        Confirm(options);
+        await Task.Delay(50);
+        VerifyDiscarded(input, Times.Never());
+
+        (queued ? view.Chat.QueueOverLimitCommand : view.Chat.ConfirmOverLimitCommand).Execute(null);
+        await Task.Delay(50);
+
+        VerifyDiscarded(input, Times.Once());
+    }
+
+    [Fact]
+    public async Task RepeatingAStoredInputAtOnce_StartsItsLoopAndThenDiscardsIt()
+    {
+        SavedInput input = Input("check the logs");
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+        connection.Setup(x => x.StartLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("no"));
+        view.Chat.Input = "typed";
+        options.IsSend = true;
+        options.IsRepeat = true;
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal((true, "no"), (options.IsOpen, options.Error));
+        VerifyDiscarded(input, Times.Never());
+
+        connection.Setup(x => x.StartLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        Confirm(options);
+        await Task.Delay(20);
+
+        connection.Verify(x => x.StartLoop(workspace.Id, It.Is<LoopSettings>(settings => settings.Prompt == "check the logs"), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        VerifyDiscarded(input, Times.Once());
+        Assert.Equal("typed", view.Chat.Input);
+    }
+
+    [Fact]
+    public async Task ForkingAStoredInput_GivesItToTheNewSessionAndThenDiscardsIt()
+    {
+        SavedInput input = Input("port the parser");
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+        connection.Setup(x => x.CreateSideSession(workspace.Id, "port the parser", SideSessionStart.Files, "port the parser", true, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("no"));
+        view.Chat.Input = "typed";
+        options.IsFork = true;
+
+        Confirm(options);
+        await Task.Delay(20);
+        VerifyDiscarded(input, Times.Never());
+
+        connection.Setup(x => x.CreateSideSession(workspace.Id, "port the parser", SideSessionStart.Files, "port the parser", true, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/data/s" });
+        Confirm(options);
+        await Task.Delay(20);
+
+        VerifyDiscarded(input, Times.Once());
+        Assert.Equal((false, "typed"), (options.IsOpen, view.Chat.Input));
+    }
+
+    [Theory]
+    [InlineData("send")]
+    [InlineData("repeat")]
+    [InlineData("queue")]
+    [InlineData("draft")]
+    [InlineData("fork")]
+    public async Task AStoredInputThatIsGone_IsNeitherSentNorStored(string choice)
+    {
+        SavedInput input = Input("do it", true);
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        options.IsSend = choice is "send" or "repeat";
+        options.IsRepeat = choice == "repeat";
+        options.IsDraft = choice == "draft";
+        options.IsFork = choice == "fork";
+
+        Tell();
+        Confirm(options);
+
+        Assert.Equal((true, "That input is no longer there."), (options.IsOpen, options.Error));
+        connection.Verify(x => x.Prompt(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.StartLoop(It.IsAny<Guid>(), It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.QueueInput(It.IsAny<Guid>(), It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.SaveInput(It.IsAny<Guid>(), It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+        connection.Verify(x => x.CreateSideSession(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AStoredInputWithoutAnyText_CannotBeConfirmedAndOneThatCannotBeTakenIsNotOpened()
+    {
+        SavedInput input = Input("do it");
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedStored(input);
+
+        options.PromptText = string.Empty;
+
+        Assert.False(options.ConfirmCommand.CanExecute(null));
+        options.CancelCommand.Execute(null);
+
+        view.OpenStoredCommand.Execute(input with { IsConverting = true });
+        view.OpenStoredCommand.Execute(input with { Error = "Nothing was heard." });
+        Assert.False(options.IsOpen);
+
+        view.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
+
+        Assert.False(view.OpenStoredCommand.CanExecute(input));
+    }
+
+    [Fact]
+    public async Task WhereWhatIsSentStartsAChange_OnlyStartingItAndKeepingADraftAreOffered()
+    {
+        WorkspaceInfo simple = workspace with { Tracking = TrackingMode.Simple };
+        WorkspaceViewModel view = new(connection.Object, simple);
+        await view.Start();
+        await Task.Delay(20);
+        SendOptionsViewModel options = view.SendOptions;
+        SavedInput input = Input("add a page", true);
+        Tell(input);
+
+        view.OpenStoredCommand.Execute(input);
+        await Task.Delay(20);
+
+        Assert.Equal((true, true, false, false, false, false, false), (options.IsOpen, options.IsDraft, options.ShowQueue, options.ShowFork, options.ShowRepeat, options.ShowCommitChoice, options.HasUnavailableNote));
+        options.IsQueue = true;
+        options.IsFork = true;
+        Assert.True(options.IsDraft);
+        options.IsSend = true;
+        Assert.Equal("Start Change", options.ConfirmText);
+
+        connection.Setup(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/data/s" });
+        Confirm(options);
+        await Task.Delay(20);
+
+        connection.Verify(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>()), Times.Once);
+        VerifyDiscarded(input, Times.Once());
     }
 }

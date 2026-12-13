@@ -267,38 +267,6 @@ public sealed class ReadyNotificationViewModelTests
         Assert.True(view.Git.CanAct);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("  ")]
-    public async Task Restore_OfAnEmptyDraftForgetsThatItHeldALoadedInput(string draft)
-    {
-        Mock<IDraftStore> drafts = new();
-        drafts.Setup(x => x.Load(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(draft);
-        drafts.Setup(x => x.LoadAutoCommit(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        ChatViewModel chat = new(connection.Object, workspace.Id, drafts.Object);
-
-        await chat.Start();
-        chat.Input = "typed anew";
-
-        Assert.Null(chat.LoadedAutoCommit);
-        drafts.Verify(x => x.SaveAutoCommit(workspace.Id, null, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task LoadedInput_KeepsItsAutoCommitWhileOnlyAnAttachmentIsLeftOfTheBox()
-    {
-        await Started();
-        SavedInput saved = Input("loaded");
-        connection.Setup(x => x.TakeSavedInput(workspace.Id, saved.Id, It.IsAny<CancellationToken>())).ReturnsAsync(saved);
-        Chat.LoadSavedInputCommand.Execute(saved);
-        await Task.Delay(50);
-        Chat.Attach("a.txt", new byte[] { 1 });
-
-        Chat.Input = string.Empty;
-
-        Assert.True(Chat.HasLoadedInput);
-    }
-
     [Fact]
     public async Task Delete_OfAnotherInputGoesThroughWhileOneIsStillBeingDeleted()
     {

@@ -33,7 +33,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         ContinueLimitPauseCommand = new AsyncCommand(_ => ContinueLimitPause(), () => !isDelegated && CanContinueLimitPause);
         CancelQueuedCommand = new AsyncCommand(_ => CancelQueued());
         RemoveAttachmentCommand = new AsyncCommand(parameter => Remove(parameter), null);
-        SaveInputCommand = new AsyncCommand(_ => SaveInput(), () => HasText);
         ToggleStoredInputsCommand = new AsyncCommand(_ =>
         {
             IsStoredInputsOpen = !IsStoredInputsOpen;
@@ -50,13 +49,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             return Task.CompletedTask;
         });
         ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, () => !isDelegated, false);
-        LoadSavedInputCommand = new AsyncCommand(parameter => LoadSavedInput(parameter), () => !isDelegated, false);
         // What is typed can be queued whatever the workspace is doing, a commit included.
-        QueueCommand = new AsyncCommand(_ => QueueTyped(loadedAutoCommit ?? true), () => !isDelegated && HasContent);
+        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => !isDelegated && HasContent);
         ToggleAutoCommitCommand = new AsyncCommand(_ => ToggleAutoCommit());
         ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation(), () => !isDelegated);
         StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)), () => !isDelegated);
-        ToggleSavedInputAutoCommitCommand = new AsyncCommand(parameter => ToggleSavedInputAutoCommit(parameter), () => !isDelegated, false);
         AskDeleteSavedInputCommand = new AsyncCommand(parameter =>
         {
             DeletingInput = parameter as SavedInput;
@@ -64,17 +61,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }, () => !isDelegated);
         MoveQueuedUpCommand = new AsyncCommand(parameter => MoveQueued(parameter, -1), () => !isDelegated, false);
         MoveQueuedDownCommand = new AsyncCommand(parameter => MoveQueued(parameter, 1), () => !isDelegated, false);
-        AskEditQueuedInputCommand = new AsyncCommand(parameter =>
-        {
-            Edit(parameter as SavedInput);
-            return Task.CompletedTask;
-        }, () => !isDelegated);
-        ConfirmEditQueuedInputCommand = new AsyncCommand(_ => SaveEdit(), () => CanSaveEdit);
-        CancelEditQueuedInputCommand = new AsyncCommand(_ =>
-        {
-            Edit(null);
-            return Task.CompletedTask;
-        });
         ConfirmDeleteSavedInputCommand = new AsyncCommand(_ =>
         {
             SavedInput? deleted = deletingInput;
@@ -94,7 +80,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         {
             Raise(nameof(HasAttachments));
             Raise(nameof(HasContent));
-            ForgetEmptied();
             SendCommand.Refresh();
             QueueCommand.Refresh();
             RefreshQuick();
@@ -116,8 +101,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     private bool recording;
 
     private bool sending;
-
-    private bool takingSavedInput;
 
     private readonly HashSet<Guid> discardingSavedInputs = [];
 
@@ -177,15 +160,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private SavedInput? deletingInput;
 
-    private SavedInput? editingInput;
-
-    private string editText = string.Empty;
-
-    private string? editError;
-
     private AutoCommitState autoCommit;
-
-    private bool? loadedAutoCommit;
 
     /// <summary>
     /// Raised when the user submits a prompt, before it is sent, so work this client gave can be told apart from work another client gave.
@@ -270,12 +245,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
                 Raise(nameof(TakesTyping));
                 ToggleStoredInputsCommand.Refresh();
-                LoadSavedInputCommand.Refresh();
-                ToggleSavedInputAutoCommitCommand.Refresh();
                 AskDeleteSavedInputCommand.Refresh();
                 MoveQueuedUpCommand.Refresh();
                 MoveQueuedDownCommand.Refresh();
-                AskEditQueuedInputCommand.Refresh();
                 QueueCommand.Refresh();
                 ResumeAutomationCommand.Refresh();
                 ContinueLimitPauseCommand.Refresh();
@@ -370,9 +342,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             {
                 Raise(nameof(HasContent));
                 Raise(nameof(HasText));
-                ForgetEmptied();
-                SaveInputCommand.Refresh();
-
                 if (HasText)
                 {
                     IsStoredInputsOpen = false;
@@ -417,7 +386,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             if (Set(ref isStoredInputsOpen, value) && !value)
             {
                 DeletingInput = null;
-                Edit(null);
             }
         }
     }
@@ -530,57 +498,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets a value indicating whether the editor of a queued input shows.
-    /// </summary>
-    public bool IsEditingQueuedInput => editingInput is not null;
-
-    /// <summary>
-    /// Gets or sets the text in the editor of a queued input, which is without the lines that name its attached files.
-    /// </summary>
-    public string EditText
-    {
-        get => editText;
-        set
-        {
-            // The text box tells of its text again as it closes, which is not a change.
-            if (Set(ref editText, value ?? string.Empty))
-            {
-                ConfirmEditQueuedInputCommand.Refresh();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets the names of the files attached to the queued input being edited, which it keeps, in one line.
-    /// </summary>
-    public string EditAttachments => editingInput is null ? string.Empty : string.Join(", ", MessageParts.Parse(editingInput.Text).Files.Select(file => file.Name));
-
-    /// <summary>
-    /// Gets a value indicating whether files are attached to the queued input being edited.
-    /// </summary>
-    public bool HasEditAttachments => EditAttachments.Length > 0;
-
-    /// <summary>
-    /// Gets why the edit of a queued input cannot be or was not saved, or <see langword="null" />.
-    /// </summary>
-    public string? EditError
-    {
-        get => editError;
-        private set
-        {
-            if (Set(ref editError, value))
-            {
-                Raise(nameof(HasEditError));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether <see cref="EditError" /> says anything.
-    /// </summary>
-    public bool HasEditError => editError is not null;
-
-    /// <summary>
     /// Gets a value indicating whether the question whether to delete a draft or queued input shows.
     /// </summary>
     public bool IsAskingDelete => deletingInput is not null;
@@ -638,33 +555,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public string AutoCommitTip => IsAutoCommitOn ? "The changes are committed when the current work is done. Press to turn auto commit off." : "Auto commit the changes when the current work is done";
 
     /// <summary>
-    /// Gets whether the changes are to be committed after the work of the draft or queued input that was loaded into the message box, which it took with it, or <see langword="null" /> when the box holds nothing that was loaded.
-    /// </summary>
-    public bool? LoadedAutoCommit
-    {
-        get => loadedAutoCommit;
-        private set
-        {
-            if (Set(ref loadedAutoCommit, value))
-            {
-                _ = PersistAutoCommit(value);
-                Raise(nameof(HasLoadedInput));
-                Raise(nameof(IsLoadedAutoCommitOn));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the message box holds a draft or queued input that was loaded into it.
-    /// </summary>
-    public bool HasLoadedInput => loadedAutoCommit is not null;
-
-    /// <summary>
-    /// Gets a value indicating whether the loaded input is to be committed after.
-    /// </summary>
-    public bool IsLoadedAutoCommitOn => loadedAutoCommit == true;
-
-    /// <summary>
     /// Gets how many queued inputs there are, which the button of the stored inputs shows.
     /// </summary>
     public int QueuedCount => SavedInputs.Count(saved => saved.IsQueued);
@@ -710,11 +600,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public AsyncCommand ToggleAgendaCommitCommand { get; }
 
     /// <summary>
-    /// Gets the command that turns auto commit of the <see cref="SavedInput" /> given as its parameter on or off.
-    /// </summary>
-    public AsyncCommand ToggleSavedInputAutoCommitCommand { get; }
-
-    /// <summary>
     /// Gets the command that queues what is typed and attached: it is sent once the work of the workspace is over, at once when there is none, ahead of further runs of a loop, and the changes are committed after it unless it was loaded with auto commit off.
     /// </summary>
     public AsyncCommand QueueCommand { get; }
@@ -738,21 +623,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// Gets the command that moves the queued <see cref="SavedInput" /> given as its parameter one place later.
     /// </summary>
     public AsyncCommand MoveQueuedDownCommand { get; }
-
-    /// <summary>
-    /// Gets the command that opens the editor on the queued <see cref="SavedInput" /> given as its parameter, which stays queued.
-    /// </summary>
-    public AsyncCommand AskEditQueuedInputCommand { get; }
-
-    /// <summary>
-    /// Gets the command that saves what the editor of a queued input holds and closes it.
-    /// </summary>
-    public AsyncCommand ConfirmEditQueuedInputCommand { get; }
-
-    /// <summary>
-    /// Gets the command that closes the editor of a queued input and leaves the input as it is.
-    /// </summary>
-    public AsyncCommand CancelEditQueuedInputCommand { get; }
 
     /// <summary>
     /// Gets the command that deletes <see cref="DeletingInput" />.
@@ -918,19 +788,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     public string LimitPauseText => limitPause is { } pause ? $"Paused automatically: the {pause.Window} usage window is at {pause.PercentUsed:0.#}%, at or past the maximum of {pause.MaxPercent:0.#}%. The AI resumes once it is below the maximum; the server checks again at {pause.NextCheckAt.ToLocalTime():t}." : string.Empty;
 
     /// <summary>
-    /// Gets the command that saves <see cref="Input" /> as a draft on the server and clears it; it is available while text is typed.
-    /// </summary>
-    public AsyncCommand SaveInputCommand { get; }
-
-    /// <summary>
     /// Gets the command that shows or hides the list of stored inputs.
     /// </summary>
     public AsyncCommand ToggleStoredInputsCommand { get; }
-
-    /// <summary>
-    /// Gets the command that takes the <see cref="SavedInput" /> given as its parameter off the server's list and puts its text into <see cref="Input" />.
-    /// </summary>
-    public AsyncCommand LoadSavedInputCommand { get; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the conversation scrolls to the bottom whenever it gets new content.
@@ -1747,82 +1607,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             DeletingInput = null;
         }
 
-        // One that was sent or taken meanwhile closes an editor nothing was typed in; otherwise what was typed stays, with why it cannot be saved.
-        if (editingInput is { } edited && !IsStillQueued(edited.Id))
-        {
-            if (editText == MessageParts.Parse(edited.Text).Body)
-            {
-                Edit(null);
-            }
-            else
-            {
-                EditError = "That input is no longer queued.";
-                ConfirmEditQueuedInputCommand.Refresh();
-            }
-        }
-
         Raise(nameof(QueuedCount));
         Raise(nameof(HasQueuedInputs));
         Raise(nameof(StoredInputsTip));
-    }
-
-    private async Task SaveInput()
-    {
-        string text = input;
-        bool commits = loadedAutoCommit ?? true;
-        IReadOnlyList<SavedInput>? saved = null;
-
-        if (!await Attempt(async () => saved = await connection.SaveInput(workspaceId, text, commits, CancellationToken.None)))
-        {
-            return;
-        }
-
-        ShowSavedInputs(saved!);
-
-        if (input == text)
-        {
-            Input = string.Empty;
-        }
-    }
-
-    private async Task LoadSavedInput(object? parameter)
-    {
-        if (parameter is not SavedInput { IsReady: true } chosen || takingSavedInput)
-        {
-            return;
-        }
-
-        takingSavedInput = true;
-        SavedInput? taken = null;
-        bool worked;
-
-        try
-        {
-            worked = await Attempt(async () => taken = await connection.TakeSavedInput(workspaceId, chosen.Id, CancellationToken.None));
-        }
-        finally
-        {
-            takingSavedInput = false;
-        }
-
-        IsStoredInputsOpen = false;
-
-        if (worked)
-        {
-            Input = HasText ? taken!.Text + "\n" + input : taken!.Text;
-            LoadedAutoCommit = taken.AutoCommit;
-        }
-        else
-        {
-            IReadOnlyList<SavedInput>? saved = null;
-            string? failure = Error;
-
-            if (await Attempt(async () => saved = await connection.GetSavedInputs(workspaceId, CancellationToken.None)))
-            {
-                ShowSavedInputs(saved!);
-                Error = failure;
-            }
-        }
     }
 
     private Task Remove(object? attachment)
@@ -1845,21 +1632,10 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         try
         {
             string saved = await drafts.Load(workspaceId, CancellationToken.None);
-            bool? loaded = await drafts.LoadAutoCommit(workspaceId, CancellationToken.None);
 
             if (input.Length == 0)
             {
                 Input = saved;
-
-                if (!string.IsNullOrWhiteSpace(saved))
-                {
-                    Restore(loaded);
-                }
-                else if (loaded is not null && loadedAutoCommit is null)
-                {
-                    // The input it came with is gone, with any attachments since those are not kept, so what is typed next is not taken for it.
-                    await PersistAutoCommit(null);
-                }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -1878,23 +1654,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         CancellationTokenSource source = new();
         draftSaving = source;
         _ = Persist(input, source.Token);
-    }
-
-    // Kept with the draft, so a loaded input is not taken for a typed one after a restart.
-    private async Task PersistAutoCommit(bool? loaded)
-    {
-        if (drafts is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await drafts.SaveAutoCommit(workspaceId, loaded, CancellationToken.None);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-        }
     }
 
     private async Task Persist(string text, CancellationToken cancellation)
@@ -2071,23 +1830,31 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Queues what is typed and attached.
+    /// Queues what is typed and attached, to be committed after its work.
     /// </summary>
-    /// <param name="commit">Whether the changes are committed after its work.</param>
-    /// <param name="compose">Makes the prompt that is queued out of what is typed, where it is only a part of it.</param>
     /// <returns>A task that completes once it is queued, or has come back to the message box with the failure shown.</returns>
+    public Task QueueTyped() => StoreTyped(true, text => new InputOptions { Text = text });
+
+    /// <summary>
+    /// Stores what is typed and attached, in the queue or as a draft.
+    /// </summary>
+    /// <param name="queue">Whether it is queued rather than kept as a draft.</param>
+    /// <param name="chosen">Makes what is stored out of what is typed, where it is only a part of it. The attached files are added to its text.</param>
+    /// <returns>A task that completes once it is stored, or has come back to the message box with the failure shown.</returns>
     // Queuing gives the workspace work like sending does, only that the server sends it when the work before it is over.
-    public async Task QueueTyped(bool commit, Func<string, string>? compose = null)
+    public async Task StoreTyped(bool queue, Func<string, InputOptions> chosen)
     {
         string text = input.Trim();
         List<ChatAttachment> sending = [.. Attachments];
-        bool? loaded = loadedAutoCommit;
         Input = string.Empty;
         Attachments.Clear();
         Notice = null;
-        PromptStarted?.Invoke();
 
-        // The list is left to what the server tells, since it may send the input before this is answered.
+        if (queue)
+        {
+            PromptStarted?.Invoke();
+        }
+
         if (!await Attempt(async () =>
         {
             List<string> paths = [];
@@ -2097,28 +1864,52 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
                 paths.Add(attachment.ServerPath ?? await connection.UploadAttachment(workspaceId, attachment.Name, attachment.Data, CancellationToken.None));
             }
 
-            await connection.QueueInput(workspaceId, Written(compose?.Invoke(text) ?? text, paths), commit, CancellationToken.None);
+            InputOptions options = chosen(text);
+            options = options with { Text = Written(options.Text, paths) };
+
+            if (queue)
+            {
+                // The list is left to what the server tells, since it may send the input before this is answered.
+                await connection.QueueInput(workspaceId, options, null, CancellationToken.None);
+            }
+            else
+            {
+                ShowSavedInputs(await connection.SaveInput(workspaceId, options, null, CancellationToken.None));
+            }
         }))
         {
             PromptFailed?.Invoke();
             PutBack(text, sending);
-            Restore(loaded);
         }
     }
 
     /// <summary>
-    /// Queues a prompt that is not in the message box, such as a saved prompt.
+    /// Stores a prompt that is not in the message box, such as a saved prompt, in the queue or as a draft.
     /// </summary>
-    /// <param name="text">The prompt.</param>
-    /// <param name="commit">Whether the changes are committed after its work.</param>
+    /// <param name="queue">Whether it is queued rather than kept as a draft.</param>
+    /// <param name="chosen">The prompt and what was chosen about it.</param>
     /// <param name="sent">Run once the server has it, if anything is to be.</param>
-    /// <returns>A task that completes once it is queued, or the failure is shown.</returns>
-    public async Task QueuePrompt(string text, bool commit, Action? sent = null)
+    /// <returns>A task that completes once it is stored, or the failure is shown.</returns>
+    public async Task StorePrompt(bool queue, InputOptions chosen, Action? sent = null)
     {
         Notice = null;
-        PromptStarted?.Invoke();
 
-        if (await Attempt(() => connection.QueueInput(workspaceId, text, commit, CancellationToken.None)))
+        if (queue)
+        {
+            PromptStarted?.Invoke();
+        }
+
+        if (await Attempt(async () =>
+        {
+            if (queue)
+            {
+                await connection.QueueInput(workspaceId, chosen, null, CancellationToken.None);
+            }
+            else
+            {
+                ShowSavedInputs(await connection.SaveInput(workspaceId, chosen, null, CancellationToken.None));
+            }
+        }))
         {
             sent?.Invoke();
         }
@@ -2137,7 +1928,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// <param name="commit">Whether the changes are committed after its work.</param>
     /// <param name="sent">Run once the server has it, also when that takes going past a usage limit, if anything is to be.</param>
     /// <returns>A task that completes once the server has it, the failure is shown, or it asks whether to go past a usage limit.</returns>
-    public Task SendPrompt(string text, bool commit, Action? sent = null) => Deliver(text, [], null, null, commit, sent);
+    public Task SendPrompt(string text, bool commit, Action? sent = null) => Deliver(text, [], null, commit, sent);
 
     /// <summary>
     /// Sends what is typed and attached to the AI at once, as <see cref="SendCommand" /> does, with a choice of what happens when its work is done.
@@ -2147,37 +1938,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// <returns>A task that completes once the server has it, or it has come back to the message box with the failure shown.</returns>
     public Task SendTyped(bool commit, Func<string, string>? compose = null) => Send(commit, compose);
 
-    // A loaded input keeps what it was loaded with for as long as any of it is in the box.
-    private void ForgetEmptied()
-    {
-        if (!HasContent)
-        {
-            LoadedAutoCommit = null;
-        }
-    }
-
-    private void Restore(bool? loaded)
-    {
-        if (HasContent && loaded is not null)
-        {
-            LoadedAutoCommit = loaded;
-        }
-    }
-
-    private async Task ToggleSavedInputAutoCommit(object? parameter)
-    {
-        // The list is left to what the server tells, since it may send a queued input meanwhile.
-        if (parameter is SavedInput entry)
-        {
-            await Attempt(() => connection.SetSavedInputAutoCommit(workspaceId, entry.Id, !entry.AutoCommit, CancellationToken.None));
-        }
-    }
-
-    private bool CanSaveEdit => editingInput is { } edited && !isDelegated && IsStillQueued(edited.Id) && (!string.IsNullOrWhiteSpace(editText) || HasEditAttachments);
-
-    private bool IsStillQueued(Guid inputId) => SavedInputs.Any(entry => entry.Id == inputId && entry.IsQueued);
-
-    // The list is left to what the server tells, as with the commit of an input.
+    // The list is left to what the server tells, since it may send a queued input meanwhile.
     private async Task MoveQueued(object? parameter, int offset)
     {
         if (parameter is SavedInput entry)
@@ -2186,58 +1947,16 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private void Edit(SavedInput? entry)
-    {
-        if (entry == editingInput)
-        {
-            return;
-        }
-
-        editingInput = entry;
-        EditError = null;
-        EditText = entry is null ? string.Empty : MessageParts.Parse(entry.Text).Body;
-        Raise(nameof(EditAttachments));
-        Raise(nameof(HasEditAttachments));
-        Raise(nameof(IsEditingQueuedInput));
-        ConfirmEditQueuedInputCommand.Refresh();
-    }
-
-    private async Task SaveEdit()
-    {
-        if (editingInput is not { } edited || !CanSaveEdit)
-        {
-            return;
-        }
-
-        string text = Written(editText.Trim(), MessageParts.Parse(edited.Text).Files.Select(file => file.Path));
-        EditError = null;
-
-        if (await Attempt(() => connection.EditQueuedInput(workspaceId, edited.Id, text, CancellationToken.None)))
-        {
-            // Another editor may have been opened while this one was being saved.
-            if (editingInput == edited)
-            {
-                Edit(null);
-            }
-        }
-        else if (editingInput == edited)
-        {
-            EditError = Error;
-        }
-    }
-
     private async Task Send(bool commit, Func<string, string>? compose = null)
     {
         string text = input.Trim();
         List<ChatAttachment> sending = [.. Attachments];
-        bool? loaded = loadedAutoCommit;
         Input = string.Empty;
         Attachments.Clear();
 
-        if (!await Deliver(compose?.Invoke(text) ?? text, sending, text, loaded, commit))
+        if (!await Deliver(compose?.Invoke(text) ?? text, sending, text, commit))
         {
             PutBack(text, sending);
-            Restore(loaded);
         }
     }
 
@@ -2262,7 +1981,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     }
 
     // What was taken from the message box to make the prompt, or null when it was not made from it, goes back there if need be.
-    private async Task<bool> Deliver(string text, List<ChatAttachment> sending, string? typed, bool? loaded = null, bool commit = false, Action? taken = null)
+    private async Task<bool> Deliver(string text, List<ChatAttachment> sending, string? typed, bool commit = false, Action? taken = null)
     {
         Notice = null;
         PromptStarted?.Invoke();
@@ -2291,7 +2010,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
             }
             catch (RemoteException exception) when (exception.OverLimit is { } pause)
             {
-                refused = new OverLimitAsk(pause, prompt, typed, typed is null ? [] : sending, loaded, commit, taken);
+                refused = new OverLimitAsk(pause, prompt, typed, typed is null ? [] : sending, commit, taken);
             }
         });
 
@@ -2451,8 +2170,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         (bool cleared, List<ChatAttachment> taken) = TakeRefused(ask);
         PromptStarted?.Invoke();
 
-        // Queued as the message box queues: committed unless what it was loaded from said otherwise.
-        if (await Attempt(() => connection.QueueInput(workspaceId, ask.Prompt, ask.Commit || (ask.Loaded ?? true), CancellationToken.None)))
+        // Queued as the message box queues, so committed after its work.
+        if (await Attempt(() => connection.QueueInput(workspaceId, new InputOptions { Text = ask.Prompt }, null, CancellationToken.None)))
         {
             ask.Sent?.Invoke();
         }
@@ -2465,7 +2184,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     private void GiveBack(OverLimitAsk ask, bool cleared, List<ChatAttachment> taken)
     {
         PutBack(cleared ? ask.Typed! : string.Empty, taken);
-        Restore(ask.Loaded);
         PromptFailed?.Invoke();
     }
 
@@ -2561,5 +2279,5 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
 
     private Task CancelLimitPause() => Attempt(() => connection.CancelLimitPause(workspaceId, CancellationToken.None));
 
-    private sealed record OverLimitAsk(LimitPause Pause, string Prompt, string? Typed, IReadOnlyList<ChatAttachment> Attached, bool? Loaded, bool Commit, Action? Sent);
+    private sealed record OverLimitAsk(LimitPause Pause, string Prompt, string? Typed, IReadOnlyList<ChatAttachment> Attached, bool Commit, Action? Sent);
 }

@@ -31,12 +31,12 @@ public sealed record RemoteRequest
     public Guid? ParentId { get; init; }
 
     /// <summary>
-    /// Gets the saved input that <see cref="RemoteCommand.TakeSavedInput" />, <see cref="RemoteCommand.DiscardSavedInput" />, <see cref="RemoteCommand.SetSavedInputAutoCommit" />, <see cref="RemoteCommand.MoveQueuedInput" /> or <see cref="RemoteCommand.EditQueuedInput" /> is about, or the bring-in that <see cref="RemoteCommand.SetBringInCommit" /> is about.
+    /// Gets the saved input that <see cref="RemoteCommand.DiscardSavedInput" /> or <see cref="RemoteCommand.MoveQueuedInput" /> is about, the stored input <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" /> replaces, or the bring-in that <see cref="RemoteCommand.SetBringInCommit" /> is about.
     /// </summary>
     public Guid? InputId { get; init; }
 
     /// <summary>
-    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />.
+    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />, and how the input of <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" /> is repeated.
     /// </summary>
     public LoopSettings? Loop { get; init; }
 
@@ -111,7 +111,7 @@ public sealed record RemoteRequest
     public SideSessionStart? Start { get; init; }
 
     /// <summary>
-    /// Gets whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> or <see cref="RemoteCommand.SetSwarmTaskBringIn" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, or whether <see cref="RemoteCommand.SetAutoCommit" /> or <see cref="RemoteCommand.SetSavedInputAutoCommit" /> turns auto commit on or off.
+    /// Gets whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> or <see cref="RemoteCommand.SetSwarmTaskBringIn" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, or whether <see cref="RemoteCommand.SetAutoCommit" /> turns auto commit on or off.
     /// </summary>
     public bool? Enabled { get; init; }
 
@@ -225,6 +225,11 @@ public sealed record RemoteRequest
     /// Gets whether a <see cref="RemoteCommand.Prompt" /> goes ahead although a usage window is at or past the maximum, which the user confirmed; the workspace then ignores the maximum until the work this prompt starts is done.
     /// </summary>
     public bool? IgnoreLimit { get; init; }
+
+    /// <summary>
+    /// Gets the saved prompts and the user's own that the text of <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" /> is made of.
+    /// </summary>
+    public IReadOnlyList<PromptPart>? Parts { get; init; }
 
     /// <summary>
     /// Gets the base64 file content for <see cref="RemoteCommand.UploadAttachment" /> and the base64 WAV audio for <see cref="RemoteCommand.TranscribeSavedInput" />.

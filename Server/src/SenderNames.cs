@@ -99,8 +99,7 @@ internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerso
     {
         History = answer.History is null ? null : answer.History with { Messages = [.. answer.History.Messages.Select(message => Named(id, message))] },
         Activity = answer.Activity is null ? null : answer.Activity with { Entries = [.. answer.Activity.Entries.Select(entry => Named(id, entry))] },
-        SavedInputs = answer.SavedInputs is null ? null : [.. answer.SavedInputs.Select(input => Named(id, input))],
-        SavedInput = answer.SavedInput is null ? null : Named(id, answer.SavedInput)
+        SavedInputs = answer.SavedInputs is null ? null : [.. answer.SavedInputs.Select(input => Named(id, input))]
     };
 
     private string Owner(Guid id) => owner(id)?.Name ?? fromGit.GetValueOrDefault(id) ?? "Owner";
