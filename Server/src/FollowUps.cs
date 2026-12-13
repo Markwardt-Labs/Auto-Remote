@@ -34,6 +34,13 @@ internal interface IFollowUps : IWorkCompletion
     void Disarm(Guid id);
 
     /// <summary>
+    /// Checks whether any work that is followed, or is still to be tried again, names something.
+    /// </summary>
+    /// <param name="name">What may be named.</param>
+    /// <returns><see langword="true" /> if it is.</returns>
+    bool Names(string name);
+
+    /// <summary>
     /// Checks whether something of a workspace goes before the next run of its loop: a commit or work to try again.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -839,6 +846,15 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             return following.TryGetValue(id, out Following? entry) && entry.IsStopped;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool Names(string name)
+    {
+        lock (gate)
+        {
+            return following.Values.SelectMany(entry => entry.Backlog.Append(entry.Step).Append(entry.Expected).Append(entry.Retry).Append(entry.Offered)).Any(step => step?.Text.Contains(name, StringComparison.Ordinal) == true);
         }
     }
 

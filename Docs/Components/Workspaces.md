@@ -76,7 +76,7 @@ Workspaces can be filed into groups, which can contain other groups to any depth
 
 ## Attachments
 
-Files attached to a prompt are kept in an `attachments` folder in the data folder, one subfolder per workspace, under a name prefixed with a random id, and are deleted with the workspace. A prompt names them by path (images are also sent along with it). That folder is outside the workspace, so every AI session of a workspace is granted read access to its own attachments, never write access, also in work that is already running; reading them takes no access to other files outside the workspace.
+Files attached to a prompt are kept in an `attachments` folder in the data folder, one subfolder per workspace, under a name prefixed with a random id, and are deleted with the workspace. A prompt names them by path (images are also sent along with it). Before that, a file is deleted only when the user gives it up (a stored input is changed or deleted, or a running loop is changed) and its name appears in no stored input, loop, unsent first task of a side session, chat message, waiting work or work that may be tried again (`AttachmentCleanup`); matching the random-prefixed name rather than the path also covers the copies an isolated workspace has, and erring keeps a file. A side session started with attached files gets copies of its own, placed inside its folder for an isolated workspace from what the server keeps, never from the copies the AI could have changed. That folder is outside the workspace, so every AI session of a workspace is granted read access to its own attachments, never write access, also in work that is already running; reading them takes no access to other files outside the workspace.
 
 ## The AI's work in the chat
 

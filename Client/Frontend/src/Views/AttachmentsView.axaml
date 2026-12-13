@@ -1,0 +1,31 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.AttachmentsView"
+             x:CompileBindings="False">
+  <Grid ColumnDefinitions="Auto,*">
+    <local:TouchButton Name="Attach" Classes="icon" ToolTip.Tip="Attach files" Click="OnAttachClick" VerticalAlignment="Top" Margin="0,0,6,0">
+      <Path Classes="lineIcon" Data="{StaticResource AttachIconGeometry}" MaxWidth="14" MaxHeight="14" />
+    </local:TouchButton>
+    <ItemsControl Grid.Column="1" ItemsSource="{Binding Files}" VerticalAlignment="Center">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <WrapPanel />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Path Classes="lineIcon" Data="{StaticResource FileIconGeometry}" MaxWidth="11" MaxHeight="11" />
+              <TextBlock Text="{Binding Name}" FontSize="12" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <local:TouchButton Classes="icon" ToolTip.Tip="Remove" Command="{Binding $parent[ItemsControl].DataContext.RemoveFileCommand}" CommandParameter="{Binding}">
+                <Path Classes="lineIcon" Data="{StaticResource CloseIconGeometry}" MaxWidth="8" MaxHeight="8" />
+              </local:TouchButton>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </Grid>
+</UserControl>

@@ -383,7 +383,7 @@ public sealed partial class HomeView : UserControl
     }
 
     // A file that cannot be read must not take the app down, which an exception out of the click would.
-    private async Task AttachFile(AttachmentTarget target, Avalonia.Platform.Storage.IStorageFile file)
+    private async Task AttachFile(IAttaching target, Avalonia.Platform.Storage.IStorageFile file)
     {
         try
         {
@@ -391,7 +391,7 @@ public sealed partial class HomeView : UserControl
             using MemoryStream buffer = new();
             byte[] block = new byte[81920];
 
-            while (buffer.Length <= target.Max && await stream.ReadAsync(block) is int read and > 0)
+            while (buffer.Length <= target.MaxAttachment && await stream.ReadAsync(block) is int read and > 0)
             {
                 buffer.Write(block, 0, read);
             }
@@ -400,7 +400,7 @@ public sealed partial class HomeView : UserControl
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            target.Fail(exception.Message);
+            target.FailAttachment(exception.Message);
         }
     }
 
@@ -408,23 +408,19 @@ public sealed partial class HomeView : UserControl
     {
         if (Chat is { } chat)
         {
-            await PickFiles(Target(chat));
+            await PickFiles(chat);
         }
     }
 
-    private async void OnSendOptionsAttachClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    private async void OnPanelAttach(object? sender, EventArgs args)
     {
-        if ((DataContext as HomeViewModel)?.Active?.SendOptions is { } options)
+        if ((sender as Control)?.DataContext is IAttaching panel)
         {
-            await PickFiles(Target(options));
+            await PickFiles(panel);
         }
     }
 
-    private AttachmentTarget Target(ChatViewModel chat) => new(chat.MaxAttachment, chat.Attach, chat.FailAttachment);
-
-    private AttachmentTarget Target(SendOptionsViewModel options) => new(options.MaxAttachment, options.Attach, options.FailAttachment);
-
-    private async Task PickFiles(AttachmentTarget target)
+    private async Task PickFiles(IAttaching target)
     {
         if (TopLevel.GetTopLevel(this) is not { } top)
         {
@@ -479,7 +475,7 @@ public sealed partial class HomeView : UserControl
 
             if (Chat is { } chat)
             {
-                _ = Paste(sender as TextBox, Target(chat));
+                _ = Paste(sender as TextBox, chat);
             }
         }
     }
@@ -489,11 +485,11 @@ public sealed partial class HomeView : UserControl
         if (TextBox.PasteGesture?.Matches(args) == true && (DataContext as HomeViewModel)?.Active?.SendOptions is { } options)
         {
             args.Handled = true;
-            _ = Paste(sender as TextBox, Target(options));
+            _ = Paste(sender as TextBox, options);
         }
     }
 
-    private async Task Paste(TextBox? box, AttachmentTarget target)
+    private async Task Paste(TextBox? box, IAttaching target)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
         {

@@ -5271,7 +5271,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool[] shown = [
                 screen.Named<Grid>("SendOptionsPanel").IsEffectivelyVisible,
                 Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText").IsEffectivelyVisible,
-                Within<Grid>(screen, "SendOptionsPanel", "SendOptionsFiles").IsEffectivelyVisible,
+                Within<AttachmentsView>(screen, "SendOptionsPanel", "SendOptionsFiles").IsEffectivelyVisible,
                 screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<DatePicker>().Any(picker => picker.IsEffectivelyVisible)
             ];
             return (shown, Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText").Text!, $"{screen.Named<Button>("SendOptionsConfirm").Content}", screen.Misplaced(screen.Named<Border>("SendOptionsCard")));

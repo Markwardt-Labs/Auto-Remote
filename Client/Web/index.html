@@ -582,9 +582,6 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .segments button:disabled.on { opacity: .8; }
 .dialog .note { font-size: 12px; color: var(--muted); }
 .dialog .unavailable { white-space: pre-line; }
-.dialog .stored-files { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
-.dialog .stored-files svg { flex: none; width: 11px; height: 11px; }
-.dialog .stored-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dialog:focus { outline: none; }
 /* The parts of a prompt by name with the button that edits them. Each shows its whole text in a tooltip of its own, since that of the browser cuts a long one off. */
 .prompt-parts { display: flex; align-items: flex-start; gap: 6px; }
@@ -2385,6 +2382,36 @@ async function requestNotifications() {
 }
 
 const attachmentLines = paths => paths.map(path => `Attached file: ${path}`);
+
+// The files attached to what a dialog holds, each with a button to remove it, and the button that attaches more.
+function attachmentRow(get, set, fail) {
+  const add = files => {
+    for (const file of files) {
+      if (file.size === 0 || file.size > maxAttachment) {
+        fail(`${file.name} is empty or larger than ${maxAttachment / 1024 / 1024} MB.`);
+        continue;
+      }
+
+      fail(null);
+      set([...get(), { name: file.name || "pasted-image.png", file }]);
+    }
+  };
+  const picker = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { add([...picker.files]); picker.value = ""; } });
+  const chips = h("div", { class: "chips" });
+  const element = h("div", { class: "attach-row" }, h("button", { type: "button", class: "flat icon attach-files", title: "Attach files", onclick: () => picker.click() }, icon("attach")), chips, picker);
+  const show = () => chips.replaceChildren(...get().map(attachment => h("div", { class: "chip" },
+    icon("file"),
+    h("span", { class: "name" }, attachment.name),
+    h("button", { type: "button", class: "flat icon", title: "Remove", onclick: () => set(get().filter(other => other !== attachment)) }, icon("close")))));
+  return { element, add, show };
+}
+
+// Puts the files that are not on the server yet there.
+async function uploadFiles(view, attachments) {
+  for (const attachment of attachments) {
+    attachment.serverPath ??= await view.connection.uploadAttachment(view.info.id, attachment.name, await view.encode(attachment.file));
+  }
+}
 
 function splitAttachments(text) {
   const prefix = "Attached file: ";
@@ -4712,38 +4739,15 @@ class WorkspaceView {
 
       update();
     };
-    const addFiles = files => {
-      for (const file of files) {
-        if (file.size === 0 || file.size > maxAttachment) {
-          home.dialogError.set(`${file.name} is empty or larger than ${maxAttachment / 1024 / 1024} MB.`);
-          continue;
-        }
-
-        home.dialogError.set(null);
-        setFiles([...attached(), { name: file.name || "pasted-image.png", file }]);
-      }
-    };
-    const picker = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { addFiles([...picker.files]); picker.value = ""; } });
-    const chips = h("div", { class: "chips" });
-    const files = h("div", { class: "attach-row" }, h("button", { type: "button", class: "flat icon attach-files", title: "Attach files", onclick: () => picker.click() }, icon("attach")), chips, picker);
-    const showFiles = () => chips.replaceChildren(...attached().map(attachment => h("div", { class: "chip" },
-      icon("file"),
-      h("span", { class: "name" }, attachment.name),
-      h("button", { type: "button", class: "flat icon", title: "Remove", onclick: () => setFiles(attached().filter(other => other !== attachment)) }, icon("close")))));
+    const files = attachmentRow(attached, setFiles, message => home.dialogError.set(message));
     text.addEventListener("paste", event => {
       const pasted = [...(event.clipboardData?.files ?? [])];
 
       if (pasted.length > 0) {
         event.preventDefault();
-        addFiles(pasted);
+        files.add(pasted);
       }
     });
-    // Puts the files that are not on the server yet there.
-    const upload = async () => {
-      for (const attachment of attached()) {
-        attachment.serverPath ??= await this.connection.uploadAttachment(this.info.id, attachment.name, await this.encode(attachment.file));
-      }
-    };
 
     const usual = () => startsChange || canSendNow() && !this.limitPause ? "Send" : "Queue";
     const choices = startsChange ? ["Send", "Draft"] : ["Send", "Queue", "Draft", "Fork"];
@@ -4799,29 +4803,20 @@ class WorkspaceView {
     update = () => {
       const filed = hasFiles();
 
-      if (filed && mode.value === "Fork") {
-        mode.set(usual());
-      }
-
-      showFiles();
+      files.show();
 
       const repeating = repeats();
       const forking = mode.value === "Fork";
       mode.enable("Send", sendable());
-
-      if (!startsChange) {
-        mode.enable("Fork", !filed);
-      }
 
       repeat.enable("Repeat", mode.value !== "Send" || canLoopNow());
       const reason = this.blockReason();
       unavailable.textContent = startsChange ? "" : [
         reason ? `This chat cannot take it now: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : null,
         this.loop !== null ? "A loop already runs, so a new one can only be queued." : null,
-        filed ? "Attached files cannot be forked." : null
+        filed && forking && runOn.value !== "" ? "Attached files cannot be sent to another server." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
-      files.hidden = forking;
       repeatField.hidden = forking || startsChange;
       doneField.hidden = !repo || forking || startsChange;
       // For a loop the choice is about every run, which "When Done" would not say.
@@ -4853,7 +4848,7 @@ class WorkspaceView {
       }
 
       const nothing = !filed && !submitted();
-      confirm.disabled = running || nothing || mode.value === "Send" && !sendable();
+      confirm.disabled = running || nothing || mode.value === "Send" && !sendable() || forking && remote && filed;
     };
     const fail = message => {
       if (home.dialogHost.firstChild === element) {
@@ -4955,7 +4950,8 @@ class WorkspaceView {
       const box = this.input.value;
       const fromBox = usesBox();
       const used = taken();
-      const task = submitted();
+      const sending = fromBox ? [...this.attachments] : [];
+      const task = prompt();
       const start = starting.value;
       const bringIn = afterwards.value === "Bring";
       // Browsers ask only while the user is clicking.
@@ -4971,6 +4967,8 @@ class WorkspaceView {
 
       if (fromBox) {
         this.clearSent(box);
+        this.attachments = this.attachments.filter(attachment => !sending.includes(attachment));
+        this.renderAttachments();
       }
 
       used();
@@ -5011,12 +5009,12 @@ class WorkspaceView {
       home.dialogError.set(null);
 
       // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
-      if (chosen !== "Fork" && !startsChange && (repeating || !usesBox())) {
+      if (!startsChange && !(chosen === "Fork" && runOn.value) && (chosen === "Fork" || repeating || !usesBox())) {
         running = true;
         confirm.disabled = true;
 
         try {
-          await upload();
+          await uploadFiles(this, attached());
         } catch (exception) {
           return fail(exception.message);
         } finally {
@@ -5085,7 +5083,7 @@ class WorkspaceView {
     });
 
     const focused = document.activeElement === this.input;
-    home.dialog("Send Options", null, made.element, files, mode.element, unavailable, repeatField, doneField, settings.element, newBox, confirm);
+    home.dialog("Send Options", null, made.element, files.element, mode.element, unavailable, repeatField, doneField, settings.element, newBox, confirm);
     element = home.dialogHost.firstChild;
     element.dataset.view = this.info.id;
     // Enter starts what is chosen and Escape cancels it.
@@ -9635,10 +9633,12 @@ class Home {
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const status = h("div", { class: "muted small loop-status" });
     // The files the loop sends, which editing its prompt leaves alone.
-    const { body, files } = splitAttachments(edited.settings.prompt);
-    const sent = attachmentLines(files.map(file => file.path));
+    const { body, files: sent } = splitAttachments(edited.settings.prompt);
+    let attached = sent.map(file => ({ name: file.name, serverPath: file.path }));
+    const files = attachmentRow(() => attached, chosen => { attached = chosen; files.show(); }, message => this.dialogError.set(message));
+    files.show();
     let parts = partsOf(body, edited.settings.parts);
-    const made = promptLabels(() => view.editPrompt(parts, parts.find(isCustom)?.text ?? "", files.length > 0, chosen => {
+    const made = promptLabels(() => view.editPrompt(parts, parts.find(isCustom)?.text ?? "", attached.length > 0, chosen => {
       if (this.dialogHost.firstChild === element) {
         parts = chosen;
         this.dialogError.set(null);
@@ -9656,7 +9656,7 @@ class Home {
       h("h3", { class: "serif" }, "Loop"),
       status,
       field("Prompt", made.element),
-      files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, files.map(file => file.name).join(", "))) : null,
+      files.element,
       fields.element,
       doneField,
       this.dialogError.element,
@@ -9673,19 +9673,27 @@ class Home {
       made.button.disabled = ended;
     };
     save.addEventListener("click", async () => {
-      const text = [joinParts(parts).trim(), ...sent].filter(Boolean).join("\n");
-      const built = text ? fields.build(text) : { error: "There is nothing for the loop to send." };
-
-      if (built.error) {
-        this.dialogError.set(built.error);
-        return;
-      }
-
       saving = true;
       render();
 
       try {
         this.dialogError.set(null);
+        // What was added is put on the server first, since the loop only names files.
+        await uploadFiles(view, attached);
+
+        // It may have been closed meanwhile.
+        if (this.dialogHost.firstChild !== element) {
+          return;
+        }
+
+        const text = [joinParts(parts).trim(), ...attachmentLines(attached.map(file => file.serverPath))].filter(Boolean).join("\n");
+        const built = text ? fields.build(text) : { error: "There is nothing for the loop to send." };
+
+        if (built.error) {
+          this.dialogError.set(built.error);
+          return;
+        }
+
         // Where nothing is committed there is no choice, and what the loop has stays.
         await view.connection.updateLoop(view.info.id, { ...built.loop, parts: keptParts(text, parts), autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true }, edited.startedAt);
 

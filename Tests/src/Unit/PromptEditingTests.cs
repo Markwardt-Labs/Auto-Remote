@@ -205,29 +205,29 @@ public sealed class PromptEditingTests
     }
 
     [Fact]
-    public async Task WhatAttachedFilesRuleOutFollowsWhetherWhatIsTypedIsAPartOfWhatIsSubmitted()
+    public async Task WhatAttachedFilesAllowFollowsWhetherWhatIsTypedIsAPartOfWhatIsSubmitted()
     {
         WorkspaceViewModel view = await Typed("typed", "log.txt");
         SendOptionsViewModel options = view.SendOptions;
-        Assert.Equal((true, false), (options.CanRepeat, options.CanFork));
+        Assert.True(options.CanRepeat);
         await EditSubmission(view, listing =>
         {
             Tick(listing, "Ship");
             listing.IsCustomSelected = false;
         });
-        Assert.Equal((true, true, false), (options.CanRepeat, options.CanFork, options.HasUnavailableNote));
+        Assert.Equal((true, false), (options.CanRepeat, options.HasUnavailableNote));
 
         options.IsRepeat = true;
         await EditSubmission(view, listing => listing.IsCustomSelected = true);
 
-        Assert.Equal((true, true, true, false), (options.IsRepeat, options.IsSend, options.CanRepeat, options.CanFork));
+        Assert.Equal((true, true, true), (options.IsRepeat, options.IsSend, options.CanRepeat));
         options.IsOnce = true;
 
         await EditSubmission(view, listing => listing.IsCustomSelected = false);
         options.IsFork = true;
         await EditSubmission(view, listing => listing.IsCustomSelected = true);
 
-        Assert.Equal((false, true, "Send"), (options.IsFork, options.IsSend, options.ConfirmText));
+        Assert.Equal((true, "Start Session"), (options.IsFork, options.ConfirmText));
     }
 
     [Theory]

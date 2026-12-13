@@ -20,3 +20,31 @@ internal sealed record ChatAttachment
     /// </summary>
     public string? ServerPath { get; init; }
 }
+
+/// <summary>
+/// Sends attached files on their way.
+/// </summary>
+internal static class ChatAttachmentExtensions
+{
+    extension(ObservableCollection<ChatAttachment> files)
+    {
+        /// <summary>
+        /// Puts the files that are not on the server yet there, and keeps where each is now.
+        /// </summary>
+        /// <param name="connection">The server connection.</param>
+        /// <param name="workspaceId">The workspace the files are for.</param>
+        /// <returns>A task that completes once all are uploaded.</returns>
+        public async Task Upload(IServerConnection connection, Guid workspaceId)
+        {
+            foreach (ChatAttachment file in files.Where(file => file.ServerPath is null).ToList())
+            {
+                string path = await connection.UploadAttachment(workspaceId, file.Name, file.Data, CancellationToken.None);
+
+                if (files.IndexOf(file) is int index and >= 0)
+                {
+                    files[index] = file with { ServerPath = path };
+                }
+            }
+        }
+    }
+}

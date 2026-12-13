@@ -420,20 +420,23 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WithAttachedFilesANewSessionIsNotOfferedThoughARepeatIs()
+    public async Task ANewSessionOnThisServerTakesTheAttachedFilesWhichAnotherServerCannot()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("go");
-
+        Uploads("a.txt", "/data/a.txt");
         view.Chat.Attach("a.txt", new byte[] { 1 });
-        options.IsRepeat = true;
         options.IsFork = true;
+        options.Name = "second";
 
-        Assert.Equal((true, false, true, false), (options.CanRepeat, options.CanFork, options.IsSend, options.IsOnce));
-        Assert.Equal("Attached files cannot be forked.", options.UnavailableNote);
-        options.IsDraft = true;
-        Assert.True(options.ConfirmCommand.CanExecute(null));
-        options.IsQueue = true;
-        Assert.True(options.ConfirmCommand.CanExecute(null));
+        options.Target = options.Targets[1];
+        Assert.Equal(("Attached files cannot be sent to another server.", false), (options.UnavailableNote, options.ConfirmCommand.CanExecute(null)));
+
+        options.Target = options.Targets[0];
+        Confirm(options);
+        await Task.Delay(20);
+
+        connection.Verify(x => x.CreateSideSession(workspace.Id, "second", It.IsAny<SideSessionStart>(), "go\nAttached file: /data/a.txt", It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Empty(view.Chat.Attachments);
     }
 
     [Fact]
@@ -531,17 +534,19 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task ANewSessionIsNotMadeWithAttachedFilesNorAfterASettingsSaveThatFailed()
+    public async Task ANewSessionElsewhereIsNotMadeWithAttachedFilesNorAnyAfterASettingsSaveThatFailed()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("work");
         options.IsFork = true;
         options.Name = "second";
         view.Chat.Attach("a.txt", new byte[] { 1 });
+        options.Target = options.Targets[1];
 
         Assert.False(options.ConfirmCommand.CanExecute(null));
         Confirm(options);
 
         view.Chat.Attachments.Clear();
+        options.Target = options.Targets[0];
         options.PrepareMain = _ => Task.FromResult(false);
         Confirm(options);
 
@@ -639,7 +644,7 @@ public sealed class SendOptionsViewModelTests
         options.IsSend = true;
         Assert.True(options.IsQueue);
         options.IsFork = true;
-        Assert.Equal((true, true), (options.IsFork, options.CanFork));
+        Assert.True(options.IsFork);
         options.IsDraft = true;
         Assert.True(options.IsDraft);
     }
@@ -726,8 +731,8 @@ public sealed class SendOptionsViewModelTests
         SendOptionsViewModel options = view.SendOptions;
 
         Assert.Equal((true, queued, !queued, queued ? "Queue" : "Save Draft"), (options.IsOpen, options.IsQueue, options.IsDraft, options.ConfirmText));
-        Assert.Equal((true, false, "fix the login page", true, "notes.txt"), (options.ShowText, options.ShowParts, options.PromptText, options.ShowFiles, Assert.Single(options.Files).Name));
-        Assert.Equal((true, true, false, true, false), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat, options.CanFork));
+        Assert.Equal((true, false, "fix the login page", true, "notes.txt"), (options.ShowText, options.ShowParts, options.PromptText, options.ShowText, Assert.Single(options.Files).Name));
+        Assert.Equal((true, true, false, true, true), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat, options.ShowFork));
         Assert.Equal(("fix the login page", "typed"), (options.Name, view.Chat.Input));
 
         options.CancelCommand.Execute(null);

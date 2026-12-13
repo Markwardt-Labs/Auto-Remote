@@ -3,7 +3,7 @@ namespace Markwardt.AutoRemote.Client;
 /// <summary>
 /// The Send Options panel of a workspace: what is submitted (what is in the message box, a saved prompt or a combination of prompts, or a stored input, as what it is opened from says, with parts that can then be added and removed), what is done with it (sent, queued, kept as a draft, or forked into a new session on this server or a paired one), whether it is repeated and what happens once it is done.
 /// </summary>
-internal sealed class SendOptionsViewModel : ViewModelBase
+internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="SendOptionsViewModel" /> class.
@@ -196,14 +196,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// </summary>
     public ObservableCollection<ChatAttachment> Files => UsesBox ? chat.Attachments : ownFiles;
 
-    /// <summary>
-    /// Gets a value indicating whether files can be attached and show, which a new session does without.
-    /// </summary>
-    public bool ShowFiles => mode != SubmitMode.Fork;
-
-    /// <summary>
-    /// Gets the largest file, in bytes, that can be attached.
-    /// </summary>
+    /// <inheritdoc />
     public int MaxAttachment => chat.MaxAttachment;
 
     /// <summary>
@@ -263,11 +256,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public bool ShowFork => !startsChange;
 
     /// <summary>
-    /// Gets a value indicating whether a new session can be chosen, which cannot take attached files.
-    /// </summary>
-    public bool CanFork => !HasFiles;
-
-    /// <summary>
     /// Gets a value indicating whether it can be chosen whether it is repeated, which a new session is not.
     /// </summary>
     public bool ShowRepeat => !startsChange && mode != SubmitMode.Fork;
@@ -314,7 +302,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         chat.BlockReason is { Length: > 0 } reason ? $"This chat cannot take it now: {char.ToLowerInvariant(reason[0])}{reason[1..]}." : null,
         isLooping() ? "A loop already runs, so a new one can only be queued." : null,
-        HasFiles ? "Attached files cannot be forked." : null
+        HasFiles && IsRemote ? "Attached files cannot be sent to another server." : null
     }.OfType<string>());
 
     /// <summary>
@@ -571,16 +559,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private string SubmittedText => PromptPart.Join(Parts);
 
-    // Attached files only go to this chat.
     private bool HasFiles => Files.Count > 0;
 
     private bool IsRepeating => repeats && ShowRepeat;
 
-    /// <summary>
-    /// Attaches a file to what is submitted, unless it is empty or larger than the server accepts.
-    /// </summary>
-    /// <param name="name">The file name.</param>
-    /// <param name="data">The file content.</param>
+    /// <inheritdoc />
     public void Attach(string name, ReadOnlyMemory<byte> data)
     {
         if (data.Length == 0 || data.Length > MaxAttachment)
@@ -593,10 +576,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Files.Add(new() { Name = name, Data = data });
     }
 
-    /// <summary>
-    /// Shows why a file chosen or pasted could not be attached.
-    /// </summary>
-    /// <param name="reason">What went wrong.</param>
+    /// <inheritdoc />
     public void FailAttachment(string reason) => Error = $"The file could not be attached: {reason}";
 
     /// <summary>
@@ -721,7 +701,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         {
             SubmitMode.Send => CanSend,
             SubmitMode.Queue => ShowQueue,
-            SubmitMode.Fork => ShowFork && CanFork,
+            SubmitMode.Fork => ShowFork,
             _ => true
         };
 
@@ -780,9 +760,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         foreach (string property in (string[])
         [
-            nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(CanFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
+            nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
-            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(ShowFiles)
+            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files)
         ])
         {
             Raise(property);
@@ -807,18 +787,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         ObservableCollection<ChatAttachment> files = Files;
         int mine = turn;
 
-        bool uploaded = await Attempt(async () =>
-        {
-            foreach (ChatAttachment file in files.Where(file => file.ServerPath is null).ToList())
-            {
-                string path = await connection.UploadAttachment(workspace.Id, file.Name, file.Data, CancellationToken.None);
-
-                if (files.IndexOf(file) is int index and >= 0)
-                {
-                    files[index] = file with { ServerPath = path };
-                }
-            }
-        });
+        bool uploaded = await Attempt(() => files.Upload(connection, workspace.Id));
 
         if (!uploaded && (mine != turn || !isOpen))
         {
@@ -839,7 +808,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
         return mode switch
         {
-            SubmitMode.Fork => CanFork,
+            SubmitMode.Fork => !(HasFiles && IsRemote),
             SubmitMode.Draft => true,
             SubmitMode.Queue => !boxed || chat.QueueCommand.CanExecute(null),
             _ => IsRepeating || startsChange || !boxed ? CanSend : chat.SendCommand.CanExecute(null)
@@ -856,7 +825,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Error = null;
 
         // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
-        if (mode != SubmitMode.Fork && !startsChange && (IsRepeating || !UsesBox) && !await Upload())
+        if (!startsChange && !IsRemote && (mode == SubmitMode.Fork || IsRepeating || !UsesBox) && !await Upload())
         {
             return;
         }
@@ -1012,11 +981,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Error = null;
         changed?.Invoke(parts);
 
-        // Which files are attached depends on whether the message box is still a part of it, and a new session takes none.
-        if (HasFiles && mode == SubmitMode.Fork)
-        {
-            mode = CanSendNow ? SubmitMode.Send : SubmitMode.Queue;
-        }
+        // Which files are attached depends on whether the message box is still a part of it.
 
         ShowLabels();
         RaiseModes();
@@ -1137,7 +1102,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         bool fromBox = UsesBox;
         Action? sent = Taken();
         string typed = chat.Input;
-        string task = SubmittedText;
+        List<ChatAttachment> sending = fromBox ? [.. chat.Attachments] : [];
+        // Only a session on this server takes files, which it is given copies of.
+        string task = Written(SubmittedText);
 
         if (given.Length == 0)
         {
@@ -1186,6 +1153,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             if (fromBox)
             {
                 Take(typed);
+                sending.ForEach(file => chat.Attachments.Remove(file));
             }
 
             sent?.Invoke();

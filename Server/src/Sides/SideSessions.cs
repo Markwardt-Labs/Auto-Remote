@@ -212,7 +212,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         }
 
         Guid id = Guid.NewGuid();
-        string? task = string.IsNullOrWhiteSpace(firstTask) ? null : await CopyAttachments(main.Id, id, firstTask.Trim(), cancellation);
+        string? task = string.IsNullOrWhiteSpace(firstTask) ? null : await CopyAttachments(main, id, firstTask.Trim(), cancellation);
         // Known before the session is, so that a removal that comes while it is being made finds what to wait for.
         Making work = new(CancellationTokenSource.CreateLinkedTokenSource(stopping, cancellation));
         making[id] = work;
@@ -458,14 +458,19 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
     private bool Inside(string child, string parent) => child == parent || child.StartsWith(Path.TrimEndingDirectorySeparator(parent) + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     // A first task may name files attached to another chat of the same workspace, which a sandboxed AI of the new session could not read there, so it gets copies of its own.
-    private async Task<string> CopyAttachments(Guid mainId, Guid id, string task, CancellationToken cancellation)
+    private async Task<string> CopyAttachments(WorkspaceInfo main, Guid id, string task, CancellationToken cancellation)
     {
         string[] lines = task.Split('\n');
-        string attachments = Path.GetDirectoryName(store.AttachmentsFolder(mainId)) is { Length: > 0 } root ? root + Path.DirectorySeparatorChar : string.Empty;
+        string attachments = Path.GetDirectoryName(store.AttachmentsFolder(main.Id)) is { Length: > 0 } root ? root + Path.DirectorySeparatorChar : string.Empty;
 
         for (int index = lines.Length - 1; index >= 0 && lines[index].StartsWith(attachedPrefix, StringComparison.Ordinal); index--)
         {
             string path = lines[index][attachedPrefix.Length..].Trim();
+
+            if (main.IsIsolated)
+            {
+                path = Kept(main.Id, path);
+            }
 
             // Only what was attached to a chat is copied, nothing else the text happens to name.
             if (attachments.Length > 0 && Path.GetFullPath(path).StartsWith(attachments, StringComparison.Ordinal) && File.Exists(path))
@@ -481,6 +486,38 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
                 {
                     log.Write($"An attached file could not be copied for a new side session: {exception.Message}");
                 }
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    // The AI of an isolated workspace has copies of its files inside it, which it can change, so what the server keeps under the same name is what is copied on.
+    private string Kept(Guid mainId, string path)
+    {
+        if (Path.GetFileName(Path.GetDirectoryName(path)) != ".auto-remote-attachments")
+        {
+            return path;
+        }
+
+        string name = Path.GetFileName(path);
+        return workspaces.Sides().Where(entry => entry.Side.ParentId == mainId).Select(entry => entry.Id).Prepend(mainId)
+            .Select(chat => Path.Combine(store.AttachmentsFolder(chat), name)).FirstOrDefault(File.Exists) ?? path;
+    }
+
+    // Puts the files a first task names where the AI of the session can read them.
+    private async Task<string> Placed(Guid id, string task, CancellationToken cancellation)
+    {
+        string[] lines = task.Split('\n');
+        string attachments = store.AttachmentsFolder(id) + Path.DirectorySeparatorChar;
+
+        for (int index = lines.Length - 1; index >= 0 && lines[index].StartsWith(attachedPrefix, StringComparison.Ordinal); index--)
+        {
+            string path = lines[index][attachedPrefix.Length..].Trim();
+
+            if (path.StartsWith(attachments, StringComparison.Ordinal))
+            {
+                lines[index] = attachedPrefix + await prompts.Place(id, path, cancellation);
             }
         }
 
@@ -579,6 +616,11 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             try
             {
+                if (task is not null && main.IsIsolated)
+                {
+                    task = await Placed(id, task, cancellation);
+                }
+
                 Copy(main.Folder, side.Folder, main.SessionFiles, cancellation);
 
                 if (main.SessionSetupScript is { } script)

@@ -3,7 +3,7 @@ namespace Markwardt.AutoRemote.Client;
 /// <summary>
 /// The live conversation with the AI in one workspace: messages arrive as the AI writes them, and more can be sent while it works.
 /// </summary>
-internal sealed class ChatViewModel : ViewModelBase, IDisposable
+internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="ChatViewModel" /> class.
@@ -829,9 +829,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         }
     }
 
-    /// <summary>
-    /// Gets the largest file, in bytes, that the server accepts as an attachment.
-    /// </summary>
+    /// <inheritdoc />
     public int MaxAttachment { get; } = 20 * 1024 * 1024;
 
     /// <summary>
@@ -899,11 +897,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
     /// </summary>
     public bool HasNotice => notice is not null;
 
-    /// <summary>
-    /// Adds a file to send with the next prompt, unless it is empty or larger than the server accepts.
-    /// </summary>
-    /// <param name="name">The file name.</param>
-    /// <param name="data">The file content.</param>
+    /// <inheritdoc />
     public void Attach(string name, ReadOnlyMemory<byte> data)
     {
         if (data.Length == 0 || data.Length > MaxAttachment)
@@ -1119,10 +1113,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable
         return true;
     }
 
-    /// <summary>
-    /// Shows why a file chosen or pasted could not be attached.
-    /// </summary>
-    /// <param name="reason">Why it could not be read.</param>
+    /// <inheritdoc />
     public void FailAttachment(string reason) => Error = $"The file could not be attached: {reason}";
 
     private int Position(string? cursor) => cursor is not null && int.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out int position) ? position : 0;

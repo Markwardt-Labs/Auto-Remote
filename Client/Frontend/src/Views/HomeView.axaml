@@ -1301,7 +1301,7 @@
               <TextBlock Name="LoopEditorStatus" Text="{Binding Status}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
               <TextBlock Text="Prompt" Classes="muted" Margin="0,6,0,0" />
               <local:PromptLabelsView Name="LoopEditorPrompt" />
-              <TextBlock Name="LoopEditorFiles" Text="{Binding FileNames}" IsVisible="{Binding HasFiles}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+              <local:AttachmentsView Name="LoopEditorFiles" AttachRequested="OnPanelAttach" />
               <local:LoopSettingsView DataContext="{Binding Loop}" />
               <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
                 <TextBlock Name="LoopEditorCommitHeading" Text="After Each Run" Classes="muted" Margin="0,6,0,0" />
@@ -1347,37 +1347,13 @@
               </Grid>
               <TextBox Name="SendOptionsPromptText" Text="{Binding PromptText}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72" MaxHeight="200" />
             </StackPanel>
-            <Grid Name="SendOptionsFiles" IsVisible="{Binding ShowFiles}" ColumnDefinitions="Auto,*">
-              <local:TouchButton Name="SendOptionsAttach" Classes="icon" ToolTip.Tip="Attach files" Click="OnSendOptionsAttachClick" VerticalAlignment="Top" Margin="0,0,6,0">
-                <Path Classes="lineIcon" Data="{StaticResource AttachIconGeometry}" MaxWidth="14" MaxHeight="14" />
-              </local:TouchButton>
-              <ItemsControl Grid.Column="1" ItemsSource="{Binding Files}" VerticalAlignment="Center">
-                <ItemsControl.ItemsPanel>
-                  <ItemsPanelTemplate>
-                    <WrapPanel />
-                  </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <Border Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,2,6,2">
-                      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Path Classes="lineIcon" Data="{StaticResource FileIconGeometry}" MaxWidth="11" MaxHeight="11" />
-                        <TextBlock Text="{Binding Name}" FontSize="12" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                        <local:TouchButton Classes="icon" ToolTip.Tip="Remove" Command="{Binding $parent[ItemsControl].DataContext.RemoveFileCommand}" CommandParameter="{Binding}">
-                          <Path Classes="lineIcon" Data="{StaticResource CloseIconGeometry}" MaxWidth="8" MaxHeight="8" />
-                        </local:TouchButton>
-                      </StackPanel>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </Grid>
+            <local:AttachmentsView Name="SendOptionsFiles" AttachRequested="OnPanelAttach" />
             <StackPanel Spacing="8">
               <WrapPanel Margin="0,6,0,0">
                 <RadioButton Name="SubmitSend" GroupName="SubmitMode" Content="Send" IsChecked="{Binding IsSend, Mode=TwoWay}" IsEnabled="{Binding CanSend}" Margin="0,0,16,0" />
                 <RadioButton Name="SubmitQueue" GroupName="SubmitMode" Content="Queue" IsChecked="{Binding IsQueue, Mode=TwoWay}" IsVisible="{Binding ShowQueue}" Margin="0,0,16,0" />
                 <RadioButton Name="SubmitDraft" GroupName="SubmitMode" Content="Draft" IsChecked="{Binding IsDraft, Mode=TwoWay}" Margin="0,0,16,0" />
-                <RadioButton Name="SubmitFork" GroupName="SubmitMode" Content="Fork" IsChecked="{Binding IsFork, Mode=TwoWay}" IsVisible="{Binding ShowFork}" IsEnabled="{Binding CanFork}" />
+                <RadioButton Name="SubmitFork" GroupName="SubmitMode" Content="Fork" IsChecked="{Binding IsFork, Mode=TwoWay}" IsVisible="{Binding ShowFork}" />
               </WrapPanel>
               <TextBlock Name="SendOptionsUnavailable" Text="{Binding UnavailableNote}" IsVisible="{Binding HasUnavailableNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>

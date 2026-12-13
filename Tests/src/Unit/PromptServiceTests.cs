@@ -73,6 +73,30 @@ public sealed class PromptServiceTests : IDisposable
 
     public void Dispose() => temp.Dispose();
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Place_GivesTheAiOfAnIsolatedWorkspaceACopyInsideIt(bool isolated)
+    {
+        Use(workspace with { IsIsolated = isolated });
+        string kept = Path.Combine(temp.Path, "0123abcd-a.txt");
+        await File.WriteAllTextAsync(kept, "hello");
+
+        string placed = await service.Place(workspace.Id, kept, CancellationToken.None);
+
+        Assert.Equal(isolated ? Path.Combine(temp.Path, ".auto-remote-attachments", "0123abcd-a.txt") : kept, placed);
+        Assert.Equal("hello", await File.ReadAllTextAsync(placed));
+    }
+
+    [Fact]
+    public async Task Says_TellsWhetherAMessageOfTheChatNamesSomething()
+    {
+        chats[workspace.Id] = [new ChatMessage { Role = MessageRole.User, Text = "look\nAttached file: /data/0123abcd-a.txt", Time = DateTimeOffset.UtcNow }];
+
+        Assert.Equal((true, false), (await service.Says(workspace.Id, "0123abcd-a.txt", CancellationToken.None), await service.Says(workspace.Id, "0123abcd-b.txt", CancellationToken.None)));
+        Assert.False(await service.Says(Guid.NewGuid(), "0123abcd-a.txt", CancellationToken.None));
+    }
+
     private FakePromptSession Session => prompter.Sessions[^1];
 
     private void Use(WorkspaceInfo info)

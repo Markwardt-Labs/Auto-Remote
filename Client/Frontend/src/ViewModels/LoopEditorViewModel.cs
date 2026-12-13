@@ -3,7 +3,7 @@ namespace Markwardt.AutoRemote.Client;
 /// <summary>
 /// The editor of the loop that runs in a workspace: what its prompt is made of, how often it is sent, when it ends by itself and whether each run is committed, which are changed from its next run on.
 /// </summary>
-internal sealed class LoopEditorViewModel : ViewModelBase
+internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="LoopEditorViewModel" /> class.
@@ -25,6 +25,15 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         Loop = new LoopViewModel(connection, workspace);
         EditPromptCommand = new AsyncCommand(_ => EditPrompt(), () => isOpen && !HasEnded, false);
         SaveCommand = new AsyncCommand(_ => Save(), () => isOpen && !HasEnded);
+        RemoveFileCommand = new AsyncCommand(parameter =>
+        {
+            if (parameter is ChatAttachment file)
+            {
+                Files.Remove(file);
+            }
+
+            return Task.CompletedTask;
+        }, null, false);
         CloseCommand = new AsyncCommand(_ =>
         {
             IsOpen = false;
@@ -64,9 +73,6 @@ internal sealed class LoopEditorViewModel : ViewModelBase
 
     private bool commits;
 
-    // The lines that name the files the loop sends, which editing its prompt leaves alone.
-    private string files = string.Empty;
-
     /// <summary>
     /// Gets the settings of the loop that say how often it runs and when it ends.
     /// </summary>
@@ -100,14 +106,17 @@ internal sealed class LoopEditorViewModel : ViewModelBase
     public IReadOnlyList<PromptLabel> PromptLabels => [.. parts.Select(part => new PromptLabel { Title = part.Title, Text = part.Text })];
 
     /// <summary>
-    /// Gets the names of the files every run sends, in one line.
+    /// Gets the files every run sends.
     /// </summary>
-    public string FileNames => string.Join(", ", MessageParts.Parse(files).Files.Select(file => file.Name));
+    public ObservableCollection<ChatAttachment> Files { get; } = [];
 
     /// <summary>
-    /// Gets a value indicating whether every run sends files.
+    /// Gets the command that removes the <see cref="ChatAttachment" /> given as its parameter from <see cref="Files" />.
     /// </summary>
-    public bool HasFiles => files.Length > 0;
+    public AsyncCommand RemoveFileCommand { get; }
+
+    /// <inheritdoc />
+    public int MaxAttachment { get; } = 20 * 1024 * 1024;
 
     /// <summary>
     /// Gets the command that opens the listing on the parts of the prompt, to add and remove them.
@@ -172,9 +181,14 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         edited = loop;
         Error = null;
         editor.IsOpen = false;
-        (string body, files) = PromptPart.Split(loop.Settings.Prompt);
-        Raise(nameof(FileNames));
-        Raise(nameof(HasFiles));
+        (string body, string files) = PromptPart.Split(loop.Settings.Prompt);
+        Files.Clear();
+
+        foreach (AttachedFile file in MessageParts.Parse(files).Files)
+        {
+            Files.Add(new() { Name = file.Name, Data = ReadOnlyMemory<byte>.Empty, ServerPath = file.Path });
+        }
+
         Show(PromptPart.Of(body, loop.Settings.Parts));
         commits = loop.Settings.AutoCommit;
         Raise(nameof(CommitsAfter));
@@ -183,6 +197,22 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         IsOpen = true;
         await Loop.Load(loop.Settings);
     }
+
+    /// <inheritdoc />
+    public void Attach(string name, ReadOnlyMemory<byte> data)
+    {
+        if (data.Length == 0 || data.Length > MaxAttachment)
+        {
+            Error = $"{name} is empty or larger than {MaxAttachment / 1024 / 1024} MB.";
+            return;
+        }
+
+        Error = null;
+        Files.Add(new() { Name = name, Data = data });
+    }
+
+    /// <inheritdoc />
+    public void FailAttachment(string reason) => Error = $"The file could not be attached: {reason}";
 
     /// <summary>
     /// Takes note that the loop of the workspace changed, which leaves what is being edited as it is.
@@ -209,7 +239,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase
     private Task EditPrompt()
     {
         int mine = turn;
-        return editor.Edit(parts, parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty, HasFiles, edited =>
+        return editor.Edit(parts, parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty, Files.Count > 0, edited =>
         {
             if (mine == turn && isOpen)
             {
@@ -238,10 +268,17 @@ internal sealed class LoopEditorViewModel : ViewModelBase
 
         LoopSettings settings;
         Error = null;
+        int opened = turn;
+
+        // What was added is put on the server first, since the loop only names files.
+        if (!await Attempt(() => Files.Upload(connection, workspace.Id)) || opened != turn || !isOpen || HasEnded)
+        {
+            return;
+        }
 
         try
         {
-            string prompt = PromptPart.Attach(PromptPart.Join(parts).Trim(), files);
+            string prompt = PromptPart.Attach(PromptPart.Join(parts).Trim(), string.Join('\n', Files.Select(file => $"Attached file: {file.ServerPath}")));
             settings = Loop.Build(DateTimeOffset.Now, prompt) with { Parts = PromptPart.Kept(prompt, parts) };
         }
         catch (InvalidOperationException exception)

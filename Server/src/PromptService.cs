@@ -166,6 +166,24 @@ internal interface IPromptService
     Task<string> Ask(Guid id, string text, CancellationToken cancellation);
 
     /// <summary>
+    /// Gives a file that is kept for a workspace to its AI: the AI of an isolated workspace gets a copy inside it.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="path">The path of the file as it is kept.</param>
+    /// <param name="cancellation">Cancels the copy.</param>
+    /// <returns>The path its AI reads it by.</returns>
+    Task<string> Place(Guid id, string path, CancellationToken cancellation);
+
+    /// <summary>
+    /// Checks whether the chat of a workspace names something.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="name">What may be named.</param>
+    /// <param name="cancellation">Cancels reading the chat.</param>
+    /// <returns><see langword="true" /> if a message of it does.</returns>
+    Task<bool> Says(Guid id, string name, CancellationToken cancellation);
+
+    /// <summary>
     /// Stores a file the user attached to a prompt, so the AI can read it by its path.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -999,6 +1017,17 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 live.Pending.Enqueue(item);
             }
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<string> Place(Guid id, string path, CancellationToken cancellation)
+        => (await workspaces.Get(id, cancellation)).IsIsolated ? await IntoMachine(id, path, cancellation) : path;
+
+    /// <inheritdoc />
+    public async Task<bool> Says(Guid id, string name, CancellationToken cancellation)
+    {
+        IReadOnlyList<ChatMessage>? messages = lives.TryGetValue(id, out Live? live) ? await Stored(id, live, cancellation) : await store.LoadMessages(id, cancellation);
+        return messages?.Any(message => message.Text.Contains(name, StringComparison.Ordinal)) == true;
     }
 
     /// <inheritdoc />

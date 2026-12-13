@@ -96,7 +96,7 @@ public sealed class EndToEndTests : IAsyncLifetime
             await journal.Flush();
             await finishedWork.Flush();
         };
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork, updates);
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork, updates, attachments: new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, Mock.Of<ILog>()));
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, hub, Mock.Of<ILog>());
         TaskCompletionSource<int> listening = new();
@@ -1163,6 +1163,42 @@ public sealed class EndToEndTests : IAsyncLifetime
         Gate("gate two").Release();
         await Idle(workspace.Id);
         Assert.Equal(["Add gated-two", "Add gated-one", "first"], await Commits(workspace.Id));
+    }
+
+    [Fact]
+    public async Task AttachedFiles_AreRemovedOnceTheUserGaveThemUpAndNothingNamesThem()
+    {
+        (WorkspaceInfo workspace, _) = await Repository("attached");
+        async Task<string> Upload(string name) => await connection.UploadAttachment(workspace.Id, name, new byte[] { 1 }, CancellationToken.None);
+        string With(string text, params string[] paths) => PromptPart.Attach(text, string.Join('\n', paths.Select(path => $"Attached file: {path}")));
+        string dropped = await Upload("dropped.txt");
+        string shared = await Upload("shared.txt");
+        string said = await Upload("said.txt");
+        string looped = await Upload("looped.txt");
+        SavedInput first = Assert.Single(await connection.SaveInput(workspace.Id, new() { Text = With("first", dropped, shared, said, looped) }, null, CancellationToken.None));
+        SavedInput second = (await connection.SaveInput(workspace.Id, new() { Text = With("second", shared) }, null, CancellationToken.None)).Single(input => input.Id != first.Id);
+        await connection.Prompt(workspace.Id, With("look", said), CancellationToken.None);
+        await Idle(workspace.Id);
+        await connection.StartLoop(workspace.Id, new LoopSettings { Prompt = With("gate filed", looped), IntervalSeconds = 600 }, CancellationToken.None);
+        await Sent(workspace.Id, With("gate filed", looped));
+
+        await connection.SaveInput(workspace.Id, new() { Text = "first" }, first.Id, CancellationToken.None);
+
+        Assert.Equal((false, true, true, true), (File.Exists(dropped), File.Exists(shared), File.Exists(said), File.Exists(looped)));
+        await connection.DiscardSavedInput(workspace.Id, second.Id, CancellationToken.None);
+        Assert.False(File.Exists(shared));
+        Assert.True(File.Exists(said));
+
+        // A file the loop gives up stays while the chat shows that a run sent it.
+        DateTimeOffset started = (await Loop(workspace.Id))!.StartedAt;
+        string unsent = await Upload("unsent.txt");
+        await connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = With("gate filed", looped, unsent), IntervalSeconds = 600 }, started, CancellationToken.None);
+        await connection.UpdateLoop(workspace.Id, new LoopSettings { Prompt = "gate filed", IntervalSeconds = 600 }, started, CancellationToken.None);
+        Assert.Equal((false, true), (File.Exists(unsent), File.Exists(looped)));
+
+        await connection.CancelLoop(workspace.Id, null, CancellationToken.None);
+        Gate(With("gate filed", looped)).Release();
+        await Idle(workspace.Id);
     }
 
     [Fact]

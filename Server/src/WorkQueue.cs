@@ -72,6 +72,13 @@ internal interface IWorkQueue
     Task<WorkTicket> SubmitWhenFree(Guid id, string text, WorkSource source, Action taken, CancellationToken cancellation);
 
     /// <summary>
+    /// Checks whether any work that waits or is on its way to the AI names something.
+    /// </summary>
+    /// <param name="name">What may be named.</param>
+    /// <returns><see langword="true" /> if it is.</returns>
+    bool Names(string name);
+
+    /// <summary>
     /// Checks whether work of a workspace is on its way to the AI, so it neither waits any more nor works yet.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -305,6 +312,15 @@ internal sealed class WorkQueue : IWorkQueue
 
     /// <inheritdoc />
     public Task<WorkTicket> SubmitWhenFree(Guid id, string text, WorkSource source, Action taken, CancellationToken cancellation) => Place(id, text, source, taken, cancellation);
+
+    /// <inheritdoc />
+    public bool Names(string name)
+    {
+        lock (gate)
+        {
+            return entries.Concat(launching).Any(entry => entry.Text.Contains(name, StringComparison.Ordinal));
+        }
+    }
 
     /// <inheritdoc />
     public bool IsStarting(Guid id)

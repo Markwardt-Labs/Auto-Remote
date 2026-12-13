@@ -76,12 +76,28 @@ public sealed class LoopEditorViewModelTests
     {
         running = Loop(new LoopSettings { Prompt = "check it\nAttached file: /data/0123abcd-a.txt" });
         await Opened();
-        Assert.Equal(("Custom: check it", true, "a.txt"), (Made(), editor.HasFiles, editor.FileNames));
+        Assert.Equal(("Custom: check it", "a.txt"), (Made(), Assert.Single(editor.Files).Name));
 
         Type("check again");
         editor.SaveCommand.Execute(null);
 
         connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(loop => loop.Prompt == "check again\nAttached file: /data/0123abcd-a.txt"), running!.StartedAt, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Save_UploadsTheFilesThatWereAddedAndLeavesOutThoseThatWereRemoved()
+    {
+        running = Loop(new LoopSettings { Prompt = "check it\nAttached file: /data/old.txt" });
+        connection.Setup(x => x.UploadAttachment(workspace.Id, "new.png", It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync("/data/new.png");
+        await Opened();
+
+        editor.RemoveFileCommand.Execute(editor.Files[0]);
+        editor.Attach("new.png", new byte[] { 1 });
+        editor.Attach("empty.txt", ReadOnlyMemory<byte>.Empty);
+        Assert.True(editor.HasError);
+        editor.SaveCommand.Execute(null);
+
+        connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(loop => loop.Prompt == "check it\nAttached file: /data/new.png"), running!.StartedAt, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
