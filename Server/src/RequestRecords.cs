@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Keeps in the activity what people do themselves beside giving the AI work: git actions, scripts, stops and what happens to side sessions and changes.
+/// Keeps in the activity what people do themselves beside giving the AI work: git actions, stops and what happens to side sessions and changes.
 /// </summary>
 internal interface IRequestRecords
 {
@@ -54,8 +54,6 @@ internal sealed class RequestRecords(IActivityLog journal, IWorkspaceManager wor
             RemoteCommand.GitSquash => Git(id, $"Squashed {name}", requester),
             RemoteCommand.GitRebase => Git(id, $"Rebased {name} onto {onto}", requester),
             RemoteCommand.GitMerge => Git(id, $"Merged {name} into {onto}", requester),
-            RemoteCommand.RunScript => Record(id, ActivitySource.Script, $"Ran {request.Path}", requester),
-            RemoteCommand.StopScript => Record(id, ActivitySource.Script, $"Stopped {request.Path}", requester),
             RemoteCommand.GitCancel => Record(id, ActivitySource.Stop, "Cancelled a git action", requester),
             RemoteCommand.StopWorkspace when activity.Get(id) != WorkspaceState.Ready => Record(id, ActivitySource.Stop, activity.Get(id) == WorkspaceState.Managing ? "Stopped a git action" : "Stopped the AI", requester),
             RemoteCommand.CancelWorkspace when activity.Get(id) != WorkspaceState.Ready => Record(id, ActivitySource.Stop, "Stopped the AI and reverted its changes", requester),

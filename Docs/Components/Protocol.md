@@ -774,7 +774,7 @@ The server pushes events to every authenticated connection, as responses with `i
 | --- | --- | --- |
 | `id` | GUID | The entry. |
 | `startedAt`, `endedAt` | string | When the work started and ended; `endedAt` is omitted while it has not. |
-| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, `UserPause` or `UserResume` for the user's own pause or resume, and `Git`, `Script`, `Stop` or `Action` for what someone did beside giving the AI work, all said in `title`. |
+| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, `UserPause` or `UserResume` for the user's own pause or resume, and `Git`, `Stop` or `Action` for what someone did beside giving the AI work, all said in `title`. |
 | `title`, `text` | string | A short line naming the work, and what the AI was asked, cut when long. |
 | `sender` | string, optional | In a workspace with a guest key, whose work, pause or resume it is, the owner included; omitted for what happened by itself and in every other workspace. |
 | `outcome` | string | `Running`, `Waiting`, `Done`, `Unfinished`, `Failed` or `Stopped`. |

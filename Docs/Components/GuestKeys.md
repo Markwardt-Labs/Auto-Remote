@@ -18,7 +18,7 @@ While a workspace has a key that is not revoked, its chat, activity and queued i
 
 The AI is told too: each message sent by someone in a shared workspace carries a host note naming them as the owner or a guest (with the message's beginning, since several queued messages can go as one). It is a note beside the text, so the chat shows only what was typed.
 
-What people do themselves (git actions, running or stopping a script, stops and cancellations, merging, marking complete or deleting a session) is kept in the Activity by `RequestRecords`, only once the request succeeded, and in every workspace, shared or not. Syncing with the remote is left out, since clients do it by themselves. What happens to a side session is recorded in its workspace, which outlasts it.
+What people do themselves (git actions, stops and cancellations, merging, marking complete or deleting a session) is kept in the Activity by `RequestRecords`, only once the request succeeded, and in every workspace, shared or not. Syncing with the remote is left out, since clients do it by themselves. What happens to a side session is recorded in its workspace, which outlasts it.
 
 ## Isolation policy
 

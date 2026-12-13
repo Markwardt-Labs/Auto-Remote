@@ -16,7 +16,7 @@ internal sealed record ActivityEntryViewModel(ActivityEntry Entry, bool IsExpand
         ActivitySource.Resume => "Auto Resume",
         ActivitySource.UserPause => "Pause",
         ActivitySource.UserResume => "Resume",
-        ActivitySource.Git or ActivitySource.Script or ActivitySource.Stop or ActivitySource.Action => Entry.Source.ToString(),
+        ActivitySource.Git or ActivitySource.Stop or ActivitySource.Action => Entry.Source.ToString(),
         _ => Entry.Outcome.ToString()
     };
 
@@ -28,7 +28,7 @@ internal sealed record ActivityEntryViewModel(ActivityEntry Entry, bool IsExpand
     /// <summary>
     /// Gets a value indicating whether it says what someone did beside giving the AI work, which the chat holds nothing of.
     /// </summary>
-    public bool IsAction => Entry.Source is ActivitySource.Git or ActivitySource.Script or ActivitySource.Stop or ActivitySource.Action;
+    public bool IsAction => Entry.Source is ActivitySource.Git or ActivitySource.Stop or ActivitySource.Action;
 
     /// <summary>
     /// Gets a value indicating whether there is more to show than the line naming it, which a pause, resume or action has not.

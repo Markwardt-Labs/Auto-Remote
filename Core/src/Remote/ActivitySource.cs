@@ -57,11 +57,6 @@ public enum ActivitySource
     Git,
 
     /// <summary>
-    /// No AI work: someone ran or stopped a script.
-    /// </summary>
-    Script,
-
-    /// <summary>
     /// No AI work: someone stopped or cancelled something.
     /// </summary>
     Stop,
