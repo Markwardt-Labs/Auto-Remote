@@ -233,6 +233,79 @@ public sealed class SendOptionsViewModelTests
         Assert.Equal((false, string.Empty, 0), (options.IsOpen, view.Chat.Input, view.Chat.Attachments.Count));
     }
 
+    private void Uploads(string name, string path)
+        => connection.Setup(x => x.UploadAttachment(workspace.Id, name, It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync(path);
+
+    [Fact]
+    public async Task AStoredInput_TakesMoreFilesAndGivesUpThoseItHad()
+    {
+        SavedInput input = Input("look\nAttached file: /data/0123abcd-old.png\nAttached file: /data/0123abcd-kept.txt", true);
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(true, input.Id);
+        Uploads("new.png", "/data/new.png");
+
+        options.RemoveFileCommand.Execute(options.Files[0]);
+        options.Attach("new.png", new byte[] { 1 });
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal("look\nAttached file: /data/0123abcd-kept.txt\nAttached file: /data/new.png", Assert.Single(stored).Text);
+    }
+
+    [Fact]
+    public async Task AStoredInput_CanBeRepeatedWithItsFiles()
+    {
+        SavedInput input = Input("check\nAttached file: /data/a.txt", true);
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(true, input.Id);
+
+        options.IsRepeat = true;
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal("check\nAttached file: /data/a.txt", Assert.Single(stored).Repeat!.Prompt);
+    }
+
+    [Fact]
+    public async Task ALoopStartedFromTheMessageBox_SendsItsFilesWhichLeaveTheBox()
+    {
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("check");
+        Uploads("a.txt", "/data/a.txt");
+        view.Chat.Attach("a.txt", new byte[] { 1 });
+
+        options.IsRepeat = true;
+        Confirm(options);
+        await Task.Delay(20);
+
+        connection.Verify(x => x.StartLoop(workspace.Id, It.Is<LoopSettings>(loop => loop.Prompt == "check\nAttached file: /data/a.txt"), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((false, string.Empty, 0), (options.IsOpen, view.Chat.Input, view.Chat.Attachments.Count));
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeUploaded_LeavesThePanelOpenAndStoresNothing()
+    {
+        SavedInput input = Input("look", true);
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(true, input.Id);
+        connection.Setup(x => x.UploadAttachment(workspace.Id, "a.txt", It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("No room."));
+
+        options.Attach("a.txt", new byte[] { 1 });
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal((true, "No room.", 0), (options.IsOpen, options.Error, stored.Count));
+    }
+
+    [Fact]
+    public async Task AnEmptyFile_IsNotAttached()
+    {
+        (_, SendOptionsViewModel options) = await Opened();
+
+        options.Attach("a.txt", ReadOnlyMemory<byte>.Empty);
+
+        Assert.Equal((true, 0), (options.HasError, options.Files.Count));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -347,7 +420,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WithAttachedFilesNeitherRepeatNorForkIsOffered()
+    public async Task WithAttachedFilesANewSessionIsNotOfferedThoughARepeatIs()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("go");
 
@@ -355,8 +428,8 @@ public sealed class SendOptionsViewModelTests
         options.IsRepeat = true;
         options.IsFork = true;
 
-        Assert.Equal((false, false, true, true), (options.CanRepeat, options.CanFork, options.IsSend, options.IsOnce));
-        Assert.Equal("Attached files cannot be repeated or forked.", options.UnavailableNote);
+        Assert.Equal((true, false, true, false), (options.CanRepeat, options.CanFork, options.IsSend, options.IsOnce));
+        Assert.Equal("Attached files cannot be forked.", options.UnavailableNote);
         options.IsDraft = true;
         Assert.True(options.ConfirmCommand.CanExecute(null));
         options.IsQueue = true;
@@ -589,7 +662,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task WhileFilesAreAttachedAndTheChatTakesNothingAtOnceSendingAndRepeatingAreNotOffered()
+    public async Task WhileFilesAreAttachedAndTheChatTakesNothingAtOnceSendingIsNotOffered()
     {
         WorkspaceViewModel view = await Started();
         view.Chat.Input = "do it";
@@ -600,7 +673,7 @@ public sealed class SendOptionsViewModelTests
         await Task.Delay(20);
         view.SendOptions.IsSend = true;
 
-        Assert.Equal((true, false, false), (view.SendOptions.IsQueue, view.SendOptions.CanSend, view.SendOptions.CanRepeat));
+        Assert.Equal((true, false, true), (view.SendOptions.IsQueue, view.SendOptions.CanSend, view.SendOptions.CanRepeat));
     }
 
     [Fact]
@@ -653,8 +726,8 @@ public sealed class SendOptionsViewModelTests
         SendOptionsViewModel options = view.SendOptions;
 
         Assert.Equal((true, queued, !queued, queued ? "Queue" : "Save Draft"), (options.IsOpen, options.IsQueue, options.IsDraft, options.ConfirmText));
-        Assert.Equal((true, false, "fix the login page", true, "0123abcd-notes.txt"), (options.ShowText, options.ShowParts, options.PromptText, options.ShowFileNames, options.FileNames));
-        Assert.Equal((true, true, false, false, false), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat, options.CanFork));
+        Assert.Equal((true, false, "fix the login page", true, "notes.txt"), (options.ShowText, options.ShowParts, options.PromptText, options.ShowFiles, Assert.Single(options.Files).Name));
+        Assert.Equal((true, true, false, true, false), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat, options.CanFork));
         Assert.Equal(("fix the login page", "typed"), (options.Name, view.Chat.Input));
 
         options.CancelCommand.Execute(null);

@@ -35,14 +35,18 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             return Task.CompletedTask;
         });
         EditPromptCommand = new AsyncCommand(_ => EditPrompt(), null, false);
-        // The panel follows what the message box holds while it is open; what is typed otherwise is none of its concern.
-        chat.Attachments.CollectionChanged += (_, _) =>
+        RemoveFileCommand = new AsyncCommand(parameter =>
         {
-            if (isOpen)
+            if (parameter is ChatAttachment file)
             {
-                ShowLabels();
+                Files.Remove(file);
             }
-        };
+
+            return Task.CompletedTask;
+        }, null, false);
+        // The panel follows what the message box holds while it is open; what is typed otherwise is none of its concern.
+        chat.Attachments.CollectionChanged += (_, _) => FilesChanged();
+        ownFiles.CollectionChanged += (_, _) => FilesChanged();
         chat.SendCommand.CanExecuteChanged += (_, _) => ConfirmCommand.Refresh();
         chat.QueueCommand.CanExecuteChanged += (_, _) => ConfirmCommand.Refresh();
         chat.PropertyChanged += (_, args) =>
@@ -107,10 +111,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     // Whether what is sent from the panel as it was opened starts a change, which rules out every other choice but keeping a draft.
     private bool startsChange;
 
-    // The stored input the panel was opened on, and the files attached to it.
+    // The stored input the panel was opened on.
     private SavedInput? stored;
 
-    private IReadOnlyList<string> storedFiles = [];
+    // The files of what is submitted where they are not those of the message box, such as those of a stored input.
+    private readonly ObservableCollection<ChatAttachment> ownFiles = [];
 
     private bool commitsNow;
 
@@ -187,6 +192,26 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public AsyncCommand EditPromptCommand { get; }
 
     /// <summary>
+    /// Gets the files attached to what is submitted: those of the message box where the panel submits what it holds, and the panel's own otherwise.
+    /// </summary>
+    public ObservableCollection<ChatAttachment> Files => UsesBox ? chat.Attachments : ownFiles;
+
+    /// <summary>
+    /// Gets a value indicating whether files can be attached and show, which a new session does without.
+    /// </summary>
+    public bool ShowFiles => mode != SubmitMode.Fork;
+
+    /// <summary>
+    /// Gets the largest file, in bytes, that can be attached.
+    /// </summary>
+    public int MaxAttachment => chat.MaxAttachment;
+
+    /// <summary>
+    /// Gets the command that removes the <see cref="ChatAttachment" /> given as its parameter from <see cref="Files" />.
+    /// </summary>
+    public AsyncCommand RemoveFileCommand { get; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether it is given to the AI at once. Setting it to <see langword="false" /> changes nothing: another choice is made by setting that one.
     /// </summary>
     public bool IsSend
@@ -248,9 +273,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     public bool ShowRepeat => !startsChange && mode != SubmitMode.Fork;
 
     /// <summary>
-    /// Gets a value indicating whether it can be repeated: not with attached files, which a loop cannot send, nor sent at once while a loop runs or this chat takes nothing for the AI, other than during a commit that follows work.
+    /// Gets a value indicating whether it can be repeated: not sent at once while a loop runs or this chat takes nothing for the AI, other than during a commit that follows work.
     /// </summary>
-    public bool CanRepeat => !HasFiles && (mode != SubmitMode.Send || !isLooping() && (CanSendNow || chat.IsCommitting));
+    public bool CanRepeat => mode != SubmitMode.Send || !isLooping() && (CanSendNow || chat.IsCommitting);
 
     /// <summary>
     /// Gets or sets a value indicating whether it is sent once. Setting it to <see langword="false" /> changes nothing.
@@ -289,7 +314,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         chat.BlockReason is { Length: > 0 } reason ? $"This chat cannot take it now: {char.ToLowerInvariant(reason[0])}{reason[1..]}." : null,
         isLooping() ? "A loop already runs, so a new one can only be queued." : null,
-        HasFiles ? "Attached files cannot be repeated or forked." : null
+        HasFiles ? "Attached files cannot be forked." : null
     }.OfType<string>());
 
     /// <summary>
@@ -361,16 +386,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             }
         }
     }
-
-    /// <summary>
-    /// Gets the names of the files attached to a stored input, in one line.
-    /// </summary>
-    public string FileNames => string.Join(", ", storedFiles.Select(path => Path.GetFileName(path)));
-
-    /// <summary>
-    /// Gets a value indicating whether files are attached to a stored input whose text is edited in the panel.
-    /// </summary>
-    public bool ShowFileNames => ShowText && storedFiles.Count > 0;
 
     /// <summary>
     /// Gets or sets a value indicating whether the changes are committed after the work, kept apart for sending, for queuing or keeping, and for the runs of a loop: off, on and off, unless a stored input says otherwise. Setting it to <see langword="false" /> changes nothing.
@@ -556,10 +571,33 @@ internal sealed class SendOptionsViewModel : ViewModelBase
 
     private string SubmittedText => PromptPart.Join(Parts);
 
-    // Attached files can only go to this chat, once, with the message box or the stored input they belong to.
-    private bool HasFiles => UsesBox && chat.HasAttachments || storedFiles.Count > 0;
+    // Attached files only go to this chat.
+    private bool HasFiles => Files.Count > 0;
 
     private bool IsRepeating => repeats && ShowRepeat;
+
+    /// <summary>
+    /// Attaches a file to what is submitted, unless it is empty or larger than the server accepts.
+    /// </summary>
+    /// <param name="name">The file name.</param>
+    /// <param name="data">The file content.</param>
+    public void Attach(string name, ReadOnlyMemory<byte> data)
+    {
+        if (data.Length == 0 || data.Length > MaxAttachment)
+        {
+            Error = $"{name} is empty or larger than {MaxAttachment / 1024 / 1024} MB.";
+            return;
+        }
+
+        Error = null;
+        Files.Add(new() { Name = name, Data = data });
+    }
+
+    /// <summary>
+    /// Shows why a file chosen or pasted could not be attached.
+    /// </summary>
+    /// <param name="reason">What went wrong.</param>
+    public void FailAttachment(string reason) => Error = $"The file could not be attached: {reason}";
 
     /// <summary>
     /// Takes note that a loop started or ended.
@@ -588,9 +626,14 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
     public Task OpenStored(SavedInput input)
     {
-        (string body, IReadOnlyList<string> files) = (MessageParts.Parse(input.Text).Body, [.. MessageParts.Parse(input.Text).Files.Select(file => file.Path)]);
+        MessageParts message = MessageParts.Parse(input.Text);
+        (string body, IReadOnlyList<AttachedFile> files) = (message.Body, message.Files);
         Reset(input.Parts ?? [new PromptPart { Text = body }], false, input, used => _ = Discard(input.Id), null);
-        storedFiles = files;
+        foreach (AttachedFile file in files)
+        {
+            ownFiles.Add(new() { Name = file.Name, Data = ReadOnlyMemory<byte>.Empty, ServerPath = file.Path });
+        }
+
         mode = input.IsQueued && !startsChange ? SubmitMode.Queue : SubmitMode.Draft;
         repeats = input.Repeat is not null;
         commitsNow = commitsQueued = commitsRuns = input.AutoCommit;
@@ -607,7 +650,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         isOfBox = ofBox;
         chosen = parts;
         stored = input;
-        storedFiles = [];
+        ownFiles.Clear();
         taken = sent;
         changed = edited;
         repeats = false;
@@ -739,7 +782,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         [
             nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(CanFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
-            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(FileNames), nameof(ShowFileNames)
+            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(ShowFiles)
         ])
         {
             Raise(property);
@@ -750,9 +793,44 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         ConfirmCommand.Refresh();
     }
 
+    private void FilesChanged()
+    {
+        if (isOpen)
+        {
+            RaiseModes();
+        }
+    }
+
+    // Uploads the files that are not on the server yet, telling whether the panel can go on with them.
+    private async Task<bool> Upload()
+    {
+        ObservableCollection<ChatAttachment> files = Files;
+        int mine = turn;
+
+        bool uploaded = await Attempt(async () =>
+        {
+            foreach (ChatAttachment file in files.Where(file => file.ServerPath is null).ToList())
+            {
+                string path = await connection.UploadAttachment(workspace.Id, file.Name, file.Data, CancellationToken.None);
+
+                if (files.IndexOf(file) is int index and >= 0)
+                {
+                    files[index] = file with { ServerPath = path };
+                }
+            }
+        });
+
+        if (!uploaded && (mine != turn || !isOpen))
+        {
+            chat.Show(Error!);
+        }
+
+        return uploaded && mine == turn && isOpen;
+    }
+
     private bool CanConfirm()
     {
-        if (!HasFiles && SubmittedText.Length == 0 || IsRepeating && HasFiles)
+        if (!HasFiles && SubmittedText.Length == 0)
         {
             return false;
         }
@@ -776,6 +854,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         }
 
         Error = null;
+
+        // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
+        if (mode != SubmitMode.Fork && !startsChange && (IsRepeating || !UsesBox) && !await Upload())
+        {
+            return;
+        }
 
         // What was chosen about a stored input takes its place, so nothing is done once it was sent or removed elsewhere.
         if (stored is { } input && chat.SavedInputs.All(entry => entry.Id != input.Id))
@@ -857,18 +941,18 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             return;
         }
 
-        await chat.StorePrompt(queue, Chosen(SubmittedText), Taken());
+        await chat.StorePrompt(queue, Chosen(Written(SubmittedText)), Taken());
     }
 
-    // The files of a stored input go with whatever is made of it.
-    private string Written(string text) => string.Join('\n', (string[])[.. text.Length == 0 ? [] : (string[])[text], .. storedFiles.Select(path => $"Attached file: {path}")]);
+    // The text with the lines that name the attached files that are on the server.
+    private string Written(string text) => PromptPart.Attach(text, string.Join('\n', Files.Where(file => file.ServerPath is not null).Select(file => $"Attached file: {file.ServerPath}")));
 
     // The loop as it is chosen, or null when that is not enough for one, which the panel then says.
     private LoopSettings? Repetition()
     {
         try
         {
-            return Loop.Build(DateTimeOffset.Now, SubmittedText);
+            return Loop.Build(DateTimeOffset.Now, Written(SubmittedText));
         }
         catch (InvalidOperationException exception)
         {
@@ -907,7 +991,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         IReadOnlyList<PromptPart> parts = Parts;
         // The box of a prompt that came from the message box holds what that does, also while it is left out.
         string custom = isOfBox ? chat.Input.Trim() : parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty;
-        return editor.Edit(parts, custom, isOfBox && chat.HasAttachments || storedFiles.Count > 0, edited =>
+        return editor.Edit(parts, custom, HasFiles, edited =>
         {
             if (mine == turn && isOpen)
             {
@@ -928,11 +1012,10 @@ internal sealed class SendOptionsViewModel : ViewModelBase
         Error = null;
         changed?.Invoke(parts);
 
-        // Attached files, which come and go with the message box, rule some choices out.
-        if (HasFiles)
+        // Which files are attached depends on whether the message box is still a part of it, and a new session takes none.
+        if (HasFiles && mode == SubmitMode.Fork)
         {
-            repeats = false;
-            mode = mode == SubmitMode.Fork ? CanSendNow ? SubmitMode.Send : SubmitMode.Queue : mode;
+            mode = CanSendNow ? SubmitMode.Send : SubmitMode.Queue;
         }
 
         ShowLabels();
@@ -946,7 +1029,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             .. Parts.Select(part => new PromptLabel
             {
                 Title = part.Title,
-                Text = part.IsCustom ? string.Join('\n', new[] { part.Text }.Where(text => text.Length > 0).Concat((isOfBox ? chat.Attachments.Select(attachment => attachment.Name) : storedFiles.Select(path => Path.GetFileName(path))).Select(name => $"Attached file: {name}"))) : part.Text
+                Text = part.IsCustom ? string.Join('\n', new[] { part.Text }.Where(text => text.Length > 0).Concat(Files.Select(file => $"Attached file: {file.Name}"))) : part.Text
             })
         ];
 
@@ -962,6 +1045,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
     {
         string typed = chat.Input;
         bool sendsTyped = UsesBox;
+        List<ChatAttachment> sending = sendsTyped ? [.. chat.Attachments] : [];
         Action? sent = Taken();
         // A prompt of the user's own that holds nothing is no part of what is sent.
         List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
@@ -979,6 +1063,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase
             if (sendsTyped)
             {
                 Take(typed);
+                sending.ForEach(file => chat.Attachments.Remove(file));
             }
 
             sent?.Invoke();

@@ -251,9 +251,11 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .composer .box .badge { position: absolute; top: 1px; right: 1px; min-width: 13px; height: 13px; box-sizing: border-box; border-radius: 7px; padding: 0 3px; font-size: 9px; line-height: 13px; background: var(--accent); color: #fff; }
 .composer .box .badge.paused { background: var(--warning); color: #1E1E1E; }
 .composer .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 0 0 4px 8px; }
-.composer .chip { display: flex; align-items: center; gap: 6px; background: var(--elevated); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
-.composer .chip .name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer .chip button { width: 20px; height: 20px; min-width: 0; min-height: 0; }
+.dialog .attach-row { display: flex; align-items: flex-start; gap: 6px; }
+.dialog .attach-row .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; align-self: center; }
+.composer .chip, .dialog .attach-row .chip { display: flex; align-items: center; gap: 6px; background: var(--elevated); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
+.composer .chip .name, .dialog .attach-row .chip .name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer .chip button, .dialog .attach-row .chip button { width: 20px; height: 20px; min-width: 0; min-height: 0; }
 .composer-grip { height: 4px; border-top: 1px solid var(--border); cursor: ns-resize; flex: none; touch-action: none; }
 .composer button { width: 34px; height: 34px; border-radius: 4px; padding: 0; font-size: 18px; flex: none; }
 
@@ -756,7 +758,8 @@ const isCustom = part => !part.savedPromptId;
 const partTitle = part => isCustom(part) ? "Custom" : part.name ?? "";
 const joinParts = parts => parts.map(part => part.text).filter(text => text.length > 0).join("\n\n");
 // Parts that do not make the prompt say nothing about it, and it then counts as the user's own as a whole.
-const partsOf = (prompt, parts) => parts?.length > 0 && parts.every(part => typeof part?.text === "string") && joinParts(parts).trim() === prompt.trim() ? parts : [{ text: prompt }];
+// Attached files are aside from what the parts make.
+const partsOf = (prompt, parts) => parts?.length > 0 && parts.every(part => typeof part?.text === "string") && [prompt.trim(), splitAttachments(prompt).body.trim()].includes(joinParts(parts).trim()) ? parts : [{ text: prompt }];
 // Which parts are kept with a prompt: nothing needs to be about one that is the user's own as a whole.
 const keptParts = (prompt, parts) => {
   const made = partsOf(prompt, parts);
@@ -2380,6 +2383,8 @@ async function requestNotifications() {
   } catch (exception) {
   }
 }
+
+const attachmentLines = paths => paths.map(path => `Attached file: ${path}`);
 
 function splitAttachments(text) {
   const prefix = "Attached file: ";
@@ -4658,14 +4663,16 @@ class WorkspaceView {
     // Where a change is still to be started, a stored input can only start one or stay a draft.
     const startsChange = this.isNoChange();
     const ofBox = given === null;
-    // The files a stored input was given stay with it.
-    const kept = entry ? splitAttachments(entry.text).files : [];
+    // The files of what is submitted where they are not those of the message box, such as those of a stored input.
+    let own = entry ? splitAttachments(entry.text).files.map(file => ({ name: file.name, serverPath: file.path })) : [];
     // Where it was opened for the message box, a prompt of the user's own among the parts is what the box holds.
     let parts = given ?? [{ text: "" }];
     const current = () => ofBox ? parts.map(part => isCustom(part) ? { ...part, text: this.input.value.trim() } : part) : parts;
     const usesBox = () => ofBox && parts.some(isCustom);
     const submitted = () => joinParts(current());
-    const prompt = () => this.written(submitted(), kept.map(file => file.path));
+    // The files attached to what is submitted.
+    const attached = () => usesBox() ? this.attachments : own;
+    const prompt = () => this.written(submitted(), attached().map(file => file.serverPath).filter(Boolean));
     const savedParts = () => keptParts(submitted(), current().filter(part => part.text.length > 0));
     // Makes the parts out of what the box holds as it is taken, with the parts as they are now.
     const composer = () => {
@@ -4682,20 +4689,61 @@ class WorkspaceView {
     const canSendNow = () => this.takesAiInput();
     // A loop waits by itself for a commit to be over.
     const canLoopNow = () => this.loop === null && !this.delegation() && (canSendNow() || this.autoCommitState === "Committing");
-    // Attached files cannot be repeated or forked.
-    const hasFiles = () => kept.length > 0 || usesBox() && this.attachments.length > 0;
+    // Attached files only go to this chat.
+    const hasFiles = () => attached().length > 0;
     let update = () => {};
 
     // A stored input that is one prompt of the user's own is edited where it shows.
     const isOwnText = () => entry !== null && parts.length === 1 && isCustom(parts[0]);
     const labels = () => current().map(part => ({
       title: partTitle(part),
-      text: isCustom(part) && ofBox ? [part.text, ...this.attachments.map(attachment => `Attached file: ${attachment.name}`)].filter(Boolean).join("\n") : part.text
+      text: isCustom(part) ? [part.text, ...attachmentLines(attached().map(file => file.name))].filter(Boolean).join("\n") : part.text
     }));
     const made = promptLabels(() => edit());
     const text = h("textarea", { rows: 6, placeholder: "Prompt", ariaLabel: "Prompt", value: isOwnText() ? parts[0].text : "", oninput: () => { parts = [{ ...parts[0], text: text.value.trim() }]; update(); } });
     made.element.prepend(text);
-    const files = h("div", { class: "stored-files", hidden: kept.length === 0 }, icon("attach"), h("span", {}, kept.map(file => file.name).join(", ")));
+    const setFiles = files => {
+      if (usesBox()) {
+        this.attachments = files;
+        this.renderAttachments();
+      } else {
+        own = files;
+      }
+
+      update();
+    };
+    const addFiles = files => {
+      for (const file of files) {
+        if (file.size === 0 || file.size > maxAttachment) {
+          home.dialogError.set(`${file.name} is empty or larger than ${maxAttachment / 1024 / 1024} MB.`);
+          continue;
+        }
+
+        home.dialogError.set(null);
+        setFiles([...attached(), { name: file.name || "pasted-image.png", file }]);
+      }
+    };
+    const picker = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { addFiles([...picker.files]); picker.value = ""; } });
+    const chips = h("div", { class: "chips" });
+    const files = h("div", { class: "attach-row" }, h("button", { type: "button", class: "flat icon attach-files", title: "Attach files", onclick: () => picker.click() }, icon("attach")), chips, picker);
+    const showFiles = () => chips.replaceChildren(...attached().map(attachment => h("div", { class: "chip" },
+      icon("file"),
+      h("span", { class: "name" }, attachment.name),
+      h("button", { type: "button", class: "flat icon", title: "Remove", onclick: () => setFiles(attached().filter(other => other !== attachment)) }, icon("close")))));
+    text.addEventListener("paste", event => {
+      const pasted = [...(event.clipboardData?.files ?? [])];
+
+      if (pasted.length > 0) {
+        event.preventDefault();
+        addFiles(pasted);
+      }
+    });
+    // Puts the files that are not on the server yet there.
+    const upload = async () => {
+      for (const attachment of attached()) {
+        attachment.serverPath ??= await this.connection.uploadAttachment(this.info.id, attachment.name, await this.encode(attachment.file));
+      }
+    };
 
     const usual = () => startsChange || canSendNow() && !this.limitPause ? "Send" : "Queue";
     const choices = startsChange ? ["Send", "Draft"] : ["Send", "Queue", "Draft", "Fork"];
@@ -4749,32 +4797,31 @@ class WorkspaceView {
     // Whether what is sent at once can be.
     const sendable = () => startsChange || (repeats() ? canLoopNow() : canSendNow());
     update = () => {
-      const attached = hasFiles();
+      const filed = hasFiles();
 
-      if (attached) {
-        repeat.set("Once");
-
-        if (mode.value === "Fork") {
-          mode.set(usual());
-        }
+      if (filed && mode.value === "Fork") {
+        mode.set(usual());
       }
+
+      showFiles();
 
       const repeating = repeats();
       const forking = mode.value === "Fork";
       mode.enable("Send", sendable());
 
       if (!startsChange) {
-        mode.enable("Fork", !attached);
+        mode.enable("Fork", !filed);
       }
 
-      repeat.enable("Repeat", !attached && (mode.value !== "Send" || canLoopNow()));
+      repeat.enable("Repeat", mode.value !== "Send" || canLoopNow());
       const reason = this.blockReason();
       unavailable.textContent = startsChange ? "" : [
         reason ? `This chat cannot take it now: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : null,
         this.loop !== null ? "A loop already runs, so a new one can only be queued." : null,
-        attached ? "Attached files cannot be repeated or forked." : null
+        filed ? "Attached files cannot be forked." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
+      files.hidden = forking;
       repeatField.hidden = forking || startsChange;
       doneField.hidden = !repo || forking || startsChange;
       // For a loop the choice is about every run, which "When Done" would not say.
@@ -4805,7 +4852,7 @@ class WorkspaceView {
         made.show(labels());
       }
 
-      const nothing = !attached && !submitted();
+      const nothing = !filed && !submitted();
       confirm.disabled = running || nothing || mode.value === "Send" && !sendable();
     };
     const fail = message => {
@@ -4843,7 +4890,7 @@ class WorkspaceView {
       const now = current();
       // The box of a prompt that came from the message box holds what that does, also while it is left out.
       const custom = ofBox ? this.input.value.trim() : now.find(isCustom)?.text ?? "";
-      this.editPrompt(now, custom, kept.length > 0 || ofBox && this.attachments.length > 0, chosen => {
+      this.editPrompt(now, custom, hasFiles(), chosen => {
         if (home.dialogHost.firstChild === element) {
           apply(chosen);
         }
@@ -4854,11 +4901,14 @@ class WorkspaceView {
       const box = this.input.value;
       const fromBox = usesBox();
       const used = taken();
+      const sending = fromBox ? [...this.attachments] : [];
       await this.connection.startLoop(this.info.id, loop);
       this.chatNotice.hidden = true;
 
       if (fromBox) {
         this.clearSent(box);
+        this.attachments = this.attachments.filter(attachment => !sending.includes(attachment));
+        this.renderAttachments();
       }
 
       used();
@@ -4960,6 +5010,25 @@ class WorkspaceView {
       const repeating = repeats();
       home.dialogError.set(null);
 
+      // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
+      if (chosen !== "Fork" && !startsChange && (repeating || !usesBox())) {
+        running = true;
+        confirm.disabled = true;
+
+        try {
+          await upload();
+        } catch (exception) {
+          return fail(exception.message);
+        } finally {
+          running = false;
+          update();
+        }
+
+        if (home.dialogHost.firstChild !== element) {
+          return;
+        }
+      }
+
       if (entry && !this.savedInputs.some(other => other.id === entry.id)) {
         return fail("That input is no longer there.");
       }
@@ -4972,7 +5041,7 @@ class WorkspaceView {
       let loop = startsChange ? entry?.repeat ?? undefined : undefined;
 
       if (repeating) {
-        const built = submitted() ? settings.build(submitted()) : { error: "There is nothing for the loop to send." };
+        const built = prompt() ? settings.build(prompt()) : { error: "There is nothing for the loop to send." };
 
         if (built.error) {
           return fail(built.error);
@@ -9565,8 +9634,11 @@ class Home {
     const repo = view.showsVersion();
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const status = h("div", { class: "muted small loop-status" });
-    let parts = partsOf(edited.settings.prompt, edited.settings.parts);
-    const made = promptLabels(() => view.editPrompt(parts, parts.find(isCustom)?.text ?? "", false, chosen => {
+    // The files the loop sends, which editing its prompt leaves alone.
+    const { body, files } = splitAttachments(edited.settings.prompt);
+    const sent = attachmentLines(files.map(file => file.path));
+    let parts = partsOf(body, edited.settings.parts);
+    const made = promptLabels(() => view.editPrompt(parts, parts.find(isCustom)?.text ?? "", files.length > 0, chosen => {
       if (this.dialogHost.firstChild === element) {
         parts = chosen;
         this.dialogError.set(null);
@@ -9584,6 +9656,7 @@ class Home {
       h("h3", { class: "serif" }, "Loop"),
       status,
       field("Prompt", made.element),
+      files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, files.map(file => file.name).join(", "))) : null,
       fields.element,
       doneField,
       this.dialogError.element,
@@ -9600,7 +9673,7 @@ class Home {
       made.button.disabled = ended;
     };
     save.addEventListener("click", async () => {
-      const text = joinParts(parts).trim();
+      const text = [joinParts(parts).trim(), ...sent].filter(Boolean).join("\n");
       const built = text ? fields.build(text) : { error: "There is nothing for the loop to send." };
 
       if (built.error) {

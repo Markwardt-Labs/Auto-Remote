@@ -56,6 +56,21 @@ public sealed class PromptPartTests
         Assert.Equal([PromptPart.From(review)], PromptPart.Kept("review it", [PromptPart.From(review)])!);
     }
 
+    [Theory]
+    [InlineData("say", "say", "")]
+    [InlineData("say\nAttached file: /a\nAttached file: /b", "say", "Attached file: /a\nAttached file: /b")]
+    [InlineData("Attached file: /a", "", "Attached file: /a")]
+    [InlineData("say\nAttached file: ", "say\nAttached file:", "")]
+    public void Split_TellsWhatIsSaidApartFromTheLinesOfItsFiles(string prompt, string body, string files)
+    {
+        Assert.Equal((body, files), PromptPart.Split(prompt));
+        Assert.Equal(prompt.TrimEnd(), PromptPart.Attach(body, files));
+    }
+
+    [Fact]
+    public void Kept_KeepsThePartsOfAPromptThatHasFilesAttached()
+        => Assert.Equal([PromptPart.From(review)], PromptPart.Kept("review it\nAttached file: /a", [PromptPart.From(review)])!);
+
     [Fact]
     public void LoopSettings_CarryThePartsAsTheProtocolNamesThemAndNothingWhereThereAreNone()
     {

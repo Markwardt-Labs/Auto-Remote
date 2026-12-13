@@ -209,7 +209,7 @@ public sealed class PromptEditingTests
     {
         WorkspaceViewModel view = await Typed("typed", "log.txt");
         SendOptionsViewModel options = view.SendOptions;
-        Assert.Equal((false, false), (options.CanRepeat, options.CanFork));
+        Assert.Equal((true, false), (options.CanRepeat, options.CanFork));
         await EditSubmission(view, listing =>
         {
             Tick(listing, "Ship");
@@ -220,7 +220,8 @@ public sealed class PromptEditingTests
         options.IsRepeat = true;
         await EditSubmission(view, listing => listing.IsCustomSelected = true);
 
-        Assert.Equal((false, true, false), (options.IsRepeat, options.IsSend, options.CanRepeat));
+        Assert.Equal((true, true, true, false), (options.IsRepeat, options.IsSend, options.CanRepeat, options.CanFork));
+        options.IsOnce = true;
 
         await EditSubmission(view, listing => listing.IsCustomSelected = false);
         options.IsFork = true;

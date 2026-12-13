@@ -19,6 +19,7 @@ public sealed partial class HomeView : UserControl
         AddHandler(Avalonia.Input.InputElement.PointerReleasedEvent, OnFileHoldEnd, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         this.FindControl<ScrollViewer>("MessageScroller")?.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, OnMessagesWheel, Avalonia.Interactivity.RoutingStrategies.Bubble, true);
         this.FindControl<TextBox>("ChatInput")?.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnChatKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        this.FindControl<TextBox>("SendOptionsPromptText")?.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnSendOptionsKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         if (this.FindControl<TextBox>("ChatInput") is { } chatInput)
         {
@@ -382,35 +383,50 @@ public sealed partial class HomeView : UserControl
     }
 
     // A file that cannot be read must not take the app down, which an exception out of the click would.
-    private async Task AttachFile(ChatViewModel chat, Avalonia.Platform.Storage.IStorageFile file)
+    private async Task AttachFile(AttachmentTarget target, Avalonia.Platform.Storage.IStorageFile file)
     {
         try
         {
             await using Stream stream = await file.OpenReadAsync();
-            await AttachFile(chat, file.Name, stream);
+            using MemoryStream buffer = new();
+            byte[] block = new byte[81920];
+
+            while (buffer.Length <= target.Max && await stream.ReadAsync(block) is int read and > 0)
+            {
+                buffer.Write(block, 0, read);
+            }
+
+            target.Attach(file.Name, buffer.ToArray());
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            chat.FailAttachment(exception.Message);
+            target.Fail(exception.Message);
         }
-    }
-
-    private async Task AttachFile(ChatViewModel chat, string name, Stream stream)
-    {
-        using MemoryStream buffer = new();
-        byte[] block = new byte[81920];
-
-        while (buffer.Length <= chat.MaxAttachment && await stream.ReadAsync(block) is int read and > 0)
-        {
-            buffer.Write(block, 0, read);
-        }
-
-        chat.Attach(name, buffer.ToArray());
     }
 
     private async void OnAttachClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
-        if (Chat is not { } chat || TopLevel.GetTopLevel(this) is not { } top)
+        if (Chat is { } chat)
+        {
+            await PickFiles(Target(chat));
+        }
+    }
+
+    private async void OnSendOptionsAttachClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if ((DataContext as HomeViewModel)?.Active?.SendOptions is { } options)
+        {
+            await PickFiles(Target(options));
+        }
+    }
+
+    private AttachmentTarget Target(ChatViewModel chat) => new(chat.MaxAttachment, chat.Attach, chat.FailAttachment);
+
+    private AttachmentTarget Target(SendOptionsViewModel options) => new(options.MaxAttachment, options.Attach, options.FailAttachment);
+
+    private async Task PickFiles(AttachmentTarget target)
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top)
         {
             return;
         }
@@ -419,7 +435,7 @@ public sealed partial class HomeView : UserControl
 
         foreach (Avalonia.Platform.Storage.IStorageFile file in files)
         {
-            await AttachFile(chat, file);
+            await AttachFile(target, file);
         }
     }
 
@@ -460,13 +476,26 @@ public sealed partial class HomeView : UserControl
         if (TextBox.PasteGesture?.Matches(args) == true)
         {
             args.Handled = true;
-            _ = Paste(sender as TextBox);
+
+            if (Chat is { } chat)
+            {
+                _ = Paste(sender as TextBox, Target(chat));
+            }
         }
     }
 
-    private async Task Paste(TextBox? box)
+    private void OnSendOptionsKeyDown(object? sender, Avalonia.Input.KeyEventArgs args)
     {
-        if (Chat is not { } chat || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        if (TextBox.PasteGesture?.Matches(args) == true && (DataContext as HomeViewModel)?.Active?.SendOptions is { } options)
+        {
+            args.Handled = true;
+            _ = Paste(sender as TextBox, Target(options));
+        }
+    }
+
+    private async Task Paste(TextBox? box, AttachmentTarget target)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
         {
             return;
         }
@@ -477,7 +506,7 @@ public sealed partial class HomeView : UserControl
         {
             using MemoryStream png = new();
             bitmap.Save(png, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
-            chat.Attach("pasted-image.png", png.ToArray());
+            target.Attach("pasted-image.png", png.ToArray());
             return;
         }
 
@@ -489,7 +518,7 @@ public sealed partial class HomeView : UserControl
             {
                 if (item is Avalonia.Platform.Storage.IStorageFile file)
                 {
-                    await AttachFile(chat, file);
+                    await AttachFile(target, file);
                 }
             }
 

@@ -20,13 +20,40 @@ public sealed record PromptPart
     public static string Join(IEnumerable<PromptPart> parts) => string.Join("\n\n", parts.Select(part => part.Text).Where(text => text.Length > 0));
 
     /// <summary>
-    /// Tells what a prompt is made of. Parts that do not make the prompt say nothing about it, and neither do none: it then counts as the user's own as a whole.
+    /// Splits a prompt into what it says and the files attached to it, which the trailing <c>Attached file: path</c> lines name.
+    /// </summary>
+    /// <param name="prompt">The prompt.</param>
+    /// <returns>What it says, and the lines of its files, empty when it has none.</returns>
+    public static (string Body, string Files) Split(string prompt)
+    {
+        string prefix = "Attached file: ";
+        string[] lines = prompt.Split('\n');
+        int first = lines.Length;
+
+        while (first > 0 && lines[first - 1].TrimEnd('\r') is { } line && line.StartsWith(prefix, StringComparison.Ordinal) && line.Length > prefix.Length)
+        {
+            first--;
+        }
+
+        return (string.Join('\n', lines[..first]).TrimEnd(), string.Join('\n', lines[first..]));
+    }
+
+    /// <summary>
+    /// Adds the lines that name attached files to a text.
+    /// </summary>
+    /// <param name="text">What is said, which may be nothing.</param>
+    /// <param name="files">The lines of the files, as <see cref="Split" /> tells them.</param>
+    /// <returns>The prompt.</returns>
+    public static string Attach(string text, string files) => string.Join('\n', new[] { text, files }.Where(part => part.Length > 0));
+
+    /// <summary>
+    /// Tells what a prompt is made of, attached files aside. Parts that do not make the prompt say nothing about it, and neither do none: it then counts as the user's own as a whole.
     /// </summary>
     /// <param name="prompt">The prompt.</param>
     /// <param name="parts">The parts it was said to be made of, if any.</param>
     /// <returns>The parts of the prompt.</returns>
     public static IReadOnlyList<PromptPart> Of(string prompt, IReadOnlyList<PromptPart>? parts)
-        => parts is { Count: > 0 } && parts.All(part => part?.Text is not null) && Join(parts).Trim() == prompt.Trim() ? parts : [new PromptPart { Text = prompt }];
+        => parts is { Count: > 0 } && parts.All(part => part?.Text is not null) && Join(parts).Trim() is { } made && (made == prompt.Trim() || made == Split(prompt).Body.Trim()) ? parts : [new PromptPart { Text = prompt }];
 
     /// <summary>
     /// Tells which parts are kept with a prompt: those of <see cref="Of" />, except that nothing needs to be kept about a prompt that is the user's own as a whole.

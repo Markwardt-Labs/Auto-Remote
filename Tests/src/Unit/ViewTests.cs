@@ -5271,13 +5271,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool[] shown = [
                 screen.Named<Grid>("SendOptionsPanel").IsEffectivelyVisible,
                 Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText").IsEffectivelyVisible,
-                Within<TextBlock>(screen, "SendOptionsPanel", "SendOptionsFiles").IsEffectivelyVisible,
+                Within<Grid>(screen, "SendOptionsPanel", "SendOptionsFiles").IsEffectivelyVisible,
                 screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<DatePicker>().Any(picker => picker.IsEffectivelyVisible)
             ];
             return (shown, Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText").Text!, $"{screen.Named<Button>("SendOptionsConfirm").Content}", screen.Misplaced(screen.Named<Border>("SendOptionsCard")));
         });
 
-        Assert.Equal([true, true, queued, !queued], shown);
+        Assert.Equal([true, true, true, !queued], shown);
         Assert.Equal(("fix it", queued ? "Queue" : "Save Draft"), (text, confirm));
         Assert.Empty(problems);
         connection.Verify(x => x.DiscardSavedInput(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);

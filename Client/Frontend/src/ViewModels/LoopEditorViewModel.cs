@@ -64,6 +64,9 @@ internal sealed class LoopEditorViewModel : ViewModelBase
 
     private bool commits;
 
+    // The lines that name the files the loop sends, which editing its prompt leaves alone.
+    private string files = string.Empty;
+
     /// <summary>
     /// Gets the settings of the loop that say how often it runs and when it ends.
     /// </summary>
@@ -95,6 +98,16 @@ internal sealed class LoopEditorViewModel : ViewModelBase
     /// Gets what names the parts of the prompt every run sends, in order: the saved prompts, and "Custom" for a prompt of the user's own.
     /// </summary>
     public IReadOnlyList<PromptLabel> PromptLabels => [.. parts.Select(part => new PromptLabel { Title = part.Title, Text = part.Text })];
+
+    /// <summary>
+    /// Gets the names of the files every run sends, in one line.
+    /// </summary>
+    public string FileNames => string.Join(", ", MessageParts.Parse(files).Files.Select(file => file.Name));
+
+    /// <summary>
+    /// Gets a value indicating whether every run sends files.
+    /// </summary>
+    public bool HasFiles => files.Length > 0;
 
     /// <summary>
     /// Gets the command that opens the listing on the parts of the prompt, to add and remove them.
@@ -159,7 +172,10 @@ internal sealed class LoopEditorViewModel : ViewModelBase
         edited = loop;
         Error = null;
         editor.IsOpen = false;
-        Show(PromptPart.Of(loop.Settings.Prompt, loop.Settings.Parts));
+        (string body, files) = PromptPart.Split(loop.Settings.Prompt);
+        Raise(nameof(FileNames));
+        Raise(nameof(HasFiles));
+        Show(PromptPart.Of(body, loop.Settings.Parts));
         commits = loop.Settings.AutoCommit;
         Raise(nameof(CommitsAfter));
         Raise(nameof(KeepsChanges));
@@ -193,7 +209,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase
     private Task EditPrompt()
     {
         int mine = turn;
-        return editor.Edit(parts, parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty, false, edited =>
+        return editor.Edit(parts, parts.FirstOrDefault(part => part.IsCustom)?.Text ?? string.Empty, HasFiles, edited =>
         {
             if (mine == turn && isOpen)
             {
@@ -225,7 +241,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase
 
         try
         {
-            string prompt = PromptPart.Join(parts).Trim();
+            string prompt = PromptPart.Attach(PromptPart.Join(parts).Trim(), files);
             settings = Loop.Build(DateTimeOffset.Now, prompt) with { Parts = PromptPart.Kept(prompt, parts) };
         }
         catch (InvalidOperationException exception)

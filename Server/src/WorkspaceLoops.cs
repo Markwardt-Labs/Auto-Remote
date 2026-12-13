@@ -377,7 +377,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
 
         List<PromptPart> latest = [.. parts.Select(part => saved.FirstOrDefault(prompt => prompt.Id == part.SavedPromptId) is { } found ? PromptPart.From(found) : part)];
-        return latest.SequenceEqual(parts) ? settings : settings with { Prompt = PromptPart.Join(latest).Trim(), Parts = latest };
+        return latest.SequenceEqual(parts) ? settings : settings with { Prompt = PromptPart.Attach(PromptPart.Join(latest).Trim(), PromptPart.Split(settings.Prompt).Files), Parts = latest };
     }
 
     // Checks the way the loop is to end, and tells when that is for the ways that end it at a time.
