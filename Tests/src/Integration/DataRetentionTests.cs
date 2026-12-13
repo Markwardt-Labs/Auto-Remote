@@ -24,7 +24,8 @@ public sealed class DataRetentionTests : IDisposable
         workspaces.Setup(x => x.Sides()).Returns([]);
         Mock<IWorkspaceStore> store = new();
         Mock<IActivityLog> journal = new();
-        DataRetention retention = new(workspaces.Object, store.Object, journal.Object, Mock.Of<ILog>());
+        Mock<ISessionRecords> sessions = new();
+        DataRetention retention = new(workspaces.Object, store.Object, journal.Object, sessions.Object, Mock.Of<ILog>());
 
         string[] kept = [Make($"inputs/{id:N}.json", 100), Make($"chats/{Guid.NewGuid():N}.jsonl"), Make("models/ggml-small.en.bin"), Make("swarm/outbox/ab/new"), Make("swarm/repos/new.git/HEAD"), Make("drafts.json", 100), Make("chats/notes.txt", 100)];
         string[] removed = [Make($"chats/{Guid.NewGuid():N}.jsonl", 100), Make($"inputs/{id:N}.json.tmp", 2), Make($"history/{Guid.NewGuid():N}.jsonl"), Make("native/0.0.1/a.so"), Make("models/ggml-tiny.bin"), Make("swarm/outbox/ab/old", 100)];
@@ -34,6 +35,7 @@ public sealed class DataRetentionTests : IDisposable
         Assert.All(kept, path => Assert.True(File.Exists(path), path));
         Assert.All(removed, path => Assert.False(File.Exists(path), path));
         store.Verify(x => x.PurgeMessages(It.Is<DateTimeOffset>(before => before < DateTimeOffset.UtcNow.AddDays(-29) && before > DateTimeOffset.UtcNow.AddDays(-31)), It.IsAny<CancellationToken>()));
+        sessions.Verify(x => x.Prune(TimeSpan.FromDays(1), It.Is<TimeSpan>(unused => Math.Abs(unused.TotalDays - 30) < 1), It.IsAny<CancellationToken>()));
         journal.Verify(x => x.Purge(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()));
     }
 }

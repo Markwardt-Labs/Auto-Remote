@@ -1654,30 +1654,19 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Forget_EndsTheSessionAndDeletesTheConversationOnRequest()
+    public async Task Forget_EndsTheSessionAndDeletesTheConversation()
     {
         prompter.OnCreate = session => session.Reply("ok");
         await service.Prompt(workspace.Id, "hello", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
         FakePromptSession session = Session;
+        workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Workspaces = [], Groups = [] });
+        workspaces.Setup(x => x.Sides()).Returns([]);
 
-        await service.Forget(workspace, true);
+        await service.Forget(workspace with { SessionId = session.Id });
 
         Assert.True(session.IsDisposed);
         Assert.Empty(prompter.Sessions);
-    }
-
-    [Fact]
-    public async Task Forget_KeepsTheConversationWhenAskedTo()
-    {
-        prompter.OnCreate = session => session.Reply("ok");
-        await service.Prompt(workspace.Id, "hello", CancellationToken.None);
-        await Until(() => !service.IsBusy(workspace.Id));
-
-        await service.Forget(workspace, false);
-
-        Assert.True(Session.IsDisposed);
-        Assert.Single(prompter.Sessions);
     }
 
     [Fact]

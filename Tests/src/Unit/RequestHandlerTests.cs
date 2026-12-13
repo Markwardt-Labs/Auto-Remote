@@ -222,8 +222,7 @@ public sealed class RequestHandlerTests
 
         workspaces.Verify(x => x.Delete(workspace.Id, false, It.IsAny<CancellationToken>()), Times.Once);
         workspaces.Verify(x => x.Delete(workspace.Id, true, It.IsAny<CancellationToken>()), Times.Once);
-        prompts.Verify(x => x.Forget(workspace, false), Times.Once);
-        prompts.Verify(x => x.Forget(workspace, true), Times.Once);
+        prompts.Verify(x => x.Forget(workspace), Times.Exactly(2));
     }
 
     [Fact]
@@ -235,7 +234,7 @@ public sealed class RequestHandlerTests
         RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.DeleteWorkspace, WorkspaceId = workspace.Id, DeleteFolder = true }, owner, CancellationToken.None);
 
         Assert.Equal("in use", response.Error);
-        prompts.Verify(x => x.Forget(It.IsAny<WorkspaceInfo>(), It.IsAny<bool>()), Times.Never);
+        prompts.Verify(x => x.Forget(It.IsAny<WorkspaceInfo>()), Times.Never);
     }
 
     [Fact]

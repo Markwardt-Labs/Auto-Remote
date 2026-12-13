@@ -130,7 +130,7 @@ internal interface ISideSessions
 }
 
 /// <inheritdoc />
-internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRepository repository, IWorkspaceStore store, IPromptService prompts, IWorkQueue queue, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IWorkspaceWatcher watcher, IEventHub events, ILog log, Func<IFollowUps?>? following = null, ICommitCredits? credits = null, ISenderScope? senders = null) : ISideSessions
+internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRepository repository, IWorkspaceStore store, IPromptService prompts, IWorkQueue queue, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IWorkspaceWatcher watcher, IEventHub events, ILog log, Func<IFollowUps?>? following = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null) : ISideSessions
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> locks = new();
 
@@ -389,7 +389,12 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         await scripts.StopAll(id);
         watcher.Forget(id);
         // Ends its work and deletes its AI conversation, which is a copy of its own.
-        await prompts.Forget(session, true);
+        await prompts.Forget(session);
+
+        if (agents is not null && !session.IsIsolated && Directory.Exists(side.Folder))
+        {
+            await agents.Forget(side.Folder, CancellationToken.None);
+        }
 
         if (side.Integration is { } integration)
         {
@@ -422,6 +427,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
         snapshots.Discard(id);
         await workspaces.Delete(id, false, CancellationToken.None);
+        following?.Invoke()?.Forget(id);
     }
 
     /// <inheritdoc />

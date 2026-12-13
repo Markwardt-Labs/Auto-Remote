@@ -22,7 +22,7 @@ internal interface IDataRetention
 }
 
 /// <inheritdoc />
-internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStore store, IActivityLog journal, ILog log, TimeProvider? time = null) : IDataRetention
+internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStore store, IActivityLog journal, ISessionRecords sessions, ILog log, TimeProvider? time = null) : IDataRetention
 {
     private readonly TimeSpan every = TimeSpan.FromHours(6);
 
@@ -58,6 +58,7 @@ internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStor
 
         await store.PurgeMessages(cutoff, cancellation);
         await journal.Purge(cutoff, cancellation);
+        await sessions.Prune(TimeSpan.FromDays(1), now - cutoff, cancellation);
         RemoveLeftovers(config);
         RemoveSwarm(config, now);
     }

@@ -12,6 +12,11 @@ internal interface IPrompterHost : IAsyncDisposable
     IPrompter Prompter { get; }
 
     /// <summary>
+    /// Gets the folder Live AI stores its links to the sessions in, or <see langword="null" /> before the host was configured.
+    /// </summary>
+    string? SessionStore { get; }
+
+    /// <summary>
     /// Gets the provider that new workspaces start with.
     /// </summary>
     AiService DefaultService { get; }
@@ -149,6 +154,9 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
     public IPrompter Prompter => prompter ?? throw new InvalidOperationException("The AI is not set up yet.");
 
     /// <inheritdoc />
+    public string? SessionStore { get; private set; }
+
+    /// <inheritdoc />
     public AiService DefaultService => kept.DefaultService;
 
     /// <inheritdoc />
@@ -166,6 +174,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
         string folder = Path.Combine(config.DataFolder, "liveai");
         prompter = create(folder);
+        SessionStore = folder;
         Apply(kept);
     }
 

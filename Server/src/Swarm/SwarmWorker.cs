@@ -111,7 +111,8 @@ internal sealed class SwarmWorker : ISwarmWorker
     /// <param name="events">Tells when their work ends or fails.</param>
     /// <param name="loadedModels">Asks the model server which models it has loaded.</param>
     /// <param name="paused">Tells whether a server update paused the work of a workspace, which is then not over.</param>
-    public SwarmWorker(ISwarmBook book, ISwarmCourier courier, ISwarmRepository repository, IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceStore store, IPrompterHost host, IEventHub events, Func<AiEnvironment, CancellationToken, Task<IReadOnlyList<string>>>? loadedModels = null, Func<Guid, bool>? paused = null)
+    /// <param name="forgotten">Told of each delegated task workspace that was removed.</param>
+    public SwarmWorker(ISwarmBook book, ISwarmCourier courier, ISwarmRepository repository, IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceStore store, IPrompterHost host, IEventHub events, Func<AiEnvironment, CancellationToken, Task<IReadOnlyList<string>>>? loadedModels = null, Func<Guid, bool>? paused = null, Action<Guid>? forgotten = null)
     {
         this.book = book;
         this.courier = courier;
@@ -123,6 +124,7 @@ internal sealed class SwarmWorker : ISwarmWorker
         this.host = host;
         loaded = loadedModels ?? LoadedModels;
         this.paused = paused;
+        this.forgotten = forgotten;
         events.Subscribe(Follow);
     }
 
@@ -145,6 +147,8 @@ internal sealed class SwarmWorker : ISwarmWorker
     private readonly Func<AiEnvironment, CancellationToken, Task<IReadOnlyList<string>>> loaded;
 
     private readonly Func<Guid, bool>? paused;
+
+    private readonly Action<Guid>? forgotten;
 
     private readonly ConcurrentDictionary<Guid, (Guid TaskId, WorkspaceDelegation Delegation)> delegated = new();
 
@@ -1045,7 +1049,8 @@ internal sealed class SwarmWorker : ISwarmWorker
                 WorkspaceInfo workspace = await workspaces.Get(workspaceId, CancellationToken.None);
                 await queue.Cancel(workspaceId);
                 await workspaces.Delete(workspaceId, false, CancellationToken.None);
-                await prompts.Forget(workspace, true);
+                await prompts.Forget(workspace);
+                forgotten?.Invoke(workspaceId);
             }
             catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
             {
@@ -1111,7 +1116,8 @@ internal sealed class SwarmWorker : ISwarmWorker
         {
             await queue.Cancel(workspace.Id);
             await workspaces.Delete(workspace.Id, false, CancellationToken.None);
-            await prompts.Forget(workspace, true);
+            await prompts.Forget(workspace);
+            forgotten?.Invoke(workspace.Id);
         }
 
         if (Directory.Exists(folder))

@@ -32,6 +32,14 @@ internal interface IAgentCommits
     /// <param name="cancellation">Cancels the work.</param>
     /// <returns>A task that completes once they are cleared.</returns>
     Task Clear(string folder, CancellationToken cancellation);
+
+    /// <summary>
+    /// Takes a folder that is no longer a workspace out of the index.
+    /// </summary>
+    /// <param name="folder">The folder.</param>
+    /// <param name="cancellation">Cancels the work.</param>
+    /// <returns>A task that completes once it is gone from it.</returns>
+    Task Forget(string folder, CancellationToken cancellation);
 }
 
 /// <inheritdoc />
@@ -118,7 +126,7 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
                 }
             }
 
-            string pattern = own.Replace("\\", "/", StringComparison.Ordinal).Replace("[", "\\[", StringComparison.Ordinal).Replace("*", "\\*", StringComparison.Ordinal).Replace("?", "\\?", StringComparison.Ordinal);
+            string pattern = Pattern(own);
 
             if (git.IsIsolated(folder))
             {
@@ -130,6 +138,24 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
             else if (index is not null)
             {
                 await Set(folder, index, $"includeIf.gitdir:{pattern}.path", file, cancellation);
+            }
+        }
+        finally
+        {
+            writing.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task Forget(string folder, CancellationToken cancellation)
+    {
+        await writing.WaitAsync(cancellation);
+
+        try
+        {
+            if (index is not null && File.Exists(index) && await Folders(folder, cancellation) is (string own, _))
+            {
+                await git.Run(folder, ["config", "--file", index, "--remove-section", $"includeIf.gitdir:{Pattern(own)}"], cancellation);
             }
         }
         finally
@@ -155,6 +181,8 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
             writing.Release();
         }
     }
+
+    private string Pattern(string own) => own.Replace("\\", "/", StringComparison.Ordinal).Replace("[", "\\[", StringComparison.Ordinal).Replace("*", "\\*", StringComparison.Ordinal).Replace("?", "\\?", StringComparison.Ordinal);
 
     private async Task Set(string folder, string file, string key, string value, CancellationToken cancellation)
         => await git.Run(folder, ["config", "--file", file, key, value], cancellation);

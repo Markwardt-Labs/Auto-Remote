@@ -253,12 +253,11 @@ internal interface IPromptService
     Task Close();
 
     /// <summary>
-    /// Closes a workspace's session and forgets it, as a deleted workspace needs.
+    /// Closes a workspace's session and deletes its conversations, as a deleted workspace needs.
     /// </summary>
     /// <param name="workspace">The workspace being deleted.</param>
-    /// <param name="conversation">Whether the AI service's stored conversation is deleted too.</param>
-    /// <returns>A task that completes once the session is gone.</returns>
-    Task Forget(WorkspaceInfo workspace, bool conversation);
+    /// <returns>A task that completes once they are gone.</returns>
+    Task Forget(WorkspaceInfo workspace);
 
     /// <summary>
     /// Deletes an AI conversation that no workspace got, such as a fork made for one that is gone.
@@ -269,7 +268,7 @@ internal interface IPromptService
 }
 
 /// <inheritdoc />
-internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISenderScope? senders = null, ISenderNames? names = null) : IPromptService
+internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISenderScope? senders = null, ISenderNames? names = null, ISessionRecords? records = null) : IPromptService
 {
     private readonly ConcurrentDictionary<Guid, Live> lives = new();
 
@@ -1170,7 +1169,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     }
 
     /// <inheritdoc />
-    public async Task Forget(WorkspaceInfo workspace, bool conversation)
+    public async Task Forget(WorkspaceInfo workspace)
     {
         await Interrupt(workspace.Id);
 
@@ -1179,16 +1178,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             await session.DisposeAsync();
         }
 
-        if (conversation && workspace.SessionId is { } sessionId)
-        {
-            try
-            {
-                await host.Prompter.Delete(sessionId, CancellationToken.None);
-            }
-            catch (Exception exception) when (exception is PromptSessionException or IOException or UnauthorizedAccessException or ArgumentException)
-            {
-            }
-        }
+        await (records ?? new SessionRecords(host, workspaces)).Forget(workspace, CancellationToken.None);
     }
 
     private bool Starting(Live live)

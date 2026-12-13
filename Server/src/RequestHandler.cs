@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -649,6 +649,12 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     await RequiredIsolation().Delete(deleting.Id, cancellation);
                 }
 
+                // Its files stay, but not what the server added to them.
+                if (traces is not null && (wasIsolated || !request.DeleteFolder))
+                {
+                    await traces.Remove(deleting, cancellation);
+                }
+
                 await workspaces.Delete(deleting.Id, request.DeleteFolder && !wasIsolated, cancellation);
 
 
@@ -658,7 +664,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 }
 
                 journal.Delete(deleting.Id);
-                await prompts.Forget(deleting, request.DeleteFolder);
+                followUps.Forget(deleting.Id);
+                await prompts.Forget(deleting);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.ListFolders:
                 return new RemoteResponse { Id = 0, Listing = await folders.List(request.Path, cancellation) };

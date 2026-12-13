@@ -96,7 +96,7 @@ public sealed class EndToEndTests : IAsyncLifetime
             await journal.Flush();
             await finishedWork.Flush();
         };
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork, updates, attachments: new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, Mock.Of<ILog>()));
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, hub), guard, prompts, new DiagramService(), scripts, usage.Object, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater.Object, Mock.Of<ILog>(), queue, Mock.Of<ISwarmService>(swarm => swarm.Delegations == Array.Empty<WorkspaceDelegation>()), sideSessions, integrations, sideRepository, new ResourceMonitor(new ProcessSource(), shellCommands, workspaces, activity, scripts), followUps, journal, agenda, finishedWork, updates, attachments: new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, Mock.Of<ILog>()), traces: new WorkspaceTraces(workspaces, git, null, Mock.Of<ILog>()));
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler, hub, Mock.Of<ILog>());
         TaskCompletionSource<int> listening = new();
@@ -1500,6 +1500,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         await connection.DeleteWorkspace(workspace.Id, false, CancellationToken.None);
         Assert.Empty((await connection.ListWorkspaces(CancellationToken.None)).Workspaces);
         Assert.True(Directory.Exists(renamed.Folder));
+        Assert.Empty(await prompterOf.List(CancellationToken.None));
 
         WorkspaceInfo again = await connection.CreateWorkspace(renamed.Folder, null, null, null, CancellationToken.None);
         await connection.DeleteWorkspace(again.Id, true, CancellationToken.None);

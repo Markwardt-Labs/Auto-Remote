@@ -82,7 +82,7 @@ internal static class Program
         ISwarmBook swarmBook = new SwarmBook(events, new ISwarmIdentity.Factory());
         ISwarmCourier courier = new SwarmCourier(swarmBook, new SwarmSealer());
         ISwarmRepository repository = new SwarmRepository(git);
-        ISwarmWorker worker = new SwarmWorker(swarmBook, courier, repository, workspaces, prompts, queue, store, host, events, null, updates.IsSuspended);
+        ISwarmWorker worker = new SwarmWorker(swarmBook, courier, repository, workspaces, prompts, queue, store, host, events, null, updates.IsSuspended, id => followUps?.Forget(id));
         delegatedWork = worker;
         ISwarmCoordinator coordinator = new SwarmCoordinator(swarmBook, courier, repository, workspaces, log);
         tools = new CombinedSessionTools([new DelegationTools(swarmBook, coordinator, worker, workspaces), new SideSessionTools(() => integrations!, worker.IsDelegated), new OutcomeTools(() => followUps!, worker.Unfinished)]);
@@ -92,7 +92,7 @@ internal static class Program
         ISwarmLink link = new SwarmLink(swarmBook, courier, exchange, dialer, log);
         IWorkspaceWatcher watcher = new WorkspaceWatcher(events, log);
         ISideSessionRepository sideRepository = new SideSessionRepository(git);
-        ISideSessions sideSessions = new SideSessions(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, events, log, () => followUps, credits, senders);
+        ISideSessions sideSessions = new SideSessions(workspaces, sideRepository, store, prompts, queue, loops, scripts, guard, snapshots, watcher, events, log, () => followUps, credits, senders, agents);
         IActivityLog journal = new ActivityLog(events, log);
         bringIns = new SwarmBringIns(swarmBook, coordinator, repository, workspaces, prompts, queue, activity, guard, snapshots, events, log, sideSessions, () => followUps, journal, id => integrations!.Reopen(id));
         ISwarmService swarm = new SwarmService(swarmBook, courier, worker, coordinator, bringIns, new SwarmDrive(swarmBook, exchange), link, dialer, workspaces, store, log);
@@ -102,7 +102,7 @@ internal static class Program
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
         IGuestPermissions guestPermissions = new GuestPermissions(id => workspaces.GetSide(id)?.ParentId);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops), new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, log, updates.IsSuspended), new DataRetention(workspaces, store, journal, log));
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops), new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, log, updates.IsSuspended), new DataRetention(workspaces, store, journal, new SessionRecords(host, workspaces), log), new WorkspaceTraces(workspaces, git, agents, log));
         IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys, guestPermissions), Console.Out);
         int code;
 

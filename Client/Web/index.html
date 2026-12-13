@@ -692,6 +692,15 @@ function writeNumbered(workspaceId, files) {
   }
 }
 const draftKey = "autoRemote.draft.";
+
+// What this browser keeps about a workspace goes with it.
+function forgetWorkspace(workspaceId) {
+  try {
+    localStorage.removeItem(`${draftKey}${workspaceId}`);
+    localStorage.removeItem(`${numberedKey}${workspaceId}`);
+  } catch (exception) {
+  }
+}
 const historyChunk = 30;
 const chatChunkMessages = 100;
 const chatChunkCharacters = 20000;
@@ -10434,7 +10443,7 @@ class Home {
     this.dialog("Delete workspace?", `${folderName(workspace.folder)} will be removed from the server.`,
       ...(this.sideSessions.some(session => session.side.parentId === workspace.id) ? [h("div", { class: "muted" }, "Its side sessions and their changes are permanently deleted too.")] : []),
       ...(workspace.isIsolated ? [h("div", { class: "muted" }, "Its virtual machine and everything in it are permanently deleted.")] : [h("label", { class: "check" }, folder, "Also delete the workspace folder and everything in it")]),
-      h("button", { class: "danger block", onclick: () => this.submit(() => this.connection.deleteWorkspace(workspace.id, !workspace.isIsolated && folder.checked), () => this.start()) }, "Delete"));
+      h("button", { class: "danger block", onclick: () => this.submit(() => this.connection.deleteWorkspace(workspace.id, !workspace.isIsolated && folder.checked), () => { forgetWorkspace(workspace.id); this.start(); }) }, "Delete"));
   }
 
   beginNewGroup() {

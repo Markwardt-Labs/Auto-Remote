@@ -2207,6 +2207,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
         if (await Attempt(() => connection.DeleteWorkspace(selected.Id, deleteFolder, CancellationToken.None)))
         {
+            if (drafts is not null)
+            {
+                await drafts.Save(selected.Id, string.Empty, CancellationToken.None);
+            }
+
             await Start();
         }
     }

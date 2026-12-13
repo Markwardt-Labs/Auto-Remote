@@ -109,6 +109,12 @@ internal interface IFollowUps : IWorkCompletion
     void Halt(Guid id, string error);
 
     /// <summary>
+    /// Drops everything kept about a workspace that was deleted: what follows its work, its queued inputs' count and its activity.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    void Forget(Guid id);
+
+    /// <summary>
     /// Gives up on the work that waits to be done again, which the user does while nothing else runs: it is not done again, and what else runs by itself waits until resumed.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -793,6 +799,20 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         prompts.NoteAuto(id, resumed, text);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.Resume : ActivitySource.Pause, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
+    }
+
+    /// <inheritdoc />
+    public void Forget(Guid id)
+    {
+        savedInputs.Forget(id);
+        journal.Delete(id);
+
+        lock (gate)
+        {
+            following.Remove(id);
+        }
+
+        Keep();
     }
 
     /// <inheritdoc />
@@ -2295,15 +2315,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
         catch (RequestException)
         {
-            savedInputs.Forget(id);
-            journal.Delete(id);
-
-            lock (gate)
-            {
-                following.Remove(id);
-            }
-
-            Keep();
+            Forget(id);
             return null;
         }
     }
