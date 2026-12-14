@@ -183,6 +183,8 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .topbar .title { user-select: none; -webkit-touch-callout: none; }
 .topbar.offline .title::after { content: "(reconnecting…)"; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; font-size: 12px; opacity: 0.8; }
 .menu-list button:disabled { opacity: 0.45; cursor: default; }
+.menu-list.ctx-menu { z-index: 40; }
+.row.holds { user-select: none; -webkit-touch-callout: none; }
 .tree .row { user-select: none; }
 .messages-wrap { flex: 1; min-height: 0; position: relative; display: flex; }
 .messages { flex: 1; overflow-y: auto; padding: 0 16px; overflow-anchor: none; }
@@ -980,6 +982,17 @@ function loopFields(field, windows, running = null) {
   return { element, build, setWindows };
 }
 
+// A menu that pops up where it was asked for and goes with the next click.
+function popupMenu(event, items) {
+  event.stopPropagation?.();
+  document.querySelector(".ctx-menu")?.remove();
+  const menu = h("div", { class: "menu-list ctx-menu", style: `position:fixed;left:${Math.min(event.clientX, innerWidth - 260)}px;top:${Math.min(event.clientY, innerHeight - 300)}px` },
+    items.filter(item => item !== null).map(item => item === "-" ? h("hr") : h("button", { disabled: item.disabled === true, onclick: () => { menu.remove(); item.action(); } }, item.label)));
+  document.body.append(menu);
+  const close = () => { menu.remove(); document.removeEventListener("click", close); };
+  setTimeout(() => document.addEventListener("click", close), 0);
+}
+
 // One of a few choices, shown side by side.
 function segments(options, value, onchange = () => {}) {
   const buttons = new Map();
@@ -1018,21 +1031,25 @@ function offerOnHold(button, offer) {
     clearTimeout(finger?.timer);
     finger = null;
   };
-  const ask = () => {
+  // Told where it was asked for, for what pops up there.
+  const ask = at => {
     if (!button.disabled) {
-      offer();
+      offer({ clientX: at.clientX, clientY: at.clientY });
     }
   };
   const hold = () => {
+    const at = { clientX: finger.x, clientY: finger.y };
     stop();
     held = true;
-    ask();
+    ask(at);
   };
   button.addEventListener("pointerdown", event => {
     stop();
     held = false;
+    const inner = event.target.closest?.("button");
 
-    if (event.pointerType === "touch" && !button.disabled) {
+    // A button inside what offers this keeps what a finger on it does.
+    if (event.pointerType === "touch" && !button.disabled && (!inner || inner === button)) {
       finger = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(hold, 500) };
     }
   });
@@ -1051,7 +1068,7 @@ function offerOnHold(button, offer) {
     if (finger) {
       hold();
     } else if (!held) {
-      ask();
+      ask(event);
     }
   });
   // Lifting a finger that was held must not click too, neither the button nor what has opened over it by then.
@@ -7357,7 +7374,7 @@ class WorkspaceView {
             return;
           }
 
-          this.showMenu(event, [{ label: "Copy Name", action: () => navigator.clipboard?.writeText(node.entry.name) }, { label: "Copy Relative Path", action: () => this.copyPath(node, false) }, { label: "Copy Absolute Path", action: () => this.copyPath(node, true) }]);
+          popupMenu(event, [{ label: "Copy Name", action: () => navigator.clipboard?.writeText(node.entry.name) }, { label: "Copy Relative Path", action: () => this.copyPath(node, false) }, { label: "Copy Absolute Path", action: () => this.copyPath(node, true) }]);
         } },
         h("span", { class: "slot" }, icon(node.entry.isFolder ? "folder" : runnable(node) ? (/\.task$/i.test(node.entry.name) ? "task" : "script") : "file")),
         h("div", { class: "name" }, node.entry.name)),
@@ -8494,7 +8511,7 @@ class WorkspaceView {
         }))
         : null;
       const date = new Date(commit.date).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-      const main = h("div", { class: "commit-row", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isSimple()) { this.showMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
+      const main = h("div", { class: "commit-row", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isSimple()) { popupMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
         refs,
         h("div", { class: "subject" }, commit.subject),
         h("div", { class: "author" }, commit.author),
@@ -8788,16 +8805,6 @@ class WorkspaceView {
     }
   }
 
-  showMenu(event, items) {
-    event.stopPropagation();
-    document.querySelector(".ctx-menu")?.remove();
-    const menu = h("div", { class: "menu-list ctx-menu", style: `position:fixed;left:${Math.min(event.clientX, innerWidth - 260)}px;top:${Math.min(event.clientY, innerHeight - 300)}px` },
-      items.filter(item => item !== null).map(item => item === "-" ? h("hr") : h("button", { disabled: item.disabled === true, onclick: () => { menu.remove(); item.action(); } }, item.label)));
-    document.body.append(menu);
-    const close = () => { menu.remove(); document.removeEventListener("click", close); };
-    setTimeout(() => document.addEventListener("click", close), 0);
-  }
-
   refMenu(event, ref, current) {
     // The branches of side sessions are theirs alone, and a side session changes no refs at all.
     if (this.sideInfo || this.isSimple() || ref.kind === "Session") {
@@ -8810,7 +8817,7 @@ class WorkspaceView {
     const quote = (name, suffix = "") => `'${name}'${suffix}`;
     const cur = quote(current ?? "", " (current)");
     const sel = quote(target);
-    this.showMenu(event, [
+    popupMenu(event, [
       ref.isCurrent ? null : { label: "Checkout", action: () => this.checkout(target) },
       relative ? "-" : null,
       relative ? { label: `Squash ${cur} since ${sel}`, action: () => this.squash(current, target) } : null,
@@ -10067,7 +10074,8 @@ class Home {
     this.arranging = true;
 
     try {
-      await this.start(this.selected?.id ?? null);
+      // Where nothing was focused nothing is now; a focused workspace that is gone gives way to the first one.
+      await this.start(this.selected?.id ?? null, this.selected !== null);
       this.setDrawer(open || this.selected === null);
     } finally {
       this.arranging = false;
@@ -10190,13 +10198,34 @@ class Home {
     return this.workspaces.filter(item => this.finished.has(item.id) && !this.anySession(item.id, this.busy) && (!this.filtering || this.matchesWorkspace(item) || this.inMatchingGroup(item.groupId))).sort((left, right) => Date.parse(this.finished.get(right.id)) - Date.parse(this.finished.get(left.id)));
   }
 
-  workspaceRow(workspace, style, done, ...actions) {
+  workspaceRow(workspace, style, done) {
     const delegatedBy = this.delegations.get(workspace.id)?.from;
     const detail = [done ? "Completed" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
     const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
-    return h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : done ? " finished" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
-      h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), ...(workspace.isIsolated ? [h("small", {}, "Isolated")] : []), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)),
-      ...actions);
+    const row = h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : done ? " finished" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
+      h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), ...(workspace.isIsolated ? [h("small", {}, "Isolated")] : []), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)));
+    return this.offerEntryActions(row, { workspace });
+  }
+
+  // A right click, the menu key or a held finger on a row of the drawer offers what can be done with its workspace or group.
+  offerEntryActions(row, entry) {
+    if (!this.connection.guest) {
+      row.classList.add("holds");
+      offerOnHold(row, at => this.entryMenu(at, entry));
+    }
+
+    return row;
+  }
+
+  entryMenu(at, { workspace, group }) {
+    // Only a workspace whose own session is at rest can be renamed or deleted, and one another server delegated a task to keeps its name.
+    const busy = workspace !== undefined && this.busy.has(workspace.id);
+    const items = [
+      workspace?.isIsolated ? null : { label: "Rename", disabled: busy || this.delegations.has(workspace?.id), action: () => group ? this.beginRenameGroup(group) : this.beginRename(workspace) },
+      { label: "Move to Group", action: () => this.beginMove(workspace ?? null, group ?? null) },
+      { label: "Delete", disabled: busy, action: () => group ? this.beginDeleteGroup(group) : this.beginDelete(workspace) }
+    ];
+    popupMenu(at, items);
   }
 
   renderTopSections() {
@@ -10244,13 +10273,12 @@ class Home {
       if (entry.group) {
         const group = entry.group;
         const tool = (label, title, action) => h("button", { class: "flat", title, onclick: event => { event.stopPropagation(); action(); } }, label);
-        return h("div", { class: `row group${this.holdsBusy(group.id) ? " working" : ""}`, style: indent, onclick: () => this.toggleGroup(group.id) },
+        return this.offerEntryActions(h("div", { class: `row group${this.holdsBusy(group.id) ? " working" : ""}`, style: indent, onclick: () => this.toggleGroup(group.id) },
           h("div", { class: "name" }, `${entry.collapsed ? "▸" : "▾"} ${group.name}`),
           tool("▲", "Move up", () => this.shift(() => this.connection.shiftGroup(group.id, -1))),
           tool("▼", "Move down", () => this.shift(() => this.connection.shiftGroup(group.id, 1))),
           tool("✎", "Rename group", () => this.beginRenameGroup(group)),
-          tool("↪", "Move group", () => this.beginMove(null, group)),
-          tool("✕", "Delete group", () => this.beginDeleteGroup(group)));
+          tool("✕", "Delete group", () => this.beginDeleteGroup(group))), { group });
       }
 
       if (entry.task) {
@@ -10258,8 +10286,7 @@ class Home {
           h("div", { class: "name" }, `\u21B3 ${entry.task.title}`, h("small", {}, taskLine(entry.task))));
       }
 
-      const workspace = entry.workspace;
-      return this.workspaceRow(workspace, indent, false, h("button", { class: "flat", title: "Move to a group", hidden: !!this.connection.guest, onclick: event => { event.stopPropagation(); this.beginMove(workspace, null); } }, "↪"));
+      return this.workspaceRow(entry.workspace, indent);
     }));
   }
 
@@ -10455,14 +10482,11 @@ class Home {
     this.app.showMoveWorkspace(this.connection, this, workspace);
   }
 
-  beginRename() {
-    const workspace = this.selected;
+  // The workspace of a drawer row, or without one the workspace on screen, whose settings offer it.
+  beginRename(chosen) {
+    const workspace = chosen ?? this.selected;
 
-    if (!workspace) {
-      return;
-    }
-
-    if (this.refuseEdit()) {
+    if (!workspace || !chosen && this.refuseEdit()) {
       return;
     }
 
@@ -10474,20 +10498,16 @@ class Home {
         return;
       }
 
-      this.submit(() => this.connection.renameWorkspace(workspace.id, name), renamed => this.start(renamed.id));
+      this.submit(() => this.connection.renameWorkspace(workspace.id, name), () => this.reload());
     };
     const box = this.nameBox(folderName(workspace.folder), confirm);
     this.dialog("Rename workspace", null, box, h("button", { class: "primary block", onclick: confirm }, "Rename"));
   }
 
-  beginDelete() {
-    const workspace = this.selected;
+  beginDelete(chosen) {
+    const workspace = chosen ?? this.selected;
 
-    if (!workspace) {
-      return;
-    }
-
-    if (this.refuseEdit()) {
+    if (!workspace || !chosen && this.refuseEdit()) {
       return;
     }
 
@@ -10495,7 +10515,7 @@ class Home {
     this.dialog("Delete workspace?", `${folderName(workspace.folder)} will be removed from the server.`,
       ...(this.sideSessions.some(session => session.side.parentId === workspace.id) ? [h("div", { class: "muted" }, "Its side sessions and their changes are permanently deleted too.")] : []),
       ...(workspace.isIsolated ? [h("div", { class: "muted" }, "Its virtual machine and everything in it are permanently deleted.")] : [h("label", { class: "check" }, folder, "Also delete the workspace folder and everything in it")]),
-      h("button", { class: "danger block", onclick: () => this.submit(() => this.connection.deleteWorkspace(workspace.id, !workspace.isIsolated && folder.checked), () => { forgetWorkspace(workspace.id); this.start(); }) }, "Delete"));
+      h("button", { class: "danger block", onclick: () => this.submit(() => this.connection.deleteWorkspace(workspace.id, !workspace.isIsolated && folder.checked), () => { forgetWorkspace(workspace.id); return this.reload(); }) }, "Delete"));
   }
 
   beginNewGroup() {

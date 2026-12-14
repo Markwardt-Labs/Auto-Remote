@@ -61,6 +61,11 @@ internal sealed record DrawerEntry
     public bool IsQueued { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the main session of the workspace is in any state but <see cref="WorkspaceState.Ready" />, in which it cannot be renamed or deleted.
+    /// </summary>
+    public bool IsBusy { get; init; }
+
+    /// <summary>
     /// Gets the line that says what a working workspace takes, the same one for as long as the list shows the workspace.
     /// </summary>
     public ResourceBadge? Resources { get; init; }
@@ -79,6 +84,21 @@ internal sealed record DrawerEntry
     /// Gets a value indicating whether this row is a workspace.
     /// </summary>
     public bool IsWorkspace => Workspace is not null;
+
+    /// <summary>
+    /// Gets a value indicating whether renaming is among what the row offers, which it is not for a workspace in its own virtual machine.
+    /// </summary>
+    public bool ShowRename => Workspace?.IsIsolated != true;
+
+    /// <summary>
+    /// Gets a value indicating whether what the row shows can be renamed now: a group always, a workspace while it is not busy and runs no task another server delegated.
+    /// </summary>
+    public bool CanRename => !IsBusy && DelegatedBy is null;
+
+    /// <summary>
+    /// Gets a value indicating whether what the row shows can be deleted now: a group always, a workspace while it is not busy.
+    /// </summary>
+    public bool CanDelete => !IsBusy;
 
     /// <summary>
     /// Gets the row's title: the workspace name, or the group name with a collapse marker.

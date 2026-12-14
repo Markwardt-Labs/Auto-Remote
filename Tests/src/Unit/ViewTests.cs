@@ -599,7 +599,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         {
             HomeViewModel model = new(connection.Object);
             model.Start(workspace.Id).GetAwaiter().GetResult();
-            model.BeginMoveWorkspaceCommand.Execute(workspace);
+            model.BeginMoveEntryCommand.Execute(new DrawerEntry { Workspace = workspace });
             return Shows<HomeView>(new HomeView(), model);
         }));
     }
@@ -3394,6 +3394,144 @@ public sealed class ViewTests(HeadlessFixture fixture)
     // What the labels of a panel say its prompt is made of.
     private static TouchButton[] PromptLabels(Screen screen, string panel) => [.. screen.Named<Grid>(panel).GetVisualDescendants().OfType<TouchButton>().Where(button => button.Name == "PromptLabel" && button.IsEffectivelyVisible)];
 
+    [Theory]
+    [InlineData(360, false, false)]
+    [InlineData(360, false, true)]
+    [InlineData(360, true, true)]
+    [InlineData(1200, false, false)]
+    [InlineData(1200, true, false)]
+    public async Task HomeView_ARightClickOrHeldFingerOnADrawerRowOffersItsActionsWithoutOpeningIt(int width, bool touch, bool group)
+    {
+        WorkspaceGroup team = new() { Id = Guid.NewGuid(), Name = "Team" };
+        WorkspaceInfo focused = new() { Id = Guid.NewGuid(), Folder = "/work/alpha", LastUpdated = DateTimeOffset.UtcNow };
+        WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/beta" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [team], Workspaces = [focused, other] });
+
+        (string[] offered, string? selected, bool open, string[] rows, bool dialog, string about) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            screen.Model.Selected = focused;
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            HomeView view = screen.Window.GetVisualDescendants().OfType<HomeView>().Single();
+            ListBox list = screen.Named<ListBox>("DrawerList");
+            string Rows() => string.Join(",", list.GetRealizedContainers().Cast<ListBoxItem>().OrderBy(item => item.Bounds.Y).Select(item => ((DrawerEntry)item.DataContext!).Text));
+            string[] before = [Rows()];
+            HoldListItem row = list.GetRealizedContainers().Cast<HoldListItem>().Single(item => ((DrawerEntry)item.DataContext!).Text == (group ? "▸ Team" : "beta"));
+            TextBlock name = row.GetVisualDescendants().OfType<TextBlock>().First(block => block.IsEffectivelyVisible);
+
+            if (touch)
+            {
+                row.HoldDelay = TimeSpan.FromMilliseconds(30);
+                Avalonia.Input.Pointer pointer = Finger();
+                Press(name, screen.Window, pointer);
+                Wait(() => view.EntryMenu is not null, 10000);
+                Lift(name, screen.Window, pointer);
+            }
+            else
+            {
+                RightClick(screen.Window, name);
+            }
+
+            screen.Settle();
+            MenuItem[] items = [.. view.EntryMenu!.Items.Cast<MenuItem>()];
+            string[] offered = [.. items.Where(item => item.IsVisible && item.IsEnabled).Select(item => item.Header!.ToString()!)];
+            string? selected = (list.SelectedItem as DrawerEntry)?.Text;
+            bool open = view.EntryMenu.IsOpen;
+            string[] rows = [.. before, Rows()];
+            items[0].Command!.Execute(items[0].CommandParameter);
+            screen.Settle();
+            return (offered, selected, open && screen.Model.IsDrawerOpen, rows, screen.Model.IsRenaming || screen.Model.IsRenamingGroup, screen.Model.EditedName);
+        });
+
+        Assert.Equal(["Rename", "Move to Group", "Delete"], offered);
+        Assert.Equal("alpha", selected);
+        Assert.True(open);
+        Assert.Equal(rows[0], rows[1]);
+        Assert.True(dialog);
+        Assert.Equal(group ? "Team" : "beta", about);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HomeView_ATapOnADrawerRowStillOpensItAndAMovingFingerOffersNothing(bool moved)
+    {
+        WorkspaceInfo focused = new() { Id = Guid.NewGuid(), Folder = "/work/alpha", LastUpdated = DateTimeOffset.UtcNow };
+        WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/beta" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [focused, other] });
+
+        (bool offered, string selected) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 360, ClientLayout.Tabs);
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            HomeView view = screen.Window.GetVisualDescendants().OfType<HomeView>().Single();
+            HoldListItem row = screen.Named<ListBox>("DrawerList").GetRealizedContainers().Cast<HoldListItem>().Single(item => ((DrawerEntry)item.DataContext!).Text == "beta");
+            row.HoldDelay = TimeSpan.FromMilliseconds(moved ? 200 : 5000);
+            TextBlock name = row.GetVisualDescendants().OfType<TextBlock>().First(block => block.IsEffectivelyVisible);
+            Avalonia.Input.Pointer pointer = Finger();
+            Press(name, screen.Window, pointer);
+
+            if (moved)
+            {
+                name.RaiseEvent(new Avalonia.Input.PointerEventArgs(Avalonia.Input.InputElement.PointerMovedEvent, name, pointer, screen.Window, Center(screen.Window, name) + new Avalonia.Point(0, 40), 1, new Avalonia.Input.PointerPointProperties(Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PointerUpdateKind.Other), Avalonia.Input.KeyModifiers.None));
+                Wait(() => false, 400);
+                name.RaiseEvent(new Avalonia.Input.PointerCaptureLostEventArgs(name, pointer));
+            }
+            else
+            {
+                Lift(name, screen.Window, pointer);
+            }
+
+            screen.Settle();
+            return (view.EntryMenu is not null, screen.Model.Selected!.Name);
+        });
+
+        Assert.False(offered);
+        Assert.Equal(moved ? "alpha" : "beta", selected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HomeView_ARunningRowOffersTheActionsToo(bool touch)
+    {
+        WorkspaceInfo focused = new() { Id = Guid.NewGuid(), Folder = "/work/alpha" };
+        WorkspaceInfo working = new() { Id = Guid.NewGuid(), Folder = "/work/beta" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [focused, working], Busy = [working.Id] });
+
+        (string[] offered, string selected) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 360, ClientLayout.Tabs);
+            screen.Model.Selected = focused;
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            HomeView view = screen.Window.GetVisualDescendants().OfType<HomeView>().Single();
+            TouchButton row = screen.Named<ItemsControl>("RunningList").GetVisualDescendants().OfType<TouchButton>().Single();
+
+            if (touch)
+            {
+                row.HoldDelay = TimeSpan.FromMilliseconds(30);
+                Avalonia.Input.Pointer pointer = Finger();
+                Press(row, screen.Window, pointer);
+                Wait(() => view.EntryMenu is not null, 10000);
+                Lift(row, screen.Window, pointer);
+            }
+            else
+            {
+                RightClick(screen.Window, row);
+            }
+
+            screen.Settle();
+            return (view.EntryMenu!.Items.Cast<MenuItem>().Where(item => item.IsEnabled).Select(item => item.Header!.ToString()!).ToArray(), screen.Model.Selected!.Name);
+        });
+
+        // A busy workspace can only be filed elsewhere.
+        Assert.Equal(["Move to Group"], offered);
+        Assert.Equal("alpha", selected);
+    }
+
     private static string MadeOf(Screen screen, string panel) => string.Join(" + ", PromptLabels(screen, panel).Select(label => label.GetVisualDescendants().OfType<TextBlock>().First().Text));
 
     // Something in a panel that others have too.
@@ -4018,7 +4156,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             DrawerEntry groupEntry = model.Entries.First(entry => entry.Group == group);
             string[] groupButtons = [.. window.GetVisualDescendants().OfType<Grid>().Where(grid => ReferenceEquals(grid.DataContext, groupEntry) && grid.IsEffectivelyVisible).SelectMany(grid => grid.GetVisualDescendants().OfType<Button>()).Select(button => button.Content?.ToString() ?? string.Empty)];
             DrawerEntry looseEntry = model.Entries.First(entry => entry.Workspace == loose);
-            string[] workspaceButtons = [.. window.GetVisualDescendants().OfType<Grid>().Where(grid => ReferenceEquals(grid.DataContext, looseEntry) && grid.IsEffectivelyVisible).SelectMany(grid => grid.GetVisualDescendants().OfType<Button>()).Select(button => button.Content?.ToString() ?? string.Empty)];
+            ListBoxItem looseRow = window.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, looseEntry));
+            string[] workspaceButtons = [.. looseRow.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Content?.ToString() ?? string.Empty)];
             bool updateButton = buttons.Any(button => ToolTip.GetTip(button)?.ToString() == "Update available" && button.Bounds.Width > 0 && Avalonia.VisualExtensions.TranslatePoint(button, new Avalonia.Point(0, 0), window)!.Value.X < 340);
             bool cloneButton = buttons.Any(button => button.Content?.ToString() == "Clone Workspace");
             window.Close();
@@ -4031,8 +4170,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.False(cloneButton);
         Assert.True(bottomAlike);
         Assert.DoesNotContain("+", groupButtons);
-        Assert.Equal(["▲", "▼", "✎", "↪", "✕"], groupButtons);
-        Assert.Equal(["↪"], workspaceButtons);
+        Assert.Equal(["▲", "▼", "✎", "✕"], groupButtons);
+        Assert.Empty(workspaceButtons);
         Assert.False(updateButton);
     }
 

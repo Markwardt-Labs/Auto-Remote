@@ -7,7 +7,7 @@
   <UserControl.Resources>
     <!-- A row of the sections above the workspace list. -->
     <DataTemplate x:Key="TopRow">
-      <local:TouchButton Classes="topRow" Classes.focused="{Binding IsFocused}" Classes.finished="{Binding IsFinished}" Command="{Binding $parent[local:HomeView].DataContext.ShowTopRowCommand}" CommandParameter="{Binding}">
+      <local:TouchButton AsksForMenu="True" Classes="topRow" Classes.focused="{Binding IsFocused}" Classes.finished="{Binding IsFinished}" Command="{Binding $parent[local:HomeView].DataContext.ShowTopRowCommand}" CommandParameter="{Binding}">
         <StackPanel>
           <StackPanel Orientation="Horizontal" Spacing="6">
             <Path Name="FinishedMark" Classes="lineIcon" Data="{StaticResource FinishedIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsFinished}" />
@@ -1590,38 +1590,34 @@
               </DockPanel>
             </local:SharedHeightPanel>
           </DockPanel>
-          <ListBox Name="DrawerList" AutoScrollToSelectedItem="False" Grid.Row="1" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" Background="Transparent">
-            <ListBox.ItemTemplate>
+          <local:HoldList Name="DrawerList" AutoScrollToSelectedItem="False" Grid.Row="1" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry}" Background="Transparent">
+            <local:HoldList.ItemTemplate>
               <DataTemplate>
                 <Panel>
-                  <Grid IsVisible="{Binding IsGroup}" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="{Binding Indent}">
+                  <Grid IsVisible="{Binding IsGroup}" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="{Binding Indent}">
                     <TextBlock Grid.Column="0" Text="{Binding Text}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <local:TouchButton Grid.Column="1" Content="▲" Classes="flat" Padding="8,4" ToolTip.Tip="Move up" Command="{Binding $parent[ListBox].DataContext.ShiftGroupUpCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="2" Content="▼" Classes="flat" Padding="8,4" ToolTip.Tip="Move down" Command="{Binding $parent[ListBox].DataContext.ShiftGroupDownCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="3" Content="✎" Classes="flat" Padding="8,4" Command="{Binding $parent[ListBox].DataContext.BeginRenameGroupCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="4" Content="↪" Classes="flat" Padding="8,4" Command="{Binding $parent[ListBox].DataContext.BeginMoveGroupCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="5" Content="✕" Classes="flat" Padding="8,4" Command="{Binding $parent[ListBox].DataContext.BeginDeleteGroupCommand}" CommandParameter="{Binding Group}" />
+                    <local:TouchButton Grid.Column="1" Content="▲" Classes="flat" Padding="8,4" ToolTip.Tip="Move up" Command="{Binding $parent[local:HoldList].DataContext.ShiftGroupUpCommand}" CommandParameter="{Binding Group}" />
+                    <local:TouchButton Grid.Column="2" Content="▼" Classes="flat" Padding="8,4" ToolTip.Tip="Move down" Command="{Binding $parent[local:HoldList].DataContext.ShiftGroupDownCommand}" CommandParameter="{Binding Group}" />
+                    <local:TouchButton Grid.Column="3" Content="✎" Classes="flat" Padding="8,4" Command="{Binding $parent[local:HoldList].DataContext.BeginRenameGroupCommand}" CommandParameter="{Binding Group}" />
+                    <local:TouchButton Grid.Column="4" Content="✕" Classes="flat" Padding="8,4" Command="{Binding $parent[local:HoldList].DataContext.BeginDeleteGroupCommand}" CommandParameter="{Binding Group}" />
                   </Grid>
                   <StackPanel IsVisible="{Binding IsTask}" Margin="{Binding Indent}">
                     <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" FontSize="13" />
                     <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
-                  <Grid IsVisible="{Binding IsWorkspace}" ColumnDefinitions="*,Auto" Margin="{Binding Indent}">
-                    <StackPanel Grid.Column="0">
-                      <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                        <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
-                        <TextBlock Name="IsolatedMark" Text="Isolated" Classes="muted" FontSize="11" VerticalAlignment="Center" IsVisible="{Binding Workspace.IsIsolated, FallbackValue=False}" />
-                      </StackPanel>
-                      <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
-                      <TextBlock Name="ResourceBadge" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                  <StackPanel IsVisible="{Binding IsWorkspace}" Margin="{Binding Indent}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                      <Path Classes="lineIcon" Data="{StaticResource LoopIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" IsVisible="{Binding IsLooping}" ToolTip.Tip="A loop is running" />
+                      <TextBlock Name="IsolatedMark" Text="Isolated" Classes="muted" FontSize="11" VerticalAlignment="Center" IsVisible="{Binding Workspace.IsIsolated, FallbackValue=False}" />
                     </StackPanel>
-                    <local:TouchButton Grid.Column="1" Content="↪" Classes="flat" Padding="8,4" ToolTip.Tip="Move to a group" IsVisible="{Binding $parent[ListBox].DataContext.CanManage}" Command="{Binding $parent[ListBox].DataContext.BeginMoveWorkspaceCommand}" CommandParameter="{Binding Workspace}" />
-                  </Grid>
+                    <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Name="ResourceBadge" Text="{Binding Resources.Text, FallbackValue=''}" IsVisible="{Binding Resources.HasText, FallbackValue=False}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
                 </Panel>
               </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
+            </local:HoldList.ItemTemplate>
+          </local:HoldList>
           </Grid>
           <StackPanel Grid.Row="3" Spacing="8" Margin="0,8,0,0">
             <local:TouchButton Content="New Workspace" Command="{Binding NewWorkspaceCommand}" IsVisible="{Binding CanManage}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
@@ -1718,19 +1714,19 @@
           </StackPanel>
           <StackPanel IsVisible="{Binding IsDeleting}" Spacing="12">
             <TextBlock Text="Delete workspace?" Classes="serif" FontSize="20" />
-            <TextBlock Text="{Binding Title, StringFormat='{}{0} will be removed from the server.'}" Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="Its side sessions and their changes are permanently deleted too." IsVisible="{Binding HasSideSessions}" Classes="muted" TextWrapping="Wrap" />
-            <TextBlock Text="Its virtual machine and everything in it are permanently deleted." IsVisible="{Binding IsIsolated}" Classes="muted" TextWrapping="Wrap" />
-            <CheckBox IsChecked="{Binding DeleteFolder}" IsVisible="{Binding CanRelocate}" Content="Also delete the workspace folder and everything in it" />
+            <TextBlock Text="{Binding EditedName, StringFormat='{}{0} will be removed from the server.'}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="Its side sessions and their changes are permanently deleted too." IsVisible="{Binding HasEditedSideSessions}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="Its virtual machine and everything in it are permanently deleted." IsVisible="{Binding IsEditedIsolated}" Classes="muted" TextWrapping="Wrap" />
+            <CheckBox IsChecked="{Binding DeleteFolder}" IsVisible="{Binding !IsEditedIsolated}" Content="Also delete the workspace folder and everything in it" />
             <local:TouchButton Content="Delete" Command="{Binding ConfirmDeleteCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>
           <StackPanel IsVisible="{Binding IsMovingWorkspace}" Spacing="12">
             <TextBlock Text="Move workspace" Classes="serif" FontSize="20" />
-            <TextBlock Text="{Binding MovingName}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding EditedName}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
           <StackPanel IsVisible="{Binding IsMovingGroup}" Spacing="12">
             <TextBlock Text="Move group" Classes="serif" FontSize="20" />
-            <TextBlock Text="{Binding MovingName}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding EditedName}" Classes="muted" TextWrapping="Wrap" />
           </StackPanel>
           <ComboBox IsVisible="{Binding IsMoving}" ItemsSource="{Binding Destinations}" SelectedItem="{Binding Destination}" HorizontalAlignment="Stretch">
             <ComboBox.ItemTemplate>
@@ -1742,7 +1738,7 @@
           <local:TouchButton IsVisible="{Binding IsMoving}" Content="Move" Command="{Binding ConfirmMoveCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           <StackPanel IsVisible="{Binding IsDeletingGroup}" Spacing="12">
             <TextBlock Text="Delete group?" Classes="serif" FontSize="20" />
-            <TextBlock Text="{Binding EditingGroupName, StringFormat='{}{0} will be removed. What is in it moves up a level.'}" Classes="muted" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding EditedName, StringFormat='{}{0} will be removed. What is in it moves up a level.'}" Classes="muted" TextWrapping="Wrap" />
             <local:TouchButton Content="Delete" Command="{Binding ConfirmDeleteGroupCommand}" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>
           <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />

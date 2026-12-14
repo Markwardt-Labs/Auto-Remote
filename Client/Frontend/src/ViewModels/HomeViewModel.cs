@@ -93,15 +93,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 }
             },
             () => CanChangeSelected);
-        BeginRenameCommand = new AsyncCommand(_ => Begin(EditMode.RenameWorkspace, selected?.Name ?? string.Empty), () => CanChangeSelected);
+        BeginRenameCommand = new AsyncCommand(_ => BeginRename(selected), () => CanChangeSelected);
         ConfirmRenameCommand = new AsyncCommand(_ => Rename());
-        BeginDeleteCommand = new AsyncCommand(
-            _ =>
-            {
-                DeleteFolder = true;
-                return Begin(EditMode.DeleteWorkspace, string.Empty);
-            },
-            () => CanEditSelected);
+        BeginDeleteCommand = new AsyncCommand(_ => BeginDelete(selected), () => CanEditSelected);
         ConfirmDeleteCommand = new AsyncCommand(_ => Delete());
         BeginNewGroupCommand = new AsyncCommand(_ => BeginNewGroup());
         ConfirmNewGroupCommand = new AsyncCommand(_ => CreateGroup());
@@ -110,8 +104,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         BeginDeleteGroupCommand = new AsyncCommand(group => Begin(EditMode.DeleteGroup, string.Empty, group as WorkspaceGroup));
         ConfirmDeleteGroupCommand = new AsyncCommand(_ => DeleteGroup());
         ShowTopRowCommand = new AsyncCommand(entry => ShowTopRow(entry as DrawerEntry), null, false);
-        BeginMoveWorkspaceCommand = new AsyncCommand(workspace => BeginMove(EditMode.MoveWorkspace, workspace as WorkspaceInfo, null));
-        BeginMoveGroupCommand = new AsyncCommand(group => BeginMove(EditMode.MoveGroup, null, group as WorkspaceGroup));
+        BeginRenameEntryCommand = new AsyncCommand(entry => entry is DrawerEntry { Group: { } group } ? Begin(EditMode.RenameGroup, group.Name, group) : BeginRename((entry as DrawerEntry)?.Workspace));
+        BeginMoveEntryCommand = new AsyncCommand(entry => entry is DrawerEntry { Group: { } group } ? BeginMove(EditMode.MoveGroup, null, group) : BeginMove(EditMode.MoveWorkspace, (entry as DrawerEntry)?.Workspace, null));
+        BeginDeleteEntryCommand = new AsyncCommand(entry => entry is DrawerEntry { Group: { } group } ? Begin(EditMode.DeleteGroup, string.Empty, group) : BeginDelete((entry as DrawerEntry)?.Workspace));
         ConfirmMoveCommand = new AsyncCommand(_ => Move());
         ShiftGroupUpCommand = new AsyncCommand(group => Shift(group as WorkspaceGroup, -1));
         ShiftGroupDownCommand = new AsyncCommand(group => Shift(group as WorkspaceGroup, 1));
@@ -419,19 +414,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool ShowSideMarker => IsSideSession && active?.Workspace.Side?.Title is null;
 
     /// <summary>
-    /// Gets a value indicating whether the selected workspace has side sessions, which go when it is deleted.
-    /// </summary>
-    public bool HasSideSessions => selected is not null && sideSessions.Any(session => session.Side!.ParentId == selected.Id);
-
-    /// <summary>
-    /// Gets a value indicating whether the selected workspace runs in its own virtual machine.
-    /// </summary>
-    public bool IsIsolated => selected?.IsIsolated == true;
-
-    /// <summary>
     /// Gets a value indicating whether the selected workspace can be renamed, moved or sandboxed, which an isolated one cannot.
     /// </summary>
-    public bool CanRelocate => !IsIsolated;
+    public bool CanRelocate => selected?.IsIsolated != true;
 
     /// <summary>
     /// Gets a value indicating whether the server cannot fully sandbox an AI.
@@ -734,19 +719,24 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public bool NeedsName => editMode is EditMode.RenameWorkspace or EditMode.NewGroup or EditMode.RenameGroup;
 
     /// <summary>
-    /// Gets the name of the group the dialog is about.
-    /// </summary>
-    public string EditingGroupName => editingGroup?.Name ?? string.Empty;
-
-    /// <summary>
     /// Gets the choice of the group the new group is created in.
     /// </summary>
     public GroupPickerViewModel NewGroupParent { get; } = new();
 
     /// <summary>
-    /// Gets the name of what the move dialog moves: the workspace or the group.
+    /// Gets the name of what the rename, move or delete dialog is about: the workspace or the group.
     /// </summary>
-    public string MovingName => editingWorkspace?.Name ?? editingGroup?.Name ?? string.Empty;
+    public string EditedName => editingWorkspace?.Name ?? editingGroup?.Name ?? string.Empty;
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace the dialog is about has side sessions, which go when it is deleted.
+    /// </summary>
+    public bool HasEditedSideSessions => editingWorkspace is { } edited && sideSessions.Any(session => session.Side!.ParentId == edited.Id);
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace the dialog is about runs in its own virtual machine.
+    /// </summary>
+    public bool IsEditedIsolated => editingWorkspace?.IsIsolated == true;
 
     /// <summary>
     /// Gets the places the move dialog offers, starting with the top level.
@@ -886,14 +876,19 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public AsyncCommand ShowTopRowCommand { get; }
 
     /// <summary>
-    /// Gets the command that opens the move dialog for the workspace passed as its parameter.
+    /// Gets the command that opens the rename dialog for the workspace or group of a drawer row; the parameter is the row.
     /// </summary>
-    public AsyncCommand BeginMoveWorkspaceCommand { get; }
+    public AsyncCommand BeginRenameEntryCommand { get; }
 
     /// <summary>
-    /// Gets the command that opens the move dialog for the group passed as its parameter.
+    /// Gets the command that opens the dialog for moving the workspace or group of a drawer row into another group or to the top level; the parameter is the row.
     /// </summary>
-    public AsyncCommand BeginMoveGroupCommand { get; }
+    public AsyncCommand BeginMoveEntryCommand { get; }
+
+    /// <summary>
+    /// Gets the command that asks to confirm deleting the workspace or group of a drawer row; the parameter is the row.
+    /// </summary>
+    public AsyncCommand BeginDeleteEntryCommand { get; }
 
     /// <summary>
     /// Gets the command that applies the move.
@@ -1052,8 +1047,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Raise(nameof(IsSideSession));
         Raise(nameof(IsMainSession));
         Raise(nameof(ShowSideMarker));
-        Raise(nameof(HasSideSessions));
-        Raise(nameof(IsIsolated));
         Raise(nameof(CanRelocate));
         BeginRenameCommand.Refresh();
         MoveWorkspaceToFolderCommand.Refresh();
@@ -1206,6 +1199,13 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             await RefreshSwarm();
         }
     }
+
+    /// <summary>
+    /// Says whether a drawer row offers to rename, move and delete what it shows, which a delegated task does not and nothing does for a guest.
+    /// </summary>
+    /// <param name="entry">The row.</param>
+    /// <returns><see langword="true" /> when it does.</returns>
+    public bool OffersActions(DrawerEntry entry) => CanManage && !entry.IsTask;
 
     /// <summary>
     /// Notifies the user when each of these tasks, delegated by hand from this client, ends.
@@ -1813,15 +1813,30 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Raise(nameof(NotifyTip));
     }
 
-    private Task Begin(EditMode mode, string text, WorkspaceGroup? group = null)
+    private Task Begin(EditMode mode, string text, WorkspaceGroup? group = null, WorkspaceInfo? workspace = null)
     {
         editingGroup = group;
-        editingWorkspace = null;
+        editingWorkspace = workspace;
         RenameText = text;
         Error = null;
-        Raise(nameof(EditingGroupName));
+        Raise(nameof(EditedName));
+        Raise(nameof(HasEditedSideSessions));
+        Raise(nameof(IsEditedIsolated));
         EditMode = mode;
         return Task.CompletedTask;
+    }
+
+    private Task BeginRename(WorkspaceInfo? workspace) => workspace is null ? Task.CompletedTask : Begin(EditMode.RenameWorkspace, workspace.Name, workspace: workspace);
+
+    private Task BeginDelete(WorkspaceInfo? workspace)
+    {
+        if (workspace is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        DeleteFolder = true;
+        return Begin(EditMode.DeleteWorkspace, string.Empty, workspace: workspace);
     }
 
     private bool ExpandAround(WorkspaceInfo workspace)
@@ -1853,9 +1868,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Destinations.Clear();
         Destinations.Add(new GroupChoice(null, "Top level"));
         AddDestinations(null, string.Empty, blocked);
-        Begin(mode, string.Empty, group);
-        editingWorkspace = workspace;
-        Raise(nameof(MovingName));
+        Begin(mode, string.Empty, group, workspace);
         Guid? current = workspace is null ? group!.ParentId : workspace.GroupId;
         Destination = Destinations.FirstOrDefault(choice => choice.Id == current) ?? Destinations[0];
         return Task.CompletedTask;
@@ -1957,7 +1970,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private IEnumerable<WorkspaceInfo> Ordered(IEnumerable<WorkspaceInfo> listed) => listed.OrderByDescending(workspace => AnySession(workspace.Id, busy)).ThenByDescending(workspace => AnySession(workspace.Id, looping)).ThenByDescending(workspace => workspace.LastUpdated ?? DateTimeOffset.MinValue).ThenBy(workspace => workspace.Name, StringComparer.OrdinalIgnoreCase);
 
-    private DrawerEntry WorkspaceRow(WorkspaceInfo workspace, int depth) => new() { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), Resources = Badge(workspace.Id), DelegatedBy = delegations.GetValueOrDefault(workspace.Id)?.From };
+    private DrawerEntry WorkspaceRow(WorkspaceInfo workspace, int depth) => new() { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), IsBusy = busy.Contains(workspace.Id), Resources = Badge(workspace.Id), DelegatedBy = delegations.GetValueOrDefault(workspace.Id)?.From };
 
     private void BuildTopSections()
     {
@@ -2149,12 +2162,13 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private async Task Reload()
     {
-        bool open = isDrawerOpen;
+        bool open = IsDrawerOpen;
         arranging = true;
 
         try
         {
-            await Start(selected?.Id);
+            // Where nothing was focused nothing is now; a focused workspace that is gone gives way to the first one.
+            await Start(selected?.Id, selected is not null);
             IsDrawerOpen = open || selected is null;
         }
         finally
@@ -2167,20 +2181,18 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private async Task Rename()
     {
-        if (selected is null)
+        if (editingWorkspace is not { } renamed)
         {
             return;
         }
-
-        WorkspaceInfo? renamed = null;
 
         if (string.IsNullOrWhiteSpace(renameText))
         {
             Error = "Enter a name.";
         }
-        else if (await Attempt(async () => renamed = await connection.RenameWorkspace(selected.Id, renameText, CancellationToken.None)) && renamed is not null)
+        else if (await Attempt(async () => await connection.RenameWorkspace(renamed.Id, renameText, CancellationToken.None)))
         {
-            await Start(renamed.Id);
+            await Reload();
         }
     }
 
@@ -2200,19 +2212,19 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private async Task Delete()
     {
-        if (selected is null)
+        if (editingWorkspace is not { } deleted)
         {
             return;
         }
 
-        if (await Attempt(() => connection.DeleteWorkspace(selected.Id, deleteFolder, CancellationToken.None)))
+        if (await Attempt(() => connection.DeleteWorkspace(deleted.Id, deleteFolder, CancellationToken.None)))
         {
             if (drafts is not null)
             {
-                await drafts.Save(selected.Id, string.Empty, CancellationToken.None);
+                await drafts.Save(deleted.Id, string.Empty, CancellationToken.None);
             }
 
-            await Start();
+            await Reload();
         }
     }
 

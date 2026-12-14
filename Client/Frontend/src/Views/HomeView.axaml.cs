@@ -13,6 +13,7 @@ public sealed partial class HomeView : UserControl
     public HomeView()
     {
         InitializeComponent();
+        this.FindControl<Grid>("DrawerLists")!.AddHandler(ContextRequestedEvent, OnEntryMenuRequested);
         AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnFilePointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnFileHoldStart, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(Avalonia.Input.InputElement.PointerMovedEvent, OnFileHoldMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -264,6 +265,8 @@ public sealed partial class HomeView : UserControl
 
     private bool fitting;
 
+    private MenuFlyout? entryMenu;
+
     private ChatViewModel? followed;
 
     private double? restoreHeight;
@@ -281,6 +284,11 @@ public sealed partial class HomeView : UserControl
     /// Gets a value indicating whether a jump back to an input is under way, which may be reading older messages; the button does nothing meanwhile.
     /// </summary>
     internal bool IsJumping => jumping;
+
+    /// <summary>
+    /// Gets the menu last offered for a row of the drawer, or <see langword="null" /> before one was.
+    /// </summary>
+    internal MenuFlyout? EntryMenu => entryMenu;
 
     private ChatViewModel? Chat => (DataContext as HomeViewModel)?.Active?.Chat;
 
@@ -755,6 +763,28 @@ public sealed partial class HomeView : UserControl
         {
             args.Handled = true;
         }
+    }
+
+    // A right click, the menu key or a held finger on a row of the drawer offers what can be done with what it shows.
+    private void OnEntryMenuRequested(object? sender, Avalonia.Input.ContextRequestedEventArgs args)
+    {
+        if (DataContext is not HomeViewModel home || args.Source is not Control { DataContext: DrawerEntry entry } source || !home.OffersActions(entry))
+        {
+            return;
+        }
+
+        entryMenu?.Hide();
+        entryMenu = new MenuFlyout
+        {
+            Items =
+            {
+                new MenuItem { Header = "Rename", Command = home.BeginRenameEntryCommand, CommandParameter = entry, IsVisible = entry.ShowRename, IsEnabled = entry.CanRename },
+                new MenuItem { Header = "Move to Group", Command = home.BeginMoveEntryCommand, CommandParameter = entry },
+                new MenuItem { Header = "Delete", Command = home.BeginDeleteEntryCommand, CommandParameter = entry, IsEnabled = entry.CanDelete }
+            }
+        };
+        entryMenu.ShowAt(source.FindAncestorOfType<ListBoxItem>(true) as Control ?? source.FindAncestorOfType<TouchButton>(true) ?? source, true);
+        args.Handled = true;
     }
 
     private void OnFileMenuOpening(object? sender, System.ComponentModel.CancelEventArgs args)

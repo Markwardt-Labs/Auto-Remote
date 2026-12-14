@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// A button that leaves a touch to the scrolling list it sits in until the touch proves to be a tap: it does not capture the finger when it lands, so dragging from it scrolls, and it clicks when the finger lifts without having moved. A mouse and a pen click as usual. A button with an <see cref="OptionsCommand" /> offers more than its click: a right click, the keyboard's menu key or a finger held still on it run that command instead.
+/// A button that leaves a touch to the scrolling list it sits in until the touch proves to be a tap: it does not capture the finger when it lands, so dragging from it scrolls, and it clicks when the finger lifts without having moved. A mouse and a pen click as usual. A button with an <see cref="OptionsCommand" /> offers more than its click: a right click, the keyboard's menu key or a finger held still on it run that command instead. One that <see cref="AsksForMenu" /> asks for a context menu with a held finger too.
 /// </summary>
 public sealed class TouchButton : Button
 {
@@ -30,6 +30,8 @@ public sealed class TouchButton : Button
 
     private Avalonia.Point start;
 
+    private bool asking;
+
     /// <summary>
     /// Gets or sets the command a right click, the menu key or a held finger runs instead of the click, or <see langword="null" /> when the button offers nothing more.
     /// </summary>
@@ -47,6 +49,11 @@ public sealed class TouchButton : Button
         get => GetValue(OptionsParameterProperty);
         set => SetValue(OptionsParameterProperty, value);
     }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a held finger asks for a context menu, as a right click and the menu key do, for something around the button to open. A button that does has no <see cref="OptionsCommand" />.
+    /// </summary>
+    public bool AsksForMenu { get; set; }
 
     /// <inheritdoc />
     protected override Type StyleKeyOverride => typeof(Button);
@@ -73,7 +80,7 @@ public sealed class TouchButton : Button
         start = e.GetPosition(this);
         PseudoClasses.Set(":pressed", true);
 
-        if (OptionsCommand is not null)
+        if (OptionsCommand is not null || AsksForMenu)
         {
             CancellationTokenSource source = new();
             holding = source;
@@ -157,6 +164,17 @@ public sealed class TouchButton : Button
 
         holding = null;
 
+        if (AsksForMenu)
+        {
+            Avalonia.Input.ContextRequestedEventArgs request = new();
+            asking = true;
+            RaiseEvent(request);
+            asking = false;
+            held = request.Handled;
+            PseudoClasses.Set(":pressed", !held);
+            return;
+        }
+
         // With no options to give, the finger is still only on its way to a tap.
         if (CanRunOptions)
         {
@@ -171,6 +189,8 @@ public sealed class TouchButton : Button
     {
         if (OptionsCommand is null)
         {
+            // While a finger is down this button times the hold itself, so the platform's own request is dropped.
+            e.Handled = AsksForMenu && !asking && touch is not null;
             return;
         }
 

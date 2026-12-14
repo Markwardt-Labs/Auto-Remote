@@ -941,6 +941,89 @@ public sealed class HomeViewModelTests
     }
 
     [Fact]
+    public async Task ARowsRename_RenamesThatWorkspaceAndLeavesTheFocusedOneWithTheListOpen()
+    {
+        await model.Start();
+        model.IsDrawerOpen = true;
+        connection.Setup(x => x.RenameWorkspace(second.Id, "renamed", It.IsAny<CancellationToken>())).ReturnsAsync(second with { Folder = "/work/renamed" });
+
+        model.BeginRenameEntryCommand.Execute(new DrawerEntry { Workspace = second });
+
+        Assert.Equal((true, "b", "b"), (model.IsRenaming, model.RenameText, model.EditedName));
+        model.RenameText = "renamed";
+        model.ConfirmRenameCommand.Execute(null);
+
+        connection.Verify(x => x.RenameWorkspace(second.Id, "renamed", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((first, true, false), (model.Selected, model.IsDrawerOpen, model.IsEditing));
+    }
+
+    [Fact]
+    public async Task ARowsDelete_AsksAboutThatWorkspaceAndDeletesItLeavingTheFocusedOne()
+    {
+        WorkspaceInfo side = new() { Id = Guid.NewGuid(), Folder = "/sessions/side", Side = new SideSession { ParentId = second.Id, Name = "side", State = SideSessionState.Ready, StartedFrom = SideSessionStart.Files } };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Sessions = [side] });
+        await model.Start();
+        model.IsDrawerOpen = true;
+        model.DeleteFolder = false;
+
+        model.BeginDeleteEntryCommand.Execute(new DrawerEntry { Workspace = second });
+
+        Assert.Equal((true, "b", true, false, true), (model.IsDeleting, model.EditedName, model.HasEditedSideSessions, model.IsEditedIsolated, model.DeleteFolder));
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first));
+        model.ConfirmDeleteCommand.Execute(null);
+
+        connection.Verify(x => x.DeleteWorkspace(second.Id, true, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((first, true, false), (model.Selected, model.IsDrawerOpen, model.IsEditing));
+    }
+
+    [Fact]
+    public async Task ARowsRename_FocusesNoWorkspaceWhenNoneWas()
+    {
+        await model.Start(focusFirst: false);
+        connection.Setup(x => x.RenameWorkspace(second.Id, "renamed", It.IsAny<CancellationToken>())).ReturnsAsync(second);
+
+        model.BeginRenameEntryCommand.Execute(new DrawerEntry { Workspace = second });
+        model.RenameText = "renamed";
+        model.ConfirmRenameCommand.Execute(null);
+
+        Assert.Equal(((WorkspaceInfo?)null, true, false), (model.Selected, model.IsDrawerOpen, model.IsEditing));
+    }
+
+    [Fact]
+    public async Task ARowsActions_AreThoseOfAGroupWhenItIsOne()
+    {
+        WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "G" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([group], first, second));
+        await model.Start();
+        DrawerEntry row = model.Entries.First(entry => entry.IsGroup);
+
+        model.BeginRenameEntryCommand.Execute(row);
+        Assert.Equal((true, "G"), (model.IsRenamingGroup, model.EditedName));
+        model.BeginMoveEntryCommand.Execute(row);
+        Assert.Equal((true, "G"), (model.IsMovingGroup, model.EditedName));
+        model.BeginDeleteEntryCommand.Execute(row);
+        Assert.Equal((true, "G"), (model.IsDeletingGroup, model.EditedName));
+    }
+
+    [Fact]
+    public async Task ADrawerRow_OffersActionsAsFarAsItsWorkspaceAllows()
+    {
+        await model.Start();
+        DrawerEntry idle = model.Entries.First(entry => entry.Workspace == second);
+        State(second, WorkspaceState.Working);
+        DrawerEntry busy = model.Entries.First(entry => entry.Workspace == second);
+
+        Assert.Equal((true, true, true, true), (model.OffersActions(idle), idle.ShowRename, idle.CanRename, idle.CanDelete));
+        Assert.Equal((false, false), (busy.CanRename, busy.CanDelete));
+        Assert.False((idle with { Workspace = second with { IsIsolated = true } }).ShowRename);
+        Assert.Equal((false, true), ((idle with { DelegatedBy = "there" }).CanRename, (idle with { DelegatedBy = "there" }).CanDelete));
+        Assert.False(model.OffersActions(new DrawerEntry { DelegatedTask = new SwarmTaskInfo { Id = Guid.NewGuid(), JobId = Guid.NewGuid(), Title = "t", State = SwarmTaskState.Running } }));
+
+        connection.SetupGet(x => x.Guest).Returns(new GuestIdentity { WorkspaceId = first.Id, WorkspaceName = "a", Label = "g" });
+        Assert.False(model.OffersActions(idle));
+    }
+
+    [Fact]
     public async Task Show_FocusesTheWorkspaceAndClosesTheDrawerAndDialogs()
     {
         await model.Start();
