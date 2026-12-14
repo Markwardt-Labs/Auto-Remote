@@ -413,7 +413,6 @@
     <Style Selector="Button.topRow TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="Button.topRow Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working TextBlock"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
-    <Style Selector="ListBoxItem.working Button"><Setter Property="Foreground" Value="{DynamicResource OnWorking}" /></Style>
     <Style Selector="ListBoxItem.working Path.lineIcon"><Setter Property="Stroke" Value="{DynamicResource OnWorking}" /></Style>
     <!-- The bell of the header is filled while the notification is on. -->
     <Style Selector="Path.lineIcon.bell"><Setter Property="Stroke" Value="{DynamicResource Text}" /></Style>

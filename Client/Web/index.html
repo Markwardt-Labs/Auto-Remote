@@ -555,7 +555,7 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .drawer .row .name small { display: block; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .drawer .row.working { background: var(--working); color: var(--on-working); }
 .drawer .row.working:hover { background: var(--accent-hover); }
-.drawer .row.working .name small, .drawer .row.working .name .ws-loop, .drawer .row.working button { color: var(--on-working); }
+.drawer .row.working .name small, .drawer .row.working .name .ws-loop { color: var(--on-working); }
 .drawer .row.working.on { box-shadow: inset 4px 0 0 var(--on-working); }
 /* A row of the completed section is green with a check mark. */
 .drawer .row.finished { background: var(--finished); color: var(--on-working); }
@@ -1046,10 +1046,8 @@ function offerOnHold(button, offer) {
   button.addEventListener("pointerdown", event => {
     stop();
     held = false;
-    const inner = event.target.closest?.("button");
 
-    // A button inside what offers this keeps what a finger on it does.
-    if (event.pointerType === "touch" && !button.disabled && (!inner || inner === button)) {
+    if (event.pointerType === "touch" && !button.disabled) {
       finger = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(hold, 500) };
     }
   });
@@ -10222,6 +10220,10 @@ class Home {
     const busy = workspace !== undefined && this.busy.has(workspace.id);
     const items = [
       workspace?.isIsolated ? null : { label: "Rename", disabled: busy || this.delegations.has(workspace?.id), action: () => group ? this.beginRenameGroup(group) : this.beginRename(workspace) },
+      ...(group ? [
+        { label: "Move Up", action: () => this.shift(() => this.connection.shiftGroup(group.id, -1)) },
+        { label: "Move Down", action: () => this.shift(() => this.connection.shiftGroup(group.id, 1)) }
+      ] : []),
       { label: "Move to Group", action: () => this.beginMove(workspace ?? null, group ?? null) },
       { label: "Delete", disabled: busy, action: () => group ? this.beginDeleteGroup(group) : this.beginDelete(workspace) }
     ];
@@ -10272,13 +10274,8 @@ class Home {
 
       if (entry.group) {
         const group = entry.group;
-        const tool = (label, title, action) => h("button", { class: "flat", title, onclick: event => { event.stopPropagation(); action(); } }, label);
         return this.offerEntryActions(h("div", { class: `row group${this.holdsBusy(group.id) ? " working" : ""}`, style: indent, onclick: () => this.toggleGroup(group.id) },
-          h("div", { class: "name" }, `${entry.collapsed ? "▸" : "▾"} ${group.name}`),
-          tool("▲", "Move up", () => this.shift(() => this.connection.shiftGroup(group.id, -1))),
-          tool("▼", "Move down", () => this.shift(() => this.connection.shiftGroup(group.id, 1))),
-          tool("✎", "Rename group", () => this.beginRenameGroup(group)),
-          tool("✕", "Delete group", () => this.beginDeleteGroup(group))), { group });
+          h("div", { class: "name" }, `${entry.collapsed ? "▸" : "▾"} ${group.name}`)), { group });
       }
 
       if (entry.task) {

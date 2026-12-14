@@ -779,6 +779,8 @@ public sealed partial class HomeView : UserControl
             Items =
             {
                 new MenuItem { Header = "Rename", Command = home.BeginRenameEntryCommand, CommandParameter = entry, IsVisible = entry.ShowRename, IsEnabled = entry.CanRename },
+                new MenuItem { Header = "Move Up", Command = home.ShiftGroupUpCommand, CommandParameter = entry.Group, IsVisible = entry.IsGroup },
+                new MenuItem { Header = "Move Down", Command = home.ShiftGroupDownCommand, CommandParameter = entry.Group, IsVisible = entry.IsGroup },
                 new MenuItem { Header = "Move to Group", Command = home.BeginMoveEntryCommand, CommandParameter = entry },
                 new MenuItem { Header = "Delete", Command = home.BeginDeleteEntryCommand, CommandParameter = entry, IsEnabled = entry.CanDelete }
             }

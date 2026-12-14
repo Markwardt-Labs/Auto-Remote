@@ -1594,13 +1594,7 @@
             <local:HoldList.ItemTemplate>
               <DataTemplate>
                 <Panel>
-                  <Grid IsVisible="{Binding IsGroup}" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Margin="{Binding Indent}">
-                    <TextBlock Grid.Column="0" Text="{Binding Text}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <local:TouchButton Grid.Column="1" Content="▲" Classes="flat" Padding="8,4" ToolTip.Tip="Move up" Command="{Binding $parent[local:HoldList].DataContext.ShiftGroupUpCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="2" Content="▼" Classes="flat" Padding="8,4" ToolTip.Tip="Move down" Command="{Binding $parent[local:HoldList].DataContext.ShiftGroupDownCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="3" Content="✎" Classes="flat" Padding="8,4" Command="{Binding $parent[local:HoldList].DataContext.BeginRenameGroupCommand}" CommandParameter="{Binding Group}" />
-                    <local:TouchButton Grid.Column="4" Content="✕" Classes="flat" Padding="8,4" Command="{Binding $parent[local:HoldList].DataContext.BeginDeleteGroupCommand}" CommandParameter="{Binding Group}" />
-                  </Grid>
+                  <TextBlock IsVisible="{Binding IsGroup}" Text="{Binding Text}" FontWeight="SemiBold" Margin="{Binding Indent}" TextTrimming="CharacterEllipsis" />
                   <StackPanel IsVisible="{Binding IsTask}" Margin="{Binding Indent}">
                     <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" FontSize="13" />
                     <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />

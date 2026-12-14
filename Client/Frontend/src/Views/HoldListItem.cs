@@ -42,8 +42,7 @@ public sealed class HoldListItem : ListBoxItem
             return;
         }
 
-        // A button in the row keeps what a finger on it does.
-        if (e.Pointer.Type == Avalonia.Input.PointerType.Touch && (e.Source as Visual)?.FindAncestorOfType<Button>(true) is null)
+        if (e.Pointer.Type == Avalonia.Input.PointerType.Touch)
         {
             touch = e.Pointer;
             start = e.GetPosition(this);

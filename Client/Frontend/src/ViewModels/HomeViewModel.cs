@@ -99,9 +99,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         ConfirmDeleteCommand = new AsyncCommand(_ => Delete());
         BeginNewGroupCommand = new AsyncCommand(_ => BeginNewGroup());
         ConfirmNewGroupCommand = new AsyncCommand(_ => CreateGroup());
-        BeginRenameGroupCommand = new AsyncCommand(group => Begin(EditMode.RenameGroup, (group as WorkspaceGroup)?.Name ?? string.Empty, group as WorkspaceGroup));
         ConfirmRenameGroupCommand = new AsyncCommand(_ => RenameGroup());
-        BeginDeleteGroupCommand = new AsyncCommand(group => Begin(EditMode.DeleteGroup, string.Empty, group as WorkspaceGroup));
         ConfirmDeleteGroupCommand = new AsyncCommand(_ => DeleteGroup());
         ShowTopRowCommand = new AsyncCommand(entry => ShowTopRow(entry as DrawerEntry), null, false);
         BeginRenameEntryCommand = new AsyncCommand(entry => entry is DrawerEntry { Group: { } group } ? Begin(EditMode.RenameGroup, group.Name, group) : BeginRename((entry as DrawerEntry)?.Workspace));
@@ -851,19 +849,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public AsyncCommand ConfirmNewGroupCommand { get; }
 
     /// <summary>
-    /// Gets the command that opens the group rename dialog for the group passed as its parameter.
-    /// </summary>
-    public AsyncCommand BeginRenameGroupCommand { get; }
-
-    /// <summary>
     /// Gets the command that applies the group rename.
     /// </summary>
     public AsyncCommand ConfirmRenameGroupCommand { get; }
-
-    /// <summary>
-    /// Gets the command that opens the group delete confirmation for the group passed as its parameter.
-    /// </summary>
-    public AsyncCommand BeginDeleteGroupCommand { get; }
 
     /// <summary>
     /// Gets the command that deletes the group.

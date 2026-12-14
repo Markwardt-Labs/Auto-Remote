@@ -592,7 +592,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             model.Start(workspace.Id).GetAwaiter().GetResult();
             model.Active!.ToggleSettingsCommand.Execute(null);
             model.IsDrawerOpen = true;
-            model.BeginRenameGroupCommand.Execute(group);
+            model.BeginRenameEntryCommand.Execute(new DrawerEntry { Group = group });
             return Shows<HomeView>(new HomeView(), model);
         }));
         Assert.True(await fixture.Run(() =>
@@ -3444,12 +3444,36 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (offered, selected, open && screen.Model.IsDrawerOpen, rows, screen.Model.IsRenaming || screen.Model.IsRenamingGroup, screen.Model.EditedName);
         });
 
-        Assert.Equal(["Rename", "Move to Group", "Delete"], offered);
+        Assert.Equal(group ? ["Rename", "Move Up", "Move Down", "Move to Group", "Delete"] : ["Rename", "Move to Group", "Delete"], offered);
         Assert.Equal("alpha", selected);
         Assert.True(open);
         Assert.Equal(rows[0], rows[1]);
         Assert.True(dialog);
         Assert.Equal(group ? "Team" : "beta", about);
+    }
+
+    [Theory]
+    [InlineData("Move Up", -1)]
+    [InlineData("Move Down", 1)]
+    public async Task HomeView_AGroupsMenuMovesItAmongItsSiblings(string header, int offset)
+    {
+        WorkspaceGroup team = new() { Id = Guid.NewGuid(), Name = "Team" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [team], Workspaces = [] });
+
+        await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 360, ClientLayout.Tabs);
+            screen.Model.IsDrawerOpen = true;
+            screen.Settle();
+            HomeView view = screen.Window.GetVisualDescendants().OfType<HomeView>().Single();
+            RightClick(screen.Window, screen.Named<ListBox>("DrawerList").GetRealizedContainers().Single());
+            MenuItem item = view.EntryMenu!.Items.Cast<MenuItem>().Single(found => Equals(found.Header, header));
+            item.Command!.Execute(item.CommandParameter);
+            screen.Settle();
+            return true;
+        });
+
+        connection.Verify(x => x.ShiftGroup(team.Id, offset, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -3524,7 +3548,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             }
 
             screen.Settle();
-            return (view.EntryMenu!.Items.Cast<MenuItem>().Where(item => item.IsEnabled).Select(item => item.Header!.ToString()!).ToArray(), screen.Model.Selected!.Name);
+            return (view.EntryMenu!.Items.Cast<MenuItem>().Where(item => item.IsVisible && item.IsEnabled).Select(item => item.Header!.ToString()!).ToArray(), screen.Model.Selected!.Name);
         });
 
         // A busy workspace can only be filed elsewhere.
@@ -4154,7 +4178,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Button[] bottom = [.. new[] { "New Workspace", "New Group", "Edit Server", "Add Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
             bool bottomAlike = bottom.All(button => button.Classes.SequenceEqual(bottom[0].Classes) && button.HorizontalAlignment == Avalonia.Layout.HorizontalAlignment.Stretch) && !bottom.Any(button => button.Classes.Contains("primary"));
             DrawerEntry groupEntry = model.Entries.First(entry => entry.Group == group);
-            string[] groupButtons = [.. window.GetVisualDescendants().OfType<Grid>().Where(grid => ReferenceEquals(grid.DataContext, groupEntry) && grid.IsEffectivelyVisible).SelectMany(grid => grid.GetVisualDescendants().OfType<Button>()).Select(button => button.Content?.ToString() ?? string.Empty)];
+            ListBoxItem groupRow = window.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, groupEntry));
+            string[] groupButtons = [.. groupRow.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Content?.ToString() ?? string.Empty)];
             DrawerEntry looseEntry = model.Entries.First(entry => entry.Workspace == loose);
             ListBoxItem looseRow = window.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, looseEntry));
             string[] workspaceButtons = [.. looseRow.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Content?.ToString() ?? string.Empty)];
@@ -4169,8 +4194,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(["New Workspace", "New Group", "Edit Server", "Add Server"], bottom);
         Assert.False(cloneButton);
         Assert.True(bottomAlike);
-        Assert.DoesNotContain("+", groupButtons);
-        Assert.Equal(["▲", "▼", "✎", "✕"], groupButtons);
+        Assert.Empty(groupButtons);
         Assert.Empty(workspaceButtons);
         Assert.False(updateButton);
     }
