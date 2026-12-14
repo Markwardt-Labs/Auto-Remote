@@ -36,6 +36,11 @@ internal sealed record SwarmTaskBody
     public AiCapability Capability { get; init; }
 
     /// <summary>
+    /// Gets how hard it is worked on, or <see langword="null" /> for what the worker gives new workspaces.
+    /// </summary>
+    public AiEffort? Effort { get; init; }
+
+    /// <summary>
     /// Gets how its code travels.
     /// </summary>
     public SwarmMode Mode { get; init; }

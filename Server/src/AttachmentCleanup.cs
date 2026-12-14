@@ -286,6 +286,7 @@ internal static class AttachmentNameExtensions
         /// </summary>
         // Only the name is taken from the prompt, and only one the server gave a file it stored, so nothing outside its folders is ever touched.
         public IReadOnlyList<string> AttachedNames => [.. PromptPart.Split(text).Files.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(line => line.StartsWith("Attached file: ", StringComparison.Ordinal))
             .Select(line => Path.GetFileName(line["Attached file: ".Length..].Trim()))
             .Where(name => name.IsAttachmentName)];
     }

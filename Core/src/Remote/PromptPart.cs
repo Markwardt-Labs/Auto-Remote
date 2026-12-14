@@ -20,17 +20,17 @@ public sealed record PromptPart
     public static string Join(IEnumerable<PromptPart> parts) => string.Join("\n\n", parts.Select(part => part.Text).Where(text => text.Length > 0));
 
     /// <summary>
-    /// Splits a prompt into what it says and the files attached to it, which the trailing <c>Attached file: path</c> lines name.
+    /// Splits a prompt into its text and the lines at its end that go along with it: those that name attached files and those that carry a <see cref="RunChoice" />.
     /// </summary>
     /// <param name="prompt">The prompt.</param>
-    /// <returns>What it says, and the lines of its files, empty when it has none.</returns>
+    /// <returns>The text, and the lines.</returns>
     public static (string Body, string Files) Split(string prompt)
     {
         string prefix = "Attached file: ";
         string[] lines = prompt.Split('\n');
         int first = lines.Length;
 
-        while (first > 0 && lines[first - 1].TrimEnd('\r') is { } line && line.StartsWith(prefix, StringComparison.Ordinal) && line.Length > prefix.Length)
+        while (first > 0 && lines[first - 1].TrimEnd('\r') is { } line && (line.StartsWith(prefix, StringComparison.Ordinal) && line.Length > prefix.Length || RunChoice.IsLine(line)))
         {
             first--;
         }

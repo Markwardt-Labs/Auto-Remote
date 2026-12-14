@@ -243,4 +243,17 @@ public sealed class LoopEditorViewModelTests
 
         Assert.True(editor.IsOpen);
     }
+
+    [Fact]
+    public async Task Save_KeepsWhatWasChosenForRunningThePrompt()
+    {
+        running = Loop(new LoopSettings { Prompt = "check it\nRun with effort: High\nAttached file: /data/0123abcd-a.txt" });
+        await Opened();
+        Assert.Equal("Custom: check it", Made());
+
+        Type("check again");
+        editor.SaveCommand.Execute(null);
+
+        connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(loop => loop.Prompt == "check again\nRun with effort: High\nAttached file: /data/0123abcd-a.txt"), running!.StartedAt, It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

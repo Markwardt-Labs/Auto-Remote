@@ -193,6 +193,23 @@ internal interface IWorkspaceManager
     StoredCredit? GetCredit(Guid id);
 
     /// <summary>
+    /// Gets the capability and effort a workspace's settings say, while its session holds others that were chosen for one message.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns>Them, or <see langword="null" /> when the session holds its own.</returns>
+    RunChoice? GetOwnRun(Guid id);
+
+    /// <summary>
+    /// Keeps or forgets what <see cref="GetOwnRun" /> tells.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="own">What the settings say, or <see langword="null" /> once the session holds it again.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>A task that completes once it is kept.</returns>
+    /// <exception cref="RequestException">No such workspace exists.</exception>
+    Task SetOwnRun(Guid id, RunChoice? own, CancellationToken cancellation);
+
+    /// <summary>
     /// Changes who the next commit of a session is to be credited to.
     /// </summary>
     /// <param name="id">The session.</param>
@@ -333,6 +350,8 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private readonly ConcurrentDictionary<Guid, StoredCredit> credits = new();
 
+    private readonly ConcurrentDictionary<Guid, RunChoice> ownRuns = new();
+
     private volatile IReadOnlyList<(Guid Id, string Folder, GitPerson Person)> owners = [];
 
     // Read without the lock where the answer only has to be as new as the last change.
@@ -396,6 +415,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             isolations.Clear();
             adopting.Clear();
             credits.Clear();
+            ownRuns.Clear();
             groups.Clear();
             groups.AddRange(loaded.Groups);
 
@@ -404,6 +424,11 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 if (stored.Credit is { } credit)
                 {
                     credits[stored.Id] = credit;
+                }
+
+                if (stored.OwnRun is { } own)
+                {
+                    ownRuns[stored.Id] = own;
                 }
 
                 // A side session is known by its own records, also when its AI session is lost, so that it can still be removed.
@@ -718,6 +743,29 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     public StoredCredit? GetCredit(Guid id) => credits.GetValueOrDefault(id);
 
     /// <inheritdoc />
+    public RunChoice? GetOwnRun(Guid id) => ownRuns.GetValueOrDefault(id);
+
+    /// <inheritdoc />
+    public async Task SetOwnRun(Guid id, RunChoice? own, CancellationToken cancellation)
+    {
+        using (await Lock(cancellation))
+        {
+            Find(id);
+
+            if (own is null)
+            {
+                ownRuns.TryRemove(id, out _);
+            }
+            else
+            {
+                ownRuns[id] = own;
+            }
+
+            await Save(cancellation, false);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task UpdateCredit(Guid id, Func<StoredCredit?, StoredCredit?> change)
     {
         using (await Lock(CancellationToken.None))
@@ -997,6 +1045,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             workspaces.Remove(workspace);
             sides.TryRemove(id, out _);
             isolations.TryRemove(id, out _);
+            ownRuns.TryRemove(id, out _);
             Order();
             await Save(cancellation);
             store.DeleteAttachments(id);
@@ -1124,7 +1173,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
         ReadOwners();
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

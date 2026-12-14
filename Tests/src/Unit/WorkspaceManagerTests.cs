@@ -275,6 +275,29 @@ public sealed class WorkspaceManagerTests
     }
 
     [Fact]
+    public async Task SetOwnRun_StoresWhatASessionRunningWithAChoiceHasOfItsOwnAndClearsIt()
+    {
+        string session = await Session("/work/a");
+        Guid id = Guid.NewGuid();
+        RunChoice own = new() { Capability = AiCapability.Fast, Effort = AiEffort.Low };
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session }] });
+        List<StoredCatalog> saved = [];
+        store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
+        await manager.Open("workspaces.json", CancellationToken.None);
+        Assert.Null(manager.GetOwnRun(id));
+
+        await manager.SetOwnRun(id, own, CancellationToken.None);
+
+        Assert.Equal(own, manager.GetOwnRun(id));
+        Assert.Equal(own, Assert.Single(saved[^1].Workspaces).OwnRun);
+
+        await manager.SetOwnRun(id, null, CancellationToken.None);
+
+        Assert.Null(manager.GetOwnRun(id));
+        Assert.Null(Assert.Single(saved[^1].Workspaces).OwnRun);
+    }
+
+    [Fact]
     public async Task SetShowWork_StoresTheChoiceWithTheWorkspaceTellsEveryClientOnceAndReadsItBackOnTheNextStart()
     {
         string session = await Session("/work/a");

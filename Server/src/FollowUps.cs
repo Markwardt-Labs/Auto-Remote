@@ -640,6 +640,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             return;
         }
 
+        prompts.KeepRun(id, pausePrompt);
         prompts.ShowAs(id, pausePrompt, () => MarkUser(id, false, "Paused by you.", by));
 
         try
@@ -698,6 +699,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 Entry(id).IsPausedAi = false;
             }
 
+            prompts.KeepRun(id, resumePrompt);
             prompts.ShowAs(id, resumePrompt, () => MarkUser(id, true, "Resumed by you.", by));
 
             try

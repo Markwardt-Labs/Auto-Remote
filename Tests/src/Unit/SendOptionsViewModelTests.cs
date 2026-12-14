@@ -505,7 +505,7 @@ public sealed class SendOptionsViewModelTests
 
         Confirm(options);
 
-        Assert.Equal(("port it", "port the parser", "it builds", AiCapability.Strong, peer, true), (sent!.Title, sent.Instructions, sent.ExpectedResult, sent.Capability, sent.PeerId, sent.BringIn));
+        Assert.Equal(("port it", "port the parser\nRun with capability: Strong", "it builds", (AiCapability?)null, peer, true), (sent!.Title, sent.Instructions, sent.ExpectedResult, sent.Capability, sent.PeerId, sent.BringIn));
         Assert.Equal([added.Id], followed);
         Assert.Equal((false, string.Empty, "The task was delegated."), (options.IsOpen, view.Chat.Input, view.Chat.Notice));
         connection.Verify(x => x.CreateSideSession(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -1010,5 +1010,65 @@ public sealed class SendOptionsViewModelTests
 
         connection.Verify(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>()), Times.Once);
         VerifyDiscarded(input, Times.Once());
+    }
+
+    [Fact]
+    public async Task TheCapabilityAndEffortStartAtDefaultAndAddNothingToWhatIsSubmitted()
+    {
+        (_, SendOptionsViewModel options) = await Opened("later");
+        List<InputOptions> stored = Stored(true, null);
+
+        Assert.Equal(("Default", "Default", true, false), (options.SelectedCapability.Name, options.SelectedEffort.Name, options.CanChooseRun, options.ShowRunNote));
+        options.IsQueue = true;
+        Confirm(options);
+
+        Assert.Equal("later", Assert.Single(stored).Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhatIsChosenForRunningIsCarriedWithWhatIsQueuedOrKeptAsADraft(bool queue)
+    {
+        (_, SendOptionsViewModel options) = await Opened("later");
+        List<InputOptions> stored = Stored(queue, null);
+        options.SelectedCapability = options.Capabilities.Single(choice => choice.Value == AiCapability.Max);
+        options.SelectedEffort = options.Efforts.Single(choice => choice.Value == AiEffort.Low);
+
+        if (queue)
+        {
+            options.IsQueue = true;
+        }
+        else
+        {
+            options.IsDraft = true;
+        }
+
+        Confirm(options);
+
+        Assert.Equal("later\nRun with capability: Max\nRun with effort: Low", Assert.Single(stored).Text);
+    }
+
+    [Fact]
+    public async Task WhatIsSentIntoWorkUnderWayKeepsWhatThatWasStartedWith()
+    {
+        (_, SendOptionsViewModel options) = await Opened("also this");
+        options.SelectedEffort = options.Efforts.Single(choice => choice.Value == AiEffort.Max);
+
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
+
+        Assert.Equal((false, true), (options.CanChooseRun, options.ShowRunNote));
+
+        options.IsQueue = true;
+
+        Assert.Equal((true, false), (options.CanChooseRun, options.ShowRunNote));
+    }
+
+    [Fact]
+    public async Task AStoredInputOpensWithWhatWasChosenForIt()
+    {
+        (_, SendOptionsViewModel options) = await OpenedStored(Input("later\nRun with capability: Fast\nRun with effort: High"));
+
+        Assert.Equal((AiCapability.Fast, AiEffort.High), (options.SelectedCapability.Value, options.SelectedEffort.Value));
     }
 }

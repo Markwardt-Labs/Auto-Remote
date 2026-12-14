@@ -76,6 +76,13 @@ internal interface IPromptService
     void Forget(Guid id, string text);
 
     /// <summary>
+    /// Says that the next prompt of a workspace with the given text goes on with the work before it, such as a pause or a resume, so it runs with the capability and effort that work was given rather than the workspace's.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="text">The prompt.</param>
+    void KeepRun(Guid id, string text);
+
+    /// <summary>
     /// Lists the saved prompts a workspace offers, which needs no AI session.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -274,6 +281,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private readonly ConcurrentDictionary<(Guid, string), Action> replaced = new();
 
+    private readonly ConcurrentDictionary<(Guid, string), byte> continuing = new();
+
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, IReadOnlyList<string>>> shares = new();
 
     private readonly int defaultChunk = 50;
@@ -456,7 +465,14 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     public void ShowAs(Guid id, string text, Action shown) => replaced[(id, text)] = shown;
 
     /// <inheritdoc />
-    public void Forget(Guid id, string text) => replaced.TryRemove((id, text), out _);
+    public void Forget(Guid id, string text)
+    {
+        replaced.TryRemove((id, text), out _);
+        continuing.TryRemove((id, text), out _);
+    }
+
+    /// <inheritdoc />
+    public void KeepRun(Guid id, string text) => continuing[(id, text)] = 0;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedPrompt>> OfferedPrompts(Guid id, CancellationToken cancellation)
@@ -612,7 +628,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 }
                 else if (busy)
                 {
-                    live.Pending.Enqueue((sent, options));
+                    live.Pending.Enqueue((sent, options, RunChoice.Of(text)));
                     queued = true;
                 }
                 else
@@ -644,8 +660,16 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 return;
             }
 
+            bool continues = continuing.TryRemove((id, text), out _);
+
             try
             {
+                // What joins work under way runs as that work does.
+                if (!steering)
+                {
+                    await Choose(id, session, RunChoice.Of(text), continues, cancellation);
+                }
+
                 await session.Send(steering ? text : sent, options, cancellation);
             }
             catch (Exception exception) when (exception is PromptSessionException or ObjectDisposedException or InvalidOperationException or NotSupportedException or ArgumentException or IOException)
@@ -821,6 +845,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 throw new RequestException(exception.Message);
             }
 
+            if (workspaces.GetOwnRun(id) is not null)
+            {
+                await workspaces.SetOwnRun(id, null, cancellation);
+            }
+
             // Only what the environment has can be turned off; what it no longer has is forgotten.
             List<Guid> disabled = [.. host.Get().SavedPrompts.Select(prompt => prompt.Id).Where((settings.DisabledPrompts ?? []).Contains)];
             WorkspaceInfo overridden = await workspaces.SetOverrides(id, ownPrompts, disabled, settings.StatusMinutes, cancellation);
@@ -939,6 +968,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 // Disposed at once: what is only in memory, such as the tools that act for the main workspace, stays behind.
                 await using (fork)
                 {
+                    if (workspaces.GetOwnRun(id) is { } own)
+                    {
+                        Run(fork.Configuration, own);
+                    }
+
                     try
                     {
                         await fork.Move(folder, cancellation);
@@ -1011,10 +1045,10 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             live.Withdrawn.Add(text);
             live.Steered.RemoveAll(item => item.Text == text);
-            List<(string Text, PromptSendOptions Options)> waiting = [.. live.Pending.Where(item => item.Text != text)];
+            List<(string Text, PromptSendOptions Options, RunChoice Run)> waiting = [.. live.Pending.Where(item => item.Text != text)];
             live.Pending.Clear();
 
-            foreach ((string Text, PromptSendOptions Options) item in waiting)
+            foreach ((string Text, PromptSendOptions Options, RunChoice Run) item in waiting)
             {
                 live.Pending.Enqueue(item);
             }
@@ -1181,6 +1215,42 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         await (records ?? new SessionRecords(host, workspaces)).Forget(workspace, CancellationToken.None);
     }
 
+    // The session holds what the last work ran with, so the workspace's own is kept beside it until work runs with that again.
+    private async Task Choose(Guid id, IPromptSession session, RunChoice choice, bool continues, CancellationToken cancellation)
+    {
+        if (continues && choice == RunChoice.Default)
+        {
+            return;
+        }
+
+        IPromptSessionConfiguration configuration = session.Configuration;
+        RunChoice current = new() { Capability = Enum.Parse<AiCapability>(configuration.Capability.ToString()), Effort = Enum.Parse<AiEffort>(configuration.Effort.ToString()) };
+        RunChoice? kept = workspaces.GetOwnRun(id);
+        RunChoice own = kept ?? current;
+        RunChoice wanted = new() { Capability = choice.Capability ?? own.Capability, Effort = choice.Effort ?? own.Effort };
+
+        if (wanted != own && kept is null)
+        {
+            await workspaces.SetOwnRun(id, own, cancellation);
+        }
+
+        if (wanted != current)
+        {
+            Run(configuration, wanted);
+        }
+
+        if (wanted == own && kept is not null)
+        {
+            await workspaces.SetOwnRun(id, null, cancellation);
+        }
+    }
+
+    private void Run(IPromptSessionConfiguration configuration, RunChoice run)
+    {
+        configuration.Capability = Enum.Parse<PromptCapability>(run.Capability.ToString()!);
+        configuration.Effort = Enum.Parse<PromptEffort>(run.Effort.ToString()!);
+    }
+
     private bool Starting(Live live)
     {
         lock (live.Sync)
@@ -1260,11 +1330,12 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     private WorkspaceSettings Describe(WorkspaceInfo workspace, IPromptSession session)
     {
         AiEnvironment environment = host.Get();
+        RunChoice? own = workspaces.GetOwnRun(workspace.Id);
         return new()
         {
             Service = workspace.Service,
-            Capability = Enum.Parse<AiCapability>(session.Configuration.Capability.ToString()),
-            Effort = Enum.Parse<AiEffort>(session.Configuration.Effort.ToString()),
+            Capability = own?.Capability ?? Enum.Parse<AiCapability>(session.Configuration.Capability.ToString()),
+            Effort = own?.Effort ?? Enum.Parse<AiEffort>(session.Configuration.Effort.ToString()),
             IsSandboxed = workspace.IsSandboxed,
             Tracking = workspace.Tracking,
             AutoMerge = workspace.AutoMerge,
@@ -1306,7 +1377,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     {
         List<PromptAttachment> attachments = [];
 
-        foreach (string line in text.Split('\n').Reverse().TakeWhile(line => line.StartsWith(attachedPrefix, StringComparison.Ordinal)))
+        foreach (string line in PromptPart.Split(text).Files.Split('\n').Reverse().Where(line => line.StartsWith(attachedPrefix, StringComparison.Ordinal)))
         {
             string path = line[attachedPrefix.Length..].Trim();
 
@@ -1768,7 +1839,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     {
                         foreach ((string text, PromptSendOptions options) in live.Epoch == epoch ? missed.Where(item => !live.Withdrawn.Contains(item.Text)) : [])
                         {
-                            live.Pending.Enqueue((text, options with { Notes = [.. options.Notes, steeringNote] }));
+                            live.Pending.Enqueue((text, options with { Notes = [.. options.Notes, steeringNote] }, RunChoice.Of(text)));
                         }
                     }
                 }
@@ -1777,7 +1848,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
                 try
                 {
-                    (string Text, PromptSendOptions Options) next;
+                    (string Text, PromptSendOptions Options, RunChoice Run) next;
 
                     lock (live.Sync)
                     {
@@ -1806,6 +1877,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                         live.Expecting = true;
                     }
 
+                    // One that chose nothing goes on as the work before it ran.
+                    await Choose(id, session, next.Run, true, CancellationToken.None);
                     await session.Send(next.Text, next.Options, CancellationToken.None);
                 }
                 finally
@@ -2055,7 +2128,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         public Task Writing { get; set; } = Task.CompletedTask;
 
-        public Queue<(string Text, PromptSendOptions Options)> Pending { get; } = new();
+        public Queue<(string Text, PromptSendOptions Options, RunChoice Run)> Pending { get; } = new();
 
         public bool Draining { get; set; }
 

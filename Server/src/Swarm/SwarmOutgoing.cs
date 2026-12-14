@@ -41,6 +41,11 @@ internal sealed class SwarmOutgoing
     public AiCapability Capability { get; set; }
 
     /// <summary>
+    /// Gets how hard it is worked on, or <see langword="null" /> for what the worker gives new workspaces.
+    /// </summary>
+    public AiEffort? Effort { get; set; }
+
+    /// <summary>
     /// Gets or sets the server it is meant for, or <see langword="null" /> for any.
     /// </summary>
     public string? RequestedPeerId { get; set; }

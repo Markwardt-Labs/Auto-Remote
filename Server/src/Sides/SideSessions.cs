@@ -469,8 +469,13 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         string[] lines = task.Split('\n');
         string attachments = Path.GetDirectoryName(store.AttachmentsFolder(main.Id)) is { Length: > 0 } root ? root + Path.DirectorySeparatorChar : string.Empty;
 
-        for (int index = lines.Length - 1; index >= 0 && lines[index].StartsWith(attachedPrefix, StringComparison.Ordinal); index--)
+        for (int index = lines.Length - 1; index >= 0 && (lines[index].StartsWith(attachedPrefix, StringComparison.Ordinal) || RunChoice.IsLine(lines[index])); index--)
         {
+            if (RunChoice.IsLine(lines[index]))
+            {
+                continue;
+            }
+
             string path = lines[index][attachedPrefix.Length..].Trim();
 
             if (main.IsIsolated)
@@ -517,8 +522,13 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         string[] lines = task.Split('\n');
         string attachments = store.AttachmentsFolder(id) + Path.DirectorySeparatorChar;
 
-        for (int index = lines.Length - 1; index >= 0 && lines[index].StartsWith(attachedPrefix, StringComparison.Ordinal); index--)
+        for (int index = lines.Length - 1; index >= 0 && (lines[index].StartsWith(attachedPrefix, StringComparison.Ordinal) || RunChoice.IsLine(lines[index])); index--)
         {
+            if (RunChoice.IsLine(lines[index]))
+            {
+                continue;
+            }
+
             string path = lines[index][attachedPrefix.Length..].Trim();
 
             if (path.StartsWith(attachments, StringComparison.Ordinal))

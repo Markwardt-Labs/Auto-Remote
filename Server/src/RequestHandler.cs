@@ -836,7 +836,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return await Swarm(async () => await swarm.SyncDrive(cancellation), cancellation);
             case RemoteCommand.DelegateTask:
                 RequireNotIsolated(RequireWorkspace(request));
-                return await Swarm(() => swarm.Delegate(RequireWorkspace(request), request.Task ?? throw new RequestException("The request needs a task."), cancellation), cancellation);
+                return await Swarm(async () => await swarm.Delegate(RequireWorkspace(request), await Chosen(RequireWorkspace(request), request.Task ?? throw new RequestException("The request needs a task."), cancellation), cancellation), cancellation);
             case RemoteCommand.GetSwarmTask:
                 return new RemoteResponse { Id = 0, SwarmTask = await swarm.Detail(RequireTask(request), cancellation) };
             case RemoteCommand.CancelSwarmTask:
@@ -1127,6 +1127,21 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         await action();
         return (string?)null;
     }, cancellation);
+
+    // A task sent from the message box carries what was chosen for it as lines at the end of its instructions, which would end up in the middle of what the worker is told.
+    private async Task<SwarmTaskRequest> Chosen(Guid id, SwarmTaskRequest task, CancellationToken cancellation)
+    {
+        RunChoice choice = RunChoice.Of(task.Instructions);
+
+        if (choice != RunChoice.Default)
+        {
+            (string body, string files) = PromptPart.Split(task.Instructions);
+            task = task with { Instructions = PromptPart.Attach(body, string.Join('\n', files.Split('\n').Where(line => !RunChoice.IsLine(line)))) };
+        }
+
+        WorkspaceSettings? settings = (choice.Capability ?? task.Capability) is null || (choice.Effort ?? task.Effort) is null ? await prompts.GetSettings(id, cancellation) : null;
+        return task with { Capability = choice.Capability ?? task.Capability ?? settings?.Capability, Effort = choice.Effort ?? task.Effort ?? settings?.Effort };
+    }
 
     private Guid RequireTask(RemoteRequest request) => request.TaskId ?? throw new RequestException("The request needs a task.");
 

@@ -27,7 +27,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         Loop = new LoopViewModel(connection, workspace);
         Targets.Add(local);
         target = local;
-        selectedCapability = Capabilities.First(choice => choice.Value == AiCapability.Balanced);
+        selectedCapability = Capabilities[0];
+        selectedEffort = Efforts[0];
         ConfirmCommand = new AsyncCommand(_ => Confirm(), CanConfirm);
         CancelCommand = new AsyncCommand(_ =>
         {
@@ -127,7 +128,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private string expectedResult = string.Empty;
 
-    private Choice<AiCapability> selectedCapability;
+    private Choice<AiCapability?> selectedCapability;
+
+    private Choice<AiEffort?> selectedEffort;
 
     private RunTarget target;
 
@@ -451,12 +454,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// <summary>
     /// Gets the capabilities a delegated task can need.
     /// </summary>
-    public IReadOnlyList<Choice<AiCapability>> Capabilities { get; } = [.. Enum.GetValues<AiCapability>().Select(value => new Choice<AiCapability>(value, value.ToString()))];
+    public IReadOnlyList<Choice<AiCapability?>> Capabilities { get; } = [new(null, "Default"), .. Enum.GetValues<AiCapability>().Select(value => new Choice<AiCapability?>(value, value.ToString()))];
 
     /// <summary>
     /// Gets or sets the capability a delegated task needs.
     /// </summary>
-    public Choice<AiCapability> SelectedCapability
+    public Choice<AiCapability?> SelectedCapability
     {
         get => selectedCapability;
         set
@@ -467,6 +470,36 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
             }
         }
     }
+
+    /// <summary>
+    /// Gets the efforts that can be chosen, the first leaving it to the workspace's settings.
+    /// </summary>
+    public IReadOnlyList<Choice<AiEffort?>> Efforts { get; } = [new(null, "Default"), .. Enum.GetValues<AiEffort>().Select(value => new Choice<AiEffort?>(value, value.ToString()))];
+
+    /// <summary>
+    /// Gets or sets how hard what is submitted is worked on.
+    /// </summary>
+    public Choice<AiEffort?> SelectedEffort
+    {
+        get => selectedEffort;
+        set
+        {
+            if (value is not null)
+            {
+                Set(ref selectedEffort, value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets whether the capability and effort can be chosen.
+    /// </summary>
+    public bool CanChooseRun => !JoinsWork;
+
+    /// <summary>
+    /// Gets whether it has to be said why the capability and effort cannot be chosen.
+    /// </summary>
+    public bool ShowRunNote => JoinsWork;
 
     /// <summary>
     /// Gets or sets a value indicating whether a new session on this server starts from the files as they are, uncommitted changes included.
@@ -561,6 +594,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private bool HasFiles => Files.Count > 0;
 
+    // What is sent into work that is under way joins it, which keeps what it was started with.
+    private bool JoinsWork => !startsChange && mode == SubmitMode.Send && !IsRepeating && chat.IsAiWorking && !chat.IsCommitting;
+
     private bool IsRepeating => repeats && ShowRepeat;
 
     /// <inheritdoc />
@@ -618,6 +654,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         repeats = input.Repeat is not null;
         commitsNow = commitsQueued = commitsRuns = input.AutoCommit;
         Name = body.ToSessionName(SessionNames?.Invoke() ?? []);
+        SelectedCapability = Capabilities.First(choice => choice.Value == message.Run.Capability);
+        SelectedEffort = Efforts.First(choice => choice.Value == message.Run.Effort);
         return Show(input.Repeat is { } repeat ? Loop.Load(repeat) : Loop.Prepare());
     }
 
@@ -640,7 +678,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         bringInChoice = null;
         Name = string.Empty;
         ExpectedResult = string.Empty;
-        SelectedCapability = Capabilities.First(choice => choice.Value == AiCapability.Balanced);
+        SelectedCapability = Capabilities[0];
+        SelectedEffort = Efforts[0];
         ShowTargets([]);
     }
 
@@ -762,7 +801,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         [
             nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
-            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files)
+            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(CanChooseRun), nameof(ShowRunNote)
         ])
         {
             Raise(property);
@@ -913,8 +952,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         await chat.StorePrompt(queue, Chosen(Written(SubmittedText)), Taken());
     }
 
-    // The text with the lines that name the attached files that are on the server.
-    private string Written(string text) => PromptPart.Attach(text, string.Join('\n', Files.Where(file => file.ServerPath is not null).Select(file => $"Attached file: {file.ServerPath}")));
+    // The text with the lines that carry what was chosen for running it, which work it joins has no use for.
+    private string WithRun(string text) => PromptPart.Attach(text, JoinsWork ? string.Empty : new RunChoice { Capability = selectedCapability.Value, Effort = selectedEffort.Value }.Lines);
+
+    // The text with the lines that carry what was chosen for running it and name the attached files that are on the server.
+    private string Written(string text) => PromptPart.Attach(WithRun(text), string.Join('\n', Files.Where(file => file.ServerPath is not null).Select(file => $"Attached file: {file.ServerPath}")));
 
     // The loop as it is chosen, or null when that is not enough for one, which the panel then says.
     private LoopSettings? Repetition()
@@ -934,7 +976,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     private Func<string, string> Composer()
     {
         IReadOnlyList<PromptPart> parts = chosen;
-        return typed => PromptPart.Join(parts.Select(part => part.IsCustom ? part with { Text = typed } : part));
+        string run = WithRun(string.Empty);
+        return typed => PromptPart.Attach(PromptPart.Join(parts.Select(part => part.IsCustom ? part with { Text = typed } : part)), run);
     }
 
     // What to run once what is submitted now was taken, which the panel may be about something else by then.
@@ -1044,7 +1087,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         }
 
         string typed = chat.Input;
-        string request = SubmittedText;
+        string request = WithRun(SubmittedText);
         bool fromBox = UsesBox;
         Action? sent = Taken();
         WorkspaceInfo? made = null;
@@ -1116,7 +1159,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
         if (IsRemote)
         {
-            SwarmTaskRequest request = new() { Title = given, Instructions = task, ExpectedResult = expectedResult.Trim(), Capability = selectedCapability.Value, PeerId = target.PeerId, BringIn = bringIn };
+            SwarmTaskRequest request = new() { Title = given, Instructions = task, ExpectedResult = expectedResult.Trim(), PeerId = target.PeerId, BringIn = bringIn };
             List<Guid> added = [];
             await Request(async () =>
             {

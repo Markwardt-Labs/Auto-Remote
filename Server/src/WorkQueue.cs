@@ -1022,7 +1022,7 @@ internal sealed class WorkQueue : IWorkQueue
     private (string Body, IReadOnlyList<string> Files) Split(string text)
     {
         string[] lines = text.Split('\n');
-        int files = lines.Reverse().TakeWhile(line => line.StartsWith(attachedPrefix, StringComparison.Ordinal)).Count();
+        int files = lines.Reverse().TakeWhile(line => line.StartsWith(attachedPrefix, StringComparison.Ordinal) || RunChoice.IsLine(line)).Count();
         return (string.Join("\n", lines[..^files]).TrimEnd(), lines[^files..]);
     }
 

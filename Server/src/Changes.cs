@@ -145,7 +145,7 @@ internal sealed class Changes : IChanges
         }
 
         await Prepare(main, cancellation);
-        string title = await versioning.ChangeTitle(main, request.Trim(), cancellation);
+        string title = await versioning.ChangeTitle(main, PromptPart.Split(request).Body.Trim(), cancellation);
         return await sideSessions.CreateChange(mainId, title, request.Trim(), author, cancellation);
     }
 

@@ -207,6 +207,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
         // Marked before it is told, so its work is not taken for over however soon it ends.
         told[id] = 0;
 
+        prompts.KeepRun(id, pausePrompt);
         prompts.ShowAs(id, pausePrompt, () => following().Mark(id, false, "Paused automatically for a server update."));
 
         try
@@ -269,6 +270,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
             return;
         }
 
+        prompts.KeepRun(id, resumePrompt);
         prompts.ShowAs(id, resumePrompt, () => following().Mark(id, true, "Resumed automatically after the server update."));
 
         try

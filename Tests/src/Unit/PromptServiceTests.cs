@@ -1842,4 +1842,67 @@ public sealed class PromptServiceTests : IDisposable
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Ask(workspace.Id, "write a message", CancellationToken.None));
         Assert.Contains("no key", exception.Message);
     }
+
+    private (PromptCapability, PromptEffort) Running() => (Session.Configuration.Capability, Session.Configuration.Effort);
+
+    // The workspace manager keeps what a session has of its own while it runs with a choice.
+    private void KeepOwnRuns()
+    {
+        RunChoice? own = null;
+        workspaces.Setup(x => x.GetOwnRun(workspace.Id)).Returns(() => own);
+        workspaces.Setup(x => x.SetOwnRun(workspace.Id, It.IsAny<RunChoice?>(), It.IsAny<CancellationToken>())).Callback<Guid, RunChoice?, CancellationToken>((_, run, _) => own = run).Returns(Task.CompletedTask);
+    }
+
+    [Fact]
+    public async Task Prompt_RunsWithWhatWasChosenForItAndTheNextWithWhatTheWorkspaceIsSetTo()
+    {
+        KeepOwnRuns();
+        WorkspaceSettings set = await service.GetSettings(workspace.Id, CancellationToken.None);
+        (PromptCapability, PromptEffort) usual = Running();
+
+        await service.Prompt(workspace.Id, "one\nRun with capability: Max\nRun with effort: Low", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal((PromptCapability.Max, PromptEffort.Low), Running());
+        WorkspaceSettings during = await service.GetSettings(workspace.Id, CancellationToken.None);
+        Assert.Equal((set.Capability, set.Effort), (during.Capability, during.Effort));
+
+        await service.Prompt(workspace.Id, "two", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal(usual, Running());
+    }
+
+    [Fact]
+    public async Task Prompt_SteeredIntoWorkLeavesWhatItRunsWith()
+    {
+        KeepOwnRuns();
+        TaskCompletionSource release = new();
+        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply" }]);
+        await service.Prompt(workspace.Id, "one", CancellationToken.None);
+        await Until(() => Session.Prompts.Count == 1);
+        (PromptCapability, PromptEffort) usual = Running();
+
+        await service.Prompt(workspace.Id, "two\nRun with capability: Max", CancellationToken.None);
+        await Until(() => Session.Prompts[0].Steered.Count == 1);
+
+        Assert.Equal(usual, Running());
+
+        release.SetResult();
+        await Settled();
+    }
+
+    [Fact]
+    public async Task KeepRun_LetsAServerPromptGoOnWithWhatTheWorkItContinuesRanWith()
+    {
+        KeepOwnRuns();
+        await service.Prompt(workspace.Id, "one\nRun with effort: Max", CancellationToken.None);
+        await Settled();
+
+        service.KeepRun(workspace.Id, "go on");
+        await service.Prompt(workspace.Id, "go on", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal(PromptEffort.Max, Session.Configuration.Effort);
+    }
 }

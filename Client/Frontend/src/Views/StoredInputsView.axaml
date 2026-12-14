@@ -17,6 +17,7 @@
                 <Path Classes="lineIcon" Data="{StaticResource AttachIconGeometry}" MaxWidth="11" MaxHeight="11" VerticalAlignment="Center" />
                 <TextBlock Name="StoredInputFiles" Grid.Column="1" Text="{Binding Attachments}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
               </Grid>
+              <TextBlock Name="StoredInputRun" Text="{Binding Run}" IsVisible="{Binding HasRun}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
               <TextBlock Name="StoredInputRepeat" Text="{Binding Repeat}" IsVisible="{Binding IsRepeated}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
             </StackPanel>
           </local:TouchButton>

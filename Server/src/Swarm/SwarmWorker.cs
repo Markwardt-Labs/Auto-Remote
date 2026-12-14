@@ -268,7 +268,7 @@ internal sealed class SwarmWorker : ISwarmWorker
                 string peerName = document.Peers.First(peer => peer.Identity.Id == peerId).Name;
 
                 // Nothing of a refused task is kept but what answering it needs.
-                document.Incoming.Add(new SwarmIncoming { Id = task.TaskId, JobId = task.JobId, PeerId = peerId, PeerName = peerName, Title = task.Title, Instructions = refusal is null ? task.Instructions : string.Empty, ExpectedResult = refusal is null ? task.ExpectedResult : string.Empty, Capability = task.Capability, Mode = task.Mode, RepoKey = SafeKey(task.RepoKey), BaseCommit = task.BaseCommit, RemoteUrl = task.RemoteUrl, Dependencies = refusal is null ? [.. task.Dependencies] : [], State = SwarmTaskState.Queued, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+                document.Incoming.Add(new SwarmIncoming { Id = task.TaskId, JobId = task.JobId, PeerId = peerId, PeerName = peerName, Title = task.Title, Instructions = refusal is null ? task.Instructions : string.Empty, ExpectedResult = refusal is null ? task.ExpectedResult : string.Empty, Capability = task.Capability, Effort = task.Effort, Mode = task.Mode, RepoKey = SafeKey(task.RepoKey), BaseCommit = task.BaseCommit, RemoteUrl = task.RemoteUrl, Dependencies = refusal is null ? [.. task.Dependencies] : [], State = SwarmTaskState.Queued, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
             });
 
             if (refusal is not null)
@@ -702,7 +702,7 @@ internal sealed class SwarmWorker : ISwarmWorker
 
     private void Check(SwarmTaskBody task)
     {
-        if (task.Title.Length is 0 or > 500 || task.Instructions.Length is 0 or > 200_000 || task.ExpectedResult.Length > 20_000 || task.BaseCommit.Length > 64 || task.RemoteUrl is { Length: > 2000 } || !Enum.IsDefined(task.Capability) || !Enum.IsDefined(task.Mode)
+        if (task.Title.Length is 0 or > 500 || task.Instructions.Length is 0 or > 200_000 || task.ExpectedResult.Length > 20_000 || task.BaseCommit.Length > 64 || task.RemoteUrl is { Length: > 2000 } || !Enum.IsDefined(task.Capability) || !Enum.IsDefined(task.Mode) || (task.Effort is { } effort && !Enum.IsDefined(effort))
             || task.Dependencies is not { Count: <= 100 } || task.Dependencies.Any(dependency => dependency is not { Title.Length: <= 500, BaseCommit.Length: <= 64, Report: null or { Length: <= 100_000 }, ResultCommit: null or { Length: <= 64 }, Includes.Count: <= 1000 } || dependency.Includes.Any(included => included is not { Title.Length: <= 500 })))
         {
             throw new InvalidDataException("The task is not valid.");
@@ -715,16 +715,16 @@ internal sealed class SwarmWorker : ISwarmWorker
     // The permissions are set before the first prompt and nothing else can change them: the owner's settings commands are refused for the workspace.
     private async Task Restrict(Guid id, Guid workspaceId)
     {
-        (SwarmPermissions permissions, AiCapability capability) = await book.Read(document =>
+        (SwarmPermissions permissions, AiCapability capability, AiEffort? effort) = await book.Read(document =>
         {
             SwarmIncoming task = document.Incoming.First(task => task.Id == id);
-            return (document.Peers.FirstOrDefault(peer => peer.Identity.Id == task.PeerId)?.Permissions ?? new SwarmPermissions(), task.Capability);
+            return (document.Peers.FirstOrDefault(peer => peer.Identity.Id == task.PeerId)?.Permissions ?? new SwarmPermissions(), task.Capability, task.Effort);
         });
         AiEnvironment environment = host.Get();
         await prompts.SetSettings(workspaceId, new WorkspaceSettings
         {
             Capability = capability,
-            Effort = environment.NewWorkspaces.Effort,
+            Effort = effort ?? environment.NewWorkspaces.Effort,
             IsSandboxed = permissions.IsSandboxed,
             IsWebAllowed = permissions.IsWebAllowed,
             IsImageGenerationAllowed = permissions.IsImageGenerationAllowed && environment.ImageGeneration == ImageGenerationKind.Local,

@@ -1030,6 +1030,41 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(2, added);
     }
 
+    [Theory]
+    [InlineData(360)]
+    [InlineData(1200)]
+    public async Task SendOptions_OffersCapabilityAndEffortStartingAtDefaultAndAMessageShowsWhatWasChosen(int width)
+    {
+        Guid id = Repository().Id;
+
+        (string[] offered, bool[] enabled, string[] problems, string shown) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width);
+            screen.Model.Active!.Chat.Input = "go";
+            screen.Model.Active.OpenSendOptionsCommand.Execute(null);
+            screen.Settle();
+            ComboBox capability = Within<ComboBox>(screen, "SendOptionsPanel", "SendOptionsCapability");
+            ComboBox effort = Within<ComboBox>(screen, "SendOptionsPanel", "SendOptionsEffort");
+            string[] offered = [((Choice<AiCapability?>)capability.SelectedItem!).Name, ((Choice<AiEffort?>)effort.SelectedItem!).Name];
+            TextBlock note = Within<TextBlock>(screen, "SendOptionsPanel", "SendOptionsRunNote");
+            List<bool> enabled = [capability.IsEffectivelyEnabled, effort.IsEffectivelyEnabled, note.IsEffectivelyVisible];
+            string[] problems = screen.Misplaced(screen.Named<Border>("SendOptionsCard"));
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = id, Working = true });
+            screen.Settle();
+            enabled.AddRange([capability.IsEffectivelyEnabled, effort.IsEffectivelyEnabled, note.IsEffectivelyVisible]);
+            screen.Model.Active.SendOptions.CancelCommand.Execute(null);
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = id, Message = new ChatMessage { Role = MessageRole.User, Text = "look\nRun with capability: Strong\nRun with effort: Low", Time = DateTimeOffset.UtcNow } });
+            screen.Settle();
+            string shown = screen.Named<TextBlock>("MessageRun").Text!;
+            return (offered, enabled.ToArray(), problems, shown);
+        });
+
+        Assert.Equal(["Default", "Default"], offered);
+        Assert.Equal([true, true, false, false, false, true], enabled);
+        Assert.Empty(problems);
+        Assert.Equal("Strong capability, Low effort", shown);
+    }
+
     [Fact]
     public async Task HomeView_SendOptionsRepeatChoosesWhatHappensWhenEachRunIsDoneStartingAsDontCommitWheneverItOpens()
     {

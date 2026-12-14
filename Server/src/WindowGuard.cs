@@ -598,6 +598,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     {
         if (mark is not null)
         {
+            prompts.KeepRun(id, prompt);
             prompts.ShowAs(id, prompt, () => mark(id, resumed, happened));
         }
 

@@ -209,6 +209,7 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .msg.user .attached .chip { display: flex; align-items: center; gap: 6px; background: var(--background); border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font-size: 12px; }
 .msg.user .attached .name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg.assistant .bubble { overflow-wrap: anywhere; font-size: 14px; user-select: text; }
+.msg.user .run { font-size: 11px; color: var(--muted); margin-top: 8px; }
 .msg .stamp { font-size: 11px; color: var(--muted); }
 .msg.user .stamp { text-align: left; margin-top: 8px; }
 .msg.assistant .stamp { margin-top: 2px; }
@@ -487,7 +488,7 @@ button.refbtn .ref { margin: 0; }
 .saved-inputs .stored-title { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; padding: 10px 12px 6px; font-size: 13px; }
 .saved-inputs .stored-files { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
 .saved-inputs .stored-text + .stored-files { margin-top: 6px; }
-.saved-inputs .stored-repeat { margin-top: 6px; color: var(--muted); font-size: 11px; }
+.saved-inputs .stored-run, .saved-inputs .stored-repeat { margin-top: 6px; color: var(--muted); font-size: 11px; }
 .saved-inputs .stored-files svg { flex: none; width: 11px; height: 11px; }
 .saved-inputs .stored-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-inputs .stored-pending { padding: 10px 12px 6px; font-size: 13px; }
@@ -581,6 +582,8 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .segments button.on { background: var(--selection); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .segments button:disabled.on { opacity: .8; }
 .dialog .note { font-size: 12px; color: var(--muted); }
+.dialog .run-choice .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dialog .run-choice select { width: 100%; min-width: 0; }
 .dialog .unavailable { white-space: pre-line; }
 .dialog:focus { outline: none; }
 /* The parts of a prompt by name with the button that edits them. Each shows its whole text in a tooltip of its own, since that of the browser cuts a long one off. */
@@ -2392,6 +2395,16 @@ async function requestNotifications() {
 
 const attachmentLines = paths => paths.map(path => `Attached file: ${path}`);
 
+// The capability and effort chosen for one message, which lines at its end carry. What is not chosen is what the workspace's settings say.
+const runLines = run => [run.capability ? `Run with capability: ${run.capability}` : null, run.effort ? `Run with effort: ${run.effort}` : null].filter(Boolean);
+const runLabel = run => [run.capability ? `${run.capability} capability` : null, run.effort ? `${run.effort} effort` : null].filter(Boolean).join(", ");
+
+// What one line chooses, or null where it is no such line.
+function runOf(line) {
+  const match = /^Run with (capability|effort): (\w+)$/.exec(line);
+  return match && (match[1] === "capability" ? capabilities : efforts).includes(match[2]) ? { [match[1]]: match[2] } : null;
+}
+
 // The files attached to what a dialog holds, each with a button to remove it, and the button that attaches more.
 function attachmentRow(get, set, fail) {
   const add = files => {
@@ -2426,13 +2439,25 @@ function splitAttachments(text) {
   const prefix = "Attached file: ";
   const lines = text.split("\n").map(line => line.replace(/\r$/, ""));
   const files = [];
+  let run = {};
 
-  while (lines.length > 0 && lines[lines.length - 1].startsWith(prefix) && lines[lines.length - 1].length > prefix.length) {
-    const path = lines.pop().slice(prefix.length);
-    files.unshift({ path, name: path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).replace(/^[0-9a-f]{8}-(?=.)/, "") });
+  while (lines.length > 0) {
+    const last = lines[lines.length - 1];
+    const chosen = runOf(last);
+
+    if (chosen) {
+      // The later of two lines for the same thing wins.
+      run = { ...chosen, ...run };
+      lines.pop();
+    } else if (last.startsWith(prefix) && last.length > prefix.length) {
+      const path = lines.pop().slice(prefix.length);
+      files.unshift({ path, name: path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).replace(/^[0-9a-f]{8}-(?=.)/, "") });
+    } else {
+      break;
+    }
   }
 
-  return { body: lines.join("\n").trimEnd(), files };
+  return { body: lines.join("\n").trimEnd(), files, run };
 }
 
 const activeTaskStates = ["Waiting", "Pending", "InTransit", "Queued", "Running"];
@@ -4708,7 +4733,7 @@ class WorkspaceView {
     const submitted = () => joinParts(current());
     // The files attached to what is submitted.
     const attached = () => usesBox() ? this.attachments : own;
-    const prompt = () => this.written(submitted(), attached().map(file => file.serverPath).filter(Boolean));
+    const prompt = () => this.written(submitted(), attached().map(file => file.serverPath).filter(Boolean), chosenRun());
     const savedParts = () => keptParts(submitted(), current().filter(part => part.text.length > 0));
     // Makes the parts out of what the box holds as it is taken, with the parts as they are now.
     const composer = () => {
@@ -4792,11 +4817,22 @@ class WorkspaceView {
     const starting = segments([["Commit", "Current Commit"], ["Files", "Current Files"]], working ? "Commit" : "Files");
     const startingField = field("Starting files", starting.element);
     const expected = h("textarea", { rows: 2, placeholder: "Expected result and how to check it" });
-    const capability = h("select", {}, capabilities.map(value => h("option", { value }, value)));
-    capability.value = "Balanced";
+    const stored = entry ? splitAttachments(entry.text).run : {};
+    const chooser = (values, value) => {
+      const select = h("select", {}, h("option", { value: "" }, "Default"), ...values.map(name => h("option", { value: name }, name)));
+      select.value = value ?? "";
+      return select;
+    };
+    const capability = chooser(capabilities, stored.capability);
+    const effort = chooser(efforts, stored.effort);
+    const runNote = note("The running work keeps its capability and effort.");
+    const runField = h("div", { class: "stack tight run-choice" }, h("div", { class: "pair" }, field("Capability", capability), field("Effort", effort)), runNote);
+    // What is sent into work that is under way joins it, which keeps what it was started with.
+    const joinsWork = () => !startsChange && mode.value === "Send" && !repeats() && this.state() === "Working" && this.autoCommitState !== "Committing";
+    const chosenRun = () => joinsWork() ? {} : { capability: capability.value || undefined, effort: effort.value || undefined };
     let chosenAfterwards = null;
     const afterwards = segments([["Bring", "Bring Into Main"], ["Keep", "Keep Separate"]], "Keep", value => { chosenAfterwards = value; });
-    const remoteFields = h("div", { class: "stack tight" }, field("Expected Result (optional)", expected), field("Capability", capability));
+    const remoteFields = h("div", { class: "stack tight" }, field("Expected Result (optional)", expected));
     const newBox = h("div", { class: "stack tight" },
       h("div", { class: "stack tight" }, nameLabel, name),
       field("Run On", runOn),
@@ -4833,6 +4869,8 @@ class WorkspaceView {
       done.set(commits[commitChoice()] ?? "Keep");
       joinsCommit.hidden = !(mode.value === "Send" && !repeating && this.state() === "Working" && this.autoCommitState === "On");
       settings.element.hidden = !repeating;
+      capability.disabled = effort.disabled = joinsWork();
+      runNote.hidden = !joinsWork();
       newBox.hidden = !forking;
       const remote = runOn.value !== "";
       nameLabel.textContent = remote ? "Title" : "Name";
@@ -4943,7 +4981,7 @@ class WorkspaceView {
       }
 
       const used = taken();
-      const session = await this.connection.startChange(this.info.id, submitted());
+      const session = await this.connection.startChange(this.info.id, this.written(submitted(), [], chosenRun()));
       close();
       used();
       home.awaitSession(session, true);
@@ -4990,14 +5028,14 @@ class WorkspaceView {
       const box = this.input.value;
       const fromBox = usesBox();
       const used = taken();
-      const instructions = submitted();
+      const instructions = this.written(submitted(), [], chosenRun());
 
       if (!title) {
         return fail("Enter a title.");
       }
 
       requestNotifications();
-      const task = { title, instructions, expectedResult: expected.value.trim(), capability: capability.value, peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
+      const task = { title, instructions, expectedResult: expected.value.trim(), peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
       const before = new Set(home.swarmTasks.map(item => item.id));
       const status = await this.connection.swarm("DelegateTask", { workspaceId: this.info.id, task });
 
@@ -5063,11 +5101,12 @@ class WorkspaceView {
         // The list of stored inputs would hide what was sent.
         this.closePanel();
         const compose = composer();
-        return usesBox() ? this.send(commit, typed => joinParts(compose(typed))) : this.deliver(prompt(), [], null, commit, taken());
+        const run = chosenRun();
+        return usesBox() ? this.send(commit, typed => this.written(joinParts(compose(typed)), [], run)) : this.deliver(prompt(), [], null, commit, taken());
       }
 
       if ((chosen === "Queue" || chosen === "Draft") && usesBox()) {
-        const options = { draft: chosen === "Draft", autoCommit: committed(), compose: composer(), loop };
+        const options = { draft: chosen === "Draft", autoCommit: committed(), compose: composer(), run: chosenRun(), loop };
         close();
         return this.storeTyped(options);
       }
@@ -5092,7 +5131,7 @@ class WorkspaceView {
     });
 
     const focused = document.activeElement === this.input;
-    home.dialog("Send Options", null, made.element, files.element, mode.element, unavailable, repeatField, doneField, settings.element, newBox, confirm);
+    home.dialog("Send Options", null, made.element, files.element, mode.element, unavailable, repeatField, runField, doneField, settings.element, newBox, confirm);
     element = home.dialogHost.firstChild;
     element.dataset.view = this.info.id;
     // Enter starts what is chosen and Escape cancels it.
@@ -6024,11 +6063,12 @@ class WorkspaceView {
       return h("div", { class: "msg assistant" }, h("div", { class: "bubble md" }, ...renderMarkdown(message.text).childNodes), ...stamp);
     }
 
-    const { body, files } = splitAttachments(message.text);
+    const { body, files, run } = splitAttachments(message.text);
     return h("div", { class: "msg user" }, h("div", { class: "bubble" },
       ...(message.sender ? [h("div", { class: "sender" }, message.sender)] : []),
       ...(body.length > 0 ? [h("div", { class: "body" }, body)] : []),
       ...(files.length > 0 ? [h("div", { class: "attached" }, ...files.map(file => h("div", { class: "chip", title: file.path }, icon("attach"), h("span", { class: "name" }, file.name))))] : []),
+      ...(runLabel(run) ? [h("div", { class: "run" }, runLabel(run))] : []),
       ...stamp));
   }
 
@@ -6266,6 +6306,7 @@ class WorkspaceView {
       content = h("button", { class: "load", disabled: delegated, onclick: () => this.openStored(entry) },
         parts.body ? h("div", { class: "stored-text" }, parts.body) : null,
         parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null,
+        runLabel(parts.run) ? h("div", { class: "stored-run" }, runLabel(parts.run)) : null,
         entry.repeat ? h("div", { class: "stored-repeat" }, repeatLine(entry.repeat)) : null);
     } else {
       content = h("div", { class: "stored-pending" },
@@ -6409,7 +6450,7 @@ class WorkspaceView {
   }
 
   // What is typed is queued or kept as a draft, as it is or as a part of the prompt that is made out of it.
-  async storeTyped({ draft = false, autoCommit = true, compose = null, loop = undefined } = {}) {
+  async storeTyped({ draft = false, autoCommit = true, compose = null, run = {}, loop = undefined } = {}) {
     const text = this.input.value.trim();
     const parts = compose?.(text) ?? [{ text }];
     const written = joinParts(parts);
@@ -6431,7 +6472,7 @@ class WorkspaceView {
         paths.push(attachment.serverPath ?? await this.connection.uploadAttachment(this.info.id, attachment.name, await this.encode(attachment.file)));
       }
 
-      const input = { text: this.written(written, paths), autoCommit, parts: keptParts(written, parts.filter(part => part.text.length > 0)), loop };
+      const input = { text: this.written(written, paths, run), autoCommit, parts: keptParts(written, parts.filter(part => part.text.length > 0)), loop };
 
       // The queue is left to what the server tells, since it may send the input before this is answered.
       if (draft) {
@@ -7064,8 +7105,8 @@ class WorkspaceView {
       : sent.files.some(file => queued.files.some(other => other.path === file.path));
   }
 
-  written(text, attached) {
-    return [...(text ? [text] : []), ...attached.map(path => `Attached file: ${path}`)].join("\n");
+  written(text, attached, run = {}) {
+    return [...(text ? [text] : []), ...runLines(run), ...attachmentLines(attached)].join("\n");
   }
 
   // Shows a prompt before the server is asked anything; the server's copy takes its place once it tells of it.
@@ -9642,7 +9683,8 @@ class Home {
     const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
     const status = h("div", { class: "muted small loop-status" });
     // The files the loop sends, which editing its prompt leaves alone.
-    const { body, files: sent } = splitAttachments(edited.settings.prompt);
+    // What was chosen for running it stays as it is too.
+    const { body, files: sent, run } = splitAttachments(edited.settings.prompt);
     let attached = sent.map(file => ({ name: file.name, serverPath: file.path }));
     const files = attachmentRow(() => attached, chosen => { attached = chosen; files.show(); }, message => this.dialogError.set(message));
     files.show();
@@ -9695,7 +9737,7 @@ class Home {
           return;
         }
 
-        const text = [joinParts(parts).trim(), ...attachmentLines(attached.map(file => file.serverPath))].filter(Boolean).join("\n");
+        const text = view.written(joinParts(parts).trim(), attached.map(file => file.serverPath), run);
         const built = text ? fields.build(text) : { error: "There is nothing for the loop to send." };
 
         if (built.error) {

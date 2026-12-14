@@ -1412,4 +1412,19 @@ public sealed class RequestHandlerTests
         Assert.DoesNotContain("a long prompt", line);
         Assert.DoesNotContain("capability", line);
     }
+
+    [Theory]
+    [InlineData("port it\nRun with capability: Max\nRun with effort: Low", "port it", AiCapability.Max, AiEffort.Low)]
+    [InlineData("port it\nRun with effort: High", "port it", AiCapability.Fast, AiEffort.High)]
+    [InlineData("port it", "port it", AiCapability.Fast, AiEffort.Medium)]
+    public async Task Handle_DelegateTask_GivesTheWorkerWhatWasChosenForItOrElseWhatTheWorkspaceIsSetTo(string instructions, string sent, AiCapability capability, AiEffort effort)
+    {
+        prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Capability = AiCapability.Fast, Effort = AiEffort.Medium });
+        SwarmTaskRequest? delegated = null;
+        swarm.Setup(x => x.Delegate(workspace.Id, It.IsAny<SwarmTaskRequest>(), It.IsAny<CancellationToken>())).Callback<Guid, SwarmTaskRequest, CancellationToken>((_, task, _) => delegated = task).Returns(Task.CompletedTask);
+
+        await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.DelegateTask, WorkspaceId = workspace.Id, Task = new SwarmTaskRequest { Title = "port", Instructions = instructions } }, owner, CancellationToken.None);
+
+        Assert.Equal((sent, capability, effort), (delegated!.Instructions, delegated.Capability, delegated.Effort));
+    }
 }

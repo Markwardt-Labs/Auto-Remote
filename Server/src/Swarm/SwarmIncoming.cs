@@ -46,6 +46,11 @@ internal sealed class SwarmIncoming
     public AiCapability Capability { get; set; }
 
     /// <summary>
+    /// Gets how hard it is worked on, or <see langword="null" /> for what the worker gives new workspaces.
+    /// </summary>
+    public AiEffort? Effort { get; set; }
+
+    /// <summary>
     /// Gets or sets how its code travels.
     /// </summary>
     public SwarmMode Mode { get; set; }

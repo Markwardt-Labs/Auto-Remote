@@ -690,7 +690,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | Property | Type | Meaning |
 | --- | --- | --- |
 | `position` | number | Its place in the queue, 1 being next. |
-| `text` | string | The waiting prompt, with its attachment lines at the end; empty for other waiting work such as a commit message. |
+| `text` | string | The waiting prompt, with its attachment and capability and effort lines at the end; empty for other waiting work such as a commit message. |
 | `running` | array of string | The names of the workspaces whose local AI work runs. |
 | `delegated` | bool | Whether it is a delegated task. |
 
@@ -738,7 +738,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 
 **swarm task detail** (`swarmTask`): `task` (as above), `instructions`, `expectedResult`, optional `report` and `messages` (the newest part of the worker's conversation).
 
-**swarm task request** (`task` of `DelegateTask`): `title`, `instructions`, optional `expectedResult`, `capability`, optional `peerId` (omitted: any networked worker), `dependsOn` (identifiers of earlier tasks of the workspace) and `bringIn` (`true` when omitted).
+**swarm task request** (`task` of `DelegateTask`): `title`, `instructions`, optional `expectedResult`, optional `capability` and `effort` (omitted: what the delegating workspace is set to; lines at the end of `instructions` that choose them win and are removed), optional `peerId` (omitted: any networked worker), `dependsOn` (identifiers of earlier tasks of the workspace) and `bringIn` (`true` when omitted).
 
 ## Events
 

@@ -210,9 +210,16 @@ internal sealed class SwarmCoordinator(ISwarmBook book, ISwarmCourier courier, I
                 throw new RequestException("Every task needs a title and instructions.");
             }
 
-            if (!Enum.IsDefined(request.Capability))
+            AiCapability needed = request.Capability ?? AiCapability.Balanced;
+
+            if (!Enum.IsDefined(needed))
             {
                 throw new RequestException("The capability of a task is not one the AI knows.");
+            }
+
+            if (request.Effort is { } effort && !Enum.IsDefined(effort))
+            {
+                throw new RequestException("The effort of a task is not one the AI knows.");
             }
 
             if (tasks[index].After.Any(earlier => earlier < 0 || earlier >= index) || request.DependsOn.Any(id => !existing.Contains(id)))
@@ -229,9 +236,9 @@ internal sealed class SwarmCoordinator(ISwarmBook book, ISwarmCourier courier, I
                     throw new RequestException($"Work is not sent to {peer.Name}; turn that on in the swarm settings first.");
                 }
 
-                if (peer.Profile is { Capabilities.Count: > 0 } profile && profile.Capabilities.All(capability => capability.Capability != request.Capability))
+                if (peer.Profile is { Capabilities.Count: > 0 } profile && profile.Capabilities.All(capability => capability.Capability != needed))
                 {
-                    throw new RequestException($"{peer.Name} has no model for the {request.Capability} capability.");
+                    throw new RequestException($"{peer.Name} has no model for the {needed} capability.");
                 }
             }
             else if (!peers.Any(peer => peer.SendWork && peer.Mode != SwarmMode.AirGapped))
@@ -268,7 +275,8 @@ internal sealed class SwarmCoordinator(ISwarmBook book, ISwarmCourier courier, I
                 Title = request.Title.Trim(),
                 Instructions = request.Instructions.Trim(),
                 ExpectedResult = request.ExpectedResult?.Trim() ?? string.Empty,
-                Capability = request.Capability,
+                Capability = request.Capability ?? AiCapability.Balanced,
+                Effort = request.Effort,
                 RequestedPeerId = request.PeerId,
                 PeerName = peers.FirstOrDefault(peer => peer.Identity.Id == request.PeerId)?.Name ?? string.Empty,
                 DependsOn = [.. dependencies.Distinct()],
@@ -537,7 +545,7 @@ internal sealed class SwarmCoordinator(ISwarmBook book, ISwarmCourier courier, I
 
         await book.Change(document =>
         {
-            document.Outgoing.Add(new SwarmOutgoing { Id = id, JobId = task.JobId, WorkspaceId = task.WorkspaceId, Title = task.Title, Instructions = task.Instructions, ExpectedResult = task.ExpectedResult, Capability = task.Capability, RequestedPeerId = task.RequestedPeerId, PeerName = task.RequestedPeerId is null ? string.Empty : task.PeerName, DependsOn = [.. task.DependsOn], Dependencies = kept, State = task.DependsOn.Count > 0 ? SwarmTaskState.Waiting : SwarmTaskState.Pending, RepoKey = task.RepoKey, SnapshotCommit = task.SnapshotCommit, BaseCommit = task.SnapshotCommit, IsManual = task.IsManual, BringIn = task.BringIn, CommitBringIn = task.CommitBringIn, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+            document.Outgoing.Add(new SwarmOutgoing { Id = id, JobId = task.JobId, WorkspaceId = task.WorkspaceId, Title = task.Title, Instructions = task.Instructions, ExpectedResult = task.ExpectedResult, Capability = task.Capability, Effort = task.Effort, RequestedPeerId = task.RequestedPeerId, PeerName = task.RequestedPeerId is null ? string.Empty : task.PeerName, DependsOn = [.. task.DependsOn], Dependencies = kept, State = task.DependsOn.Count > 0 ? SwarmTaskState.Waiting : SwarmTaskState.Pending, RepoKey = task.RepoKey, SnapshotCommit = task.SnapshotCommit, BaseCommit = task.SnapshotCommit, IsManual = task.IsManual, BringIn = task.BringIn, CommitBringIn = task.CommitBringIn, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
 
             // The tasks that waited for the failed one wait for its replacement.
             foreach (SwarmOutgoing waiting in document.Outgoing.Where(other => other.State == SwarmTaskState.Waiting && other.DependsOn.Contains(taskId)))
@@ -949,7 +957,7 @@ internal sealed class SwarmCoordinator(ISwarmBook book, ISwarmCourier courier, I
                 bundle = await repository.Bundle(folder, taskId, known, CancellationToken.None);
             }
 
-            SwarmTaskBody body = new() { TaskId = taskId, JobId = task.JobId, Title = task.Title, Instructions = task.Instructions, ExpectedResult = task.ExpectedResult, Capability = task.Capability, Mode = mode, RepoKey = task.RepoKey, BaseCommit = task.BaseCommit, RemoteUrl = url, Dependencies = [.. task.Dependencies] };
+            SwarmTaskBody body = new() { TaskId = taskId, JobId = task.JobId, Title = task.Title, Instructions = task.Instructions, ExpectedResult = task.ExpectedResult, Capability = task.Capability, Effort = task.Effort, Mode = mode, RepoKey = task.RepoKey, BaseCommit = task.BaseCommit, RemoteUrl = url, Dependencies = [.. task.Dependencies] };
             Guid message = await courier.Post(peerId, SwarmMessageKind.Task, body, bundle);
             bool sent = await book.Change(document =>
             {

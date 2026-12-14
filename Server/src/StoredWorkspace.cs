@@ -103,6 +103,12 @@ internal sealed record StoredWorkspace
     /// <summary>
     /// Gets a value indicating whether the session was stored by an older release, before sessions kept the settings the server runs them with, and still has to be given them (<see cref="IPrompterHost.Adopt" />), which the server does when it starts and then clears this.
     /// </summary>
+    /// <summary>
+    /// Gets the capability and effort the workspace's settings say, kept while its session holds others that were chosen for one message.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RunChoice? OwnRun { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Adopt { get; init; }
 

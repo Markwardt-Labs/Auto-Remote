@@ -21,9 +21,14 @@ public sealed record SwarmTaskRequest
     public string? ExpectedResult { get; init; }
 
     /// <summary>
-    /// Gets the capability the task needs.
+    /// Gets the capability it needs, or <see langword="null" /> for what the delegating workspace is set to.
     /// </summary>
-    public AiCapability Capability { get; init; } = AiCapability.Balanced;
+    public AiCapability? Capability { get; init; }
+
+    /// <summary>
+    /// Gets how hard it is worked on, or <see langword="null" /> for what the worker gives new workspaces.
+    /// </summary>
+    public AiEffort? Effort { get; init; }
 
     /// <summary>
     /// Gets the paired server that is to do it, or <see langword="null" /> for any networked one.

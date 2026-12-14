@@ -39,6 +39,16 @@ internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail =
     public bool HasAttachments => Attachments.Length > 0;
 
     /// <summary>
+    /// Gets the capability and effort chosen for running it, or an empty text when both are left to the workspace.
+    /// </summary>
+    public string Run => MessageParts.Parse(Input.Text).Run.Label;
+
+    /// <summary>
+    /// Gets a value indicating whether a capability or effort was chosen for running it.
+    /// </summary>
+    public bool HasRun => Run.Length > 0;
+
+    /// <summary>
     /// Gets how the input is repeated once it runs, or an empty text when it is sent once.
     /// </summary>
     public string Repeat => Input.Repeat is not { } repeat ? string.Empty : repeat.Condition switch
