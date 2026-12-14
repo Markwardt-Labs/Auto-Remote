@@ -74,7 +74,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
     // The lines that carry what was chosen for running the prompt, which editing it leaves as they are.
     private string run = string.Empty;
 
-    private bool commits;
+    private LoopCommit commits;
 
     /// <summary>
     /// Gets the settings of the loop that say how often it runs and when it ends.
@@ -127,26 +127,35 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
     public AsyncCommand EditPromptCommand { get; }
 
     /// <summary>
-    /// Gets a value indicating whether it can be chosen whether each run is committed, which a git repository offers.
+    /// Gets a value indicating whether it can be chosen when the loop commits, which a git repository offers.
     /// </summary>
     public bool ShowCommitChoice => git.ShowVersion;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the changes are committed after each run. Setting it to <see langword="false" /> changes nothing.
+    /// Gets or sets a value indicating whether the changes are committed once, when the loop ends. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool CommitsAfter
     {
-        get => commits;
-        set => SetCommits(true, value);
+        get => commits == LoopCommit.AtEnd;
+        set => SetCommits(LoopCommit.AtEnd, value);
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the changes are left uncommitted after each run. Setting it to <see langword="false" /> changes nothing.
+    /// Gets or sets a value indicating whether the changes are committed after each run. Setting it to <see langword="false" /> changes nothing.
+    /// </summary>
+    public bool CommitsEachRound
+    {
+        get => commits == LoopCommit.EachRound;
+        set => SetCommits(LoopCommit.EachRound, value);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the changes of the loop are left uncommitted. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool KeepsChanges
     {
-        get => !commits;
-        set => SetCommits(false, value);
+        get => commits == LoopCommit.Never;
+        set => SetCommits(LoopCommit.Never, value);
     }
 
     /// <summary>
@@ -194,8 +203,9 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
         }
 
         Show(PromptPart.Of(body, loop.Settings.Parts));
-        commits = loop.Settings.AutoCommit;
+        commits = loop.Settings.Commit;
         Raise(nameof(CommitsAfter));
+        Raise(nameof(CommitsEachRound));
         Raise(nameof(KeepsChanges));
         Follow();
         IsOpen = true;
@@ -253,12 +263,13 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
         });
     }
 
-    private void SetCommits(bool value, bool selected)
+    private void SetCommits(LoopCommit value, bool selected)
     {
         if (selected && commits != value)
         {
             commits = value;
             Raise(nameof(CommitsAfter));
+            Raise(nameof(CommitsEachRound));
             Raise(nameof(KeepsChanges));
         }
     }
@@ -292,7 +303,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
         }
 
         // Where nothing is committed there is no choice, and what the loop has stays.
-        settings = settings with { AutoCommit = git.ShowVersion ? commits : loop.Settings.AutoCommit };
+        settings = settings.Committing(git.ShowVersion ? commits : loop.Settings.Commit);
         int mine = turn;
         bool saved = await Attempt(() => connection.UpdateLoop(workspace.Id, settings, loop.StartedAt, CancellationToken.None));
 

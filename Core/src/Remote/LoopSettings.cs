@@ -52,7 +52,12 @@ public sealed record LoopSettings
     public double? Percent { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the changes are committed after each run that ends well.
+    /// Gets a value indicating whether the changes are committed: after each run that ends well, or once with <see cref="CommitAtEnd" />.
     /// </summary>
     public bool AutoCommit { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the changes are committed once, when the loop ends, rather than after each run. It counts only with <see cref="AutoCommit" />.
+    /// </summary>
+    public bool CommitAtEnd { get; init; }
 }

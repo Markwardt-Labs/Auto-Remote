@@ -52,7 +52,7 @@ The chat notes every commit made this way with its message, since the chat is wh
 
 - **Sent messages** are only committed when the user chose Commit for one (`Prompt` with `autoCommit`), so plain sends leave questions and unfinished replies uncommitted. That commit is turned on before the prompt is submitted, so its work cannot end ahead of it, and a send that fails leaves the commit as it was. A message that joins running work is committed with it if its commit is on, and one sent with Commit turns it on.
 - **Queued inputs** each keep their own setting, on unless turned off.
-- **Loops** commit each run when set to.
+- **Loops** set to commit do so after each run, or once when they end. That one is made whether the loop ends by itself or by Cancel Loop, after a run still under way, but not when the loop is dropped because its workspace changes under it, stops on a server error, made no run, or is in a stopped chat; stopping or turning the commit off meanwhile gives it up. It waits out a pause and a run that is to be done again, and goes before queued inputs, bring-ins and the runs of a newer loop.
 - **Bringing in** commits by default, which can be turned off in the agenda.
 - Users can turn the commit of running work on or off, loop runs included.
 

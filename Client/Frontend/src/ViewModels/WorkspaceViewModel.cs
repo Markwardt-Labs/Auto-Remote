@@ -498,7 +498,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a description of the loop that runs, for the tooltip of its icon: what it sends, how often, when it ends and how many runs it made.
     /// </summary>
-    public string LoopTip => activeLoop is null ? string.Empty : $"Loop: {Shorten(activeLoop.Settings.Prompt)}, {(activeLoop.Settings.IntervalSeconds > 0 ? $"every {activeLoop.Settings.IntervalSeconds / 60.0:0.#} min" : "back to back")}, {Describe(activeLoop.Settings)}, {activeLoop.Runs} run{(activeLoop.Runs == 1 ? string.Empty : "s")} so far{(activeLoop.Settings.AutoCommit ? ", committing each run" : string.Empty)}{(Chat.HasLimitPause ? ", paused with the AI at the max usage window limit" : string.Empty)}";
+    public string LoopTip => activeLoop is null ? string.Empty : $"Loop: {Shorten(activeLoop.Settings.Prompt)}, {(activeLoop.Settings.IntervalSeconds > 0 ? $"every {activeLoop.Settings.IntervalSeconds / 60.0:0.#} min" : "back to back")}, {Describe(activeLoop.Settings)}, {activeLoop.Runs} run{(activeLoop.Runs == 1 ? string.Empty : "s")} so far{(activeLoop.Settings.Commit switch { LoopCommit.EachRound => ", committing each run", LoopCommit.AtEnd => ", committing when it ends", _ => string.Empty })}{(Chat.HasLimitPause ? ", paused with the AI at the max usage window limit" : string.Empty)}";
 
     /// <summary>
     /// Gets when the next automatic prompt of the loop is sent, in words, which the editor of the loop shows and which counts down while it is open.

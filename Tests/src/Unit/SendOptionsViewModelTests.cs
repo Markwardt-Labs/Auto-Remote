@@ -384,6 +384,43 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Repeat_StartsALoopThatCommitsAsChosen(bool commits, bool atEnd)
+    {
+        (_, SendOptionsViewModel options) = await Opened("check the logs");
+        options.IsRepeat = true;
+        options.CommitsAfter = commits && atEnd;
+        options.CommitsEachRound = commits && !atEnd;
+        LoopSettings? sent = null;
+        connection.Setup(x => x.StartLoop(workspace.Id, It.IsAny<LoopSettings>(), It.IsAny<CancellationToken>())).Callback((Guid _, LoopSettings settings, CancellationToken _) => sent = settings).Returns(Task.CompletedTask);
+        Assert.Equal((commits && atEnd, commits && !atEnd, !commits), (options.CommitsAfter, options.CommitsEachRound, options.KeepsChanges));
+
+        Confirm(options);
+
+        Assert.Equal((commits, atEnd), (sent!.AutoCommit, sent.CommitAtEnd));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AStoredRepeat_KeepsWhenItCommits(bool commits, bool atEnd)
+    {
+        SavedInput input = Input("check", true) with { AutoCommit = commits, Repeat = new LoopSettings { Prompt = "check", AutoCommit = commits, CommitAtEnd = atEnd, Condition = LoopCondition.Runs, Runs = 2 } };
+        (_, SendOptionsViewModel options) = await OpenedStored(input);
+        List<InputOptions> stored = Stored(true, input.Id);
+        Assert.Equal((commits && atEnd, commits && !atEnd, !commits), (options.CommitsAfter, options.CommitsEachRound, options.KeepsChanges));
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        InputOptions given = Assert.Single(stored);
+        Assert.Equal((commits, commits, atEnd), (given.AutoCommit, given.Repeat!.AutoCommit, given.Repeat.CommitAtEnd));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Repeat_StartsALoopWithWhatIsTypedAndEmptiesTheBoxCommittingOnlyWhenAsked(bool commit)

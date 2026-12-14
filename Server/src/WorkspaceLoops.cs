@@ -320,7 +320,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     {
         if (loops.TryGetValue(id, out LoopRun? run))
         {
-            End(id, run, null);
+            // The workspace is going away or changing under the loop, which is no time to commit.
+            End(id, run, null, false);
         }
 
         return Task.CompletedTask;
@@ -361,7 +362,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     }
 
     // What the loop runs with: of the parts a client said the prompt is made of, only ones that make it are kept.
-    private LoopSettings Taken(LoopSettings settings, string prompt) => settings with { Prompt = prompt, Parts = PromptPart.Kept(prompt, settings.Parts) };
+    private LoopSettings Taken(LoopSettings settings, string prompt) => settings with { Prompt = prompt, Parts = PromptPart.Kept(prompt, settings.Parts), CommitAtEnd = settings.AutoCommit && settings.CommitAtEnd };
 
     private bool HasSavedParts(LoopSettings settings) => settings.Parts?.Any(part => !part.IsCustom) == true;
 
@@ -493,7 +494,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 string? before = sent.IntervalSeconds == 0 ? await Fingerprint(id) : null;
                 // A run is from whoever set the loop.
                 IReadOnlyList<Contributor> setBy = [new Contributor { Guest = credits?.LoopSender(id) }];
-                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit ? true : null, Sender = setBy.Label };
+                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit && !sent.CommitAtEnd ? true : null, Sender = setBy.Label };
                 TaskCompletionSource<WorkEnd> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 IFollowUps? followed = following?.Invoke();
 
@@ -548,6 +549,12 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                             }
                         }
 
+                        else if (run.CommitsAtEnd)
+                        {
+                            // It was cancelled while the run was on its way, which is under way all the same and part of what the loop commits.
+                            followed?.CommitLoop(id);
+                        }
+
                         return;
                     }
 
@@ -585,6 +592,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                         // It may have been cancelled meanwhile, and one that was is not said to run.
                         if (run.Over)
                         {
+                            if (began && run.CommitsAtEnd)
+                            {
+                                followed?.CommitLoop(id);
+                            }
+
                             return;
                         }
                     }
@@ -695,11 +707,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            End(id, run, $"The loop stopped: {exception.Message}");
+            End(id, run, $"The loop stopped: {exception.Message}", false);
         }
     }
 
-    private bool IsOutdated(LoopRun run, LoopSettings sent) => run.Settings.Prompt != sent.Prompt || run.Settings.AutoCommit != sent.AutoCommit;
+    private bool IsOutdated(LoopRun run, LoopSettings sent) => run.Settings.Prompt != sent.Prompt || run.Settings.AutoCommit != sent.AutoCommit || run.Settings.CommitAtEnd != sent.CommitAtEnd;
 
     private bool GoesFirst(Guid id) => following?.Invoke()?.GoesFirst(id) == true;
 
@@ -814,15 +826,24 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
     private async Task<string?> Fingerprint(Guid id) => snapshots is null ? null : await snapshots.Fingerprint(await workspaces.Get(id, CancellationToken.None), CancellationToken.None);
 
-    private bool End(Guid id, LoopRun run, string? reason)
+    private bool End(Guid id, LoopRun run, string? reason, bool commit = true)
     {
         lock (telling)
         {
-            if (!loops.TryRemove(new KeyValuePair<Guid, LoopRun>(id, run)))
+            if (!loops.TryGetValue(id, out LoopRun? current) || current != run)
             {
                 return false;
             }
 
+            run.CommitsAtEnd = commit && run.Settings is { AutoCommit: true, CommitAtEnd: true };
+
+            // Asked for while the loop still holds the workspace, so no queued input gets in ahead of the commit. A loop that made no run has nothing of its own to commit.
+            if (run.CommitsAtEnd && run.Runs > 0)
+            {
+                following?.Invoke()?.CommitLoop(id);
+            }
+
+            loops.TryRemove(id, out _);
             run.Over = true;
             _ = Keep();
             _ = queue?.CancelLoop(id);
@@ -849,6 +870,9 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         // Whether the run under way is among the runs made, which it is once it has started.
         public volatile bool Counted;
+
+        // Whether the loop ended in a way that commits what it changed.
+        public volatile bool CommitsAtEnd;
 
         public LoopSettings Settings => settings;
 

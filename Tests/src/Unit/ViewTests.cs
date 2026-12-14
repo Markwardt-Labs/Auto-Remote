@@ -1066,11 +1066,11 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_SendOptionsRepeatChoosesWhatHappensWhenEachRunIsDoneStartingAsDontCommitWheneverItOpens()
+    public async Task HomeView_SendOptionsOffersARepeatACommitAfterEachRunAlsoStartingAsDontCommitWheneverItOpens()
     {
         Repository();
 
-        (string[] first, string[] chosen, string[] again, int switches, string[] headings) = await fixture.Run(() =>
+        (string[] first, string[] chosen, string[] again, int switches, string[] once) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, 1200);
             screen.Model.Active!.Chat.Input = "go";
@@ -1088,26 +1088,24 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
             OpenPanel();
             string[] first = Done();
-            string Heading() => screen.Named<TextBlock>("SendOptionsCommitHeading").Text!;
-            string repeating = Heading();
             options.IsQueue = true;
             options.IsOnce = true;
             screen.Settle();
-            string[] headings = [repeating, Heading()];
+            string[] once = Done();
             options.IsRepeat = true;
             screen.Settle();
-            screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<RadioButton>().Single(radio => Equals(radio.Content, "Commit")).IsChecked = true;
+            screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<RadioButton>().Single(radio => Equals(radio.Content, "Commit Each Round")).IsChecked = true;
             screen.Settle();
             string[] chosen = Done();
             int switches = screen.Named<Grid>("SendOptionsPanel").GetVisualDescendants().OfType<ToggleSwitch>().Count(item => item.IsEffectivelyVisible);
             options.CancelCommand.Execute(null);
             OpenPanel();
-            return (first, chosen, Done(), switches, headings);
+            return (first, chosen, Done(), switches, once);
         });
 
-        Assert.Equal(["After Each Run", "When Done"], headings);
-        Assert.Equal(["Commit", "Don't Commit*"], first);
-        Assert.Equal(["Commit*", "Don't Commit"], chosen);
+        Assert.Equal(["Commit*", "Don't Commit"], once);
+        Assert.Equal(["Commit", "Commit Each Round", "Don't Commit*"], first);
+        Assert.Equal(["Commit", "Commit Each Round*", "Don't Commit"], chosen);
         Assert.Equal(first, again);
         Assert.Equal(0, switches);
     }
@@ -5016,7 +5014,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Settle();
             Click(screen.Window, Within<TouchButton>(screen, "PromptEditorPanel", "PromptListingConfirm"));
             screen.Settle();
-            Seen<RadioButton>()[1].IsChecked = true;
+            Seen<RadioButton>()[2].IsChecked = true;
             screen.Settle();
             Click(screen.Window, screen.Named<Button>("LoopEditorSave"));
             screen.Settle();
@@ -5037,7 +5035,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.StartsWith("2 runs so far. The next prompt is sent in", shown[2]);
         Assert.Equal("UntilWindow Week of 2", shown[3]);
         Assert.Equal("10 80", shown[4]);
-        Assert.Equal("Commit* Don't Commit", shown[5]);
+        Assert.Equal("Commit Commit Each Round* Don't Commit", shown[5]);
         Assert.Equal("Close Save", shown[6]);
         Assert.Empty(problems);
         Assert.Equal(running with { Prompt = "check the tests", AutoCommit = false }, saved);
@@ -5277,7 +5275,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.Equal(["Send", "Queue", "Start Loop", "Start Session", "Delegate Task", "Save Draft"], confirms);
-        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate", "Commit,Don't Commit*"], choices);
+        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Commit Each Round,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate", "Commit,Commit Each Round,Don't Commit*"], choices);
         Assert.Equal(["This Server", "a-server-with-a-rather-long-name", "Any Server"], targets);
         Assert.Empty(problems);
     }

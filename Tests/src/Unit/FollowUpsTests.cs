@@ -1078,6 +1078,89 @@ public sealed class FollowUpsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CommitLoop_CommitsOnceTheWorkUnderWayIsOverAndBeforeWhatIsQueued()
+    {
+        await Open();
+        Send("last run");
+        await Queue("next", false);
+
+        followUps.CommitLoop(workspace.Id);
+
+        Assert.Equal(AutoCommitState.On, followUps.Get(workspace.Id));
+        Assert.Equal(0, Commits());
+        End();
+        await Until(() => Sent().Count == 2);
+        Assert.Equal(1, Commits());
+        List<string> lines = Lines();
+        Assert.True(lines.IndexOf("committed") < lines.IndexOf("sent:next"));
+    }
+
+    [Fact]
+    public async Task CommitLoop_WithNothingUnderWayCommitsAtOnce()
+    {
+        await Open();
+
+        followUps.CommitLoop(workspace.Id);
+
+        await Until(() => Commits() == 1);
+        await Until(() => activity.Get(workspace.Id) == WorkspaceState.Ready);
+        Assert.Equal(AutoCommitState.Off, followUps.Get(workspace.Id));
+        Assert.Empty(Sent());
+    }
+
+    [Fact]
+    public async Task CommitLoop_IsNotMadeInAStoppedChat()
+    {
+        await Open();
+        loops.Setup(x => x.Get(workspace.Id)).Returns(new LoopInfo { Settings = new LoopSettings { Prompt = "run" }, StartedAt = DateTimeOffset.UtcNow });
+        Send("run");
+        await Stop();
+        Assert.True(followUps.IsStopped(workspace.Id));
+
+        followUps.CommitLoop(workspace.Id);
+        await Task.Delay(100);
+
+        Assert.Equal(0, Commits());
+        Assert.Equal(AutoCommitState.Off, followUps.Get(workspace.Id));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CommitLoop_IsDroppedByTurningTheCommitOffOrStopping(bool turnedOff)
+    {
+        await Open();
+        Send("run");
+        followUps.CommitLoop(workspace.Id);
+
+        if (turnedOff)
+        {
+            followUps.SetAutoCommit(workspace.Id, false);
+            End();
+        }
+        else
+        {
+            await Stop();
+        }
+
+        await Task.Delay(100);
+
+        Assert.Equal(0, Commits());
+        Assert.Equal(AutoCommitState.Off, followUps.Get(workspace.Id));
+    }
+
+    [Fact]
+    public async Task AfterARestart_TheCommitAtTheEndOfALoopIsStillMade()
+    {
+        await Earlier(new StoredAutomation { IsLoopCommit = true });
+
+        await Open();
+
+        await Until(() => Commits() == 1);
+        Assert.Empty(Sent());
+    }
+
+    [Fact]
     public async Task SetAutoCommit_NeedsWorkUnderWayAndAllowsTheRunOfALoop()
     {
         await Open();

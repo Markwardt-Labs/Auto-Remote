@@ -388,7 +388,8 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `runs` | number, optional | How many runs, at least 1, for `Runs`. |
 | `window` | string, optional | The name of the usage window to watch, one `GetUsage` returns, for `UntilWindow`. |
 | `percent` | number, optional | The share of the window's limit, 1 to 100, at which the loop ends, for `UntilWindow`. |
-| `autoCommit` | bool | Whether each run is committed; `false` when omitted. |
+| `autoCommit` | bool | Whether the loop's changes are committed; `false` when omitted. |
+| `commitAtEnd` | bool | With `autoCommit`: commit once when the loop ends instead of after each run; `false` when omitted. |
 
 **prompt part** (items of `parts` of loop settings)
 
@@ -513,7 +514,7 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | `time` | string | When it was saved (for a recording, when it was sent), ISO 8601 UTC. |
 | `isConverting` | bool, optional | `true` while the server turns the recording of the entry into text; omitted for `false`. |
 | `isQueued` | bool, optional | `true` for a queued input, which the server sends by itself; omitted for `false`. |
-| `autoCommit` | bool | Whether the work the input starts is committed, after every run of one that repeats; `true` unless turned off. |
+| `autoCommit` | bool | Whether the work the input starts is committed, for one that repeats when `commitAtEnd` of `repeat` says; `true` unless turned off. |
 | `parts` | array of prompt part, optional | The parts the text is made of; omitted when it is the user's own as a whole. |
 | `repeat` | loop settings, optional | How the input is repeated as a loop once it runs; omitted when it is sent once. |
 | `error` | string, optional | Why the recording could not be turned into text; omitted otherwise. |

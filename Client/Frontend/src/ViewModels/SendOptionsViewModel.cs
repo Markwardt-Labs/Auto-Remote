@@ -122,7 +122,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private bool commitsQueued = true;
 
-    private bool commitsRuns;
+    private LoopCommit commitsRuns;
 
     private string name = string.Empty;
 
@@ -319,11 +319,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public bool ShowCommitChoice => !startsChange && mode != SubmitMode.Fork && git.ShowVersion;
 
     /// <summary>
-    /// Gets the heading of the commit choice, which for a loop says that it is about every run rather than the end of the loop.
-    /// </summary>
-    public string CommitHeading => IsRepeating ? "After Each Run" : "When Done";
-
-    /// <summary>
     /// Gets a value indicating whether the panel says that what is sent now joins work that is committed anyway.
     /// </summary>
     public bool ShowJoinsCommit => ShowCommitChoice && mode == SubmitMode.Send && !IsRepeating && chat.IsAiWorking && chat.IsAutoCommitOn;
@@ -379,16 +374,31 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the changes are committed after the work, kept apart for sending, for queuing or keeping, and for the runs of a loop: off, on and off, unless a stored input says otherwise. Setting it to <see langword="false" /> changes nothing.
+    /// Gets or sets a value indicating whether the changes are committed when the work is done, which for a loop is once it ends. Kept apart for sending, for queuing or keeping, and for a loop: off, on and off, unless a stored input says otherwise. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool CommitsAfter
     {
-        get => IsRepeating ? commitsRuns : mode == SubmitMode.Send ? commitsNow : commitsQueued;
+        get => IsRepeating ? commitsRuns == LoopCommit.AtEnd : mode == SubmitMode.Send ? commitsNow : commitsQueued;
         set
         {
             if (value)
             {
-                SetCommits(true);
+                SetCommits(true, LoopCommit.AtEnd);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the changes are committed after each run of a loop. Setting it to <see langword="false" /> changes nothing.
+    /// </summary>
+    public bool CommitsEachRound
+    {
+        get => IsRepeating && commitsRuns == LoopCommit.EachRound;
+        set
+        {
+            if (value)
+            {
+                SetCommits(true, LoopCommit.EachRound);
             }
         }
     }
@@ -398,12 +408,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// </summary>
     public bool KeepsChanges
     {
-        get => !CommitsAfter;
+        get => IsRepeating ? commitsRuns == LoopCommit.Never : !CommitsAfter;
         set
         {
             if (value)
             {
-                SetCommits(false);
+                SetCommits(false, LoopCommit.Never);
             }
         }
     }
@@ -652,7 +662,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
         mode = input.IsQueued && !startsChange ? SubmitMode.Queue : SubmitMode.Draft;
         repeats = input.Repeat is not null;
-        commitsNow = commitsQueued = commitsRuns = input.AutoCommit;
+        commitsNow = commitsQueued = input.AutoCommit;
+        // What was chosen for work that runs once stays chosen under the same name if it is made a loop.
+        commitsRuns = input.Repeat is { } loop ? (loop with { AutoCommit = input.AutoCommit }).Commit : input.AutoCommit ? LoopCommit.AtEnd : LoopCommit.Never;
         Name = body.ToSessionName(SessionNames?.Invoke() ?? []);
         SelectedCapability = Capabilities.First(choice => choice.Value == message.Run.Capability);
         SelectedEffort = Efforts.First(choice => choice.Value == message.Run.Effort);
@@ -674,7 +686,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         repeats = false;
         commitsNow = false;
         commitsQueued = true;
-        commitsRuns = false;
+        commitsRuns = LoopCommit.Never;
         bringInChoice = null;
         Name = string.Empty;
         ExpectedResult = string.Empty;
@@ -764,11 +776,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         }
     }
 
-    private void SetCommits(bool value)
+    private void SetCommits(bool value, LoopCommit ofLoop)
     {
         if (IsRepeating)
         {
-            commitsRuns = value;
+            commitsRuns = ofLoop;
         }
         else if (mode == SubmitMode.Send)
         {
@@ -780,6 +792,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         }
 
         Raise(nameof(CommitsAfter));
+        Raise(nameof(CommitsEachRound));
         Raise(nameof(KeepsChanges));
     }
 
@@ -800,7 +813,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         foreach (string property in (string[])
         [
             nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
-            nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(CommitHeading), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
+            nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(CommitsEachRound), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
             nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(CanChooseRun), nameof(ShowRunNote)
         ])
         {
@@ -920,7 +933,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private async Task Store(bool queue)
     {
-        bool commit = IsRepeating ? commitsRuns && git.ShowVersion : commitsQueued;
+        bool commit = IsRepeating ? commitsRuns != LoopCommit.Never && git.ShowVersion : commitsQueued;
         // A prompt of the user's own that holds nothing is no part of what is stored.
         List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
         // Where only a draft can be kept, nothing shows how it repeats, which therefore stays as it was.
@@ -931,7 +944,13 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
             return;
         }
 
-        InputOptions Chosen(string text) => new() { Text = text, AutoCommit = commit, Parts = PromptPart.Kept(text, parts), Repeat = repeat is null ? null : repeat with { Prompt = text, Parts = PromptPart.Kept(text, parts), AutoCommit = commit } };
+        // A loop that is chosen says when it commits; one that is kept as it was says so itself.
+        if (IsRepeating)
+        {
+            repeat = repeat!.Committing(commit ? commitsRuns : LoopCommit.Never);
+        }
+
+        InputOptions Chosen(string text) => new() { Text = text, AutoCommit = commit, Parts = PromptPart.Kept(text, parts), Repeat = repeat is null ? null : repeat with { Prompt = text, Parts = PromptPart.Kept(text, parts), AutoCommit = commit, CommitAtEnd = commit && repeat.CommitAtEnd } };
 
         if (stored is { } input)
         {
@@ -1063,7 +1082,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
             return;
         }
 
-        settings = settings with { AutoCommit = commitsRuns && git.ShowVersion, Parts = PromptPart.Kept(settings.Prompt, parts) };
+        settings = settings.Committing(git.ShowVersion ? commitsRuns : LoopCommit.Never) with { Parts = PromptPart.Kept(settings.Prompt, parts) };
         await Request(async () => await connection.StartLoop(workspace.Id, settings, CancellationToken.None), () =>
         {
             chat.Notice = null;

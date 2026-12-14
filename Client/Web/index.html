@@ -996,6 +996,9 @@ function segments(options, value, onchange = () => {}) {
     },
     enable(key, enabled) {
       buttons.get(key).disabled = !enabled;
+    },
+    show(key, shown) {
+      buttons.get(key).hidden = !shown;
     }
   };
   control.element = h("div", { class: "segments", role: "radiogroup" }, options.map(([key, label]) => {
@@ -4644,7 +4647,7 @@ class WorkspaceView {
     }[settings.condition];
     const runs = loop.runs ?? 0;
     const line = settings.prompt.replace(/\s+/g, " ").trim();
-    return `Loop: "${line.length <= 40 ? line : `${line.slice(0, 40).trimEnd()}...`}", ${settings.intervalSeconds > 0 ? `every ${Math.round(settings.intervalSeconds / 6) / 10} min` : "back to back"}, ${ends ? ends() : "until cancelled"}, ${runs} run${runs === 1 ? "" : "s"} so far${settings.autoCommit ? ", committing each run" : ""}${this.limitPause ? ", paused with the AI at the max usage window limit" : ""}`;
+    return `Loop: "${line.length <= 40 ? line : `${line.slice(0, 40).trimEnd()}...`}", ${settings.intervalSeconds > 0 ? `every ${Math.round(settings.intervalSeconds / 6) / 10} min` : "back to back"}, ${ends ? ends() : "until cancelled"}, ${runs} run${runs === 1 ? "" : "s"} so far${!settings.autoCommit ? "" : settings.commitAtEnd ? ", committing when it ends" : ", committing each run"}${this.limitPause ? ", paused with the AI at the max usage window limit" : ""}`;
   }
 
   loopNext() {
@@ -4798,11 +4801,17 @@ class WorkspaceView {
     const repeats = () => !startsChange && mode.value !== "Fork" && repeat.value === "Repeat";
 
     // Kept apart for each choice.
+    // A loop commits once when it ends ("Commit") or after each run ("Rounds").
     const commits = Object.fromEntries(["Send", "Queue", "Repeat"].map(choice => [choice, (entry ? entry.autoCommit === true : choice === "Queue") ? "Commit" : "Keep"]));
+
+    if (commits.Repeat === "Commit" && entry?.repeat && !entry.repeat.commitAtEnd) {
+      commits.Repeat = "Rounds";
+    }
+
     const commitChoice = () => repeats() ? "Repeat" : mode.value === "Draft" ? "Queue" : mode.value;
     // Where there is no choice, what is stored keeps what it had.
-    const committed = () => repo ? commits[commitChoice()] === "Commit" : mode.value !== "Send" && !repeats() && (entry ? entry.autoCommit === true : true);
-    const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], "Keep", value => { commits[commitChoice()] = value; });
+    const committed = () => repo ? commits[commitChoice()] !== "Keep" : mode.value !== "Send" && !repeats() && (entry ? entry.autoCommit === true : true);
+    const done = segments([["Commit", "Commit"], ["Rounds", "Commit Each Round"], ["Keep", "Don't Commit"]], "Keep", value => { commits[commitChoice()] = value; });
     const joinsCommit = note("The running work still commits.");
     const doneField = field("When Done", done.element, joinsCommit);
 
@@ -4864,8 +4873,7 @@ class WorkspaceView {
       unavailable.hidden = !unavailable.textContent;
       repeatField.hidden = forking || startsChange;
       doneField.hidden = !repo || forking || startsChange;
-      // For a loop the choice is about every run, which "When Done" would not say.
-      doneField.firstChild.textContent = repeating ? "After Each Run" : "When Done";
+      done.show("Rounds", repeating);
       done.set(commits[commitChoice()] ?? "Keep");
       joinsCommit.hidden = !(mode.value === "Send" && !repeating && this.state() === "Working" && this.autoCommitState === "On");
       settings.element.hidden = !repeating;
@@ -5092,7 +5100,7 @@ class WorkspaceView {
           return fail(built.error);
         }
 
-        loop = { ...built.loop, parts: savedParts(), autoCommit: committed() };
+        loop = { ...built.loop, parts: savedParts(), autoCommit: committed(), commitAtEnd: committed() && commits.Repeat === "Commit" };
       }
 
       if (chosen === "Send" && !repeating && !startsChange) {
@@ -9698,9 +9706,9 @@ class Home {
     }));
     made.show(partLabels(parts));
     const fields = loopFields(field, [], edited.settings);
-    const done = segments([["Commit", "Commit"], ["Keep", "Don't Commit"]], edited.settings.autoCommit ? "Commit" : "Keep");
+    const done = segments([["Commit", "Commit"], ["Rounds", "Commit Each Round"], ["Keep", "Don't Commit"]], !edited.settings.autoCommit ? "Keep" : edited.settings.commitAtEnd ? "Commit" : "Rounds");
     done.set(done.value);
-    const doneField = field("After Each Run", done.element);
+    const doneField = field("When Done", done.element);
     doneField.hidden = !repo;
     const save = h("button", { class: "primary block save-loop" }, "Save");
     const element = h("div", { class: "dialog loop-editor", "data-view": view.info.id },
@@ -9746,7 +9754,9 @@ class Home {
         }
 
         // Where nothing is committed there is no choice, and what the loop has stays.
-        await view.connection.updateLoop(view.info.id, { ...built.loop, parts: keptParts(text, parts), autoCommit: repo ? done.value === "Commit" : edited.settings.autoCommit === true }, edited.startedAt);
+        const autoCommit = repo ? done.value !== "Keep" : edited.settings.autoCommit === true;
+        const commitAtEnd = repo ? done.value === "Commit" : edited.settings.commitAtEnd === true;
+        await view.connection.updateLoop(view.info.id, { ...built.loop, parts: keptParts(text, parts), autoCommit, commitAtEnd }, edited.startedAt);
 
         if (this.dialogHost.firstChild === element) {
           this.closeDialog();

@@ -28,6 +28,12 @@ internal interface IFollowUps : IWorkCompletion
     bool Arm(Guid id);
 
     /// <summary>
+    /// Commits what a loop that commits once changed, now that it is over: with the work under way, or else as soon as the chat is free. Nothing is committed for one that ends while the chat is stopped by the user.
+    /// </summary>
+    /// <param name="id">The identifier of the chat.</param>
+    void CommitLoop(Guid id);
+
+    /// <summary>
     /// Turns the commit off, unless it is under way already.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -406,6 +412,26 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
+    public void CommitLoop(Guid id)
+    {
+        lock (gate)
+        {
+            Following entry = Entry(id);
+
+            // A stop holds what it stopped, which a commit of everything would take along.
+            if (entry is { IsStopped: true, IsPaused: false, Error: null })
+            {
+                return;
+            }
+
+            entry.IsLoopCommit = true;
+            Announce(id);
+        }
+
+        Keep();
+        Wake();
+    }
+
     public void SetAutoCommit(Guid id, bool enabled)
     {
         bool suspended = Suspended(id);
@@ -443,6 +469,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 if (!enabled)
                 {
                     entry.IsDue = false;
+                    DropLoopCommit(id, entry);
                 }
 
                 entry.UserChoice = enabled;
@@ -885,7 +912,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         lock (gate)
         {
-            if (following.TryGetValue(id, out Following? entry) && (entry.IsCommitting || entry.IsDue || entry.IsStarting || entry.Retry is not null))
+            if (following.TryGetValue(id, out Following? entry) && (entry.IsCommitting || entry.IsDue || entry.IsLoopCommit || entry.IsStarting || entry.Retry is not null))
             {
                 return true;
             }
@@ -917,7 +944,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         lock (gate)
         {
-            return following.TryGetValue(id, out Following? entry) && (entry.IsCommitting || entry.IsDue);
+            return following.TryGetValue(id, out Following? entry) && (entry.IsCommitting || entry.IsDue || entry.IsLoopCommit);
         }
     }
 
@@ -940,7 +967,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         lock (gate)
         {
-            if (following.TryGetValue(id, out Following? entry) && (entry.IsStopped || entry.IsArmed || entry.IsCommitting || entry.IsDue || entry.IsStarting || entry.Retry is not null))
+            if (following.TryGetValue(id, out Following? entry) && (entry.IsStopped || entry.IsArmed || entry.IsCommitting || entry.IsDue || entry.IsLoopCommit || entry.IsStarting || entry.Retry is not null))
             {
                 return false;
             }
@@ -1260,6 +1287,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
         }
 
+        lock (gate)
+        {
+            DropLoopCommit(id, Entry(id));
+        }
+
         Disarm(id);
         return Task.CompletedTask;
     }
@@ -1385,7 +1417,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             return following.TryGetValue(id, out Following? entry)
-                ? new FollowState(entry.IsCommitting, entry.IsDue, entry.IsStopped, entry.IsAwaited, entry.Step, entry.Retry, entry.RetryAt, entry.RetryReason, entry.HoldUntil, entry.HoldReason, entry.Error, entry.IsPaused)
+                ? new FollowState(entry.IsCommitting, entry.IsDue || entry.IsLoopCommit, entry.IsStopped, entry.IsAwaited, entry.Step, entry.Retry, entry.RetryAt, entry.RetryReason, entry.HoldUntil, entry.HoldReason, entry.Error, entry.IsPaused)
                 : new FollowState(false, false, false, false, null, null, null, null, null, null);
         }
     }
@@ -1427,7 +1459,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     private AutoCommitState State(Guid id)
-        => !following.TryGetValue(id, out Following? entry) ? AutoCommitState.Off : entry.IsCommitting ? AutoCommitState.Committing : entry.IsArmed ? AutoCommitState.On : AutoCommitState.Off;
+        => !following.TryGetValue(id, out Following? entry) ? AutoCommitState.Off : entry.IsCommitting ? AutoCommitState.Committing : entry.IsArmed || entry.IsLoopCommit ? AutoCommitState.On : AutoCommitState.Off;
 
     // Published while the lock is held so the changes leave in the order they were made.
     private void Announce(Guid id) => events.Publish(new RemoteEvent { Kind = RemoteEventKind.AutoCommitChanged, WorkspaceId = id, AutoCommit = State(id) });
@@ -1440,6 +1472,19 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             Announce(id);
         }
     }
+
+    // Called with the lock held.
+    private void DropLoopCommit(Guid id, Following entry)
+    {
+        if (entry.IsLoopCommit)
+        {
+            entry.IsLoopCommit = false;
+            Announce(id);
+        }
+    }
+
+    // Called with the lock held. Whether the commit of a loop that is over can be made with what has ended: not while a run of it waits to be done again, which it follows, nor while the user has the chat paused.
+    private bool IsLoopCommitReady(Following entry) => entry is { IsLoopCommit: true, IsPaused: false } && !entry.Backlog.Prepend(entry.Retry).Any(step => step?.Source == ActivitySource.Loop);
 
     // Called with the lock held: the user chose a commit for the work, so nothing queued takes it back.
     private void Choose(Guid id, Following entry)
@@ -1569,6 +1614,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
 
             entry.UserChoice = null;
+            DropLoopCommit(id, entry);
 
             if (entry.Step is { } step)
             {
@@ -1677,7 +1723,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 entry.UserChoice = null;
 
-                if ((entry.IsArmed || IsChange(id)) && activity.Pass(id, WorkspaceState.Working, WorkspaceState.Managing))
+                if ((entry.IsArmed || IsChange(id) || IsLoopCommitReady(entry)) && activity.Pass(id, WorkspaceState.Working, WorkspaceState.Managing))
                 {
                     entry.Committed = step;
                     entry.Step = null;
@@ -1845,6 +1891,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         entry.IsArmed = false;
         entry.IsArmedByQueue = false;
         entry.IsDue = false;
+        entry.IsLoopCommit = false;
         Announce(id);
         _ = Task.Run(() => Commit(id), CancellationToken.None);
     }
@@ -2046,6 +2093,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             Following entry = Entry(id);
             entry.IsStopped |= state.IsStopped;
             entry.IsPaused = state.IsPaused;
+            entry.IsLoopCommit |= state.IsLoopCommit;
             entry.IsPausedAi = state.IsPausedAi;
             entry.Error = state.Error;
             entry.Retry = state.Retry;
@@ -2163,6 +2211,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 IsArmed = pair.Value.IsArmed,
                 // Work paused at the usage limit is not over, so after a restart it is gone on with rather than committed.
                 IsCommitDue = pair.Value.IsCommitting || pair.Value is { IsDue: true, IsArmed: true, Step: not { IsSuspended: true } },
+                IsLoopCommit = pair.Value.IsLoopCommit,
                 UserChoice = pair.Value.UserChoice,
                 IsArmedByQueue = pair.Value.IsArmedByQueue,
                 Step = pair.Value.Committed ?? pair.Value.Step,
@@ -2171,7 +2220,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 RetryAt = pair.Value.RetryAt,
                 RetryReason = pair.Value.RetryReason,
                 Notices = [.. pair.Value.Notices]
-            })).Where(pair => pair.State.IsStopped || pair.State.IsArmed || pair.State.IsCommitDue || pair.State.Step is not null || pair.State.Retry is not null || pair.State.Notices.Count > 0).ToDictionary(pair => pair.Key, pair => pair.State);
+            })).Where(pair => pair.State.IsStopped || pair.State.IsArmed || pair.State.IsCommitDue || pair.State.IsLoopCommit || pair.State.Step is not null || pair.State.Retry is not null || pair.State.Notices.Count > 0).ToDictionary(pair => pair.Key, pair => pair.State);
         }
     }
 
@@ -2201,6 +2250,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     entry.IsStopped = true;
                     entry.Error = null;
                 }
+
+                DropLoopCommit(remoteEvent.WorkspaceId, entry);
             }
 
             Disarm(remoteEvent.WorkspaceId);
@@ -2242,7 +2293,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 lock (gate)
                 {
-                    due = [.. following.Where(entry => entry.Value.IsDue).Select(entry => entry.Key)];
+                    due = [.. following.Where(entry => entry.Value.IsDue || entry.Value.IsLoopCommit).Select(entry => entry.Key)];
                     again = [.. following.Where(entry => entry.Value.Retry is not null && entry.Value.RetryAt <= DateTimeOffset.UtcNow).Select(entry => entry.Key)];
                     known = [.. following.Keys];
                 }
@@ -2352,7 +2403,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             {
                 Following entry = Entry(id);
 
-                if (entry is { IsDue: true, IsArmed: true } && activity.TryEnter(id, WorkspaceState.Managing))
+                // The commit of a loop waits for work that is under way or on its way, whose end it follows.
+                bool looped = IsLoopCommitReady(entry) && entry.Expected is null && entry.Sending is null && entry.Step is null or { IsSuspended: true };
+
+                if ((entry is { IsDue: true, IsArmed: true } || looped) && activity.TryEnter(id, WorkspaceState.Managing))
                 {
                     // Work that waited for the usage limit and was never resumed is over with its commit.
                     if (entry.Step is { IsSuspended: true } open)
@@ -2375,13 +2429,15 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         lock (gate)
         {
-            if (following.TryGetValue(id, out Following? entry) && (entry.IsStopped || entry.IsArmed || entry.IsCommitting || entry.IsDue || entry.IsStarting))
+            following.TryGetValue(id, out Following? entry);
+            // A loop counts a run that is done again as under way, so that must not wait for the loop.
+            loopRun = isRetry && entry?.Retry?.Source == ActivitySource.Loop;
+
+            // The commit of a loop goes before all else but the runs of that loop done again.
+            if (entry is not null && (entry.IsStopped || entry.IsArmed || entry.IsCommitting || entry.IsDue || entry.IsStarting || entry.IsLoopCommit && !loopRun))
             {
                 return false;
             }
-
-            // A loop counts a run that is done again as under way, so that must not wait for the loop.
-            loopRun = isRetry && entry?.Retry?.Source == ActivitySource.Loop;
         }
 
         // Work that is tried again goes before what waits to be brought in, which in turn waits for it, so only the queue is held back by that.
@@ -2710,6 +2766,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public bool IsCommitting { get; set; }
 
         public bool IsDue { get; set; }
+
+        public bool IsLoopCommit { get; set; }
 
         public bool IsStarting { get; set; }
 

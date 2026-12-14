@@ -36,6 +36,11 @@ internal sealed record StoredAutomation
     public bool IsCommitDue { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether a loop that commits once is over and that commit is still to be made.
+    /// </summary>
+    public bool IsLoopCommit { get; init; }
+
+    /// <summary>
     /// Gets what the user chose for the commit of the current work, or <see langword="null" /> when they chose nothing.
     /// </summary>
     public bool? UserChoice { get; init; }

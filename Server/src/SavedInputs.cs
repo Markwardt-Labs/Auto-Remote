@@ -316,7 +316,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
                 Text = input.Text,
                 AutoCommit = input.AutoCommit,
                 Parts = parts,
-                Repeat = input.Repeat is { } repeat ? repeat with { Prompt = input.Text, Parts = parts, AutoCommit = input.AutoCommit } : null,
+                Repeat = input.Repeat is { } repeat ? repeat with { Prompt = input.Text, Parts = parts, AutoCommit = input.AutoCommit, CommitAtEnd = input.AutoCommit && repeat.CommitAtEnd } : null,
                 IsQueued = isQueued,
                 // Whoever queues it is who it is sent for, which rewording one that is queued already does not change.
                 Sender = old?.IsQueued == true ? old.Sender : isQueued ? senders?.Current.FirstOrDefault()?.Guest : null

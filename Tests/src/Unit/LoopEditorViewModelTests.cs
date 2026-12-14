@@ -55,7 +55,8 @@ public sealed class LoopEditorViewModelTests
     {
         await Opened();
 
-        Assert.Equal((true, "Custom: check it", true, false, true), (editor.IsOpen, Made(), editor.CommitsAfter, editor.KeepsChanges, editor.ShowCommitChoice));
+        Assert.Equal((true, "Custom: check it", true, false, true), (editor.IsOpen, Made(), editor.CommitsEachRound, editor.KeepsChanges, editor.ShowCommitChoice));
+        Assert.False(editor.CommitsAfter);
         Assert.Equal((10m, LoopCondition.Runs, 8m), (editor.Loop.IntervalMinutes, editor.Loop.SelectedCondition.Condition, editor.Loop.Runs));
         Assert.Equal("2 runs so far. The next prompt is due now.", editor.Status);
         Assert.Equal((false, true), (editor.HasEnded, editor.SaveCommand.CanExecute(null)));
@@ -116,6 +117,22 @@ public sealed class LoopEditorViewModelTests
         Assert.Equal((false, (string?)null), (editor.IsOpen, editor.Error));
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task Save_CommitsTheLoopAsChosen(bool commits, bool atEnd)
+    {
+        await Opened();
+        editor.CommitsAfter = commits && atEnd;
+        editor.CommitsEachRound = commits && !atEnd;
+        editor.KeepsChanges = !commits;
+
+        editor.SaveCommand.Execute(null);
+
+        connection.Verify(x => x.UpdateLoop(workspace.Id, It.Is<LoopSettings>(settings => settings.AutoCommit == commits && settings.CommitAtEnd == atEnd), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task TheCommitChoices_AreTurnedOnByChoosingTheOtherNotByTurningOneOff()
     {
@@ -123,14 +140,15 @@ public sealed class LoopEditorViewModelTests
         List<string?> changed = [];
         editor.PropertyChanged += (_, args) => changed.Add(args.PropertyName);
 
-        editor.CommitsAfter = false;
-        Assert.True(editor.CommitsAfter);
+        editor.CommitsEachRound = false;
+        Assert.True(editor.CommitsEachRound);
         Assert.Empty(changed);
 
         editor.KeepsChanges = true;
 
-        Assert.Equal((false, true), (editor.CommitsAfter, editor.KeepsChanges));
+        Assert.Equal((false, false, true), (editor.CommitsAfter, editor.CommitsEachRound, editor.KeepsChanges));
         Assert.Contains(nameof(LoopEditorViewModel.CommitsAfter), changed);
+        Assert.Contains(nameof(LoopEditorViewModel.CommitsEachRound), changed);
         Assert.Contains(nameof(LoopEditorViewModel.KeepsChanges), changed);
     }
 

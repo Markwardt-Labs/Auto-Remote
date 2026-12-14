@@ -1305,9 +1305,10 @@
               <local:AttachmentsView Name="LoopEditorFiles" AttachRequested="OnPanelAttach" />
               <local:LoopSettingsView DataContext="{Binding Loop}" />
               <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
-                <TextBlock Name="LoopEditorCommitHeading" Text="After Each Run" Classes="muted" Margin="0,6,0,0" />
+                <TextBlock Name="LoopEditorCommitHeading" Text="When Done" Classes="muted" Margin="0,6,0,0" />
                 <WrapPanel>
                   <RadioButton GroupName="LoopDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
+                  <RadioButton GroupName="LoopDone" Content="Commit Each Round" IsChecked="{Binding CommitsEachRound, Mode=TwoWay}" Margin="0,0,16,0" />
                   <RadioButton GroupName="LoopDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
                 </WrapPanel>
               </StackPanel>
@@ -1391,9 +1392,10 @@
               <TextBlock Name="SendOptionsRunNote" Text="The running work keeps its capability and effort." IsVisible="{Binding ShowRunNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
-              <TextBlock Name="SendOptionsCommitHeading" Text="{Binding CommitHeading}" Classes="muted" Margin="0,6,0,0" />
+              <TextBlock Name="SendOptionsCommitHeading" Text="When Done" Classes="muted" Margin="0,6,0,0" />
               <WrapPanel>
                 <RadioButton GroupName="SendDone" Content="Commit" IsChecked="{Binding CommitsAfter, Mode=TwoWay}" Margin="0,0,16,0" />
+                <RadioButton Name="SendOptionsCommitEachRound" GroupName="SendDone" Content="Commit Each Round" IsChecked="{Binding CommitsEachRound, Mode=TwoWay}" IsVisible="{Binding ShowLoop}" Margin="0,0,16,0" />
                 <RadioButton GroupName="SendDone" Content="Don't Commit" IsChecked="{Binding KeepsChanges, Mode=TwoWay}" />
               </WrapPanel>
               <TextBlock Name="SendOptionsJoinsCommit" Text="The running work still commits." IsVisible="{Binding ShowJoinsCommit}" Classes="muted" FontSize="12" TextWrapping="Wrap" />

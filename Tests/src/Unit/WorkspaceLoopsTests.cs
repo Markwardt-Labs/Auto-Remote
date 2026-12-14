@@ -642,6 +642,46 @@ public sealed class WorkspaceLoopsTests : IDisposable
         Assert.Equal((ActivitySource.Loop, "go", expected), (step.Source, step.Text, step.Commit));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALoopThatCommitsAtItsEnd_AsksForOneCommitOnceItsRunsAreMade(bool atEnd)
+    {
+        List<WorkStep> asked = [];
+        Mock<IFollowUps> followed = Following(new ConcurrentQueue<WorkEnd>(), asked);
+        WorkspaceLoops loops = Followed(followed);
+
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 2, AutoCommit = true, CommitAtEnd = atEnd }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is null);
+
+        Assert.Equal([atEnd ? null : true, atEnd ? null : true], asked.Select(step => step.Commit));
+        followed.Verify(x => x.CommitLoop(workspace.Id), atEnd ? Times.Once() : Times.Never());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALoopThatCommitsAtItsEnd_AlsoDoesWhenCancelledButNotWhenDropped(bool byTheUser)
+    {
+        Mock<IFollowUps> followed = Following(new ConcurrentQueue<WorkEnd>());
+        WorkspaceLoops loops = Followed(followed);
+        await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600, AutoCommit = true, CommitAtEnd = true }, CancellationToken.None);
+        await Until(() => loops.Get(workspace.Id) is { Runs: 1 });
+        await Task.Delay(50);
+
+        if (byTheUser)
+        {
+            await loops.CancelShown(workspace.Id, null);
+        }
+        else
+        {
+            await loops.Cancel(workspace.Id);
+        }
+
+        await Until(() => loops.Get(workspace.Id) is null);
+        followed.Verify(x => x.CommitLoop(workspace.Id), byTheUser ? Times.Once() : Times.Never());
+    }
+
     [Fact]
     public async Task ARunWaitsWhileOtherWorkIsStillOnItsWayToTheAi()
     {
