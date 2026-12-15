@@ -508,6 +508,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     public string DeleteQuestion => deletingInput switch
     {
         null => string.Empty,
+        { IsLoop: true } => "Delete the next run of the loop? This cancels the loop.",
         { IsQueued: true } => "Delete this queued input? It will not be sent.",
         { IsReady: false } => "Delete this recording? Its text is not kept.",
         _ => "Delete this draft? This cannot be undone."
@@ -1509,11 +1510,14 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     // The queued inputs come from their own list, which is the first to know of a change, and the agenda says why they wait. What else the workspace does by itself stands before or after them, as the kinds are ordered.
     private void ArrangeRows()
     {
-        Dictionary<Guid, string> waits = agenda.Items.Where(item => item is { Kind: AgendaKind.Queued, Id: not null }).DistinctBy(item => item.Id).ToDictionary(item => item.Id!.Value, item => new AgendaRowViewModel(item).Detail);
+        Dictionary<Guid, string> waits = agenda.Items.Where(item => item is { Kind: AgendaKind.Queued or AgendaKind.Loop, Id: not null }).DistinctBy(item => item.Id).ToDictionary(item => item.Id!.Value, item => new AgendaRowViewModel(item).Detail);
+        List<SavedInput> queued = [.. SavedInputs.Where(entry => entry.IsQueued)];
+        // A loop whose next run is one of the queued inputs shows as that.
+        bool placed = queued.Any(entry => entry.IsLoop);
 
         Arrange(QueueRows, [
-            .. agenda.Items.Where(item => item.Kind < AgendaKind.Queued).Select(item => new AgendaRowViewModel(item)),
-            .. SavedInputs.Where(entry => entry.IsQueued).Select((entry, index) => new StoredInputRowViewModel(entry, waits.GetValueOrDefault(entry.Id, string.Empty), Place(entry.Id, index))),
+            .. agenda.Items.Where(item => item.Kind < AgendaKind.Queued && !(item.Kind == AgendaKind.Loop && (placed || item.Id is not null))).Select(item => new AgendaRowViewModel(item)),
+            .. queued.Select((entry, index) => new StoredInputRowViewModel(entry, waits.GetValueOrDefault(entry.Id, string.Empty), Place(queued, index))),
             .. agenda.Items.Where(item => item.Kind > AgendaKind.Queued).Select(item => new AgendaRowViewModel(item))]);
         Arrange(Drafts, [.. SavedInputs.Where(entry => !entry.IsQueued).Select(entry => new StoredInputRowViewModel(entry))]);
         Raise(nameof(HasQueueRows));
@@ -1522,17 +1526,22 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         Raise(nameof(DraftCount));
     }
 
-    private QueuePlaceViewModel Place(Guid inputId, int index)
+    private QueuePlaceViewModel Place(IReadOnlyList<SavedInput> queued, int index)
     {
-        if (!places.TryGetValue(inputId, out QueuePlaceViewModel? place))
+        SavedInput entry = queued[index];
+
+        if (!places.TryGetValue(entry.Id, out QueuePlaceViewModel? place))
         {
-            places[inputId] = place = new();
+            places[entry.Id] = place = new();
         }
 
-        place.CanMoveUp = index > 0;
-        place.CanMoveDown = index < QueuedCount - 1;
+        place.CanMoveUp = index > 0 && !Passes(entry, queued[index - 1]);
+        place.CanMoveDown = index < queued.Count - 1 && !Passes(queued[index + 1], entry);
         return place;
     }
+
+    // Only one loop runs at a time, so a repeated input does not go ahead of the next run of the one that runs.
+    private bool Passes(SavedInput later, SavedInput earlier) => earlier.IsLoop && later.Repeat is not null;
 
     // Rows that stay as they are keep their buttons, which would otherwise be made again with every change of another.
     private void Arrange<T>(ObservableCollection<T> shown, IReadOnlyList<T> rows)

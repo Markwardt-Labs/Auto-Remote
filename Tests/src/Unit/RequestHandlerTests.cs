@@ -628,6 +628,47 @@ public sealed class RequestHandlerTests
         loops.Verify(x => x.CancelShown(workspace.Id, info.StartedAt), Times.Once);
     }
 
+    private SavedInput NextRun()
+    {
+        SavedInput run = new() { Id = Guid.NewGuid(), Text = "check", Time = DateTimeOffset.UtcNow, IsQueued = true, IsLoop = true, Repeat = new LoopSettings { Prompt = "check" } };
+        loops.Setup(x => x.Get(workspace.Id)).Returns(new LoopInfo { Settings = run.Repeat, StartedAt = run.Time });
+        savedInputs.Setup(x => x.List(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([run]);
+        return run;
+    }
+
+    [Theory]
+    [InlineData(RemoteCommand.DiscardSavedInput)]
+    [InlineData(RemoteCommand.SaveInput)]
+    [InlineData(RemoteCommand.QueueInput)]
+    public async Task Handle_RemovingTheNextRunOfALoopOrMakingItSomethingElse_CancelsTheLoop(RemoteCommand command)
+    {
+        SavedInput run = NextRun();
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspace.Id, InputId = run.Id, Text = "once" }, owner, CancellationToken.None);
+
+        Assert.Null(response.Error);
+        loops.Verify(x => x.CancelShown(workspace.Id, null), Times.Once);
+        savedInputs.Verify(x => x.Discard(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        savedInputs.Verify(x => x.Save(workspace.Id, It.IsAny<InputOptions>(), run.Id, It.IsAny<CancellationToken>()), command == RemoteCommand.SaveInput ? Times.Once() : Times.Never());
+        followUps.Verify(x => x.Queue(workspace.Id, It.IsAny<InputOptions>(), run.Id, It.IsAny<CancellationToken>()), command == RemoteCommand.QueueInput ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task Handle_QueueingTheNextRunOfALoopStillRepeated_ChangesTheLoopWhereItStands()
+    {
+        SavedInput run = NextRun();
+        LoopSettings repeat = new() { Prompt = "old", IntervalSeconds = 60, CommitAtEnd = true };
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.QueueInput, WorkspaceId = workspace.Id, InputId = run.Id, Text = "check again", Loop = repeat, AutoCommit = false }, owner, CancellationToken.None);
+
+        Assert.Null(response.Error);
+        Assert.Equal([run], response.SavedInputs);
+        LoopSettings expected = repeat with { Prompt = "check again", AutoCommit = false, CommitAtEnd = false };
+        loops.Verify(x => x.Update(workspace.Id, expected, null, It.IsAny<CancellationToken>()), Times.Once);
+        loops.Verify(x => x.CancelShown(It.IsAny<Guid>(), It.IsAny<DateTimeOffset?>()), Times.Never);
+        followUps.Verify(x => x.Queue(It.IsAny<Guid>(), It.IsAny<InputOptions>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task Handle_CreateWorkspace_GivesTheWorkspaceTheRequestedProviderAndTheKeyForItsSession()
     {

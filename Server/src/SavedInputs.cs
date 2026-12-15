@@ -6,16 +6,23 @@ namespace Markwardt.AutoRemote.Server;
 internal interface ISavedInputs
 {
     /// <summary>
-    /// Gets the workspaces with queued inputs that are to be sent, as far as their inputs have been read.
+    /// Gets the workspaces with queued inputs that are to be sent, as far as their inputs have been read. The next run of a loop is not one of them.
     /// </summary>
     IReadOnlyList<Guid> Waiting { get; }
 
     /// <summary>
-    /// Checks whether a workspace has any queued input, paused ones included.
+    /// Checks whether a workspace has any queued input that is to be sent, which the next run of a loop is not.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <returns><see langword="true" /> if it has.</returns>
     bool HasQueued(Guid id);
+
+    /// <summary>
+    /// Checks whether a queued input stands ahead of the next run of a workspace's loop, so it is sent before that run is made, as far as its inputs have been read.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns><see langword="true" /> if one does.</returns>
+    bool IsAhead(Guid id);
 
     /// <summary>
     /// Checks whether any queued input of a workspace is to be committed, as far as its inputs have been read.
@@ -47,7 +54,7 @@ internal interface ISavedInputs
     void Forget(Guid id);
 
     /// <summary>
-    /// Queues an input behind those already queued, or in place of a stored one: a queued one keeps its place and a draft goes to the end. Every client is told.
+    /// Queues an input behind those already queued, or in place of a stored one: a queued one keeps its place and a draft goes to the end. One that is repeated goes no further ahead than right behind the next run of the loop that runs, and one that takes that run's place is a queued input like any other. Every client is told.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="input">The input and what was chosen about it.</param>
@@ -58,12 +65,12 @@ internal interface ISavedInputs
     Task<IReadOnlyList<SavedInput>> Queue(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation);
 
     /// <summary>
-    /// Sends the next queued input and removes it once it was sent; nothing else can take or delete it meanwhile.
+    /// Sends the first queued input and removes it once it was sent; nothing else can take or delete it meanwhile. The next run of a loop is left to the loop, and so is what is behind it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="send">Sends the input and answers <see langword="true" />, or answers <see langword="false" /> for one that cannot run as it is, which then is set aside as a draft. When it throws, the input stays queued. It must not use the saved inputs itself.</param>
     /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns><see langword="true" /> if there was one.</returns>
+    /// <returns><see langword="true" /> if there was one to send.</returns>
     /// <exception cref="RequestException">No such workspace exists, or what <paramref name="send" /> throws.</exception>
     Task<bool> SendNext(Guid id, Func<SavedInput, Task<bool>> send, CancellationToken cancellation);
 
@@ -86,8 +93,18 @@ internal interface ISavedInputs
     /// <param name="offset">How many places: negative is sooner, positive later. It stops at either end of the queue.</param>
     /// <param name="cancellation">Cancels the change.</param>
     /// <returns>The saved inputs now.</returns>
-    /// <exception cref="RequestException">No such workspace exists, or the input is no longer queued.</exception>
+    /// <exception cref="RequestException">No such workspace exists, the input is no longer queued, or the move would put a repeated input ahead of the next run of the loop that runs.</exception>
     Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation);
+
+    /// <summary>
+    /// Puts the next run of a loop first in the queue, changes it where it stands, or takes it out, and tells every client of a change.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="next">Asked once nothing else changes the inputs for the run as it is now, or <see langword="null" /> when there is none. An entry that is there already keeps its identifier and time.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>A task that completes once the queue is as asked.</returns>
+    /// <exception cref="RequestException">No such workspace exists.</exception>
+    Task PlaceLoop(Guid id, Func<SavedInput?> next, CancellationToken cancellation);
 
     /// <summary>
     /// Saves a prompt that will not run, whatever its length, since waiting prompts joined together can be longer than a saved input a client may send.
@@ -130,6 +147,9 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
     // Whether each workspace that has queued inputs has any that is to be committed.
     private readonly ConcurrentDictionary<Guid, bool> queued = new();
 
+    // The workspaces where a queued input stands ahead of the next run of the loop.
+    private readonly ConcurrentDictionary<Guid, byte> ahead = new();
+
     private readonly ConcurrentDictionary<Guid, byte> sent = new();
 
     private readonly ConcurrentDictionary<Guid, byte> paused = new();
@@ -145,13 +165,20 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
     public bool HasQueued(Guid id) => queued.ContainsKey(id);
 
     /// <inheritdoc />
+    public bool IsAhead(Guid id) => ahead.ContainsKey(id);
+
+    /// <inheritdoc />
     public bool WantsCommit(Guid id) => queued.TryGetValue(id, out bool commits) && commits;
 
     /// <inheritdoc />
     public bool TakeLegacyPause(Guid id) => paused.TryRemove(id, out _);
 
     /// <inheritdoc />
-    public void Forget(Guid id) => queued.TryRemove(id, out _);
+    public void Forget(Guid id)
+    {
+        queued.TryRemove(id, out _);
+        ahead.TryRemove(id, out _);
+    }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedInput>> List(Guid id, CancellationToken cancellation)
@@ -184,7 +211,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
         {
             IReadOnlyList<SavedInput> stored = Track(id, await Load(id, cancellation));
 
-            if (Newest(stored).FirstOrDefault(input => input.IsQueued) is not { } next)
+            if (Newest(stored).FirstOrDefault(input => input.IsQueued) is not { IsLoop: false } next)
             {
                 return false;
             }
@@ -267,9 +294,62 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
             SavedInput moved = queue[index];
             queue.RemoveAt(index);
             queue.Insert((int)Math.Clamp((long)index + offset, 0, queue.Count), moved);
+
+            // Taking up to -1, which is what is found where there is no next run, takes nothing.
+            if (queue.Take(queue.FindIndex(input => input.IsLoop)).Any(input => input.Repeat is not null))
+            {
+                throw new RequestException("Only one loop runs at a time, so a repeated input waits behind the one that runs.");
+            }
+
             IReadOnlyList<SavedInput> saved = [.. queue, .. stored.Where(input => !input.IsQueued)];
             await store.SaveInputs(id, saved, cancellation);
             return Publish(id, Current(id, Track(id, saved)));
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task PlaceLoop(Guid id, Func<SavedInput?> next, CancellationToken cancellation)
+    {
+        await workspaces.Get(id, cancellation);
+        SemaphoreSlim gate = Gate(id);
+        await gate.WaitAsync(cancellation);
+
+        try
+        {
+            List<SavedInput> stored = [.. Newest(await Load(id, cancellation))];
+            int index = stored.FindIndex(input => input.IsLoop);
+            SavedInput? run = next() is { } wanted ? wanted with { IsQueued = true, IsLoop = true } : null;
+
+            if (run is not null && index >= 0)
+            {
+                run = run with { Id = stored[index].Id, Time = stored[index].Time };
+            }
+
+            if (run is null ? index < 0 : index >= 0 && JsonSerializer.Serialize(run) == JsonSerializer.Serialize(stored[index]))
+            {
+                Track(id, stored);
+                return;
+            }
+
+            if (run is null)
+            {
+                stored.RemoveAt(index);
+            }
+            else if (index < 0)
+            {
+                stored.Insert(0, run);
+            }
+            else
+            {
+                stored[index] = run;
+            }
+
+            await store.SaveInputs(id, stored, cancellation);
+            Publish(id, Current(id, Track(id, stored)));
         }
         finally
         {
@@ -305,7 +385,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
 
             SavedInput? old = index < 0 ? null : stored[index];
 
-            if (isQueued && old?.IsQueued != true && stored.Count(entry => entry.IsQueued) >= maxEntries)
+            if (isQueued && old?.IsQueued != true && stored.Count(entry => entry is { IsQueued: true, IsLoop: false }) >= maxEntries)
             {
                 throw new RequestException($"{maxEntries} inputs are queued already.");
             }
@@ -318,6 +398,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
                 Parts = parts,
                 Repeat = input.Repeat is { } repeat ? repeat with { Prompt = input.Text, Parts = parts, AutoCommit = input.AutoCommit, CommitAtEnd = input.AutoCommit && repeat.CommitAtEnd } : null,
                 IsQueued = isQueued,
+                IsLoop = false,
                 // Whoever queues it is who it is sent for, which rewording one that is queued already does not change.
                 Sender = old?.IsQueued == true ? old.Sender : isQueued ? senders?.Current.FirstOrDefault()?.Guest : null
             };
@@ -334,6 +415,16 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
             {
                 stored.RemoveAt(index);
                 stored.Insert(stored.FindLastIndex(other => other.IsQueued) + 1, entry);
+            }
+
+            int loop = stored.FindIndex(other => other.IsLoop);
+            int place = stored.FindIndex(other => other.Id == entry.Id);
+
+            // Only one loop runs at a time, so a repeated input waits behind the one that runs.
+            if (entry is { IsQueued: true, Repeat: not null } && place < loop)
+            {
+                stored.RemoveAt(place);
+                stored.Insert(loop, entry);
             }
 
             IReadOnlyList<SavedInput> saved = Trim(Newest(stored), entry.Id);
@@ -436,13 +527,22 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
 
     private IReadOnlyList<SavedInput> Track(Guid id, IReadOnlyList<SavedInput> stored)
     {
-        if (stored.Any(input => input.IsQueued))
+        if (stored.Any(input => input is { IsQueued: true, IsLoop: false }))
         {
-            queued[id] = stored.Any(input => input.IsQueued && input.AutoCommit);
+            queued[id] = stored.Any(input => input is { IsQueued: true, IsLoop: false, AutoCommit: true });
         }
         else
         {
             queued.TryRemove(id, out _);
+        }
+
+        if (stored.Any(input => input.IsLoop) && stored.Where(input => input.IsQueued).TakeWhile(input => !input.IsLoop).Any())
+        {
+            ahead[id] = 0;
+        }
+        else
+        {
+            ahead.TryRemove(id, out _);
         }
 
         return stored;

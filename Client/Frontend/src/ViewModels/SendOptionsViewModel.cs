@@ -304,7 +304,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public string UnavailableNote => startsChange ? string.Empty : string.Join('\n', new[]
     {
         chat.BlockReason is { Length: > 0 } reason ? $"This chat cannot take it now: {char.ToLowerInvariant(reason[0])}{reason[1..]}." : null,
-        isLooping() ? "A loop already runs, so a new one can only be queued." : null,
+        isLooping() && stored?.IsLoop != true ? "A loop already runs, so a new one can only be queued." : null,
         HasFiles && IsRemote ? "Attached files cannot be sent to another server." : null
     }.OfType<string>());
 

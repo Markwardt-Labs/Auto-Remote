@@ -500,6 +500,91 @@ public sealed class SavedInputsTests
         Assert.Equal([("next", true), ("late", false)], (await inputs.List(id, CancellationToken.None)).Select(input => (input.Text, input.IsQueued)).ToList());
     }
 
+    [Fact]
+    public async Task PlaceLoop_PutsTheNextRunFirstAndThenChangesItWhereItStands()
+    {
+        await Queue(id, "first", false);
+        published.Clear();
+
+        await Place("round");
+        SavedInput placed = stored[0];
+        Assert.Equal(("round", true, true), (placed.Text, placed.IsLoop, placed.IsQueued));
+        await inputs.Move(id, placed.Id, 1, CancellationToken.None);
+        published.Clear();
+
+        await Place("round");
+        Assert.Empty(published);
+
+        await Place("changed");
+        Assert.Equal(["first", "changed"], stored.Select(input => input.Text).ToList());
+        Assert.Equal((placed.Id, placed.Time), (stored[1].Id, stored[1].Time));
+        Assert.Single(published);
+
+        await Place(null);
+        await Place(null);
+        Assert.Equal(["first"], stored.Select(input => input.Text).ToList());
+        Assert.Equal(2, published.Count);
+    }
+
+    [Fact]
+    public async Task TheNextRunOfALoop_IsNotSentNorCountedAndHoldsWhatIsBehindIt()
+    {
+        await Place("round");
+        Assert.False(inputs.HasQueued(id));
+        Assert.False(inputs.WantsCommit(id));
+        Assert.Empty(inputs.Waiting);
+
+        SavedInput behind = (await Queue(id, "behind", true))[1];
+
+        Assert.True(inputs.HasQueued(id));
+        Assert.False(inputs.IsAhead(id));
+        Assert.False(await inputs.SendNext(id, _ => Task.FromResult(true), CancellationToken.None));
+        Assert.Equal(["round", "behind"], stored.Select(input => input.Text).ToList());
+
+        await inputs.Move(id, behind.Id, -1, CancellationToken.None);
+
+        Assert.True(inputs.IsAhead(id));
+        Assert.True(await inputs.SendNext(id, _ => Task.FromResult(true), CancellationToken.None));
+        Assert.False(inputs.IsAhead(id));
+        Assert.Equal(["round"], stored.Select(input => input.Text).ToList());
+    }
+
+    [Fact]
+    public async Task ARepeatedInput_GoesNoFurtherAheadThanRightBehindTheNextRunOfTheLoopThatRuns()
+    {
+        await Place("round");
+        SavedInput once = (await Queue(id, "once", true))[1];
+        IReadOnlyList<SavedInput> queued = await inputs.Queue(id, new InputOptions { Text = "again", Repeat = new LoopSettings { Prompt = "again" } }, null, CancellationToken.None);
+        Guid run = queued[0].Id;
+        Guid again = queued[2].Id;
+
+        // Ahead of the run directly, or by taking the run past it.
+        await Assert.ThrowsAsync<RequestException>(() => inputs.Move(id, again, -2, CancellationToken.None));
+        await inputs.Move(id, again, -1, CancellationToken.None);
+        await Assert.ThrowsAsync<RequestException>(() => inputs.Move(id, run, 1, CancellationToken.None));
+        Assert.Equal(["round", "again", "once"], stored.Select(input => input.Text).ToList());
+
+        await inputs.Move(id, once.Id, -2, CancellationToken.None);
+        IReadOnlyList<SavedInput> repeated = await inputs.Queue(id, new InputOptions { Text = "once repeated", Repeat = new LoopSettings { Prompt = "once repeated" } }, once.Id, CancellationToken.None);
+
+        Assert.Equal(["round", "once repeated", "again"], repeated.Select(input => input.Text).ToList());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheNextRunThatIsQueuedOrKeptAsSomethingElse_IsNoLongerTheLoops(bool queue)
+    {
+        await Place("round");
+        InputOptions other = new() { Text = "once" };
+
+        IReadOnlyList<SavedInput> saved = queue ? await inputs.Queue(id, other, stored[0].Id, CancellationToken.None) : await inputs.Save(id, other, stored[0].Id, CancellationToken.None);
+
+        Assert.Equal(("once", queue, false), (saved.Single().Text, saved.Single().IsQueued, saved.Single().IsLoop));
+    }
+
+    private Task Place(string? text) => inputs.PlaceLoop(id, () => text is null ? null : new SavedInput { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow, Repeat = new LoopSettings { Prompt = text } }, CancellationToken.None);
+
     private Task<IReadOnlyList<SavedInput>> Queue(Guid workspace, string text, bool commit) => inputs.Queue(workspace, new InputOptions { Text = text, AutoCommit = commit }, null, CancellationToken.None);
 
     private Task<IReadOnlyList<SavedInput>> Save(Guid workspace, string text, bool commit) => inputs.Save(workspace, new InputOptions { Text = text, AutoCommit = commit }, null, CancellationToken.None);

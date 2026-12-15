@@ -50,6 +50,12 @@ public sealed record SavedInput
     public bool IsQueued { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the entry is the next run of the loop that runs, which stands in the queue like any queued input: what is ahead of it is sent before that run, and what is behind it waits for the loop to end. Changing the entry changes the loop, and removing it cancels the loop. Omitted when <see langword="false" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsLoop { get; init; }
+
+    /// <summary>
     /// Gets why a recording could not be turned into text, or <see langword="null" /> for every other entry. The entry only goes away when discarded.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

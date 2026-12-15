@@ -49,16 +49,9 @@ internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail =
     public bool HasRun => Run.Length > 0;
 
     /// <summary>
-    /// Gets how the input is repeated once it runs, or an empty text when it is sent once.
+    /// Gets how the input is repeated once it runs, or that it is the next run of the loop that runs, or an empty text when it is sent once.
     /// </summary>
-    public string Repeat => Input.Repeat is not { } repeat ? string.Empty : repeat.Condition switch
-    {
-        LoopCondition.UntilTime when repeat.Until is { } until => $"Repeats · until {until.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)}",
-        LoopCondition.ForDuration when repeat.DurationSeconds is { } seconds => $"Repeats · {Length(seconds)}",
-        LoopCondition.Runs when repeat.Runs is { } runs => $"Repeats · {runs} {(runs == 1 ? "run" : "runs")}",
-        LoopCondition.UntilWindow => $"Repeats · until {repeat.Window} {repeat.Percent:0.#}%",
-        _ => "Repeats"
-    };
+    public string Repeat => Input.Repeat is not { } repeat ? string.Empty : string.Join(" · ", new[] { Input.IsLoop ? "Next run of the loop" : "Repeats", Ends(repeat) }.OfType<string>());
 
     /// <summary>
     /// Gets a value indicating whether the input is repeated.
@@ -69,6 +62,16 @@ internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail =
     /// Gets a value indicating whether there is anything to say about why it waits.
     /// </summary>
     public bool HasDetail => Detail.Length > 0;
+
+    // What ends the loop by itself, or null when nothing does.
+    private string? Ends(LoopSettings repeat) => repeat.Condition switch
+    {
+        LoopCondition.UntilTime when repeat.Until is { } until => $"until {until.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)}",
+        LoopCondition.ForDuration when repeat.DurationSeconds is { } seconds => Length(seconds),
+        LoopCondition.Runs when repeat.Runs is { } runs => $"{runs} {(runs == 1 ? "run" : "runs")}",
+        LoopCondition.UntilWindow => $"until {repeat.Window} {repeat.Percent:0.#}%",
+        _ => null
+    };
 
     private string Length(int seconds) => string.Join(' ', new[]
     {

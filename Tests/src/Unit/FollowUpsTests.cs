@@ -134,13 +134,30 @@ public sealed class FollowUpsTests : IAsyncLifetime
         temp.Dispose();
     }
 
-    private FollowUps Create()
+    private FollowUps Create(IWorkspaceLoops? looping = null)
     {
         automation = new AutomationStore();
-        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, loops.Object, guard.Object, events, journal, automation, new FailureKinds(), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10), null, null, _ => updating);
+        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, looping ?? loops.Object, guard.Object, events, journal, automation, new FailureKinds(), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10), null, null, _ => updating);
     }
 
     private Task Open() => followUps.Open(temp.Path, stopping.Token);
+
+    // Follows the workspace with loops that run for real, so their runs and the queued inputs take their turns.
+    private async Task<WorkspaceLoops> OpenWithLoops()
+    {
+        prompts.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Returns((Guid _, string text, bool _, CancellationToken _) =>
+        {
+            Take(text, null);
+            return Task.CompletedTask;
+        });
+        WorkspaceLoops real = new(workspaces.Object, prompts.Object, activity, Mock.Of<IUsageService>(), events, TimeSpan.FromMilliseconds(10), following: () => followUps, inputs: savedInputs);
+        followUps = Create(real);
+        await Open();
+        await real.Open(temp.Path, stopping.Token);
+        return real;
+    }
+
+    private async Task<IReadOnlyList<(string Text, bool IsLoop)>> Stored() => [.. (await savedInputs.List(workspace.Id, CancellationToken.None)).Select(input => (input.Text, input.IsLoop))];
 
     private void Log(string line)
     {
@@ -551,6 +568,65 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Until(() => Sent().Count == 1);
 
         Assert.Equal(["after"], Sent());
+    }
+
+    [Fact]
+    public async Task AnInputMovedAheadOfALoopsNextRun_IsSentAfterTheRunUnderWayAndBeforeTheNext()
+    {
+        WorkspaceLoops real = await OpenWithLoops();
+        await real.Start(workspace.Id, new LoopSettings { Prompt = "round", Condition = LoopCondition.Runs, Runs = 3 }, CancellationToken.None);
+        await Until(() => Sent().Count == 1);
+        await Queue("after", false);
+        IReadOnlyList<SavedInput> queued = await Queue("between", false);
+        Assert.Equal([("round", true), ("after", false), ("between", false)], await Stored());
+
+        await savedInputs.Move(workspace.Id, queued.Single(input => input.Text == "between").Id, -2, CancellationToken.None);
+        await Task.Delay(100);
+        Assert.Equal(["round"], Sent());
+
+        End();
+        await Until(() => Sent().Count == 2);
+        await Task.Delay(100);
+        Assert.Equal(["round", "between"], Sent());
+        Assert.Equal([("round", true), ("after", false)], await Stored());
+
+        End();
+        await Until(() => Sent().Count == 3);
+        await Task.Delay(100);
+        Assert.Equal(["round", "between", "round"], Sent());
+
+        End();
+        await Until(() => Sent().Count == 4);
+        // The last run has nothing to come after it.
+        await Until(() => inputs.All(input => !input.IsLoop));
+        Assert.Equal([("after", false)], await Stored());
+
+        End();
+        await Until(() => Sent().Count == 5);
+        Assert.Equal(["round", "between", "round", "round", "after"], Sent());
+        Assert.Null(real.Get(workspace.Id));
+    }
+
+    [Fact]
+    public async Task AQueuedInputThatIsRepeated_LeavesItsNextRunAheadOfWhatWasQueuedBehindIt()
+    {
+        await OpenWithLoops();
+        activity.TryEnter(workspace.Id, WorkspaceState.Managing);
+        await followUps.Queue(workspace.Id, new InputOptions { Text = "expand", AutoCommit = false, Repeat = new LoopSettings { Prompt = "expand", Condition = LoopCondition.Runs, Runs = 2 } }, null, CancellationToken.None);
+        await Queue("after", false);
+        activity.Leave(workspace.Id, WorkspaceState.Managing);
+
+        await Until(() => Sent().Count == 1);
+        await Until(() => inputs.Any(input => input.IsLoop));
+        Assert.Equal([("expand", true), ("after", false)], await Stored());
+
+        End();
+        await Until(() => Sent().Count == 2);
+        await Until(() => inputs.All(input => !input.IsLoop));
+        End();
+        await Until(() => Sent().Count == 3);
+
+        Assert.Equal(["expand", "expand", "after"], Sent());
     }
 
     [Fact]

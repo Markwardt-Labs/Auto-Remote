@@ -11,7 +11,7 @@ public sealed record AgendaItem
     public required AgendaKind Kind { get; init; }
 
     /// <summary>
-    /// Gets what it is about: the saved input of a queued item, or what a bring-in brings in.
+    /// Gets what it is about: the saved input of a queued item or of the next run of a loop, or what a bring-in brings in.
     /// </summary>
     public Guid? Id { get; init; }
 

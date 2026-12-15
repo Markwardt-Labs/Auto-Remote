@@ -97,6 +97,21 @@ public sealed class AgendaServiceTests
     }
 
     [Fact]
+    public async Task TheNextRunOfALoop_StandsWhereItIsQueuedAndWhatIsBehindItWaitsForTheLoop()
+    {
+        SavedInput run = Queued("review") with { IsLoop = true };
+        inputs = [Queued("ahead"), run, Queued("behind"), Queued("last")];
+        loop = Loop() with { IsRunning = true };
+
+        Agenda current = await Get();
+
+        Assert.Equal([AgendaKind.Queued, AgendaKind.Loop, AgendaKind.Queued, AgendaKind.Queued], current.Items.Select(item => item.Kind).ToList());
+        Assert.Equal([null, "After this run", "After the loop ends", null], current.Items.Select(item => item.Waiting).ToList());
+        Assert.Equal((run.Id, loop.NextRunAt), (current.Items[1].Id, current.Items[1].At));
+        Assert.Equal("3 up next", current.Status);
+    }
+
+    [Fact]
     public async Task AChatThatTheUserPaused_SaysSoAndKeepsWhatWaitsHeld()
     {
         state = state with { IsStopped = true, IsPaused = true };

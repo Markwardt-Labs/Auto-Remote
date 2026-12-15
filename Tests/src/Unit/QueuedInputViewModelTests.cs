@@ -81,6 +81,29 @@ public sealed class QueuedInputViewModelTests
     }
 
     [Fact]
+    public async Task TheNextRunOfALoop_IsAQueuedInputThatARepeatedOneDoesNotPass()
+    {
+        await Started();
+        SavedInput run = Input("round", true) with { IsLoop = true, Repeat = new LoopSettings { Prompt = "round", Condition = LoopCondition.Runs, Runs = 3 } };
+        SavedInput again = Input("again", true) with { Repeat = new LoopSettings { Prompt = "again" } };
+        SavedInput once = Input("once", true);
+        Told(Pending(Item(AgendaKind.Loop, "Loop: round", run.Id) with { Waiting = "After this run" }));
+
+        Saved(run, again, once);
+
+        Assert.Equal(["round", "again", "once"], Queue());
+        List<StoredInputRowViewModel> rows = [.. Chat.QueueRows.Cast<StoredInputRowViewModel>()];
+        Assert.Equal(["Next run of the loop · 3 runs", "Repeats", string.Empty], rows.Select(row => row.Repeat));
+        Assert.Equal("After this run", rows[0].Detail);
+        // Neither the run nor the repeated input behind it can change places.
+        Assert.Equal([(false, false), (false, true), (true, false)], rows.Select(row => (row.Place!.CanMoveUp, row.Place.CanMoveDown)).ToList());
+
+        Chat.AskDeleteSavedInputCommand.Execute(run);
+
+        Assert.Equal("Delete the next run of the loop? This cancels the loop.", Chat.DeleteQuestion);
+    }
+
+    [Fact]
     public async Task TypedInput_IsSentAsEverAndQueuedWithAutoCommitOn()
     {
         await Started();

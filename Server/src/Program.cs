@@ -78,7 +78,7 @@ internal static class Program
         IWindowGuard guard = new UpdateGuard(windows, updates);
         IServerUpdater updater = new ServerUpdater(info, feed, installer, restart, updates);
         IIsolationConfigurator isolationConfigurator = new IsolationConfigurator(new CommandRunner(), isolation, new SetupPlan(), new SystemInfo(), updates, restart);
-        IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots, credits, senders);
+        IWorkspaceLoops loops = new WorkspaceLoops(workspaces, prompts, activity, usage, events, null, null, guard, queue, id => integrations?.IsDelivering(id) == true || bringIns?.IsDelivering(id) == true, () => followUps, snapshots, credits, senders, savedInputs);
         ISwarmBook swarmBook = new SwarmBook(events, new ISwarmIdentity.Factory());
         ISwarmCourier courier = new SwarmCourier(swarmBook, new SwarmSealer());
         ISwarmRepository repository = new SwarmRepository(git);

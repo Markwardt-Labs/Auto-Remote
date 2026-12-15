@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Schedules what a workspace does by itself and follows its work. Each chat does one thing at a time, in this order: the commit of work that ended, work that is tried again, bringing in other work, the runs of a loop and the queued inputs. A loop holds the queue until it ends, and a queued input that is repeated starts one when its turn comes. The AI is trusted: nothing waits for approval and work it could not finish holds nothing else up. Only the user's stop does, and an error, either of which holds everything until the user resumes it.
+/// Schedules what a workspace does by itself and follows its work. Each chat does one thing at a time, in this order: the commit of work that ended, work that is tried again, bringing in other work, and the queued inputs. The next run of a loop stands among the queued inputs, so what is ahead of it is sent before that run and what is behind it waits for the loop to end, and a queued input that is repeated starts a loop when its turn comes. The AI is trusted: nothing waits for approval and work it could not finish holds nothing else up. Only the user's stop does, and an error, either of which holds everything until the user resumes it.
 /// </summary>
 internal interface IFollowUps : IWorkCompletion
 {
@@ -2303,7 +2303,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     await Attend(id, () => LookAround(id));
                 }
 
-                // A commit that is due goes first, then work that is tried again, then the queued inputs, which a loop holds until it ends.
+                // A commit that is due goes first, then work that is tried again, then the queued inputs, of which a loop holds those behind its next run.
                 foreach (Guid id in due)
                 {
                     await Attend(id, () => CommitWhenOver(id));
@@ -2568,7 +2568,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         bool Wanted()
         {
-            if (loops.Get(id) is not null)
+            if (loops.Get(id) is not null && !savedInputs.IsAhead(id))
             {
                 return false;
             }

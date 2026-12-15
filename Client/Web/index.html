@@ -849,15 +849,16 @@ function sessionName(text, taken) {
   return candidate;
 }
 
-// What a stored input that starts a loop says about how long it goes on.
-function repeatLine(repeat) {
+// What a stored input that starts a loop, or is the next run of one, says about how long it goes on.
+function repeatLine(repeat, next) {
   const ends = {
     UntilTime: () => `until ${new Date(repeat.until).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`,
     ForDuration: () => [[Math.floor(repeat.durationSeconds / 3600), "h"], [Math.floor(repeat.durationSeconds % 3600 / 60), "min"]].filter(([count]) => count > 0).map(([count, unit]) => `${count} ${unit}`).join(" ") || "0 min",
     Runs: () => `${repeat.runs} run${repeat.runs === 1 ? "" : "s"}`,
     UntilWindow: () => `until ${repeat.window} ${repeat.percent}%`
   }[repeat.condition];
-  return ends ? `Repeats · ${ends()}` : "Repeats";
+  const name = next ? "Next run of the loop" : "Repeats";
+  return ends ? `${name} · ${ends()}` : name;
 }
 
 // How often a loop runs and when it ends by itself, for Send Options and the editor of a running loop, which shows what that one runs with.
@@ -4882,7 +4883,7 @@ class WorkspaceView {
       const reason = this.blockReason();
       unavailable.textContent = startsChange ? "" : [
         reason ? `This chat cannot take it now: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : null,
-        this.loop !== null ? "A loop already runs, so a new one can only be queued." : null,
+        this.loop !== null && !entry?.isLoop ? "A loop already runs, so a new one can only be queued." : null,
         filed && forking && runOn.value !== "" ? "Attached files cannot be sent to another server." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
@@ -6330,7 +6331,7 @@ class WorkspaceView {
         parts.body ? h("div", { class: "stored-text" }, parts.body) : null,
         parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null,
         runLabel(parts.run) ? h("div", { class: "stored-run" }, runLabel(parts.run)) : null,
-        entry.repeat ? h("div", { class: "stored-repeat" }, repeatLine(entry.repeat)) : null);
+        entry.repeat ? h("div", { class: "stored-repeat" }, repeatLine(entry.repeat, entry.isLoop)) : null);
     } else {
       content = h("div", { class: "stored-pending" },
         entry.isConverting ? h("div", { class: "muted" }, "Turning speech into text...") : h("div", { class: "error" }, entry.error),
@@ -6342,8 +6343,8 @@ class WorkspaceView {
       h("div", { class: "stored-foot" },
         h("div", { class: "stored-meta" }, when, entry.sender ? h("div", { class: "sender" }, entry.sender.name) : null, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
         h("div", { class: "stored-actions" },
-          place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || place.first, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
-          place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || place.last, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
+          place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || !place.up, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
+          place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || !place.down, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
           h("button", { class: "flat icon delete", title: "Delete", disabled: delegated, onclick: () => this.askDelete(entry) }, icon("trash")))));
   }
 
@@ -6383,11 +6384,15 @@ class WorkspaceView {
   // The queued inputs come from their own list, which is the first to know of a change, and the agenda says why they wait. What else the workspace does by itself stands before or after them.
   queueCards() {
     const items = this.agenda.items;
-    const waits = new Map(items.filter(item => item.kind === "Queued").map(item => [item.id, this.waitText(item)]));
+    const waits = new Map(items.filter(item => (item.kind === "Queued" || item.kind === "Loop") && item.id).map(item => [item.id, this.waitText(item)]));
     const after = ["LocalAi"];
+    // A loop whose next run is one of the queued inputs shows as that.
+    const placed = this.queuedInputs().some(entry => entry.isLoop);
+    // Only one loop runs at a time, so a repeated input does not go ahead of the next run of the one that runs.
+    const passes = (later, earlier) => !!earlier.isLoop && !!later.repeat;
     return [
-      ...items.filter(item => item.kind !== "Queued" && !after.includes(item.kind)).map(item => this.automaticCard(item)),
-      ...this.queuedInputs().map((entry, index, all) => this.storedCard(entry, waits.get(entry.id) ?? "", { first: index === 0, last: index === all.length - 1 })),
+      ...items.filter(item => item.kind !== "Queued" && !after.includes(item.kind) && !(item.kind === "Loop" && (placed || item.id))).map(item => this.automaticCard(item)),
+      ...this.queuedInputs().map((entry, index, all) => this.storedCard(entry, waits.get(entry.id) ?? "", { up: index > 0 && !passes(entry, all[index - 1]), down: index < all.length - 1 && !passes(all[index + 1], entry) })),
       ...items.filter(item => after.includes(item.kind)).map(item => this.automaticCard(item))];
   }
 
@@ -6409,7 +6414,7 @@ class WorkspaceView {
     const queue = this.queueCards();
     const drafts = this.drafts();
     const deleting = this.deletingInput;
-    const question = !deleting ? "" : deleting.isQueued ? "Delete this queued input? It will not be sent." : deleting.isConverting || deleting.error ? "Delete this recording? Its text is not kept." : "Delete this draft? This cannot be undone.";
+    const question = !deleting ? "" : deleting.isLoop ? "Delete the next run of the loop? This cancels the loop." : deleting.isQueued ? "Delete this queued input? It will not be sent." : deleting.isConverting || deleting.error ? "Delete this recording? Its text is not kept." : "Delete this draft? This cannot be undone.";
 
     const built = [
       h("div", { class: "head" }, h("h3", { class: "serif" }, "Stored Inputs"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),

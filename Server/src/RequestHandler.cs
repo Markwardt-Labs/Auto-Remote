@@ -710,7 +710,18 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.DiscardSavedInput:
                 Guid discarded = request.InputId ?? throw new RequestException("The request needs a saved input.");
                 string? gone = await TextOf(RequireWorkspace(request), discarded, cancellation);
-                IReadOnlyList<SavedInput> remaining = await savedInputs.Discard(RequireWorkspace(request), discarded, cancellation);
+                IReadOnlyList<SavedInput> remaining;
+
+                if (await IsNextRun(RequireWorkspace(request), discarded, cancellation))
+                {
+                    await CancelLoop(RequireWorkspace(request), owner);
+                    remaining = await savedInputs.List(RequireWorkspace(request), cancellation);
+                }
+                else
+                {
+                    remaining = await savedInputs.Discard(RequireWorkspace(request), discarded, cancellation);
+                }
+
                 followUps.Reconsider(RequireWorkspace(request));
                 await Release(gone);
                 return new RemoteResponse { Id = 0, SavedInputs = remaining };
@@ -867,7 +878,16 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 InputOptions drafted = Options(request, request.Text ?? string.Empty);
                 RequireFiles(drafted.Text);
                 string? rewritten = await TextOf(RequireWorkspace(request), request.InputId, cancellation);
+                bool wasNextRun = await IsNextRun(RequireWorkspace(request), request.InputId, cancellation);
                 IReadOnlyList<SavedInput> drafts = await savedInputs.Save(RequireWorkspace(request), drafted, request.InputId, cancellation);
+
+                // Kept as a draft, it is no longer the next run of anything.
+                if (wasNextRun)
+                {
+                    await CancelLoop(RequireWorkspace(request), owner);
+                    drafts = await savedInputs.List(RequireWorkspace(request), cancellation);
+                }
+
                 followUps.Reconsider(RequireWorkspace(request));
                 await Release(rewritten);
                 return new RemoteResponse { Id = 0, SavedInputs = drafts };
@@ -1266,8 +1286,27 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
 
         string? old = await TextOf(id, request.InputId, cancellation);
+        bool wasNextRun = await IsNextRun(id, request.InputId, cancellation);
+
+        // The next run of a loop that is still repeated is changed by changing the loop, which keeps its place.
+        if (wasNextRun && input.Repeat is { } changed)
+        {
+            IReadOnlyList<PromptPart>? parts = PromptPart.Kept(input.Text, input.Parts);
+            LoopSettings settings = changed with { Prompt = input.Text, Parts = parts, AutoCommit = input.AutoCommit, CommitAtEnd = input.AutoCommit && changed.CommitAtEnd };
+            await WithLoop(id, Requester(owner), false, () => loops.Update(id, settings, null, cancellation));
+            await Release(old);
+            return await savedInputs.List(id, cancellation);
+        }
+
         IReadOnlyList<SavedInput> waiting = await followUps.Queue(id, input, request.InputId, cancellation);
         await Release(old);
+
+        // Sent once, it is no longer the next run of anything.
+        if (wasNextRun)
+        {
+            await CancelLoop(id, owner);
+            waiting = await savedInputs.List(id, cancellation);
+        }
 
         if (request.InputId is { } replaced && credits is not null)
         {
@@ -1283,6 +1322,18 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         {
             attachments?.Require(prompt);
         }
+    }
+
+    // Whether a stored input is the next run of the loop that runs, which changes and goes with the loop.
+    private async Task<bool> IsNextRun(Guid id, Guid? inputId, CancellationToken cancellation)
+        => inputId is not null && loops.Get(id) is not null && (await savedInputs.List(id, cancellation)).Any(input => input.Id == inputId && input.IsLoop);
+
+    // What removing the next run or making it something else does to its loop, recorded as cancelling it.
+    private async Task CancelLoop(Guid id, object owner)
+    {
+        Action? record = records?.Prepare(new RemoteRequest { Id = 0, Command = RemoteCommand.CancelLoop, WorkspaceId = id }, Requester(owner));
+        await loops.CancelShown(id, null);
+        record?.Invoke();
     }
 
     // What a stored input says before it is changed or removed, which tells what files it may give up.

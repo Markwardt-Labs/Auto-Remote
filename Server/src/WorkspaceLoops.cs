@@ -24,7 +24,7 @@ internal interface IWorkspaceLoops
     Task Check(Guid id, LoopSettings settings, CancellationToken cancellation);
 
     /// <summary>
-    /// Starts a loop in a workspace. The first run starts as soon as the workspace and the AI are free.
+    /// Starts a loop in a workspace and puts its next run first in the queue. A run starts as soon as the workspace and the AI are free and nothing is queued ahead of it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="settings">The prompt, the interval and the condition.</param>
@@ -79,7 +79,7 @@ internal interface IWorkspaceLoops
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null, ICommitCredits? credits = null, ISenderScope? senders = null) : IWorkspaceLoops
+internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null, ICommitCredits? credits = null, ISenderScope? senders = null, ISavedInputs? inputs = null) : IWorkspaceLoops
 {
     private readonly ConcurrentDictionary<Guid, LoopRun> loops = new();
 
@@ -146,6 +146,15 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             {
             }
         }
+
+        // What the queue holds of loops that are gone goes with them.
+        if (inputs is not null)
+        {
+            foreach (WorkspaceInfo workspace in await workspaces.All(cancellation))
+            {
+                await Place(workspace.Id);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -199,6 +208,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
 
         await Keep();
+        // Not waited for, since a loop may be started from the queue while the saved inputs are held.
+        _ = Place(id);
         _ = Run(id, run);
     }
 
@@ -251,6 +262,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
 
         await Keep();
+        await Place(id);
     }
 
     /// <inheritdoc />
@@ -312,23 +324,27 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         if (changed)
         {
             await Keep();
+
+            foreach (Guid id in loops.Keys)
+            {
+                await Place(id);
+            }
         }
     }
 
     /// <inheritdoc />
-    public Task Cancel(Guid id)
+    public async Task Cancel(Guid id)
     {
         if (loops.TryGetValue(id, out LoopRun? run))
         {
             // The workspace is going away or changing under the loop, which is no time to commit.
             End(id, run, null, false);
+            await Place(id);
         }
-
-        return Task.CompletedTask;
     }
 
     /// <inheritdoc />
-    public Task CancelShown(Guid id, DateTimeOffset? startedAt)
+    public async Task CancelShown(Guid id, DateTimeOffset? startedAt)
     {
         lock (telling)
         {
@@ -346,7 +362,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             }
         }
 
-        return Task.CompletedTask;
+        await Place(id);
     }
 
     private string Prompt(LoopSettings settings)
@@ -460,8 +476,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             while (!run.Over)
             {
                 run.LastWindowCheck = DateTimeOffset.MinValue;
-                // A side session waiting to be brought in goes first, and so do a commit and work to try again. Queued inputs wait for the loop to end. A stopped chat and one waiting for delegated tasks wait.
-                string? reason = await Wait(run, () => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && queue?.Get(id) is null && guard?.IsPaused(id) != true && delivering?.Invoke(id) != true && !MustWait(id));
+                // A side session waiting to be brought in goes first, and so do a commit, work to try again and the queued inputs ahead of the run. A stopped chat and one waiting for delegated tasks wait.
+                string? reason = await Wait(run, () => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && queue?.Get(id) is null && guard?.IsPaused(id) != true && delivering?.Invoke(id) != true && !MustWait(id) && inputs?.IsAhead(id) != true);
 
                 if (run.Over || reason is not null)
                 {
@@ -484,6 +500,12 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 if (run.Over)
                 {
                     return;
+                }
+
+                // An input may have been moved ahead of the run while the usage limit was asked about.
+                if (inputs?.IsAhead(id) == true)
+                {
+                    continue;
                 }
 
                 revision = run.Revision;
@@ -647,6 +669,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 run.Counted = true;
                 Announce(id, run);
                 await Keep();
+                await Place(id);
                 int gone = 0;
 
                 // The run is over once what follows the work says so, which is after its commit.
@@ -669,6 +692,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     run.Counted = false;
                     Interlocked.Decrement(ref run.Runs);
                     Turn(id, run, false);
+                    await Place(id);
                     await Task.Delay(poll);
                     continue;
                 }
@@ -849,8 +873,40 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             _ = queue?.CancelLoop(id);
             prompts.Hold(id, false);
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Text = reason });
+            _ = Place(id);
             return true;
         }
+    }
+
+    // Keeps the entry of the next run in the queue as the loop is by the time it is written, whoever asked last.
+    private async Task Place(Guid id)
+    {
+        if (inputs is null || stopping.IsCancellationRequested)
+        {
+            return;
+        }
+
+        try
+        {
+            await inputs.PlaceLoop(id, () => NextRun(id), CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    // Null when no loop runs, or the last of the runs it is to make has started.
+    private SavedInput? NextRun(Guid id)
+    {
+        if (!loops.TryGetValue(id, out LoopRun? run))
+        {
+            return null;
+        }
+
+        LoopSettings settings = run.Settings;
+        return settings.Condition == LoopCondition.Runs && Volatile.Read(ref run.Runs) >= settings.Runs
+            ? null
+            : new SavedInput { Id = Guid.NewGuid(), Text = settings.Prompt, Time = run.StartedAt, AutoCommit = settings.AutoCommit, Parts = settings.Parts, Repeat = settings, Sender = credits?.LoopSender(id) };
     }
 
     private sealed class LoopRun(Guid workspaceId, LoopSettings initial, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)

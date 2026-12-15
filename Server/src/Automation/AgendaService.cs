@@ -67,19 +67,29 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
             items.Add(new AgendaItem { Kind = AgendaKind.DelegatedResults, Title = "Results of delegated tasks", Waiting = "The tasks are still under way" });
         }
 
-        if (loop is not null)
+        IReadOnlyList<SavedInput> waiting = savedInputs.HasQueued(id) || loop is not null ? [.. (await savedInputs.List(id, cancellation)).Where(input => input.IsQueued)] : [];
+        // A loop whose next run is not in the queue, which the one making its last run has none of, goes before all of it.
+        bool holds = loop is not null && !waiting.Any(input => input.IsLoop);
+
+        if (holds)
         {
-            items.Add(new AgendaItem { Kind = AgendaKind.Loop, Title = $"Loop: {Title(loop.Settings.Prompt)}", At = loop.NextRunAt });
+            items.Add(new AgendaItem { Kind = AgendaKind.Loop, Title = $"Loop: {Title(loop!.Settings.Prompt)}", At = loop.NextRunAt });
         }
 
-        if (savedInputs.HasQueued(id))
-        {
-            bool first = true;
+        bool first = true;
 
-            foreach (SavedInput input in (await savedInputs.List(id, cancellation)).Where(input => input.IsQueued))
+        foreach (SavedInput input in waiting)
+        {
+            if (!input.IsLoop)
             {
-                items.Add(new AgendaItem { Kind = AgendaKind.Queued, Id = input.Id, Title = Title(input.Text), AutoCommit = input.AutoCommit, Waiting = first ? state.HoldReason ?? (loop is null ? null : "After the loop ends") : null, At = first ? state.HoldUntil : null });
+                items.Add(new AgendaItem { Kind = AgendaKind.Queued, Id = input.Id, Title = Title(input.Text), AutoCommit = input.AutoCommit, Waiting = (first ? state.HoldReason : null) ?? (holds ? "After the loop ends" : null), At = first ? state.HoldUntil : null });
                 first = false;
+                holds = false;
+            }
+            else if (loop is not null)
+            {
+                items.Add(new AgendaItem { Kind = AgendaKind.Loop, Id = input.Id, Title = $"Loop: {Title(loop.Settings.Prompt)}", Waiting = loop.IsRunning ? "After this run" : null, At = loop.NextRunAt > now ? loop.NextRunAt : null });
+                holds = true;
             }
         }
 
