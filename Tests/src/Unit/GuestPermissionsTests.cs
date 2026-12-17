@@ -109,6 +109,7 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.GitSync)]
     [InlineData(RemoteCommand.GitSetRemote)]
     [InlineData(RemoteCommand.CreateSideSession)]
+    [InlineData(RemoteCommand.Speculate)]
     [InlineData(RemoteCommand.DeleteSideSession)]
     [InlineData(RemoteCommand.IntegrateSideSession)]
     [InlineData(RemoteCommand.GetSessionDiff)]

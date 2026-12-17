@@ -16,6 +16,11 @@ internal enum SubmitMode
     Queue,
 
     /// <summary>
+    /// It is asked in a hidden session whose answer is added to the chat.
+    /// </summary>
+    Speculate,
+
+    /// <summary>
     /// It is kept as a draft.
     /// </summary>
     Draft,

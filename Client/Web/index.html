@@ -198,6 +198,10 @@ details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
 .msg.commit .text { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .msg.auto-pause .bubble, .msg.pause .bubble { border-left-color: var(--warning); }
 .msg.pause .resume-note { margin-top: 4px; }
+.msg.response { margin: 8px 0; }
+.msg.response .bubble { border-left: 3px solid var(--accent); padding: 2px 10px; }
+.msg.response .label { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.msg.response .question { margin: 4px 0; font-size: 12px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .msg.notice { margin: 8px 0; }
 .msg.notice .bubble { border-left: 3px solid var(--warning); padding: 2px 10px; }
 .msg.notice .text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
@@ -2233,6 +2237,7 @@ class Connection {
   gitSync(workspaceId) { return this.request("GitSync", { workspaceId }); }
   // The workspace is on screen here, so no client shows it as finished any longer.
   markOpened(workspaceId) { return this.request("MarkOpened", { workspaceId }); }
+  speculate(workspaceId, start, text) { return this.request("Speculate", { workspaceId, start, text }); }
   createSideSession(workspaceId, name, start, text, bringIn) { return this.request("CreateSideSession", { workspaceId, name, start, text: text || undefined, bringIn }).then(r => r.workspace); }
   renameSideSession(workspaceId, name) { return this.request("RenameSideSession", { workspaceId, name }); }
   setTracking(workspaceId, tracking) { return this.request("SetTracking", { workspaceId, tracking }).then(r => r.workspace ?? r); }
@@ -4803,7 +4808,8 @@ class WorkspaceView {
     });
 
     const usual = () => startsChange || canSendNow() && !this.limitPause ? "Send" : "Queue";
-    const choices = startsChange ? ["Send", "Draft"] : ["Send", "Queue", "Draft", "Fork"];
+    // Only the main session makes the hidden session that answers.
+    const choices = startsChange ? ["Send", "Draft"] : ["Send", "Queue", ...(this.info.side ? [] : ["Speculate"]), "Draft", "Fork"];
     const mode = segments(choices.map(choice => [choice, choice]), entry ? entry.isQueued && !startsChange ? "Queue" : "Draft" : usual(), () => {
       home.dialogError.set(null);
       update();
@@ -4814,7 +4820,7 @@ class WorkspaceView {
       update();
     });
     const repeatField = field("Repeat", repeat.element);
-    const repeats = () => !startsChange && mode.value !== "Fork" && repeat.value === "Repeat";
+    const repeats = () => !startsChange && mode.value !== "Fork" && mode.value !== "Speculate" && repeat.value === "Repeat";
 
     // Kept apart for each choice.
     // A loop commits once when it ends ("Commit") or after each run ("Rounds").
@@ -4858,12 +4864,12 @@ class WorkspaceView {
     let chosenAfterwards = null;
     const afterwards = segments([["Bring", "Bring Into Main"], ["Keep", "Keep Separate"]], "Keep", value => { chosenAfterwards = value; });
     const remoteFields = h("div", { class: "stack tight" }, field("Expected Result (optional)", expected));
-    const newBox = h("div", { class: "stack tight" },
+    const sessionFields = h("div", { class: "stack tight" },
       h("div", { class: "stack tight" }, nameLabel, name),
       field("Run On", runOn),
-      remoteFields,
-      startingField,
-      field("When Done", afterwards.element));
+      remoteFields);
+    const afterwardsField = field("When Done", afterwards.element);
+    const newBox = h("div", { class: "stack tight" }, sessionFields, startingField, afterwardsField);
 
     const confirm = h("button", { class: "primary block confirm-send" });
     let element = null;
@@ -4877,6 +4883,7 @@ class WorkspaceView {
 
       const repeating = repeats();
       const forking = mode.value === "Fork";
+      const speculating = mode.value === "Speculate";
       mode.enable("Send", sendable());
 
       repeat.enable("Repeat", mode.value !== "Send" || canLoopNow());
@@ -4887,16 +4894,18 @@ class WorkspaceView {
         filed && forking && runOn.value !== "" ? "Attached files cannot be sent to another server." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
-      repeatField.hidden = forking || startsChange;
-      doneField.hidden = !repo || forking || startsChange;
+      repeatField.hidden = forking || speculating || startsChange;
+      doneField.hidden = !repo || forking || speculating || startsChange;
       done.show("Rounds", repeating);
       done.set(commits[commitChoice()] ?? "Keep");
       joinsCommit.hidden = !(mode.value === "Send" && !repeating && this.state() === "Working" && this.autoCommitState === "On");
       settings.element.hidden = !repeating;
       capability.disabled = effort.disabled = joinsWork();
       runNote.hidden = !joinsWork();
-      newBox.hidden = !forking;
-      const remote = runOn.value !== "";
+      newBox.hidden = !forking && !speculating;
+      sessionFields.hidden = speculating;
+      afterwardsField.hidden = speculating;
+      const remote = forking && runOn.value !== "";
       nameLabel.textContent = remote ? "Title" : "Name";
       name.placeholder = remote ? "Title" : "Name";
       startingField.hidden = remote;
@@ -4907,6 +4916,7 @@ class WorkspaceView {
       confirm.textContent = {
         Send: startsChange ? "Start Change" : repeating ? "Start Loop" : "Send",
         Queue: "Queue",
+        Speculate: "Speculate",
         Draft: "Save Draft",
         Fork: remote ? "Delegate Task" : "Start Session"
       }[mode.value];
@@ -5047,6 +5057,30 @@ class WorkspaceView {
       home.awaitSession(session, true);
     };
 
+    const ask = async () => {
+      const box = this.input.value;
+      const fromBox = usesBox();
+      const used = taken();
+      const sending = fromBox ? [...this.attachments] : [];
+      const question = prompt();
+      const view = home.opened.get(main.id);
+
+      if (view && !await view.applySettings()) {
+        return fail("The workspace's settings could not be saved.");
+      }
+
+      await this.connection.speculate(main.id, starting.value, question);
+
+      if (fromBox) {
+        this.clearSent(box);
+        this.attachments = this.attachments.filter(attachment => !sending.includes(attachment));
+        this.renderAttachments();
+      }
+
+      used();
+      close();
+    };
+
     const delegate = async () => {
       const title = name.value.trim();
       const box = this.input.value;
@@ -5080,7 +5114,7 @@ class WorkspaceView {
       home.dialogError.set(null);
 
       // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
-      if (!startsChange && !(chosen === "Fork" && runOn.value) && (chosen === "Fork" || repeating || !usesBox())) {
+      if (!startsChange && !(chosen === "Fork" && runOn.value) && (chosen === "Fork" || chosen === "Speculate" || repeating || !usesBox())) {
         running = true;
         confirm.disabled = true;
 
@@ -5141,6 +5175,8 @@ class WorkspaceView {
       try {
         if (chosen === "Queue" || chosen === "Draft") {
           await store(chosen === "Queue", loop);
+        } else if (chosen === "Speculate") {
+          await ask();
         } else if (chosen === "Fork") {
           await (runOn.value ? delegate() : startSession());
         } else {
@@ -5655,7 +5691,7 @@ class WorkspaceView {
   }
 
   reaches(message, wanted) {
-    return message.role === wanted.role && !message.isCommit === !wanted.isCommit && !message.isNotice === !wanted.isNotice && message.text === wanted.text && (!message.time || !wanted.time || message.time === wanted.time);
+    return message.role === wanted.role && !message.isCommit === !wanted.isCommit && !message.isNotice === !wanted.isNotice && !message.isResponse === !wanted.isResponse && message.text === wanted.text && (!message.time || !wanted.time || message.time === wanted.time);
   }
 
   // Work is left out, since it comes and goes with the setting that shows it.
@@ -5728,7 +5764,7 @@ class WorkspaceView {
     this.early = [];
     const hidden = event => event.kind === "MessageAdded" && event.message?.isWork === true && !this.showWork;
     const added = pending.filter(event => event.kind === "MessageAdded" && event.message && !hidden(event)).map(event => event.message);
-    const same = (first, second) => first.role === second.role && !first.isCommit === !second.isCommit && !first.isNotice === !second.isNotice && first.text.trim() === second.text.trim();
+    const same = (first, second) => first.role === second.role && !first.isCommit === !second.isCommit && !first.isNotice === !second.isNotice && !first.isResponse === !second.isResponse && first.text.trim() === second.text.trim();
     const stored = this.messages.filter(message => !message.pending);
     let overlap = Math.min(added.length, stored.length);
 
@@ -6020,7 +6056,7 @@ class WorkspaceView {
 
       const message = event.message;
 
-      if (this.streaming && message.role === "Assistant" && !message.isCommit && !message.isNotice && (message.isThought ? this.streaming.message.isThought === true : !message.isWork && this.streaming.message.isThought !== true)) {
+      if (this.streaming && message.role === "Assistant" && !message.isCommit && !message.isNotice && !message.isResponse && (message.isThought ? this.streaming.message.isThought === true : !message.isWork && this.streaming.message.isThought !== true)) {
         this.messages[this.messages.indexOf(this.streaming.message)] = message;
         this.streaming.element.replaceWith(this.messageElement(message));
         this.streaming = null;
@@ -6077,6 +6113,10 @@ class WorkspaceView {
       const kind = message.isPause ? "pause" : "resume";
       const resume = h("button", { class: "primary resume-note", hidden: true, onclick: () => this.resumeAutomation() }, "Resume");
       return h("div", { class: `msg commit ${kind}` }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon(kind), message.isPause ? "Pause" : "Resume", message.sender ? h("span", { class: "sender" }, message.sender) : null), h("div", { class: "text" }, message.text), ...(message.isPause ? [resume] : []), ...stamp));
+    }
+
+    if (message.isResponse) {
+      return h("div", { class: "msg response" }, h("div", { class: "bubble" }, h("div", { class: "label" }, icon("session"), "Question Response"), ...(message.question ? [h("div", { class: "question" }, message.question)] : []), h("div", { class: "md" }, ...renderMarkdown(message.text).childNodes), ...stamp));
     }
 
     if (message.isNotice) {
@@ -9170,6 +9210,10 @@ class Home {
 
   sessionStatus(session) {
     const states = { Creating: "Setting Up", Integrating: "Bringing In", Deleting: "Deleting" };
+    if (!states[session.side?.state] && session.side?.isSpeculation) {
+      return "Answering";
+    }
+
     if (!states[session.side?.state] && session.side?.isMerging) {
       return "Waiting to Merge";
     }
@@ -9214,8 +9258,8 @@ class Home {
       const side = session.side;
       const change = !!side?.title;
       const merging = side?.isMerging === true;
-      const ready = side?.state === "Ready";
-      const removable = ready || side?.state === "Creating";
+      const ready = side?.state === "Ready" && !side.isSpeculation;
+      const removable = side?.state === "Ready" || side?.state === "Creating";
       const status = this.sessionStatus(session);
       const detail = side?.integrateWhenFinished && ready ? `${status} - When Done: Bring Into Main` : status;
       const pick = h("button", { class: `pick${(this.activeId ?? main?.id) === session.id ? " on" : ""}`, disabled: !!side && !ready, onclick: () => { this.toggleSessions(false); this.showSession(session.id); } },

@@ -106,7 +106,7 @@ public sealed record RemoteRequest
     public bool? Keep { get; init; }
 
     /// <summary>
-    /// Gets what the files of a new side session start from.
+    /// Gets what the files of a new side session start from, for <see cref="RemoteCommand.CreateSideSession" /> or <see cref="RemoteCommand.Speculate" />.
     /// </summary>
     public SideSessionStart? Start { get; init; }
 
@@ -146,7 +146,7 @@ public sealed record RemoteRequest
     public int? Characters { get; init; }
 
     /// <summary>
-    /// Gets the prompt text for <see cref="RemoteCommand.Prompt" />, the message for <see cref="RemoteCommand.GitCommit" />, the input for <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" />, the text to search for, the Mermaid source to draw, the input line for <see cref="RemoteCommand.SendScriptInput" /> or the first task of <see cref="RemoteCommand.CreateSideSession" />.
+    /// Gets the prompt text for <see cref="RemoteCommand.Prompt" />, the message for <see cref="RemoteCommand.GitCommit" />, the input for <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" />, the text to search for, the Mermaid source to draw, the input line for <see cref="RemoteCommand.SendScriptInput" /> the first task of <see cref="RemoteCommand.CreateSideSession" /> or the question of <see cref="RemoteCommand.Speculate" />.
     /// </summary>
     public string? Text { get; init; }
 

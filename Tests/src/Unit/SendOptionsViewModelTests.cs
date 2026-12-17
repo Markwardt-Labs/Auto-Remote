@@ -383,6 +383,56 @@ public sealed class SendOptionsViewModelTests
         Assert.Equal((true, true, true, false, "Save Draft"), (options.ShowRepeat, options.IsRepeat, options.ShowLoop, options.ShowSession, options.ConfirmText));
     }
 
+    [Fact]
+    public async Task Speculate_ShowsOnlyWhatTheRunAndTheStartingFilesNeedAndAsksTheQuestionWithBoth()
+    {
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" why is it slow ");
+        options.IsQueue = true;
+        options.IsRepeat = true;
+
+        options.IsSpeculate = true;
+
+        Assert.Equal((true, false, false, false, false, true, "Speculate"), (options.IsSpeculate, options.ShowRepeat, options.ShowLoop, options.ShowCommitChoice, options.ShowSession, options.ShowStartingFiles, options.ConfirmText));
+        Assert.True(options.ShowSessionPanel);
+        Assert.True(options.UseCurrentFiles);
+        options.SelectedCapability = options.Capabilities.First(choice => choice.Value == AiCapability.Strong);
+        options.UseCurrentCommit = true;
+        Confirm(options);
+        await Task.Delay(20);
+
+        connection.Verify(x => x.Speculate(workspace.Id, SideSessionStart.Commit, "why is it slow\nRun with capability: Strong", It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.CreateSideSession(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal((false, string.Empty), (options.IsOpen, view.Chat.Input));
+    }
+
+    [Fact]
+    public async Task Speculate_TakesTheAttachedFilesAndKeepsThePanelWithTheReasonWhenItFails()
+    {
+        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("what is in it");
+        Uploads("a.txt", "/data/a.txt");
+        view.Chat.Attach("a.txt", new byte[] { 1 });
+        options.IsSpeculate = true;
+        connection.Setup(x => x.Speculate(workspace.Id, SideSessionStart.Files, "what is in it\nAttached file: /data/a.txt", It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("Side sessions need the repository."));
+
+        Confirm(options);
+        await Task.Delay(20);
+
+        Assert.Equal((true, "Side sessions need the repository.", "what is in it"), (options.IsOpen, options.Error, view.Chat.Input));
+        Assert.Single(view.Chat.Attachments);
+    }
+
+    [Fact]
+    public async Task Speculate_IsOnlyOfferedInTheMainSession()
+    {
+        (_, SendOptionsViewModel options) = await Opened();
+        Assert.True(options.ShowSpeculate);
+
+        WorkspaceViewModel side = new(connection.Object, new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/work/side", Side = new SideSession { ParentId = workspace.Id, Name = "second" } });
+
+        side.SendOptions.IsSpeculate = true;
+        Assert.Equal((false, false), (side.SendOptions.ShowSpeculate, side.SendOptions.IsSpeculate));
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]

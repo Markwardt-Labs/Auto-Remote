@@ -660,7 +660,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         Gate("gate given up").Release();
         await stopping;
         await Idle(workspace.Id);
-        await Received(items => items.Any(item => item.Kind == RemoteEventKind.AgendaChanged && item.Agenda is { IsStopped: true, Status: "Stopped · 1 up next" }));
+        await Received(items => items.Any(item => item.Kind == RemoteEventKind.AgendaChanged && item.Agenda is { IsStopped: true, IsPaused: true, Status: "Paused · 1 up next" }));
         await Task.Delay(300);
         Assert.Equal(["gate given up"], await Said(workspace.Id));
         ActivityEntry stopped = Assert.Single(await Activity(workspace.Id));

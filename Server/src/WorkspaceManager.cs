@@ -1136,7 +1136,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private WorkspaceInfo Present(WorkspaceInfo workspace)
         => sides.TryGetValue(workspace.Id, out StoredSideSession? side)
-            ? workspace with { Side = new SideSession { ParentId = side.ParentId, ParentName = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Name ?? string.Empty, Name = side.Name, State = side.State, StartedFrom = side.StartedFrom, IntegrateWhenFinished = side.IntegrateWhenFinished, CommitBringIn = side.CommitBringIn, Error = side.Error, UnsentTask = side.UnsentTask, Title = side.Title, IsComplete = side.IsComplete, IsMerging = side.IsMerging }, Tracking = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Tracking ?? workspace.Tracking, IsIsolated = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.IsIsolated ?? workspace.IsIsolated }
+            ? workspace with { Side = new SideSession { ParentId = side.ParentId, ParentName = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Name ?? string.Empty, Name = side.Name, State = side.State, StartedFrom = side.StartedFrom, IntegrateWhenFinished = side.IntegrateWhenFinished, CommitBringIn = side.CommitBringIn, Error = side.Error, UnsentTask = side.UnsentTask, Title = side.Title, IsSpeculation = side.IsSpeculation, IsComplete = side.IsComplete, IsMerging = side.IsMerging }, Tracking = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Tracking ?? workspace.Tracking, IsIsolated = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.IsIsolated ?? workspace.IsIsolated }
             : workspace;
 
     private void Shift<T>(List<T> items, T item, int offset, Func<T, bool> isSibling)

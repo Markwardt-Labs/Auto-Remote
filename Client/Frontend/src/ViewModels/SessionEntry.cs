@@ -63,7 +63,7 @@ internal sealed record SessionEntry
     /// <summary>
     /// Gets a value indicating whether it can be switched to.
     /// </summary>
-    public bool CanOpen => !IsIntegration && (Side is null || Side.State == SideSessionState.Ready);
+    public bool CanOpen => !IsIntegration && (Side is null || Side is { State: SideSessionState.Ready, IsSpeculation: false });
 
     /// <summary>
     /// Gets a value indicating whether it is the row of the integration, which merges the changes marked for it and cannot be switched to.
@@ -86,9 +86,9 @@ internal sealed record SessionEntry
     public bool IsIntegrating => Side?.State == SideSessionState.Integrating;
 
     /// <summary>
-    /// Gets a value indicating whether it is ready, so that it can be renamed, brought in and compared with its start.
+    /// Gets a value indicating whether it is ready and is not a speculation, so that it can be renamed, brought in and compared with its start.
     /// </summary>
-    public bool CanManage => Side?.State == SideSessionState.Ready;
+    public bool CanManage => Side is { State: SideSessionState.Ready, IsSpeculation: false };
 
     /// <summary>
     /// Gets a value indicating whether it can be deleted.

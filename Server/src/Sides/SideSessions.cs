@@ -28,6 +28,17 @@ internal interface ISideSessions
     Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, Contributor? author, CancellationToken cancellation);
 
     /// <summary>
+    /// Makes a side session that only answers a question: it is named Speculation, may share that name with others, and cannot be used. When its AI is done, its last reply is added to the main workspace's chat as the answer and the session is removed; when it cannot be answered, the chat says why.
+    /// </summary>
+    /// <param name="mainId">The main workspace.</param>
+    /// <param name="question">The question, with the capability and effort lines it carries.</param>
+    /// <param name="start">What its files start from.</param>
+    /// <param name="cancellation">Cancels the creation.</param>
+    /// <returns>A task that completes once the session is made, which is before it is set up.</returns>
+    /// <exception cref="RequestException">The workspace cannot have side sessions, there is no question or something could not be made.</exception>
+    Task Speculate(Guid mainId, string question, SideSessionStart start, CancellationToken cancellation);
+
+    /// <summary>
     /// Makes a side session that goes on with the result of a delegated task: its files are as the task left them, what it changed is measured against what the task started from, its AI knows what the AI of the workspace the task came from knew, and its chat starts with the task's report. It is kept separate until the user brings it in.
     /// </summary>
     /// <param name="originId">The workspace or side session the task was delegated from; a side session of the latter belongs to the same main workspace.</param>
@@ -142,6 +153,8 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
     private readonly string attachedPrefix = "Attached file: ";
 
+    private readonly string speculationName = "Speculation";
+
     private readonly TimeSpan scriptPoll = TimeSpan.FromMilliseconds(200);
 
     private string root = string.Empty;
@@ -154,8 +167,10 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         stopping = cancellation;
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(config.SessionsFolder ?? Path.Combine(config.DataFolder, "sessions")));
 
-        // A session that was being made or removed when the server stopped is only a leftover.
-        foreach ((Guid id, StoredSideSession side) in workspaces.Sides().Where(entry => entry.Side.State is SideSessionState.Creating or SideSessionState.Deleting).ToList())
+        following?.Invoke()?.Observe(Worked);
+
+        // A session that was being made or removed when the server stopped is only a leftover, and so is a speculation, whose work the restart cut off.
+        foreach ((Guid id, StoredSideSession side) in workspaces.Sides().Where(entry => entry.Side.State is SideSessionState.Creating or SideSessionState.Deleting || entry.Side.IsSpeculation).ToList())
         {
             log.Write($"Removing what is left of the side session '{side.Name}'");
 
@@ -163,6 +178,11 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             {
                 using (await Lock(id))
                 {
+                    if (side.IsSpeculation && side.State != SideSessionState.Deleting && workspaces.GetSide(id) is not null)
+                    {
+                        prompts.NoteNotice(side.ParentId, "A question asked with Speculate was not answered, because the server stopped.");
+                    }
+
                     await Remove(id);
                 }
             }
@@ -180,13 +200,24 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
     public Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, Contributor author, CancellationToken cancellation) => Create(mainId, $"change-{Guid.NewGuid():N}"[..14], SideSessionStart.Commit, task, false, null, null, title, author, cancellation);
 
     /// <inheritdoc />
+    public async Task Speculate(Guid mainId, string question, SideSessionStart start, CancellationToken cancellation)
+    {
+        if (QuestionOf(question).Length == 0)
+        {
+            throw new RequestException("Ask a question.");
+        }
+
+        await Create(mainId, speculationName, start, question, false, null, null, null, null, cancellation, QuestionOf(question));
+    }
+
+    /// <inheritdoc />
     public async Task<WorkspaceInfo> Continue(Guid originId, string name, SideSessionContinuation from, CancellationToken cancellation)
     {
         WorkspaceInfo origin = await workspaces.Get(originId, cancellation);
         return await Create(origin.Side?.ParentId ?? originId, name, SideSessionStart.Files, null, false, from, originId, null, null, cancellation);
     }
 
-    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, Contributor? author, CancellationToken cancellation)
+    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, Contributor? author, CancellationToken cancellation, string? question = null)
     {
         IReadOnlyList<Contributor> askedBy = senders?.Current ?? [];
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
@@ -225,7 +256,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             try
             {
                 string folder = repository.Folder(home, mainId, id);
-                await workspaces.AddSide(id, new StoredSideSession { ParentId = mainId, Name = ValidName(mainId, name, id), Service = main.Service, State = SideSessionState.Creating, StartedFrom = start, Root = home, Folder = folder, UnsentTask = task, IntegrateWhenFinished = bringIn, Title = title }, cancellation);
+                await workspaces.AddSide(id, new StoredSideSession { ParentId = mainId, Name = question is null ? ValidName(mainId, name, id) : name, Service = main.Service, State = SideSessionState.Creating, StartedFrom = start, Root = home, Folder = folder, UnsentTask = task, IntegrateWhenFinished = bringIn, Title = title, IsSpeculation = question is not null, Question = question }, cancellation);
 
                 // Who starts a change is its author, whatever their request turns out to change.
                 if (title is not null && author is not null && credits is not null)
@@ -437,6 +468,81 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         return [Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. catalog.Workspaces.Select(workspace => workspace.Folder), .. workspaces.Sides().Where(entry => entry.Id != except).Select(entry => entry.Side.Folder)];
     }
 
+    // What the user asked, without the lines that only tell the AI how to run or what was attached.
+    private string QuestionOf(string text)
+    {
+        List<string> lines = [.. text.Split('\n')];
+
+        while (lines.Count > 0 && (lines[^1].StartsWith(attachedPrefix, StringComparison.Ordinal) || RunChoice.IsLine(lines[^1].TrimEnd('\r')) || string.IsNullOrWhiteSpace(lines[^1])))
+        {
+            lines.RemoveAt(lines.Count - 1);
+        }
+
+        return string.Join('\n', lines).Trim();
+    }
+
+    // A speculation is over once its question was dealt with, whatever way: the answer goes to the chat of the main workspace, or the reason it has none.
+    private void Worked(Guid id, WorkStep step, WorkEnd end)
+    {
+        if (end.Outcome == ActivityOutcome.Waiting || workspaces.GetSide(id) is not { IsSpeculation: true })
+        {
+            return;
+        }
+
+        _ = Task.Run(() => Answer(id, end), CancellationToken.None);
+    }
+
+    private async Task Answer(Guid id, WorkEnd end)
+    {
+        try
+        {
+            using (await Lock(id))
+            {
+                if (workspaces.GetSide(id) is not { IsSpeculation: true, State: SideSessionState.Ready } side)
+                {
+                    return;
+                }
+
+                string? reply = end.Outcome == ActivityOutcome.Done ? await prompts.LastReply(id, CancellationToken.None) : null;
+
+                if (!string.IsNullOrWhiteSpace(reply))
+                {
+                    prompts.NoteResponse(side.ParentId, side.Question ?? string.Empty, reply.Trim());
+                }
+                else
+                {
+                    prompts.NoteNotice(side.ParentId, $"A question asked with Speculate could not be answered: {Reason(end)}");
+                }
+
+                await Remove(id);
+            }
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            log.Write($"A speculation could not be finished: {exception.Message}");
+        }
+    }
+
+    private string Reason(WorkEnd end) => end.Outcome switch
+    {
+        ActivityOutcome.Done => "the AI did not say anything.",
+        ActivityOutcome.Stopped => "its work was stopped.",
+        _ => end.Error is { Length: > 0 } error ? error : "the AI could not finish it."
+    };
+
+    // A speculation that cannot be asked is not left behind where nobody can reach it.
+    private async Task Abandon(Guid id, string reason)
+    {
+        using (await Lock(id))
+        {
+            if (workspaces.GetSide(id) is { IsSpeculation: true } side)
+            {
+                prompts.NoteNotice(side.ParentId, $"A question asked with Speculate could not be asked: {reason}");
+                await Remove(id);
+            }
+        }
+    }
+
     private StoredSideSession Find(Guid id) => workspaces.GetSide(id) ?? throw new RequestException("The side session no longer exists.");
 
     private string ValidName(Guid mainId, string name, Guid id)
@@ -453,7 +559,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             throw new RequestException($"The name can have at most {nameLimit} characters.");
         }
 
-        if (trimmed.Equals("main", StringComparison.OrdinalIgnoreCase) || workspaces.Sides(mainId).Any(entry => entry.Id != id && entry.Side.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)))
+        if (trimmed.Equals("main", StringComparison.OrdinalIgnoreCase) || workspaces.Sides(mainId).Any(entry => entry.Id != id && !entry.Side.IsSpeculation && entry.Side.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)))
         {
             throw new RequestException($"There is already a session named '{trimmed}'.");
         }
@@ -653,19 +759,30 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             if (await workspaces.UpdateSide(id, current => current.State == SideSessionState.Creating ? current with { State = SideSessionState.Ready, Error = error, UnsentTask = task } : current) is not { State: SideSessionState.Ready } || error is not null || task is null)
             {
+                if (error is not null && side.IsSpeculation)
+                {
+                    await Abandon(id, error);
+                }
+
                 return;
             }
 
             // Going past the usage limit takes the user's word, which they can give by sending it themselves.
             if (await guard.Over(id, side.Service, task, cancellation) is not null)
             {
+                if (side.IsSpeculation)
+                {
+                    await Abandon(id, "a usage window is at or past the max usage window limit.");
+                    return;
+                }
+
                 await workspaces.UpdateSide(id, current => current with { Error = "The first task was not sent, because a usage window is at or past the max usage window limit. Send it from the message box to start it anyway." });
                 return;
             }
 
             // The task a session is started with is done by itself, so its AI is told nobody may be there.
             using IDisposable? from = senders?.As(askedBy);
-            WorkStep step = new() { Source = ActivitySource.Send, Text = task, Sender = askedBy.Label, Preface = "This is the task this side session was started with." };
+            WorkStep step = new() { Source = ActivitySource.Send, Text = task, Sender = askedBy.Label, Preface = side.IsSpeculation ? "This is the question this speculation was started with." : "This is the task this side session was started with." };
             IFollowUps? followed = following?.Invoke();
             followed?.Expect(id, step);
 
@@ -678,6 +795,13 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
             {
                 followed?.NotSent(id, step.Id);
+
+                if (side.IsSpeculation)
+                {
+                    await Abandon(id, exception.Message);
+                    return;
+                }
+
                 await workspaces.UpdateSide(id, current => current with { Error = $"The first task could not be sent: {exception.Message}" });
             }
         }

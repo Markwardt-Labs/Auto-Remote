@@ -438,6 +438,24 @@
                         </Panel>
                       </DataTemplate>
                     </local:ChatMessageTemplate.Notice>
+                    <local:ChatMessageTemplate.Response>
+                      <DataTemplate>
+                        <Panel Margin="0,8">
+                          <Border Name="ResponseEntry" BorderBrush="{DynamicResource Accent}" BorderThickness="3,0,0,0" Padding="10,2">
+                            <StackPanel Spacing="4">
+                              <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path Classes="lineIcon" Data="{StaticResource SessionIconGeometry}" MaxWidth="12" MaxHeight="12" VerticalAlignment="Center" />
+                                <TextBlock Text="Question Response" Classes="muted" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                              </StackPanel>
+                              <local:ScrollSafeTextBlock Name="ResponseQuestion" Text="{Binding Question}" IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}" />
+                              <local:MarkdownView Source="{Binding Text}" />
+                              <TextBlock Classes="muted" FontSize="11" Text="{Binding Time, Converter={x:Static local:MessageConverters.Time}}"
+                                         ToolTip.Tip="{Binding Time, Converter={x:Static local:MessageConverters.FullTime}}" IsVisible="{Binding Time, Converter={x:Static local:MessageConverters.HasTime}}" />
+                            </StackPanel>
+                          </Border>
+                        </Panel>
+                      </DataTemplate>
+                    </local:ChatMessageTemplate.Response>
                     <local:ChatMessageTemplate.Answer>
                       <DataTemplate>
                         <Panel Margin="0,8">
@@ -1354,6 +1372,7 @@
               <WrapPanel Margin="0,6,0,0">
                 <RadioButton Name="SubmitSend" GroupName="SubmitMode" Content="Send" IsChecked="{Binding IsSend, Mode=TwoWay}" IsEnabled="{Binding CanSend}" Margin="0,0,16,0" />
                 <RadioButton Name="SubmitQueue" GroupName="SubmitMode" Content="Queue" IsChecked="{Binding IsQueue, Mode=TwoWay}" IsVisible="{Binding ShowQueue}" Margin="0,0,16,0" />
+                <RadioButton Name="SubmitSpeculate" GroupName="SubmitMode" Content="Speculate" IsChecked="{Binding IsSpeculate, Mode=TwoWay}" IsVisible="{Binding ShowSpeculate}" Margin="0,0,16,0" />
                 <RadioButton Name="SubmitDraft" GroupName="SubmitMode" Content="Draft" IsChecked="{Binding IsDraft, Mode=TwoWay}" Margin="0,0,16,0" />
                 <RadioButton Name="SubmitFork" GroupName="SubmitMode" Content="Fork" IsChecked="{Binding IsFork, Mode=TwoWay}" IsVisible="{Binding ShowFork}" />
               </WrapPanel>
@@ -1403,31 +1422,35 @@
             <StackPanel IsVisible="{Binding ShowLoop}">
               <local:LoopSettingsView DataContext="{Binding Loop}" />
             </StackPanel>
-            <StackPanel IsVisible="{Binding ShowSession}" Spacing="8">
-              <TextBlock Name="SessionNameLabel" Text="{Binding NameLabel}" Classes="muted" Margin="0,6,0,0" />
-              <TextBox Name="NewSessionName" Text="{Binding Name}" />
-              <TextBlock Text="Run On" Classes="muted" Margin="0,6,0,0" />
-              <ComboBox Name="RunOn" ItemsSource="{Binding Targets}" SelectedItem="{Binding Target}" HorizontalAlignment="Stretch">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-              <StackPanel IsVisible="{Binding IsRemote}" Spacing="8">
-                <TextBlock Text="Expected Result (optional)" Classes="muted" Margin="0,6,0,0" />
-                <TextBox Text="{Binding ExpectedResult}" PlaceholderText="Expected result and how to check it" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
+            <StackPanel IsVisible="{Binding ShowSessionPanel}" Spacing="8">
+              <StackPanel IsVisible="{Binding ShowSession}" Spacing="8">
+                <TextBlock Name="SessionNameLabel" Text="{Binding NameLabel}" Classes="muted" Margin="0,6,0,0" />
+                <TextBox Name="NewSessionName" Text="{Binding Name}" />
+                <TextBlock Text="Run On" Classes="muted" Margin="0,6,0,0" />
+                <ComboBox Name="RunOn" ItemsSource="{Binding Targets}" SelectedItem="{Binding Target}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <StackPanel IsVisible="{Binding IsRemote}" Spacing="8">
+                  <TextBlock Text="Expected Result (optional)" Classes="muted" Margin="0,6,0,0" />
+                  <TextBox Text="{Binding ExpectedResult}" PlaceholderText="Expected result and how to check it" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
+                </StackPanel>
               </StackPanel>
               <StackPanel IsVisible="{Binding ShowStartingFiles}" Spacing="4">
                 <TextBlock Text="Starting files" Classes="muted" Margin="0,6,0,0" />
                 <RadioButton GroupName="SessionStart" Content="Current Commit" IsChecked="{Binding UseCurrentCommit, Mode=TwoWay}" />
                 <RadioButton GroupName="SessionStart" Content="Current Files" IsChecked="{Binding UseCurrentFiles, Mode=TwoWay}" />
               </StackPanel>
-              <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
-              <WrapPanel>
-                <RadioButton GroupName="SessionDone" Content="{Binding BringInText}" IsChecked="{Binding BringsIn, Mode=TwoWay}" Margin="0,0,16,0" />
-                <RadioButton GroupName="SessionDone" Content="Keep Separate" IsChecked="{Binding KeepsSeparate, Mode=TwoWay}" />
-              </WrapPanel>
+              <StackPanel IsVisible="{Binding ShowSession}" Spacing="8">
+                <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
+                <WrapPanel>
+                  <RadioButton GroupName="SessionDone" Content="{Binding BringInText}" IsChecked="{Binding BringsIn, Mode=TwoWay}" Margin="0,0,16,0" />
+                  <RadioButton GroupName="SessionDone" Content="Keep Separate" IsChecked="{Binding KeepsSeparate, Mode=TwoWay}" />
+                </WrapPanel>
+              </StackPanel>
             </StackPanel>
           </StackPanel>
           </ScrollViewer>

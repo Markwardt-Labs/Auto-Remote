@@ -910,6 +910,39 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData(360)]
+    [InlineData(1280)]
+    public async Task HomeView_ShowsTheAnswerOfASpeculationAsAQuestionResponseWithItsQuestion(int width)
+    {
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory
+        {
+            Messages = [new ChatMessage { Role = MessageRole.User, Text = "fix the sign in" }, new ChatMessage { Role = MessageRole.Assistant, Text = "It is the cache.", IsResponse = true, Question = "why is it slow?", Time = DateTimeOffset.UtcNow }]
+        });
+
+        (string[] written, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+
+            for (int attempt = 0; attempt < 100 && !screen.Window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "ResponseEntry"); attempt++)
+            {
+                screen.Settle();
+                Thread.Sleep(10);
+            }
+
+            Border entry = screen.Named<Border>("ResponseEntry");
+            string[] texts = [.. entry.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? string.Empty)];
+            return (texts, screen.Misplaced(entry));
+        });
+
+        Assert.Equal("Question Response", written.First());
+        Assert.Contains("why is it slow?", written);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
     [InlineData(360, false, "AutoPauseEntry", "Auto Pause")]
     [InlineData(1280, true, "AutoResumeEntry", "Auto Resume")]
     public async Task HomeView_ShowsAnAutomaticPauseOrResumeInTheChatAsAnEntryOfItsOwn(int width, bool resumed, string name, string label)

@@ -78,6 +78,16 @@ internal sealed record StoredSideSession
     public string? Title { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether it only answers a question, which is then added to the main workspace's chat before it is deleted.
+    /// </summary>
+    public bool IsSpeculation { get; init; }
+
+    /// <summary>
+    /// Gets the question a speculation answers as the user wrote it, without what only tells the AI how to run.
+    /// </summary>
+    public string? Question { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the change was marked complete.
     /// </summary>
     public bool IsComplete { get; init; }

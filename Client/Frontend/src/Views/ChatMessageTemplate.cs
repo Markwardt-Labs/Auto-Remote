@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// Builds the view of a chat message from the template of its kind (the user's prompt, the work the AI did on the way, the note of an Auto Commit, of an automatic or user's pause or resume, a note of the server, or what the AI said), so only the view that is shown is ever created: a template that held them all and hid all but one would render the formatted text of every message, user prompts and work included.
+/// Builds the view of a chat message from the template of its kind (the user's prompt, the work the AI did on the way, the note of an Auto Commit, of an automatic or user's pause or resume, a note of the server, the answer to a question asked with Speculate, or what the AI said), so only the view that is shown is ever created: a template that held them all and hid all but one would render the formatted text of every message, user prompts and work included.
 /// </summary>
 public sealed class ChatMessageTemplate : IDataTemplate
 {
@@ -46,6 +46,11 @@ public sealed class ChatMessageTemplate : IDataTemplate
     public DataTemplate? Notice { get; set; }
 
     /// <summary>
+    /// Gets or sets the template of the answer to a question asked with Speculate, which shows the question above it.
+    /// </summary>
+    public DataTemplate? Response { get; set; }
+
+    /// <summary>
     /// Gets or sets the template of a message the AI said.
     /// </summary>
     public DataTemplate? Answer { get; set; }
@@ -65,6 +70,7 @@ public sealed class ChatMessageTemplate : IDataTemplate
         { IsAutoResume: true } => AutoResume,
         { IsPause: true } => Pause,
         { IsResume: true } => Resume,
+        { IsResponse: true } => Response,
         { IsNotice: true } => Notice,
         _ => Answer
     };

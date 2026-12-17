@@ -173,6 +173,126 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         Assert.Single((await Git(folder, "worktree", "list")).Split('\n'));
     }
 
+    private async Task<IReadOnlyList<ChatMessage>> Messages(Guid id) => (await Connection.GetHistory(id, null, null, null, CancellationToken.None)).Messages;
+
+    private async Task Answered(Guid main, Func<ChatMessage, bool> which, int count = 1)
+        => await SwarmTestServer.Until(async () => (await Messages(main)).Count(which) >= count && (await Sessions()).Count == 0, async () => string.Join("; ", (await Messages(main)).Select(message => message.Text)));
+
+    [Fact]
+    public async Task ASpeculationAnswersInTheChatOfItsWorkspaceAndIsThenRemoved()
+    {
+        (WorkspaceInfo workspace, string folder) = await Project();
+        string? instructions = null;
+        server.Ai = (session, _) =>
+        {
+            instructions = session.Configuration.Instructions;
+            return [new PromptMessageEvent { Text = "It holds **one**." }];
+        };
+
+        await Connection.Speculate(workspace.Id, SideSessionStart.Files, "what is in a.txt?\nRun with effort: High", CancellationToken.None);
+        await Answered(workspace.Id, message => message.IsResponse);
+
+        ChatMessage answer = Assert.Single(await Messages(workspace.Id), message => message.IsResponse);
+        Assert.Equal((MessageRole.Assistant, "It holds **one**.", "what is in a.txt?"), (answer.Role, answer.Text, answer.Question));
+        Assert.DoesNotContain(await Messages(workspace.Id), message => message.Role == MessageRole.User);
+        string asked = Assert.Single(AiGot("what is in a.txt?"));
+        Assert.Contains("This is the question this speculation was started with.", asked);
+        Assert.Contains("This is a speculation", instructions);
+        Assert.Equal("main", await Git(folder, "branch", "--format=%(refname:short)"));
+        Assert.Empty(await Git(folder, "for-each-ref", "--format=%(refname)", "refs/auto-remote"));
+        Assert.Single((await Git(folder, "worktree", "list")).Split('\n'));
+    }
+
+    [Fact]
+    public async Task SpeculationsShareTheirNameCannotBeUsedAndAreDeletedWithoutAnAnswer()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        using ManualResetEventSlim release = new();
+        held.Add(release);
+        server.Ai = (_, prompt) =>
+        {
+            release.Wait(TimeSpan.FromSeconds(20));
+            return [new PromptMessageEvent { Text = $"answered: {Asked(prompt.Text)}" }];
+        };
+
+        await Connection.Speculate(workspace.Id, SideSessionStart.Commit, "first question", CancellationToken.None);
+        await Connection.Speculate(workspace.Id, SideSessionStart.Files, "second question", CancellationToken.None);
+        await SwarmTestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }, { Side.State: SideSessionState.Ready }]);
+        IReadOnlyList<WorkspaceInfo> sessions = await Sessions();
+
+        Assert.All(sessions, session => Assert.Equal((true, "Speculation", workspace.Id), (session.Side!.IsSpeculation, session.Side.Name, session.Side.ParentId)));
+        Assert.Equal([SideSessionStart.Commit, SideSessionStart.Files], sessions.Select(session => session.Side!.StartedFrom).Order());
+        Assert.Contains("only answers", (await Assert.ThrowsAsync<RemoteException>(() => Connection.Prompt(sessions[0].Id, "hello", CancellationToken.None))).Message);
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.RenameSideSession(sessions[0].Id, "mine", CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.IntegrateSideSession(sessions[0].Id, CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.GetHistory(sessions[0].Id, null, null, null, CancellationToken.None));
+        WorkspaceInfo another = await Connection.CreateSideSession(workspace.Id, "Speculation", SideSessionStart.Files, null, false, CancellationToken.None);
+        await Connection.DeleteSideSession(another.Id, CancellationToken.None);
+
+        release.Set();
+        await Connection.DeleteSideSession(sessions[0].Id, CancellationToken.None);
+        await Answered(workspace.Id, message => message.IsResponse);
+        await Task.Delay(300);
+
+        Assert.Single(await Messages(workspace.Id), message => message.IsResponse);
+    }
+
+    [Fact]
+    public async Task ASpeculationThatTheServerStoppedDuringIsRemovedWithANoteInsteadOfAnAnswer()
+    {
+        (WorkspaceInfo workspace, string folder) = await Project();
+        using ManualResetEventSlim release = new();
+        held.Add(release);
+        server.Ai = (_, _) =>
+        {
+            release.Wait(TimeSpan.FromSeconds(20));
+            return [new PromptMessageEvent { Text = "too late" }];
+        };
+        await Connection.Speculate(workspace.Id, SideSessionStart.Files, "slow question", CancellationToken.None);
+        await SwarmTestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }]);
+        server.Ai = Work;
+
+        await server.Restart("server");
+        release.Set();
+        await Answered(workspace.Id, message => message.IsNotice);
+
+        Assert.Equal("A question asked with Speculate was not answered, because the server stopped.", Assert.Single(await Messages(workspace.Id), message => message.IsNotice).Text);
+        Assert.DoesNotContain(await Messages(workspace.Id), message => message.IsResponse);
+        Assert.Single((await Git(folder, "worktree", "list")).Split('\n'));
+    }
+
+    [Fact]
+    public async Task ASpeculationThatTheAiCouldNotAnswerSaysWhyInTheChatAndIsRemoved()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        server.Ai = (session, _) =>
+        {
+            Use(session, "report_unfinished", new { reason = "Something is missing." });
+            return [new PromptMessageEvent { Text = "no answer" }];
+        };
+
+        await Connection.Speculate(workspace.Id, SideSessionStart.Files, "what is it", CancellationToken.None);
+        await Answered(workspace.Id, message => message.IsNotice);
+
+        ChatMessage note = Assert.Single(await Messages(workspace.Id), message => message.IsNotice);
+        Assert.StartsWith("A question asked with Speculate could not be answered", note.Text);
+        Assert.DoesNotContain(await Messages(workspace.Id), message => message.IsResponse);
+    }
+
+    [Fact]
+    public async Task ASpeculationNeedsAQuestionAGitRepositoryAndAMainSession()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        Directory.CreateDirectory(temp.Combine("bare"));
+        WorkspaceInfo bare = await Connection.CreateWorkspace(temp.Combine("bare"), AiService.Local, null, null, CancellationToken.None);
+        WorkspaceInfo side = await Side(workspace.Id);
+
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.Speculate(workspace.Id, SideSessionStart.Files, "  ", CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.Speculate(bare.Id, SideSessionStart.Files, "why", CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.Speculate(side.Id, SideSessionStart.Files, "why", CancellationToken.None));
+        Assert.Equal([side.Id], (await Sessions()).Select(session => session.Id));
+    }
+
     [Fact]
     public async Task ASessionFromTheCurrentFilesIsACopyOutsideTheWorkspaceWithAnEmptyChatThatItsAiStartsFromMain()
     {

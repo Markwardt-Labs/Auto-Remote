@@ -41,6 +41,11 @@ public sealed record SideSession
     public bool CommitBringIn { get; init; } = true;
 
     /// <summary>
+    /// Gets a value indicating whether it only answers a question: it cannot be opened or used, and when its AI is done its last answer is added to the main workspace's chat and the session is deleted.
+    /// </summary>
+    public bool IsSpeculation { get; init; }
+
+    /// <summary>
     /// Gets what went wrong while it was set up, or <see langword="null" />.
     /// </summary>
     public string? Error { get; init; }

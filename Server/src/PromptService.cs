@@ -45,6 +45,22 @@ internal interface IPromptService
     void NoteNotice(Guid id, string text);
 
     /// <summary>
+    /// Adds the answer to a question asked with Speculate to the chat of a workspace and tells the clients of it.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="question">What was asked.</param>
+    /// <param name="text">The answer.</param>
+    void NoteResponse(Guid id, string question, string text);
+
+    /// <summary>
+    /// Reads the last thing the AI of a workspace said, once everything said before is stored.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="cancellation">Cancels the read.</param>
+    /// <returns>The text, or <see langword="null" /> when the AI said nothing.</returns>
+    Task<string?> LastReply(Guid id, CancellationToken cancellation);
+
+    /// <summary>
     /// Adds the note of an automatic pause or resume to the chat of a workspace and tells the clients of it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -454,6 +470,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     /// <inheritdoc />
     public void NoteNotice(Guid id, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true });
+
+    /// <inheritdoc />
+    public void NoteResponse(Guid id, string question, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsResponse = true, Question = question });
+
+    /// <inheritdoc />
+    public async Task<string?> LastReply(Guid id, CancellationToken cancellation)
+        => (await Stored(id, lives.GetOrAdd(id, _ => new Live()), cancellation))?.LastOrDefault(message => message is { Role: MessageRole.Assistant, IsWork: false, IsCommit: false, IsNotice: false, IsResponse: false })?.Text;
 
     /// <inheritdoc />
     public void NoteAuto(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsAutoPause = !resumed, IsAutoResume = resumed });
@@ -1461,6 +1484,12 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         string main = (await workspaces.Get(side.ParentId, cancellation)).Folder;
         string start = side.StartedFrom == SideSessionStart.Files ? "main's files as they were then, changes that were not committed included" : "the commit main had checked out then, without its changes that were not committed";
+
+        if (side.IsSpeculation)
+        {
+            return $"This is a speculation: a session that only answers one question. You can read and run what you need in your own copy of the project at {workspace.Folder}, which started from {start}, but make no changes to any files, make no commits, and change nothing in {main}. Everything earlier in this conversation is background from the main session, from before this session was made: work in it that was not finished belongs to main, so do not continue it. Your last reply is added to the main session's chat as the answer, so make it complete and do not ask the user anything back.";
+        }
+
         return $"This is a side session named \"{side.Name}\". You work in your own copy of the project at {workspace.Folder}, on a branch of its own. It started from {start}. Everything earlier in this conversation is background from the main session, from before this session was made: paths in it point to the main workspace at {main}, and work in it that was not finished belongs to main, so do not continue it. Only do the work asked for in this session, in your own copy, and change nothing in {main}. Committing and discarding changes in your copy is fine; do not switch branches, merge, rebase, squash, push, pull, or change remotes or tags. When your work here ends with nothing left to do, this session may be brought into the main session by itself, so only reply once the task is done; if you cannot finish it, call report_unfinished.";
     }
 

@@ -266,6 +266,24 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal([("first", false), ("The loop was automatically stopped", true)], history.Messages.Select(message => (message.Text, message.IsNotice)));
     }
 
+    [Fact]
+    public async Task NoteResponse_AddsTheAnswerWithItsQuestionToTheChatAndLastReplyReadsTheLastThingTheAiSaidNotTheNotesAroundIt()
+    {
+        Use(workspace);
+        chats[workspace.Id] = [new ChatMessage { Role = MessageRole.User, Text = "first" }, new ChatMessage { Role = MessageRole.Assistant, Text = "work", IsWork = true }, new ChatMessage { Role = MessageRole.Assistant, Text = "the reply" }, new ChatMessage { Role = MessageRole.Assistant, Text = "Add it", IsCommit = true }];
+
+        service.NoteResponse(workspace.Id, "why?", "because");
+        service.NoteNotice(workspace.Id, "a note");
+
+        ChatMessage published = Assert.Single(Events(RemoteEventKind.MessageAdded), added => added.Message!.IsResponse).Message!;
+        Assert.Equal((MessageRole.Assistant, "because", "why?", false), (published.Role, published.Text, published.Question, published.IsNotice));
+        Assert.Equal("the reply", await service.LastReply(workspace.Id, CancellationToken.None));
+        ChatHistory history = await service.History(workspace.Id, null, null, null, CancellationToken.None);
+        Assert.Equal(("because", "why?"), (history.Messages[^2].Text, history.Messages[^2].Question));
+        chats[workspace.Id] = [new ChatMessage { Role = MessageRole.User, Text = "first" }];
+        Assert.Null(await service.LastReply(workspace.Id, CancellationToken.None));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

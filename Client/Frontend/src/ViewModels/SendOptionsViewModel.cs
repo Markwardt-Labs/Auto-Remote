@@ -226,6 +226,15 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
+    /// Gets or sets a value indicating whether it is asked in a hidden session, whose answer is added to the chat. Setting it to <see langword="false" /> changes nothing.
+    /// </summary>
+    public bool IsSpeculate
+    {
+        get => mode == SubmitMode.Speculate;
+        set => Choose(SubmitMode.Speculate, value);
+    }
+
+    /// <summary>
     /// Gets or sets a value indicating whether it is kept as a draft. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool IsDraft
@@ -259,9 +268,14 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public bool ShowFork => !startsChange;
 
     /// <summary>
+    /// Gets a value indicating whether asking a question in a hidden session is offered, which only the main session does since the hidden session is made from it.
+    /// </summary>
+    public bool ShowSpeculate => !startsChange && workspace.Side is null;
+
+    /// <summary>
     /// Gets a value indicating whether it can be chosen whether it is repeated, which a new session is not.
     /// </summary>
-    public bool ShowRepeat => !startsChange && mode != SubmitMode.Fork;
+    public bool ShowRepeat => !startsChange && mode is not (SubmitMode.Fork or SubmitMode.Speculate);
 
     /// <summary>
     /// Gets a value indicating whether it can be repeated: not sent at once while a loop runs or this chat takes nothing for the AI, other than during a commit that follows work.
@@ -316,7 +330,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// <summary>
     /// Gets a value indicating whether it can be chosen whether work in this chat is committed once it is done.
     /// </summary>
-    public bool ShowCommitChoice => !startsChange && mode != SubmitMode.Fork && git.ShowVersion;
+    public bool ShowCommitChoice => !startsChange && mode is not (SubmitMode.Fork or SubmitMode.Speculate) && git.ShowVersion;
 
     /// <summary>
     /// Gets a value indicating whether the panel says that what is sent now joins work that is committed anyway.
@@ -334,14 +348,19 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public bool ShowSession => mode == SubmitMode.Fork;
 
     /// <summary>
+    /// Gets a value indicating whether the settings of a new session or of a hidden session that answers show.
+    /// </summary>
+    public bool ShowSessionPanel => mode is SubmitMode.Fork or SubmitMode.Speculate;
+
+    /// <summary>
     /// Gets a value indicating whether the new session goes to a paired server.
     /// </summary>
     public bool IsRemote => ShowSession && !target.IsLocal;
 
     /// <summary>
-    /// Gets a value indicating whether it can be chosen what the files of the new session start from, which only a session on this server offers.
+    /// Gets a value indicating whether it can be chosen what the files of the new session start from, which only a session on this server offers, and a hidden session that answers always does.
     /// </summary>
-    public bool ShowStartingFiles => ShowSession && target.IsLocal;
+    public bool ShowStartingFiles => ShowSession && target.IsLocal || IsSpeculate;
 
     /// <summary>
     /// Gets a value indicating whether the text of a stored input is edited in the panel, which it is while it is the user's own as a whole.
@@ -577,6 +596,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     {
         SubmitMode.Fork => IsRemote ? "Delegate Task" : "Start Session",
         SubmitMode.Queue => "Queue",
+        SubmitMode.Speculate => "Speculate",
         SubmitMode.Draft => "Save Draft",
         _ => startsChange ? "Start Change" : IsRepeating ? "Start Loop" : "Send"
     };
@@ -753,6 +773,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
             SubmitMode.Send => CanSend,
             SubmitMode.Queue => ShowQueue,
             SubmitMode.Fork => ShowFork,
+            SubmitMode.Speculate => ShowSpeculate,
             _ => true
         };
 
@@ -812,7 +833,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     {
         foreach (string property in (string[])
         [
-            nameof(IsSend), nameof(IsQueue), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
+            nameof(IsSend), nameof(IsQueue), nameof(IsSpeculate), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowSpeculate), nameof(ShowSessionPanel), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(CommitsEachRound), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
             nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(CanChooseRun), nameof(ShowRunNote)
         ])
@@ -877,7 +898,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         Error = null;
 
         // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
-        if (!startsChange && !IsRemote && (mode == SubmitMode.Fork || IsRepeating || !UsesBox) && !await Upload())
+        if (!startsChange && !IsRemote && (mode is SubmitMode.Fork or SubmitMode.Speculate || IsRepeating || !UsesBox) && !await Upload())
         {
             return;
         }
@@ -893,6 +914,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         {
             case SubmitMode.Fork:
                 await StartSession();
+                break;
+            case SubmitMode.Speculate:
+                await AskQuestion();
                 break;
             case SubmitMode.Queue or SubmitMode.Draft:
                 await Store(mode == SubmitMode.Queue);
@@ -1220,6 +1244,35 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
             sent?.Invoke();
             SessionMade?.Invoke(session!);
+        });
+    }
+
+    private async Task AskQuestion()
+    {
+        bool fromBox = UsesBox;
+        Action? sent = Taken();
+        string typed = chat.Input;
+        List<ChatAttachment> sending = fromBox ? [.. chat.Attachments] : [];
+        string question = Written(SubmittedText);
+        SideSessionStart start = useCurrentFiles ? SideSessionStart.Files : SideSessionStart.Commit;
+        Guid main = MainId;
+        await Request(async () =>
+        {
+            if (PrepareMain is not null && !await PrepareMain(main))
+            {
+                throw new RemoteException("The workspace's settings could not be saved.");
+            }
+
+            await connection.Speculate(main, start, question, CancellationToken.None);
+        }, () =>
+        {
+            if (fromBox)
+            {
+                Take(typed);
+                sending.ForEach(file => chat.Attachments.Remove(file));
+            }
+
+            sent?.Invoke();
         });
     }
 

@@ -621,6 +621,19 @@ public sealed class ChatViewModelTests
     }
 
     [Fact]
+    public async Task TheAnswerOfASpeculationIsAnEntryOfItsOwnThatTakesTheEndOfNoMessageStillBeingWritten()
+    {
+        await Started();
+        chat.ShowWork = true;
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageDelta, WorkspaceId = workspaceId, Text = "still wri" });
+
+        connection.Raise(x => x.EventReceived += null, Added(Said("It is the cache.") with { IsResponse = true, Question = "why?" }));
+        connection.Raise(x => x.EventReceived += null, Added(Said("still writing")));
+
+        Assert.Equal([("still writing", false), ("It is the cache.", true)], chat.Messages.Select(message => (message.Text, message.IsResponse)));
+    }
+
+    [Fact]
     public async Task ANoteOfAnAutoCommitThatArrivesWhileTheChatIsReadIsKeptBesideAReplyThatReadsTheSame()
     {
         TaskCompletionSource<ChatHistory> read = new();

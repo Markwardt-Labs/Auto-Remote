@@ -462,6 +462,11 @@ public enum RemoteCommand
     CreateSideSession,
 
     /// <summary>
+    /// Asks the question <see cref="RemoteRequest.Text" /> in a hidden side session of the workspace <see cref="RemoteRequest.WorkspaceId" /> names, whose files start from <see cref="RemoteRequest.Start" />. When its AI is done, its last answer is added to the workspace's chat as a response and the session is deleted. Answered once the session is made, which is before it is set up.
+    /// </summary>
+    Speculate,
+
+    /// <summary>
     /// Renames the side session <see cref="RemoteRequest.WorkspaceId" /> names to <see cref="RemoteRequest.Name" />.
     /// </summary>
     RenameSideSession,

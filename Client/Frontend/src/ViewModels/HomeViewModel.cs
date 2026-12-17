@@ -1138,6 +1138,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             SideSessionState.Creating => "Setting Up",
             SideSessionState.Integrating => "Bringing In",
             SideSessionState.Deleting => "Deleting",
+            _ when side?.IsSpeculation == true => "Answering",
             _ when side?.IsMerging == true => "Waiting to Merge",
             _ when side is { IsComplete: true, Error: not null } && !busy.Contains(session.Id) => "Merge Failed",
             _ when side?.IsComplete == true && !busy.Contains(session.Id) => "Complete",

@@ -52,19 +52,19 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
     [
-        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.MoveQueuedInput, RemoteCommand.PauseWorkspace, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
+        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.MoveQueuedInput, RemoteCommand.PauseWorkspace, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
         RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
     ];
 
     // What would start work or git while an update waits for everything to pause.
     private readonly HashSet<RemoteCommand> refusedWhileUpdating =
     [
-        RemoteCommand.Prompt, RemoteCommand.ContinueLimitPause, RemoteCommand.CreateSideSession, RemoteCommand.StartChange, RemoteCommand.MergeChange, RemoteCommand.IntegrateSideSession, RemoteCommand.GenerateCommitMessage, RemoteCommand.CloneWorkspace,
+        RemoteCommand.Prompt, RemoteCommand.ContinueLimitPause, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.StartChange, RemoteCommand.MergeChange, RemoteCommand.IntegrateSideSession, RemoteCommand.GenerateCommitMessage, RemoteCommand.CloneWorkspace,
         RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync
     ];
 
     // What only a workspace itself takes, which a side session is not.
-    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession];
+    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate];
 
     // A side session shares the main repository, where these would change branches, tags or remotes of the main workspace, or push the session's branch.
     private readonly HashSet<RemoteCommand> refusedInSideSessions =
@@ -381,6 +381,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 });
             }
 
+            if (side.IsSpeculation && request.Command != RemoteCommand.DeleteSideSession)
+            {
+                throw new RequestException("A speculation only answers its question. It cannot be used.");
+            }
+
             if (workspaceOnly.Contains(request.Command))
             {
                 throw new RequestException("This is a side session. Do this with its workspace instead.");
@@ -412,7 +417,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             throw new RequestException("The side session no longer exists.");
         }
 
-        if (request.WorkspaceId is { } trackedId && (gitActions.Contains(request.Command) || gitReads.Contains(request.Command) || request.Command is RemoteCommand.GetGitStatus or RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop or RemoteCommand.DelegateTask or RemoteCommand.CreateSideSession or RemoteCommand.IntegrateSideSession))
+        if (request.WorkspaceId is { } trackedId && (gitActions.Contains(request.Command) || gitReads.Contains(request.Command) || request.Command is RemoteCommand.GetGitStatus or RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop or RemoteCommand.DelegateTask or RemoteCommand.CreateSideSession or RemoteCommand.Speculate or RemoteCommand.IntegrateSideSession))
         {
             WorkspaceInfo tracked = await workspaces.Get(trackedId, cancellation);
 
@@ -451,7 +456,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     throw new RequestException("Start a change to give the AI work in this workspace.");
                 }
 
-                if (request.Command is RemoteCommand.CreateSideSession or RemoteCommand.IntegrateSideSession)
+                if (request.Command is RemoteCommand.CreateSideSession or RemoteCommand.Speculate or RemoteCommand.IntegrateSideSession)
                 {
                     throw new RequestException("Changes take the place of side sessions in this workspace.");
                 }
@@ -490,6 +495,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 Contributor? asked = string.IsNullOrWhiteSpace(request.Text) ? null : Requester(owner);
                 WorkspaceInfo created = await sideSessions.Create(RequireWorkspace(request), Require(request.Name, "name"), request.Start ?? throw new RequestException("The request needs what the session starts from."), request.Text, bringIn, asked, cancellation);
                 return new RemoteResponse { Id = 0, Workspace = created };
+            case RemoteCommand.Speculate:
+                await sideSessions.Speculate(RequireWorkspace(request), Require(request.Text, "text"), request.Start ?? throw new RequestException("The request needs what the session starts from."), cancellation);
+                return new RemoteResponse { Id = 0 };
             case RemoteCommand.RenameSideSession:
                 return new RemoteResponse { Id = 0, Workspace = await sideSessions.Rename(RequireWorkspace(request), Require(request.Name, "name"), cancellation) };
             case RemoteCommand.DeleteSideSession:

@@ -1262,7 +1262,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         }
     }
 
-    private bool Same(ChatMessage first, ChatMessage second) => first.Role == second.Role && first.IsCommit == second.IsCommit && first.IsNotice == second.IsNotice && first.Text.Trim() == second.Text.Trim();
+    private bool Same(ChatMessage first, ChatMessage second) => first.Role == second.Role && first.IsCommit == second.IsCommit && first.IsNotice == second.IsNotice && first.IsResponse == second.IsResponse && first.Text.Trim() == second.Text.Trim();
 
     private int Weight(IEnumerable<ChatMessage> messages) => messages.Sum(message => message.Text.Length);
 
@@ -1368,7 +1368,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         }
     }
 
-    private bool Reaches(ChatMessage message, ChatMessage wanted) => message.Role == wanted.Role && message.IsCommit == wanted.IsCommit && message.IsNotice == wanted.IsNotice && message.Text == wanted.Text && (message.Time is null || wanted.Time is null || message.Time == wanted.Time);
+    private bool Reaches(ChatMessage message, ChatMessage wanted) => message.Role == wanted.Role && message.IsCommit == wanted.IsCommit && message.IsNotice == wanted.IsNotice && message.IsResponse == wanted.IsResponse && message.Text == wanted.Text && (message.Time is null || wanted.Time is null || message.Time == wanted.Time);
 
     private void Receive(RemoteEvent remoteEvent)
     {
@@ -1407,7 +1407,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
                     }
                 }
 
-                if (streaming is not null && message.Role == MessageRole.Assistant && !message.IsCommit && !message.IsNotice && (message.IsThought ? streaming.IsThought : !message.IsWork && !streaming.IsThought))
+                if (streaming is not null && message.Role == MessageRole.Assistant && !message.IsCommit && !message.IsNotice && !message.IsResponse && (message.IsThought ? streaming.IsThought : !message.IsWork && !streaming.IsThought))
                 {
                     Replace(streaming, message);
                     streaming = null;

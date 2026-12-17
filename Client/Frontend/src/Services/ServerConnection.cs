@@ -74,6 +74,16 @@ internal interface IServerConnection : IAsyncDisposable
     Task<WorkspaceInfo> CreateSideSession(Guid id, string name, SideSessionStart start, string? firstTask, bool bringIn, CancellationToken cancellation);
 
     /// <summary>
+    /// Asks a question in a hidden side session of a workspace; its answer is added to the workspace's chat once its AI is done.
+    /// </summary>
+    /// <param name="id">The main workspace.</param>
+    /// <param name="start">What the files of the hidden session start from.</param>
+    /// <param name="question">The question.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>A task that completes once the hidden session is made.</returns>
+    Task Speculate(Guid id, SideSessionStart start, string question, CancellationToken cancellation);
+
+    /// <summary>
     /// Renames a side session.
     /// </summary>
     /// <param name="id">The side session.</param>
@@ -1520,6 +1530,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<WorkspaceInfo> CreateSideSession(Guid id, string name, SideSessionStart start, string? firstTask, bool bringIn, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.CreateSideSession, WorkspaceId = id, Name = name, Start = start, Text = firstTask, BringIn = bringIn }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task Speculate(Guid id, SideSessionStart start, string question, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.Speculate, WorkspaceId = id, Start = start, Text = question }, cancellation);
 
     /// <inheritdoc />
     public async Task<WorkspaceInfo> RenameSideSession(Guid id, string name, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RenameSideSession, WorkspaceId = id, Name = name }, cancellation)).Workspace ?? throw Malformed();

@@ -69,6 +69,18 @@ public sealed record ChatMessage
     public bool IsResume { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the message is the answer to a question asked with Speculate, whose <see cref="Text" /> is the last thing the AI of the speculation said. The AI of this workspace did not write it, though its <see cref="Role" /> is <see cref="MessageRole.Assistant" />.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsResponse { get; init; }
+
+    /// <summary>
+    /// Gets the question a response answers, or <see langword="null" /> for any other message.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Question { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether this is a prompt a client shows while it is on its way to the server, until the server's copy takes its place. It is the client's own and never sent.
     /// </summary>
     [JsonIgnore]

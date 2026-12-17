@@ -19,6 +19,12 @@ Clients preselect Current Commit while main is working (its AI or a git action),
 
 Files git ignores are not copied. A workspace can list files and folders to copy into new sessions and name a setup script to run in them. A first task given when the session is made is sent once both succeed, as unattended work, unless a usage window is at or past the maximum, since going past it takes the user's word. When it is not sent, the session is still usable, and it keeps the reason and the unsent task until the user prompts it.
 
+## Speculation
+
+A speculation is a side session that only answers one question, which Speculate in Send Options starts from the main session (`Speculate`, with the starting files and the question; capability and effort travel in the question as for any prompt). It is named Speculation, which any number of sessions may share, runs on this server, and is brought into nothing. It is made like any side session (worktree, setup, a fork of main's finished exchanges) but its standing instructions tell the AI to change and commit nothing and to give a complete answer, and the question is sent as unattended work once it is set up. Its record says it is a speculation (`isSpeculation`) and keeps the question as the user wrote it, without the lines that carry capability, effort and attached files.
+
+The server refuses everything on it except deleting it, and clients list it but never open it. When the work of its AI ends well, its last reply is added to the main workspace's chat as a response (a message with `isResponse` and the `question`, stored and published like any message) and the session is removed as a deleted one is. Any other end (the AI could not finish, the work was stopped or failed, the question could not be sent, setup failed, or a usage window is at or past the maximum) removes it too and leaves a note in the main chat instead; a pause for the usage limit waits. A speculation that is still there when the server starts was cut off and is removed with a note. Deleting one by hand adds nothing to the chat.
+
 ## Changes
 
 In a workspace tracked in Simple mode the sessions are pending changes the server manages: they have a title, are completed and merged by the integration, and are not renamed, brought in or compared by hand.
