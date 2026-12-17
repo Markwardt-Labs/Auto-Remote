@@ -613,7 +613,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         Assert.Equal(["first"], await Commits(workspace.Id));
         Agenda held = await connection.GetAgenda(workspace.Id, CancellationToken.None);
-        Assert.Equal((true, false, "Stopped · 3 up next"), (held.IsStopped, held.IsPending, held.Status));
+        Assert.Equal((true, true, false, "Paused · 3 up next"), (held.IsStopped, held.IsPaused, held.IsPending, held.Status));
         IReadOnlyList<SavedInput> waiting = await connection.GetSavedInputs(workspace.Id, CancellationToken.None);
         Assert.All(waiting, input => Assert.True(input.IsQueued));
         SavedInput taken = (await connection.SaveInput(workspace.Id, new() { Text = "gate taken" }, waiting[0].Id, CancellationToken.None)).Single(input => input.Id == waiting[0].Id);

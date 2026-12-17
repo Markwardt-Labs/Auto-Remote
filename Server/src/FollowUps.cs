@@ -419,7 +419,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             Following entry = Entry(id);
 
             // A stop holds what it stopped, which a commit of everything would take along.
-            if (entry is { IsStopped: true, IsPaused: false, Error: null })
+            if (entry is { IsStopped: true, Error: null } && (!entry.IsPaused || entry.IsCutOff))
             {
                 return;
             }
@@ -621,6 +621,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             entry.IsStopped = false;
             entry.IsPaused = false;
             entry.IsPausedAi = false;
+            entry.IsCutOff = false;
+            entry.IsStoppedNoted = false;
             entry.IsMarked = false;
             entry.Error = null;
             entry.HoldUntil = null;
@@ -1598,21 +1600,24 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         Wake();
     }
 
-    // Ends the work that was stopped, and stops what would run by itself after it.
+    // Ends the work that was stopped for good, and pauses what would run by itself after it, so resuming goes on with that and never with the work that was cut off.
     private void Stopped(Guid id)
     {
         bool automated = HasAutomation(id);
+        bool noted = false;
 
         lock (gate)
         {
             Following entry = Entry(id);
-
-            if (automated)
-            {
-                entry.IsStopped = true;
-                entry.Error = null;
-            }
-
+            // An AI that was told to pause is not told to resume what the user cut off.
+            entry.IsPausedAi = false;
+            entry.IsCutOff = automated;
+            entry.IsPaused = automated;
+            entry.IsStopped = automated;
+            entry.Error = null;
+            entry.IsMarked = false;
+            noted = automated && !entry.IsStoppedNoted;
+            entry.IsStoppedNoted = automated;
             entry.UserChoice = null;
             DropLoopCommit(id, entry);
 
@@ -1620,6 +1625,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             {
                 Close(id, entry, step, new WorkEnd(ActivityOutcome.Stopped), "It was stopped.");
             }
+        }
+
+        if (noted)
+        {
+            prompts.NoteUser(id, false, "Stopped. What is queued is paused.");
         }
 
         Keep();
@@ -2093,6 +2103,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             Following entry = Entry(id);
             entry.IsStopped |= state.IsStopped;
             entry.IsPaused = state.IsPaused;
+            entry.IsCutOff = state.IsCutOff;
+            entry.IsStoppedNoted = state.IsCutOff;
             entry.IsLoopCommit |= state.IsLoopCommit;
             entry.IsPausedAi = state.IsPausedAi;
             entry.Error = state.Error;
@@ -2207,6 +2219,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 IsStopped = pair.Value.IsStopped,
                 IsPaused = pair.Value.IsPaused,
                 IsPausedAi = pair.Value.IsPausedAi,
+                IsCutOff = pair.Value.IsCutOff,
                 Error = pair.Value.Error,
                 IsArmed = pair.Value.IsArmed,
                 // Work paused at the usage limit is not over, so after a restart it is gone on with rather than committed.
@@ -2778,6 +2791,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public bool IsPaused { get; set; }
 
         public bool IsPausedAi { get; set; }
+
+        public bool IsCutOff { get; set; }
+
+        public bool IsStoppedNoted { get; set; }
 
         public string? Error { get; set; }
 

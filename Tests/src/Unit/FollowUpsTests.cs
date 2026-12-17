@@ -731,6 +731,48 @@ public sealed class FollowUpsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Stop_WithWorkQueuedPausesTheQueueAndResumingGoesOnWithItAndNeverWithTheWorkThatWasCutOff()
+    {
+        await Open();
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
+        await Queue("second");
+
+        await Stop();
+
+        Assert.True(followUps.IsStopped(workspace.Id));
+        Assert.True(followUps.IsPausedByUser(workspace.Id));
+        Assert.True(followUps.Describe(workspace.Id).IsPaused);
+        prompts.Verify(x => x.NoteUser(workspace.Id, false, "Stopped. What is queued is paused."), Times.Once);
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        await Until(() => Sent().Count == 2);
+        Assert.Equal(["first", "second"], Sent());
+        prompts.Verify(x => x.Prompt(workspace.Id, "resume unfinished work", It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        prompts.Verify(x => x.NoteUser(workspace.Id, true, "Resumed by you."), Times.Once);
+        Assert.False(followUps.IsPausedByUser(workspace.Id));
+    }
+
+    [Fact]
+    public async Task Stop_OfWorkThatTheUserWasPausingNeverTellsTheAiToResumeIt()
+    {
+        await Open();
+        await Queue("first");
+        await Until(() => Sent().Count == 1);
+        await Queue("second");
+        ShownAtOnce("pause current work");
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+
+        await Stop();
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        prompts.Verify(x => x.Prompt(workspace.Id, "resume unfinished work", It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        await Until(() => Sent().Count == 2);
+        Assert.Equal(["first", "second"], Sent());
+    }
+
+    [Fact]
     public async Task Stop_OfAMessageWithNothingThatRunsByItselfStopsNothingElse()
     {
         await Open();

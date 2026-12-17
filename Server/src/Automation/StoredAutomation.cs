@@ -21,6 +21,11 @@ internal sealed record StoredAutomation
     public bool IsPausedAi { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the pause is the user's stop of the work, so resuming goes on with what is queued and not with the work that was cut off.
+    /// </summary>
+    public bool IsCutOff { get; init; }
+
+    /// <summary>
     /// Gets the error that paused it, or <see langword="null" />.
     /// </summary>
     public string? Error { get; init; }
