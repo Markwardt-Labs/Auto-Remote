@@ -34,7 +34,6 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.GetResources)]
     [InlineData(RemoteCommand.SetTracking)]
     [InlineData(RemoteCommand.GitSetIdentity)]
-    [InlineData(RemoteCommand.SetGuestKeyMerge)]
     [InlineData(RemoteCommand.DelegateTask)]
     [InlineData(RemoteCommand.MakeIsolated)]
     [InlineData(RemoteCommand.ResetToSnapshot)]
@@ -130,14 +129,27 @@ public sealed class GuestPermissionsTests
     }
 
     [Fact]
-    public void AGuestNeedsMergeAccessToMergeAChange()
+    public void AGuestFromDeveloperUpMergesAChange()
     {
         RemoteRequest request = new() { Id = 1, Command = RemoteCommand.MergeChange, WorkspaceId = workspaceId };
 
-        Assert.NotNull(permissions.Refusal(request, workspaceId));
-        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Developer)));
-        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Publisher)));
-        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Admin)));
+        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Reporter)));
+        Assert.Null(permissions.Refusal(request, workspaceId));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryLevelMayDoWhatTheLevelBelowItMay(bool simple)
+    {
+        GuestLevel[] levels = Enum.GetValues<GuestLevel>();
+
+        foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>())
+        {
+            bool[] allowed = [.. levels.Select(level => permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(level, simple)) is null)];
+
+            Assert.True(allowed.SequenceEqual(allowed.Order()), $"{command} is refused to a level above one that may send it.");
+        }
     }
 
     [Fact]
@@ -164,9 +176,6 @@ public sealed class GuestPermissionsTests
         Assert.True(scoped.Sees(new RemoteEvent { Kind = RemoteEventKind.WorkspacesChanged, WorkspaceId = Guid.Empty }, workspaceId));
     }
 
-    [Fact]
-    public void SettingTheMergeAccessOfAKeyIsForTheOwnerOnly() => Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = RemoteCommand.SetGuestKeyMerge, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(GuestLevel.Admin, true, true)));
-
     [Theory]
     [InlineData(RemoteCommand.ListChanges)]
     [InlineData(RemoteCommand.GetChange)]
@@ -187,7 +196,7 @@ public sealed class GuestPermissionsTests
     {
         foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>().Where(command => !permissions.Reporting.Contains(command)))
         {
-            Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(GuestLevel.Reporter, true, true)));
+            Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(GuestLevel.Reporter, true)));
         }
     }
 
@@ -198,10 +207,10 @@ public sealed class GuestPermissionsTests
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
 
-        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Admin, false, true)));
+        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Admin, true)));
         Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Admin)));
-        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Publisher, true, true)));
-        Assert.NotNull(permissions.Refusal(request with { WorkspaceId = Guid.NewGuid() }, workspaceId, new GuestAccess(GuestLevel.Admin, false, true)));
+        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Manager, true)));
+        Assert.NotNull(permissions.Refusal(request with { WorkspaceId = Guid.NewGuid() }, workspaceId, new GuestAccess(GuestLevel.Admin, true)));
     }
 
     [Theory]
@@ -210,13 +219,15 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.RevokeGuestKey)]
     [InlineData(RemoteCommand.UpdateGuestKey)]
     [InlineData(RemoteCommand.SetGuestKeyLevel)]
-    public void KeysAreForAHolderWhoMayInviteInASimpleWorkspace(RemoteCommand command)
+    public void KeysAreForAManagerOrAboveInASimpleWorkspace(RemoteCommand command)
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
 
-        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Developer, true, true)));
-        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Admin, false, true)));
-        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Developer, true, false)));
+        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Manager, true)));
+        Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Admin, true)));
+        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Developer, true)));
+        Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Manager)));
+        Assert.NotNull(permissions.Refusal(request with { WorkspaceId = Guid.NewGuid() }, workspaceId, new GuestAccess(GuestLevel.Manager, true)));
     }
 
     [Theory]

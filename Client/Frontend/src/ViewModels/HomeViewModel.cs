@@ -144,8 +144,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private readonly List<WorkspaceInfo> sideSessions = [];
 
-    private bool isMergeDenied;
-
     private readonly Dictionary<Guid, Guid> shownSessions = [];
 
     private Guid? awaited;
@@ -1127,7 +1125,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private SessionEntry Row(WorkspaceInfo session, string name, SideSession? side) => new()
     {
-        IsMergeDenied = isMergeDenied,
         Id = session.Id,
         Name = name,
         Side = side,
@@ -1507,7 +1504,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     private void Fill(WorkspaceCatalog catalog)
     {
         IsSandboxPartial = catalog.IsSandboxPartial;
-        isMergeDenied = catalog.IsMergeDenied;
         Raise(nameof(IsSandboxPartial));
         workspaces.Clear();
         workspaces.AddRange(catalog.Workspaces);

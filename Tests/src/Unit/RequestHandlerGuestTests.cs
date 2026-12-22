@@ -30,7 +30,7 @@ public sealed class RequestHandlerGuestTests
         queue.SetupGet(x => x.Waiting).Returns([]);
         Mock<ISwarmService> swarm = new();
         swarm.SetupGet(x => x.Delegations).Returns([]);
-        handler = new RequestHandler(workspaces.Object, Mock.Of<IFolderBrowser>(), Mock.Of<IWorkspaceFileBrowser>(), Mock.Of<IGitService>(), Mock.Of<IWorkspaceVersioning>(), Mock.Of<ISavedInputs>(), Mock.Of<IErrorHistory>(), Mock.Of<IWindowGuard>(), prompts.Object, Mock.Of<IDiagramService>(), Mock.Of<IScriptRunner>(), Mock.Of<IUsageService>(), new WorkspaceActivity(Mock.Of<IEventHub>()), Mock.Of<IWorkspaceControl>(), Mock.Of<ISpeechService>(), Mock.Of<IPrompterHost>(), Mock.Of<IWorkspaceLoops>(), Mock.Of<IWorkspaceWatcher>(), Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), queue.Object, swarm.Object, Mock.Of<ISideSessions>(), Mock.Of<ISideIntegrations>(), Mock.Of<ISideSessionRepository>(sideRepository => sideRepository.BranchPrefix == "auto-remote/session/"), Mock.Of<IResourceMonitor>(), Mock.Of<IFollowUps>(), Mock.Of<IActivityLog>(), Mock.Of<IAgendaService>(), finishedWork.Object, null, guests.Object);
+        handler = new RequestHandler(workspaces.Object, Mock.Of<IFolderBrowser>(), Mock.Of<IWorkspaceFileBrowser>(), Mock.Of<IGitService>(), Mock.Of<IWorkspaceVersioning>(), Mock.Of<ISavedInputs>(), Mock.Of<IErrorHistory>(), Mock.Of<IWindowGuard>(), prompts.Object, Mock.Of<IDiagramService>(), Mock.Of<IScriptRunner>(), Mock.Of<IUsageService>(), new WorkspaceActivity(Mock.Of<IEventHub>()), Mock.Of<IWorkspaceControl>(), Mock.Of<ISpeechService>(), Mock.Of<IPrompterHost>(), Mock.Of<IWorkspaceLoops>(), Mock.Of<IWorkspaceWatcher>(), Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), queue.Object, swarm.Object, Mock.Of<ISideSessions>(), Mock.Of<ISideIntegrations>(), Mock.Of<ISideSessionRepository>(sideRepository => sideRepository.BranchPrefix == "auto-remote/session/"), Mock.Of<IResourceMonitor>(), Mock.Of<IFollowUps>(), Mock.Of<IActivityLog>(), Mock.Of<IAgendaService>(), finishedWork.Object, null, guests.Object, board: Mock.Of<IChangeBoard>());
         guests.Setup(x => x.Level(It.IsAny<Guid>())).Returns(GuestLevel.Developer);
         handler.Admit(guest, new GuestGrant(Guid.NewGuid(), workspace.Id, "Ada", "ada@example.com"));
     }
@@ -106,6 +106,15 @@ public sealed class RequestHandlerGuestTests
         Assert.Equal("ar1.secret", confirmed.GuestKey);
         Assert.Equal("public.example:443", confirmed.PublicAddress);
         Assert.Equal(info, Assert.Single(confirmed.GuestKeys!));
+    }
+
+    [Fact]
+    public async Task ListChanges_NamesThePublicAddressToTheOwnerOnly()
+    {
+        await handler.Open(new ServerConfig { Key = "k", DataFolder = Path.Combine(Path.GetTempPath(), "autoremote-" + Guid.NewGuid().ToString("N")), PublicAddress = "public.example:443" }, CancellationToken.None).ContinueWith(_ => { });
+
+        Assert.Equal("public.example:443", (await Send(owner, RemoteCommand.ListChanges, workspace.Id)).PublicAddress);
+        Assert.Null((await Send(guest, RemoteCommand.ListChanges, workspace.Id)).PublicAddress);
     }
 
     [Fact]

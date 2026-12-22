@@ -151,17 +151,14 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
 
         await developer.Ok(RemoteCommand.SetChangeComplete, ready.SessionId!.Value, request => request with { Enabled = true });
         await Until(developer, workspace.Id, reported.Summary.Id, change => change.Summary.Status == ChangeStatus.Complete);
-        await developer.Refused(RemoteCommand.MergeChange, ready.SessionId.Value, request => request, "may not merge");
-
-        (TrackerClient publisher, _) = await Holder(owner, workspace.Id, "Pub", GuestLevel.Publisher);
-        await publisher.Ok(RemoteCommand.MergeChange, ready.SessionId.Value, request => request);
-        ChangeDetail done = await Until(publisher, workspace.Id, reported.Summary.Id, change => change.Summary.Status == ChangeStatus.Done);
+        await developer.Ok(RemoteCommand.MergeChange, ready.SessionId.Value, request => request);
+        ChangeDetail done = await Until(developer, workspace.Id, reported.Summary.Id, change => change.Summary.Status == ChangeStatus.Done);
 
         Assert.True(File.Exists(Path.Combine(folder, "greeting.txt")));
         Assert.Null(done.SessionId);
         Assert.Equal("add a greeting file", done.Work[0].Text);
         Assert.Contains(done.Work, entry => entry.Role == MessageRole.Assistant);
-        await publisher.Refused(RemoteCommand.AddPreparedPrompt, workspace.Id, request => request with { ChangeId = reported.Summary.Id }, "merged");
+        await developer.Refused(RemoteCommand.AddPreparedPrompt, workspace.Id, request => request with { ChangeId = reported.Summary.Id }, "merged");
     }
 
     [Fact]
@@ -242,26 +239,32 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     {
         (WorkspaceInfo workspace, _) = await Project();
         TrackerClient owner = await Owner();
-        (_, GuestKeyInfo key) = await Holder(owner, workspace.Id, "Lead", GuestLevel.Publisher);
-        await owner.Ok(RemoteCommand.SetGuestKeyInvite, workspace.Id, request => request with { KeyId = key.Id, Enabled = true });
+        (_, GuestKeyInfo key) = await Holder(owner, workspace.Id, "Lead", GuestLevel.Manager);
         RemoteResponse again = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Boss", Email = "boss@example.com", Level = GuestLevel.Admin, Force = true });
         GuestKeyInfo admin = again.GuestKeys!.Single(entry => entry.Label == "Boss");
-        RemoteResponse led = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Second", Email = "second@example.com", Level = GuestLevel.Publisher, Force = true });
-        await owner.Ok(RemoteCommand.SetGuestKeyInvite, workspace.Id, request => request with { KeyId = led.GuestKeys!.Single(entry => entry.Label == "Second").Id, Enabled = true });
+        RemoteResponse led = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Second", Email = "second@example.com", Level = GuestLevel.Manager, Force = true });
         TrackerClient inviter = await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = led.GuestKey });
-        Assert.True(inviter.Identity!.CanInvite);
+        Assert.Equal(GuestLevel.Manager, inviter.Identity!.Level);
 
         RemoteResponse invited = await inviter.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Junior", Email = "junior@example.com", Level = GuestLevel.Developer, Force = true });
 
         GuestKeyInfo junior = Assert.Single(invited.GuestKeys!);
         Assert.Equal("Junior", junior.Label);
-        await inviter.Refused(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Peer", Email = "peer@example.com", Level = GuestLevel.Publisher, Force = true }, "below your own");
-        await inviter.Refused(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Publisher }, "below your own");
+        await inviter.Refused(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Peer", Email = "peer@example.com", Level = GuestLevel.Manager, Force = true }, "below your own");
+        await inviter.Refused(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Manager }, "below your own");
         await inviter.Refused(RemoteCommand.RevokeGuestKey, workspace.Id, request => request with { KeyId = admin.Id }, "below your own");
+        await inviter.Refused(RemoteCommand.RevokeGuestKey, workspace.Id, request => request with { KeyId = key.Id }, "below your own");
         await inviter.Ok(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Reporter });
         await inviter.Refused(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true }, "may not");
 
+        RemoteResponse hired = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Dev", Email = "dev@example.com", Level = GuestLevel.Developer, Force = true });
+        TrackerClient plain = await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = hired.GuestKey });
+        await plain.Refused(RemoteCommand.ListGuestKeys, workspace.Id, request => request, "may not");
+        await plain.Refused(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Developer }, "may not");
+
         TrackerClient boss = await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = again.GuestKey });
+        await boss.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Hand", Email = "hand@example.com", Level = GuestLevel.Manager, Force = true });
+        await boss.Refused(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Twin", Email = "twin@example.com", Level = GuestLevel.Admin, Force = true }, "below your own");
         WorkspaceSettings settings = (await boss.Ok(RemoteCommand.GetWorkspaceSettings, workspace.Id, request => request)).Settings!;
         Assert.Null(settings.GlobalCommitEmail);
         RemoteResponse saved = await boss.Ok(RemoteCommand.SetWorkspaceSettings, workspace.Id, request => request with { Settings = settings with { AutoMerge = AutoMergeMode.On, Tracking = TrackingMode.Full, IsSandboxed = !settings.IsSandboxed } });

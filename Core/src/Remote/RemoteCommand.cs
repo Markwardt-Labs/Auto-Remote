@@ -582,24 +582,19 @@ public enum RemoteCommand
     MoveQueuedInput,
 
     /// <summary>
-    /// Creates a guest key for a workspace; owner only.
+    /// Creates a guest key for a workspace; the owner or a guest from Manager up.
     /// </summary>
     CreateGuestKey,
 
     /// <summary>
-    /// Lists the guest keys of a workspace; owner only.
+    /// Lists the guest keys of a workspace; the owner or a guest from Manager up.
     /// </summary>
     ListGuestKeys,
 
     /// <summary>
-    /// Revokes a guest key and drops the guests connected with it; owner only.
+    /// Revokes a guest key and drops the guests connected with it; the owner or a guest from Manager up.
     /// </summary>
     RevokeGuestKey,
-
-    /// <summary>
-    /// Gives a guest key merge access to pending changes, or takes it away, as <see cref="RemoteRequest.Enabled" /> says; owner only.
-    /// </summary>
-    SetGuestKeyMerge,
 
     /// <summary>
     /// Tells whether isolated workspaces can be used on the server and, for a workspace, whether it is isolated and which snapshots it has; owner only.
@@ -647,7 +642,7 @@ public enum RemoteCommand
     GetIsolationInstructions,
 
     /// <summary>
-    /// Changes the name and email of the guest key in <c>keyId</c> to <c>name</c> and <c>email</c>; answered with the keys in <c>guestKeys</c>. Only the owner may.
+    /// Changes the name and email of the guest key in <c>keyId</c> to <c>name</c> and <c>email</c>; answered with the keys in <c>guestKeys</c>. The owner or a guest from Manager up may.
     /// </summary>
     UpdateGuestKey,
 
@@ -714,10 +709,5 @@ public enum RemoteCommand
     /// <summary>
     /// Gives the guest key <c>keyId</c> the level <c>level</c>.
     /// </summary>
-    SetGuestKeyLevel,
-
-    /// <summary>
-    /// Lets the holder of the guest key <c>keyId</c> make keys below its own level, or no longer, as <c>enabled</c> says; owner only.
-    /// </summary>
-    SetGuestKeyInvite
+    SetGuestKeyLevel
 }

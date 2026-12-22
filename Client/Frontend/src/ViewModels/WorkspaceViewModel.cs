@@ -740,7 +740,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Git.SetTracking(tracking);
         if (GuestKeys is not null)
         {
-            GuestKeys.IsSimple = tracking == TrackingMode.Simple;
         }
 
         Chat.ShowChange(IsNoChange, title);

@@ -82,7 +82,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
                     }
                 }
 
-                identity = grant is not null && name is not null ? new GuestIdentity { WorkspaceId = grant.WorkspaceId, WorkspaceName = name, Label = grant.Label, Level = guests!.Level(grant.KeyId), CanInvite = guests.Get(grant.KeyId)?.CanInvite == true } : null;
+                identity = grant is not null && name is not null ? new GuestIdentity { WorkspaceId = grant.WorkspaceId, WorkspaceName = name, Label = grant.Label, Level = guests!.Level(grant.KeyId) } : null;
                 outcome = known is null ? HandshakeOutcome.Throttled : identity is null ? HandshakeOutcome.WrongKey : HandshakeOutcome.Guest;
             }
             else

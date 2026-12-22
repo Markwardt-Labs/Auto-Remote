@@ -68,13 +68,12 @@ public sealed class GuestKeysTests : IDisposable
         GuestKeys keys = await Opened();
         (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
 
-        Assert.Equal((GuestLevel.Developer, false, false), (info.Level, info.CanMerge, info.CanInvite));
-        Assert.True(await keys.SetLevel(workspace, info.Id, GuestLevel.Admin, CancellationToken.None));
-        Assert.True(await keys.SetInvite(workspace, info.Id, true, CancellationToken.None));
+        Assert.Equal(GuestLevel.Developer, info.Level);
+        Assert.True(await keys.SetLevel(workspace, info.Id, GuestLevel.Manager, CancellationToken.None));
         Assert.False(await keys.SetLevel(Guid.NewGuid(), info.Id, GuestLevel.Reporter, CancellationToken.None));
 
         GuestKeyInfo kept = (await Opened()).Get(info.Id)!;
-        Assert.Equal((GuestLevel.Admin, true, true), (kept.Level, kept.CanMerge, kept.CanInvite));
+        Assert.Equal(GuestLevel.Manager, kept.Level);
 
         await keys.Revoke(workspace, info.Id, CancellationToken.None);
         Assert.Null(keys.Get(info.Id));
@@ -83,22 +82,29 @@ public sealed class GuestKeysTests : IDisposable
     }
 
     [Theory]
-    [InlineData(GuestLevel.Reporter)]
-    [InlineData(GuestLevel.Admin)]
-    public async Task MergeAccessIsNotSwitchedOnALevelOfTheTracker(GuestLevel level)
+    [InlineData("\"level\": \"Publisher\", \"canInvite\": true", GuestLevel.Manager)]
+    [InlineData("\"level\": \"Publisher\", \"canInvite\": false", GuestLevel.Developer)]
+    [InlineData("\"level\": \"Publisher\"", GuestLevel.Developer)]
+    [InlineData("\"level\": \"Developer\", \"canInvite\": true", GuestLevel.Developer)]
+    [InlineData("\"level\": \"Admin\", \"canInvite\": false", GuestLevel.Admin)]
+    [InlineData("\"canMerge\": true", GuestLevel.Developer)]
+    public async Task AKeyKeptFromBeforeManagersGetsTheLevelThatHasWhatItHad(string stored, GuestLevel level)
     {
-        GuestKeys keys = await Opened();
-        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None, level);
+        Guid id = Guid.NewGuid();
+        await File.WriteAllTextAsync(temp.Combine("guestkeys.json"), $$"""[{ "id": "{{id}}", "workspaceId": "{{workspace}}", "label": "Ada", {{stored}} }]""");
 
-        await Assert.ThrowsAsync<RequestException>(() => keys.SetMerge(workspace, info.Id, false, CancellationToken.None));
-        Assert.Equal(level, keys.Level(info.Id));
+        GuestKeys opened = await Opened();
+
+        Assert.Equal(level, opened.Level(id));
+        await opened.Update(workspace, id, "Ada", "ada@example.com", CancellationToken.None);
+        Assert.Equal(level, (await Opened()).Level(id));
     }
 
     [Fact]
     public async Task RevokingAKeyCanTakeTheKeysItMadeWithIt()
     {
         GuestKeys keys = await Opened();
-        (GuestKeyInfo lead, _) = await keys.Create(workspace, "Lead", "lead@example.com", null, CancellationToken.None, GuestLevel.Publisher);
+        (GuestKeyInfo lead, _) = await keys.Create(workspace, "Lead", "lead@example.com", null, CancellationToken.None, GuestLevel.Manager);
         (GuestKeyInfo made, _) = await keys.Create(workspace, "Made", "made@example.com", null, CancellationToken.None, GuestLevel.Developer, lead.Id);
         (GuestKeyInfo further, _) = await keys.Create(workspace, "Further", "further@example.com", null, CancellationToken.None, GuestLevel.Reporter, made.Id);
         (GuestKeyInfo apart, _) = await keys.Create(workspace, "Apart", "apart@example.com", null, CancellationToken.None);
@@ -211,21 +217,6 @@ public sealed class GuestKeysTests : IDisposable
         GuestKeyInfo restored = reopened.List(workspace).Single(key => key.Id == info.Id);
         Assert.Equal((1, 0), (restored.Uses, restored.Connections));
     }
-    [Fact]
-    public async Task SetMerge_GivesAKeyMergeAccessAndKeepsItAcrossARestart()
-    {
-        GuestKeys keys = await Opened();
-        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
-        Assert.False(keys.CanMerge(info.Id));
-
-        Assert.True(await keys.SetMerge(workspace, info.Id, true, CancellationToken.None));
-        Assert.False(await keys.SetMerge(Guid.NewGuid(), info.Id, true, CancellationToken.None));
-
-        GuestKeys reopened = await Opened();
-        Assert.True(reopened.CanMerge(info.Id));
-        Assert.True(Assert.Single(reopened.List(workspace)).CanMerge);
-    }
-
     [Theory]
     [InlineData("Ada", "")]
     [InlineData("Ada", "ada")]

@@ -12,14 +12,14 @@ public enum GuestLevel
     Reporter,
 
     /// <summary>
-    /// Also gives the AI work, pauses and stops it, marks changes complete, and may use the full interface.
+    /// Also gives the AI work, pauses and stops it, marks changes complete, has them merged, and may use the full interface.
     /// </summary>
     Developer,
 
     /// <summary>
-    /// Also has complete changes merged.
+    /// Also makes, changes and revokes the guest keys below this level.
     /// </summary>
-    Publisher,
+    Manager,
 
     /// <summary>
     /// Also edits the settings of the workspace.

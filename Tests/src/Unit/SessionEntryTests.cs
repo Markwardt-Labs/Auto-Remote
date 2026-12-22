@@ -2,13 +2,12 @@ namespace Markwardt.AutoRemote.Tests.Unit;
 
 public sealed class SessionEntryTests
 {
-    private SessionEntry Complete(bool denied) => new()
+    private SessionEntry Complete(bool merging) => new()
     {
         Id = Guid.NewGuid(),
         Name = "Add login",
         Status = "Complete",
-        IsMergeDenied = denied,
-        Side = new SideSession { ParentId = Guid.NewGuid(), Name = "change", Title = "Add login", IsComplete = true }
+        Side = new SideSession { ParentId = Guid.NewGuid(), Name = "change", Title = "Add login", IsComplete = true, IsMerging = merging }
     };
 
     [Fact]
@@ -22,7 +21,7 @@ public sealed class SessionEntryTests
     }
 
     [Fact]
-    public void ACompleteChangeCanBeMergedUnlessTheGuestKeyMayNot()
+    public void ACompleteChangeCanBeMergedUnlessItAlreadyIs()
     {
         Assert.True(Complete(false).CanMerge);
         Assert.False(Complete(true).CanMerge);

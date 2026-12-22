@@ -2302,8 +2302,6 @@ class Connection {
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
   createGuestKey(workspaceId, name, email, expiresAt, force, level) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, force, level }); }
   setGuestKeyLevel(workspaceId, keyId, level, force) { return this.request("SetGuestKeyLevel", { workspaceId, keyId, level, force }).then(r => r.guestKeys); }
-  setGuestKeyInvite(workspaceId, keyId, enabled) { return this.request("SetGuestKeyInvite", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
-  setGuestKeyMerge(workspaceId, keyId, enabled) { return this.request("SetGuestKeyMerge", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
   updateGuestKey(workspaceId, keyId, name, email) { return this.request("UpdateGuestKey", { workspaceId, keyId, name, email }).then(r => r.guestKeys); }
   revokeGuestKey(workspaceId, keyId, force) { return this.request("RevokeGuestKey", { workspaceId, keyId, force }).then(r => r.guestKeys); }
   listChanges(workspaceId) { return this.request("ListChanges", { workspaceId }).then(r => r.board); }
@@ -3984,7 +3982,7 @@ class WorkspaceView {
       this.switches[key] = box;
       return h("label", { class: "check", title }, box, label);
     };
-    this.autoMergeSelect = h("select", { title: "Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest who may merge does." }, autoMerges.map(name => h("option", { value: name }, name)));
+    this.autoMergeSelect = h("select", { title: "Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does." }, autoMerges.map(name => h("option", { value: name }, name)));
     this.autoMergeRow = settingsField("Auto Merge", this.autoMergeSelect);
     this.trackingError = new ErrorLine();
     this.trackingSelect = h("select", { onchange: () => { this.trackingError.set(null); this.showAutoMerge(); } }, trackings.map(name => h("option", { value: name }, name)));
@@ -4067,7 +4065,6 @@ class WorkspaceView {
     this.relocateButton.hidden = !!this.info.isIsolated;
     this.guestKeys = new GuestKeysPanel(this.connection, this.info.id, () => this.resync());
     this.isolation = new IsolationPanel(this.connection, this.info.id, this.home, () => this.guestKeys.load());
-    this.guestKeys.setSimple(this.isSimple());
     this.settingsTabs.buttons.Guests.hidden = !!this.sideInfo;
     this.settingsPane = h("div", { class: "pane" },
       this.settingsTabs.bar,
@@ -4375,7 +4372,6 @@ class WorkspaceView {
     }
 
     this.trackingMode = mode;
-    this.guestKeys?.setSimple(this.isSimple());
 
     if (this.isSimple()) {
       this.changesMode = false;
@@ -9514,7 +9510,7 @@ class Home {
       const row = h("div", { class: "session-row" },
         pick,
         ...(side?.state === "Integrating" ? [h("button", { class: "small", onclick: () => this.beginCancelIntegration(session) }, "Cancel Bring In")] : []),
-        ...(change && ready && side.isComplete && !merging && !this.mergeDenied ? [h("button", { class: "small", onclick: () => attempt(() => this.connection.mergeChange(session.id), this.sessionError) }, "Merge")] : []),
+        ...(change && ready && side.isComplete && !merging ? [h("button", { class: "small", onclick: () => attempt(() => this.connection.mergeChange(session.id), this.sessionError) }, "Merge")] : []),
         ...(side && removable && !merging ? [h("button", { class: "flat small", title: "Session actions", onclick: () => { this.sessionExpanded = this.sessionExpanded === session.id ? null : session.id; this.renderSessions(); } }, "⋯")] : []));
 
       if (!side || !removable || merging || this.sessionExpanded !== session.id) {
@@ -9806,7 +9802,6 @@ class Home {
     const before = this.selected;
     const named = new Map(this.sideSessions.map(session => [session.id, session.side.name]));
     this.sandboxPartial = !!catalog.isSandboxPartial;
-    this.mergeDenied = !!catalog.isMergeDenied;
     this.workspaces = catalog.workspaces;
     this.sideSessions = (catalog.sessions ?? []).filter(session => session.side);
 
@@ -12561,7 +12556,7 @@ class IsolationSetupPanel {
 // The guest keys of one workspace, as its owner sees them in its settings. A new key shows once, as an invitation to copy, because the server keeps only a hash of it.
 class GuestKeysPanel {
   // Told once a key was created, changed or revoked, which changes who the chat, the activity and the queue name.
-  // The tracker manages the levels of keys and who may invite, for the owner and for guests allowed to invite; it names the level
+  // The tracker manages the levels of keys, for the owner and for guests from Manager up; it names the level
   // of whoever does so (none for the owner) and asks its questions in a popup.
   constructor(connection, workspaceId, namingChanged = () => {}, tracker = null) {
     this.tracker = tracker;
@@ -12609,7 +12604,7 @@ class GuestKeysPanel {
   }
 
   levelSelect(chosen) {
-    const select = h("select", { title: "Reporter: reports and discusses changes. Developer: also runs AI work. Publisher: also merges. Admin: also changes settings." }, this.grantable().map(name => h("option", { value: name }, name)));
+    const select = h("select", { title: "Reporter: reports and discusses changes. Developer: also runs AI work and merges. Manager: also manages the keys below Manager. Admin: also changes settings." }, this.grantable().map(name => h("option", { value: name }, name)));
     select.value = chosen;
     return select;
   }
@@ -12632,11 +12627,6 @@ class GuestKeysPanel {
       this.tracker.ask("Raise this key?", this.error.element.textContent.replace("Confirm to create the key anyway.", ""), "Raise Level", () => this.setLevel(key, level, true), "danger");
       this.error.set(null);
     }
-  }
-
-  async setInvite(key, enabled) {
-    const result = await attempt(() => this.connection.setGuestKeyInvite(this.workspaceId, key.id, enabled), this.error);
-    this.show(result.ok ? result.value : this.keys);
   }
 
   async load() {
@@ -12681,14 +12671,14 @@ class GuestKeysPanel {
         parts.push(`${key.connections} connected`);
       }
 
-      if (!this.tracker && (key.level === "Reporter" || key.level === "Admin")) {
+      if (!this.tracker && key.level !== "Developer") {
         parts.unshift(key.level);
       }
 
       return h("div", { class: "guest-key" },
         h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, key.email), h("div", { class: "muted small" }, parts.join(", "))),
         this.editing?.id === key.id ? this.editor(key) : h("div", { class: "actions" },
-          this.tracker ? this.levelControls(key) : h("button", { hidden: key.isRevoked || !this.simple || key.level === "Reporter" || key.level === "Admin", onclick: () => this.toggleMerge(key) }, key.canMerge ? "Merge Access: On" : "Merge Access: Off"),
+          this.tracker ? this.levelControls(key) : null,
           h("button", { hidden: key.isRevoked, onclick: () => this.edit(key) }, "Edit"),
           h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.askRevoke(key) }, "Revoke")));
     });
@@ -12707,8 +12697,7 @@ class GuestKeysPanel {
       select.value = key.level;
       this.confirmLevel(level, () => this.setLevel(key, level));
     });
-    const invite = h("input", { type: "checkbox", checked: key.canInvite, onchange: () => this.setInvite(key, invite.checked) });
-    return [select, this.tracker.level || key.level === "Reporter" ? null : h("label", { class: "check", title: "May create keys, and change those below its own level" }, invite, "Can Invite")];
+    return select;
   }
 
   askRevoke(key) {
@@ -12747,26 +12736,6 @@ class GuestKeysPanel {
       this.editing = null;
       this.show(result.value);
       this.namingChanged();
-    }
-  }
-
-  setSimple(simple) {
-    if (simple === this.simple) {
-      return;
-    }
-
-    this.simple = simple;
-
-    if (this.keys) {
-      this.show(this.keys);
-    }
-  }
-
-  async toggleMerge(key) {
-    const result = await attempt(() => this.connection.setGuestKeyMerge(this.workspaceId, key.id, !key.canMerge), this.error);
-
-    if (result.ok) {
-      this.show(result.value);
     }
   }
 
@@ -12839,7 +12808,7 @@ function splitAddress(address) {
 }
 
 // The levels of the guests of a workspace tracked in simple mode, lowest first.
-const guestLevels = ["Reporter", "Developer", "Publisher", "Admin"];
+const guestLevels = ["Reporter", "Developer", "Manager", "Admin"];
 const rankOf = level => guestLevels.indexOf(level);
 const changeGroups = ["Working", "Merging", "Paused", "Complete", "Ready", "Open", "Done"];
 const views = [["simple", "Simple"], ["full", "Full"]];
@@ -13321,7 +13290,7 @@ class ChangePage {
         button("Mark Complete", () => this.unsent("Mark Complete", () => this.complete(true)));
       }
 
-      if (summary.isComplete && status !== "Working" && this.view.rank >= rankOf("Publisher")) {
+      if (summary.isComplete && status !== "Working") {
         button("Merge", () => this.unsent("Merge", () => this.run(async () => { await connection().mergeChange(sessionId); this.reload(); })), "primary");
       }
     }
@@ -13463,7 +13432,7 @@ class TrackerSettingsPage {
     this.capability = choice(capabilities);
     this.effort = choice(efforts);
     this.autoMerge = choice(autoMerges);
-    this.autoMerge.title = "Merges a change once it is marked complete. Owner: only when the owner marks it. On: also when a guest who may merge does.";
+    this.autoMerge.title = "Merges a change once it is marked complete. Owner: only when the owner marks it. On: also when a guest does.";
     this.status = h("input", { type: "number", min: "1", max: "1440", step: "1" });
     this.instructions = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
     this.commitName = h("input", { type: "text" });
@@ -13596,7 +13565,7 @@ class TrackerView {
     this.isHost = !who;
     this.level = who?.level ?? "Admin";
     this.rank = rankOf(this.level);
-    this.peopleButton.hidden = !(this.isHost || who?.canInvite);
+    this.peopleButton.hidden = this.rank < rankOf("Manager");
   }
 
   get mayEditSettings() {

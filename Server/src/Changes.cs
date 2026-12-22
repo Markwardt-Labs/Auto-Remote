@@ -42,11 +42,10 @@ internal interface IChanges
     /// <param name="id">The session of the change.</param>
     /// <param name="complete">Whether it is complete.</param>
     /// <param name="isOwner">Whether the owner marks it, not a guest.</param>
-    /// <param name="mayMerge">Whether whoever marks it may have it merged.</param>
     /// <param name="cancellation">Cancels the call.</param>
     /// <returns>The session as it now is.</returns>
     /// <exception cref="RequestException">The session is no change, is working, or is being merged.</exception>
-    Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, bool mayMerge, CancellationToken cancellation);
+    Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation);
 
     /// <summary>
     /// Goes on with the changes that were marked to be merged before the server stopped.
@@ -170,7 +169,7 @@ internal sealed class Changes : IChanges
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, bool mayMerge, CancellationToken cancellation)
+    public async Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation)
     {
         StoredSideSession side = workspaces.GetSide(id) is { Title: not null } found ? found : throw new RequestException("This is not a change.");
 
@@ -188,7 +187,7 @@ internal sealed class Changes : IChanges
 
         AutoMergeMode mode = complete ? (await workspaces.Get(side.ParentId, cancellation)).AutoMerge : AutoMergeMode.Off;
 
-        if (mode == AutoMergeMode.On && mayMerge || mode == AutoMergeMode.Owner && isOwner)
+        if (mode == AutoMergeMode.On || mode == AutoMergeMode.Owner && isOwner)
         {
             await Merge(id, cancellation);
         }

@@ -96,7 +96,7 @@ public sealed class IsolationSimpleModeTests
             Assert.Single(worktrees.Trim().Split('\n'));
             Assert.False(File.Exists(Path.Combine(folder, "feature.txt")));
 
-            (string secret, IReadOnlyList<GuestKeyInfo> keys, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
+            (string secret, _, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
             WorkspaceInfo mine;
             WorkspaceInfo theirs;
 
@@ -104,12 +104,10 @@ public sealed class IsolationSimpleModeTests
             {
                 mine = await Started(server, server.Connection, workspace.Id, "write shared.txt one");
                 theirs = await Started(server, guest, workspace.Id, "write shared.txt two");
-                Assert.True((await guest.ListWorkspaces(none)).IsMergeDenied);
                 Assert.Equal(2, (await guest.GetGitHistory(workspace.Id, 0, null, none)).Commits.Count);
                 Assert.True((await guest.SetChangeComplete(theirs.Id, true, none)).Side!.IsComplete);
-                await Assert.ThrowsAsync<RemoteException>(() => guest.MergeChange(theirs.Id, none));
                 await Assert.ThrowsAsync<RemoteException>(() => guest.SetTracking(workspace.Id, TrackingMode.Full, none));
-                await Assert.ThrowsAsync<RemoteException>(() => guest.SetGuestKeyMerge(workspace.Id, keys[0].Id, true, none));
+                await Assert.ThrowsAsync<RemoteException>(() => guest.ListGuestKeys(workspace.Id, none));
                 await Assert.ThrowsAsync<RemoteException>(() => guest.Prompt(workspace.Id, "write no.txt no", none));
 
                 // Owner merges by itself only what the owner marks complete.
@@ -124,12 +122,10 @@ public sealed class IsolationSimpleModeTests
             await server.Connection.SetWorkspaceSettings(workspace.Id, settings with { AutoMerge = AutoMergeMode.Owner }, none);
             await server.Connection.SetChangeComplete(mine.Id, true, none);
             await Gone(server, mine.Id);
-            Assert.True((await server.Connection.SetGuestKeyMerge(workspace.Id, keys[0].Id, true, none)).Single().CanMerge);
 
-            await using (IServerConnection trusted = await Guest(server, secret))
+            await using (IServerConnection returning = await Guest(server, secret))
             {
-                Assert.False((await trusted.ListWorkspaces(none)).IsMergeDenied);
-                await trusted.MergeChange(theirs.Id, none);
+                await returning.MergeChange(theirs.Id, none);
                 await Gone(server, theirs.Id);
             }
 

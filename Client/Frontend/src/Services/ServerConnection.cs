@@ -1012,16 +1012,6 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<GuestKeyInfo>> UpdateGuestKey(Guid id, Guid keyId, string name, string email, CancellationToken cancellation);
 
     /// <summary>
-    /// Gives a guest key merge access to pending changes, or takes it away.
-    /// </summary>
-    /// <param name="id">The workspace the key opens.</param>
-    /// <param name="keyId">The key.</param>
-    /// <param name="canMerge">Whether it may merge.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The keys of the workspace.</returns>
-    Task<IReadOnlyList<GuestKeyInfo>> SetGuestKeyMerge(Guid id, Guid keyId, bool canMerge, CancellationToken cancellation);
-
-    /// <summary>
     /// Asks what the server can do about isolated workspaces and, for a workspace, the state of its machine.
     /// </summary>
     /// <param name="id">The workspace, or <see langword="null" /> to ask only what the server offers.</param>
@@ -1832,9 +1822,6 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<GuestKeyInfo>> UpdateGuestKey(Guid id, Guid keyId, string name, string email, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.UpdateGuestKey, WorkspaceId = id, KeyId = keyId, Name = name, Email = email }, cancellation)).GuestKeys ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<GuestKeyInfo>> SetGuestKeyMerge(Guid id, Guid keyId, bool canMerge, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetGuestKeyMerge, WorkspaceId = id, KeyId = keyId, Enabled = canMerge }, cancellation)).GuestKeys ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RevokeGuestKey, WorkspaceId = id, KeyId = keyId }, cancellation)).GuestKeys ?? throw Malformed();

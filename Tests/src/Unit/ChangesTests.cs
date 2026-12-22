@@ -75,7 +75,7 @@ public sealed class ChangesTests
         workspaces.Setup(x => x.GetSide(changeId)).Returns(Change());
         activity.Setup(x => x.Get(changeId)).Returns(WorkspaceState.Working);
 
-        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, true, true, true, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, true, true, CancellationToken.None));
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class ChangesTests
     {
         workspaces.Setup(x => x.GetSide(changeId)).Returns(Change(true, true));
 
-        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, false, true, true, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, false, true, CancellationToken.None));
     }
 
     [Fact]
@@ -103,14 +103,13 @@ public sealed class ChangesTests
     }
 
     [Theory]
-    [InlineData(AutoMergeMode.Off, true, true, false)]
-    [InlineData(AutoMergeMode.Off, false, true, false)]
-    [InlineData(AutoMergeMode.Owner, true, true, true)]
-    [InlineData(AutoMergeMode.Owner, false, true, false)]
-    [InlineData(AutoMergeMode.On, true, true, true)]
-    [InlineData(AutoMergeMode.On, false, true, true)]
-    [InlineData(AutoMergeMode.On, false, false, false)]
-    public async Task SetComplete_MarksTheChangeForMergeAccordingToAutoMergeAndWhoMarksIt(AutoMergeMode mode, bool isOwner, bool mayMerge, bool merged)
+    [InlineData(AutoMergeMode.Off, true, false)]
+    [InlineData(AutoMergeMode.Off, false, false)]
+    [InlineData(AutoMergeMode.Owner, true, true)]
+    [InlineData(AutoMergeMode.Owner, false, false)]
+    [InlineData(AutoMergeMode.On, true, true)]
+    [InlineData(AutoMergeMode.On, false, true)]
+    public async Task SetComplete_MarksTheChangeForMergeAccordingToAutoMergeAndWhoMarksIt(AutoMergeMode mode, bool isOwner, bool merged)
     {
         workspaces.Setup(x => x.GetSide(changeId)).Returns(() => Change(true));
         workspaces.Setup(x => x.Get(mainId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = mainId, Folder = "/work", Tracking = TrackingMode.Simple, AutoMerge = mode });
@@ -118,7 +117,7 @@ public sealed class ChangesTests
         workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [], Sessions = [] });
         activity.Setup(x => x.Get(changeId)).Returns(WorkspaceState.Ready);
 
-        await changes.SetComplete(changeId, true, isOwner, mayMerge, CancellationToken.None);
+        await changes.SetComplete(changeId, true, isOwner, CancellationToken.None);
 
         workspaces.Verify(x => x.UpdateSide(changeId, It.Is<Func<StoredSideSession, StoredSideSession>>(change => change(Change(true)).IsMerging)), merged ? Times.Once() : Times.Never());
     }

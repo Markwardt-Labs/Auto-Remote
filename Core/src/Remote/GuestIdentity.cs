@@ -26,11 +26,6 @@ public sealed record GuestIdentity
     public GuestLevel Level { get; init; } = GuestLevel.Developer;
 
     /// <summary>
-    /// Gets a value indicating whether its holder may make keys below that level.
-    /// </summary>
-    public bool CanInvite { get; init; }
-
-    /// <summary>
     /// Gets a value indicating whether this is public access, without a key.
     /// </summary>
     public bool IsPublic { get; init; }

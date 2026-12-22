@@ -200,7 +200,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 answer = names.Name(session, answer);
             }
 
-            return (guest is not null && answer.Catalog is { } catalog ? answer with { Catalog = allowed.Narrow(catalog, guest.WorkspaceId) with { IsMergeDenied = access!.Level < GuestLevel.Publisher } } : answer) with { Id = request.Id };
+            return (guest is not null && answer.Catalog is { } catalog ? answer with { Catalog = allowed.Narrow(catalog, guest.WorkspaceId) } : answer) with { Id = request.Id };
         }
         catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
         {
@@ -502,7 +502,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 bool complete = request.Enabled ?? throw new RequestException("The request needs enabled.");
                 WorkspaceInfo? marked = null;
                 // With auto merge, whoever marks a change complete is who has it merged.
-                await AsMerger(request, complete ? owner : null, async () => marked = await RequireChanges().SetComplete(RequireWorkspace(request), complete, !admitted.ContainsKey(owner), MayMerge(owner), cancellation));
+                await AsMerger(request, complete ? owner : null, async () => marked = await RequireChanges().SetComplete(RequireWorkspace(request), complete, !admitted.ContainsKey(owner), cancellation));
                 return new RemoteResponse { Id = 0, Workspace = marked };
             case RemoteCommand.CreateSideSession:
                 bool bringIn = request.BringIn ?? !string.IsNullOrWhiteSpace(request.Text);
@@ -808,22 +808,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 }
 
                 return Keys(request, owner);
-            case RemoteCommand.SetGuestKeyMerge:
-                if (!await Guests().SetMerge(RequireWorkspace(request), RequireKey(request), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation))
-                {
-                    throw new RequestException("The guest key no longer exists.");
-                }
-
-                return Keys(request, owner);
             case RemoteCommand.SetGuestKeyLevel:
                 await SetKeyLevel(request, owner, cancellation);
-                return Keys(request, owner);
-            case RemoteCommand.SetGuestKeyInvite:
-                if (!await Guests().SetInvite(RequireWorkspace(request), RequireKey(request), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation))
-                {
-                    throw new RequestException("The guest key no longer exists.");
-                }
-
                 return Keys(request, owner);
             case RemoteCommand.UpdateGuestKey:
                 RequireBelow(request, owner);
@@ -835,7 +821,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
                 return Keys(request, owner);
             case RemoteCommand.ListChanges:
-                return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), cancellation) };
+                return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), cancellation), PublicAddress = admitted.ContainsKey(owner) ? null : publicAddress };
             case RemoteCommand.GetChange:
                 return await Change(request, owner, RequireChange(request), cancellation);
             case RemoteCommand.CreateChange:
@@ -1591,22 +1577,20 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private int RequireRevision(RemoteRequest request) => request.Revision ?? throw new RequestException("The request needs a revision.");
 
-    private bool MayMerge(object owner) => !admitted.TryGetValue(owner, out GuestGrant? guest) || LevelOf(guest) >= GuestLevel.Publisher;
-
     private GuestLevel LevelOf(GuestGrant guest) => guest.Visitor is not null ? GuestLevel.Reporter : guests?.Level(guest.KeyId) ?? GuestLevel.Developer;
 
     private async Task<GuestAccess> Access(GuestGrant guest, RemoteCommand command, CancellationToken cancellation)
     {
         GuestLevel level = LevelOf(guest);
 
-        // Only what a level or an invitation adds depends on how the workspace is tracked.
+        // Only what Manager and Admin add depends on how the workspace is tracked.
         if (level == GuestLevel.Reporter || !(allowed.Administering.Contains(command) || allowed.Inviting.Contains(command)))
         {
             return new(level);
         }
 
         bool simple = (await workspaces.Get(guest.WorkspaceId, cancellation)).Tracking == TrackingMode.Simple;
-        return new(level, guests?.Get(guest.KeyId)?.CanInvite == true, simple);
+        return new(level, simple);
     }
 
     private async Task Reconsider(Guid id, CancellationToken cancellation)
@@ -1686,7 +1670,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     {
         IReadOnlyList<GuestKeyInfo> keys = Guests().List(RequireWorkspace(request));
 
-        // A guest who may invite sees only the keys it may act on.
+        // A guest sees only the keys it may act on.
         if (admitted.TryGetValue(owner, out GuestGrant? guest))
         {
             GuestLevel own = LevelOf(guest);
@@ -1719,9 +1703,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             throw new RequestException("Choose a level.");
         }
 
-        if (level is GuestLevel.Reporter or GuestLevel.Admin && workspace.Tracking != TrackingMode.Simple)
+        if (level != GuestLevel.Developer && workspace.Tracking != TrackingMode.Simple)
         {
-            throw new RequestException("Reporter and Admin keys are for a workspace tracked in simple mode.");
+            throw new RequestException("Reporter, Manager and Admin keys are for a workspace tracked in simple mode.");
         }
 
         if (admitted.TryGetValue(owner, out GuestGrant? guest) && level >= LevelOf(guest))

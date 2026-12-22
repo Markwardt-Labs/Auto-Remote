@@ -9,11 +9,11 @@ Every connection to the tracker has a level, and each level does what the one be
 | Level | May also |
 | --- | --- |
 | Reporter | See the changes, report one, comment, and edit prepared prompts it was given access to. Reaches nothing else of the workspace, so the full interface and the apps refuse it. |
-| Developer | Send prepared prompts, pause, resume and stop, mark complete or incomplete, delete changes, manage access to prompts, lock comments, and use the full interface. |
-| Publisher | Merge. |
+| Developer | Send prepared prompts, pause, resume and stop, mark complete or incomplete, merge, delete changes, manage access to prompts, lock comments, and use the full interface. |
+| Manager | Create, edit and revoke keys below Manager, and move them between those levels. |
 | Admin | Change the workspace settings that stay within the workspace (not tracking, sandboxing or what else reaches beyond it). |
 
-The owner is always highest. A guest key has one level. The owner can also let a key invite: its holder then manages keys below its own level, gives only levels below its own, and its keys never outlast it. Revoking a key can take the keys it made, and theirs, with it.
+The owner is always highest. A guest key has one level. Its holder manages only keys below that level and gives only levels below it, so a Developer or Reporter manages none, a Manager makes Developers and Reporters, an Admin Managers too, and only the owner makes Admins. The level is what counts rather than a separate right, so that each really holds everything below it. A key made by a key never outlasts it, and revoking a key can take the keys it made, and theirs, with it.
 
 Public access is a switch of the workspace. It lets anyone with the link (`https://host:port/#public=<workspace id>`) in as a Reporter under a name they type, without a key, so it needs no isolation: what a Reporter writes reaches the AI only when a Developer sends it. Someone from the public can never be given more; their say over the first prompt of their own change can only be taken away. A guest key is what gets anyone more.
 

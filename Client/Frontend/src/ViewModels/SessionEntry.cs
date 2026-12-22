@@ -71,14 +71,9 @@ internal sealed record SessionEntry
     public bool IsIntegration { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the guest key in use may not merge changes.
-    /// </summary>
-    public bool IsMergeDenied { get; init; }
-
-    /// <summary>
     /// Gets a value indicating whether the change can be marked to be merged.
     /// </summary>
-    public bool CanMerge => !IsMergeDenied && Side is { Title: not null, IsComplete: true, IsMerging: false, State: SideSessionState.Ready };
+    public bool CanMerge => Side is { Title: not null, IsComplete: true, IsMerging: false, State: SideSessionState.Ready };
 
     /// <summary>
     /// Gets a value indicating whether it is being brought into the main session.

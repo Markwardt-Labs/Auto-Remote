@@ -21,7 +21,7 @@ internal interface IGuestPermissions
     IReadOnlySet<RemoteCommand> Administering { get; }
 
     /// <summary>
-    /// Gets the commands a guest who may invite may also send, about keys below its own level.
+    /// Gets the commands a guest from Manager up may also send, about keys below its own level, in a workspace tracked in simple mode.
     /// </summary>
     IReadOnlySet<RemoteCommand> Inviting { get; }
 
@@ -100,7 +100,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.CreateWorkspace, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.GetAiEnvironment, RemoteCommand.SetAiEnvironment, RemoteCommand.ListLocalModels, RemoteCommand.ListImageModels,
         RemoteCommand.MoveWorkspace, RemoteCommand.CreateGroup, RemoteCommand.MoveGroup, RemoteCommand.RenameGroup, RemoteCommand.DeleteGroup, RemoteCommand.ShiftGroup, RemoteCommand.DeleteWorkspace, RemoteCommand.ListFolders, RemoteCommand.CreateFolder,
         RemoteCommand.CloneWorkspace,
-        RemoteCommand.SetGuestKeyMerge, RemoteCommand.SetGuestKeyInvite, RemoteCommand.SetPublicAccess, RemoteCommand.GitSetIdentity,
+        RemoteCommand.SetPublicAccess, RemoteCommand.GitSetIdentity,
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
         RemoteCommand.GetSwarm, RemoteCommand.SetSwarm, RemoteCommand.SetSwarmPeer, RemoteCommand.RevokeSwarmPeer, RemoteCommand.CreatePairingCode, RemoteCommand.PairWithCode, RemoteCommand.WriteDriveInvitation, RemoteCommand.ConfirmDrivePairing, RemoteCommand.SyncDrive, RemoteCommand.DelegateTask, RemoteCommand.GetSwarmTask, RemoteCommand.CancelSwarmTask, RemoteCommand.RetrySwarmTask, RemoteCommand.BringInSwarmTask, RemoteCommand.DiscardSwarmTask, RemoteCommand.SetSwarmTaskBringIn, RemoteCommand.ContinueSwarmTask, RemoteCommand.SetBringInCommit,
         RemoteCommand.SetTracking,
@@ -126,7 +126,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         }
         else if (Administering.Contains(request.Command) || Inviting.Contains(request.Command))
         {
-            bool allowed = access.IsSimple && (Administering.Contains(request.Command) ? access.Level == GuestLevel.Admin : access.CanInvite);
+            bool allowed = access.IsSimple && access.Level >= (Administering.Contains(request.Command) ? GuestLevel.Admin : GuestLevel.Manager);
             return !allowed ? refused : request.WorkspaceId == workspaceId ? null : "A guest key opens one workspace only.";
         }
         else if (!Scoped.Contains(request.Command) && !Reporting.Contains(request.Command))
@@ -140,7 +140,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
             return "A guest key opens one workspace only.";
         }
 
-        return request.Command == RemoteCommand.MergeChange && access.Level < GuestLevel.Publisher ? "This guest key may not merge changes." : null;
+        return null;
     }
 
     /// <inheritdoc />

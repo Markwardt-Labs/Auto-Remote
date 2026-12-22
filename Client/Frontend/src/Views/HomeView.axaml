@@ -1095,7 +1095,7 @@
                   <StackPanel Spacing="8" IsVisible="{Binding IsSimple}">
                     <local:FieldRow>
                       <TextBlock Text="Auto Merge" Classes="muted" />
-                      <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest who may merge does.">
+                      <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does.">
                         <ComboBox.ItemTemplate>
                           <DataTemplate>
                             <TextBlock Text="{Binding Name}" />
@@ -1211,7 +1211,6 @@
                               <TextBlock Text="{Binding Summary}" Classes="muted" FontSize="11" TextWrapping="Wrap" />
                             </StackPanel>
                             <WrapPanel IsVisible="{Binding !IsEditing}">
-                              <local:TouchButton Content="{Binding MergeText}" Margin="0,0,6,4" IsVisible="{Binding $parent[ItemsControl].DataContext.IsSimple}" Command="{Binding $parent[ItemsControl].DataContext.ToggleMergeCommand}" CommandParameter="{Binding}" />
                               <local:TouchButton Content="Edit" Margin="0,0,6,4" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.EditCommand}" CommandParameter="{Binding}" />
                               <local:TouchButton Content="Revoke" Margin="0,0,0,4" Classes="danger" IsVisible="{Binding CanRevoke}" Command="{Binding $parent[ItemsControl].DataContext.RevokeCommand}" CommandParameter="{Binding}" />
                             </WrapPanel>

@@ -45,16 +45,6 @@ internal interface IGuestKeys
     Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation, bool withCreated = false);
 
     /// <summary>
-    /// Gives a key merge access to pending changes, or takes it away.
-    /// </summary>
-    /// <param name="workspaceId">The workspace the key opens.</param>
-    /// <param name="keyId">The key.</param>
-    /// <param name="canMerge">Whether it may merge.</param>
-    /// <param name="cancellation">Cancels the change.</param>
-    /// <returns><see langword="false" /> when no such key exists.</returns>
-    Task<bool> SetMerge(Guid workspaceId, Guid keyId, bool canMerge, CancellationToken cancellation);
-
-    /// <summary>
     /// Changes the name and email of who a key is for.
     /// </summary>
     /// <param name="workspaceId">The workspace of the key.</param>
@@ -81,13 +71,6 @@ internal interface IGuestKeys
     GitPerson? Person(Guid keyId);
 
     /// <summary>
-    /// Tells whether a key may merge pending changes.
-    /// </summary>
-    /// <param name="keyId">The key.</param>
-    /// <returns><see langword="true" /> if it has merge access.</returns>
-    bool CanMerge(Guid keyId);
-
-    /// <summary>
     /// Gets the level a key has, whether or not it still works.
     /// </summary>
     /// <param name="keyId">The key.</param>
@@ -110,16 +93,6 @@ internal interface IGuestKeys
     /// <param name="cancellation">Cancels the write.</param>
     /// <returns><see langword="false" /> when the workspace has no such key.</returns>
     Task<bool> SetLevel(Guid workspaceId, Guid keyId, GuestLevel level, CancellationToken cancellation);
-
-    /// <summary>
-    /// Lets the holder of a key make keys below its level, or no longer, and drops its connections, which connect again knowing it.
-    /// </summary>
-    /// <param name="workspaceId">The workspace the key opens.</param>
-    /// <param name="keyId">The key.</param>
-    /// <param name="canInvite">Whether it may.</param>
-    /// <param name="cancellation">Cancels the write.</param>
-    /// <returns><see langword="false" /> when the workspace has no such key.</returns>
-    Task<bool> SetInvite(Guid workspaceId, Guid keyId, bool canInvite, CancellationToken cancellation);
 
     /// <summary>
     /// Revokes every key of a workspace that is gone.
@@ -180,7 +153,9 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         try
         {
-            read = JsonSerializer.Deserialize<List<StoredGuestKey>>(await File.ReadAllTextAsync(path, cancellation), options);
+            JsonNode? stored = JsonNode.Parse(await File.ReadAllTextAsync(path, cancellation));
+            Upgrade(stored);
+            read = stored.Deserialize<List<StoredGuestKey>>(options);
         }
         catch (JsonException exception)
         {
@@ -279,32 +254,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
-    public async Task<bool> SetMerge(Guid workspaceId, Guid keyId, bool canMerge, CancellationToken cancellation)
-    {
-        lock (gate)
-        {
-            if (keys.FirstOrDefault(key => key.Id == keyId && key.WorkspaceId == workspaceId) is not { } found)
-            {
-                return false;
-            }
-
-            if (LevelOf(found) is GuestLevel.Reporter or GuestLevel.Admin)
-            {
-                throw new RequestException($"This key is {(LevelOf(found) == GuestLevel.Admin ? "an Admin" : "a Reporter")}. Change its level in the tracker.");
-            }
-
-            found.Level = canMerge ? GuestLevel.Publisher : GuestLevel.Developer;
-        }
-
-        await Save(cancellation);
-        return true;
-    }
-
-    /// <inheritdoc />
     public async Task<bool> SetLevel(Guid workspaceId, Guid keyId, GuestLevel level, CancellationToken cancellation) => await Change(workspaceId, keyId, key => key.Level = level, cancellation);
-
-    /// <inheritdoc />
-    public async Task<bool> SetInvite(Guid workspaceId, Guid keyId, bool canInvite, CancellationToken cancellation) => await Change(workspaceId, keyId, key => key.CanInvite = canInvite, cancellation);
 
     /// <inheritdoc />
     public async Task<bool> Update(Guid workspaceId, Guid keyId, string label, string email, CancellationToken cancellation)
@@ -341,15 +291,6 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         lock (gate)
         {
             return keys.FirstOrDefault(key => key.Id == keyId) is { } found ? new GitPerson(found.Label, Address(found.Id, found.Email)) : null;
-        }
-    }
-
-    /// <inheritdoc />
-    public bool CanMerge(Guid keyId)
-    {
-        lock (gate)
-        {
-            return keys.FirstOrDefault(key => key.Id == keyId) is { IsRevoked: false } found && LevelOf(found) >= GuestLevel.Publisher;
         }
     }
 
@@ -488,14 +429,23 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         LastUsedAt = key.LastUsedAt,
         IsRevoked = key.IsRevoked,
         Connections = live.TryGetValue(key.Id, out List<Action>? connections) ? connections.Count : 0,
-        CanMerge = LevelOf(key) >= GuestLevel.Publisher,
         Level = LevelOf(key),
-        CanInvite = key.CanInvite,
         CreatedBy = key.CreatedBy
     };
 
-    // A key stored before keys had levels has the one its merge access stands for.
-    private GuestLevel LevelOf(StoredGuestKey key) => key.Level ?? (key.CanMerge ? GuestLevel.Publisher : GuestLevel.Developer);
+    private GuestLevel LevelOf(StoredGuestKey key) => key.Level ?? GuestLevel.Developer;
+
+    // Manager replaced Publisher and the separate right to invite; only a Publisher who could invite had what a Manager has.
+    private void Upgrade(JsonNode? stored)
+    {
+        foreach (JsonObject key in (stored as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            if (key["level"]?.ToString() == "Publisher")
+            {
+                key["level"] = (key["canInvite"]?.ToString() == "true" ? GuestLevel.Manager : GuestLevel.Developer).ToString();
+            }
+        }
+    }
 
     private async Task<bool> Change(Guid workspaceId, Guid keyId, Action<StoredGuestKey> change, CancellationToken cancellation)
     {
@@ -580,11 +530,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         public bool IsRevoked { get; set; }
 
-        public bool CanMerge { get; init; }
-
         public GuestLevel? Level { get; set; }
-
-        public bool CanInvite { get; set; }
 
         public Guid? CreatedBy { get; init; }
 

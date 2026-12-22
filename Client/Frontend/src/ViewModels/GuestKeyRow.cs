@@ -28,18 +28,18 @@ internal sealed record GuestKeyRow(GuestKeyInfo Info, bool IsEditing = false)
     public bool CanRevoke => !Info.IsRevoked;
 
     /// <summary>
-    /// Gets what the button that gives or takes merge access says.
-    /// </summary>
-    public string MergeText => Info.CanMerge ? "Merge Access: On" : "Merge Access: Off";
-
-    /// <summary>
-    /// Gets how the key stands: its status, how often it was used, when it was last used, when it expires and how many guests are connected with it.
+    /// Gets how the key stands: its level when it is not Developer, its status, how often it was used, when it was last used, when it expires and how many guests are connected with it.
     /// </summary>
     public string Summary
     {
         get
         {
             List<string> parts = [Info.IsRevoked ? "Revoked" : Info.ExpiresAt is { } end && end <= DateTimeOffset.UtcNow ? "Expired" : "Active", $"{Info.Uses} uses"];
+
+            if (Info.Level != GuestLevel.Developer)
+            {
+                parts.Insert(0, Info.Level.ToString());
+            }
 
             if (Info.LastUsedAt is { } last)
             {

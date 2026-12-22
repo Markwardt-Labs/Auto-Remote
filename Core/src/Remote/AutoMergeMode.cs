@@ -12,12 +12,12 @@ public enum AutoMergeMode
     Off,
 
     /// <summary>
-    /// A change the owner marks complete. One a guest marks complete waits, whether or not the guest may merge.
+    /// A change the owner marks complete. One a guest marks complete waits.
     /// </summary>
     Owner,
 
     /// <summary>
-    /// Every change, including one marked complete by a guest who may not merge.
+    /// Every change, whoever marks it complete.
     /// </summary>
     On
 }

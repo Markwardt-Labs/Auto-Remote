@@ -22,12 +22,6 @@ public sealed record WorkspaceCatalog
     public bool IsSandboxPartial { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the guest key the catalog is sent to may not merge pending changes, so that its client leaves merging out.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool IsMergeDenied { get; init; }
-
-    /// <summary>
     /// Gets the side sessions of all workspaces in the order they were made. They are not among <see cref="Workspaces" />; <see cref="Busy" />, <see cref="Looping" /> and <see cref="Queued" /> cover them too.
     /// </summary>
     public IReadOnlyList<WorkspaceInfo> Sessions { get; init; } = [];
