@@ -19,4 +19,19 @@ public sealed record HandshakeRequest
     /// Gets the guest key of a guest, who then sends an empty access key and may only reach the one workspace the key opens.
     /// </summary>
     public string? GuestKey { get; init; }
+
+    /// <summary>
+    /// Gets the workspace whose tracker someone opens through public access, who then sends an empty access key.
+    /// </summary>
+    public Guid? PublicWorkspace { get; init; }
+
+    /// <summary>
+    /// Gets the name they go by.
+    /// </summary>
+    public string? Name { get; init; }
+
+    /// <summary>
+    /// Gets the secret their client made up and keeps, by which they are known again.
+    /// </summary>
+    public string? Visitor { get; init; }
 }

@@ -11,14 +11,14 @@ internal interface IHandshake
     /// <param name="stream">The connection to the client.</param>
     /// <param name="accessKey">The key the client must supply.</param>
     /// <param name="cancellation">Cancels the handshake.</param>
-    /// <param name="granted">Called with what the key opens when a guest key was accepted, before the client is answered.</param>
+    /// <param name="granted">Called with what the connection opens when a guest key or public access was accepted, before the client is answered.</param>
     /// <param name="from">Where the client connects from, which limits the wrong keys it may present, or <see langword="null" /> for no limit.</param>
     /// <returns>How the handshake ended; the client is answered in every case except <see cref="HandshakeOutcome.TimedOut" /> and <see cref="HandshakeOutcome.Throttled" />.</returns>
     Task<HandshakeOutcome> Perform(Stream stream, string accessKey, CancellationToken cancellation, Action<GuestGrant>? granted = null, IPAddress? from = null);
 }
 
 /// <inheritdoc />
-internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorkspaceManager? workspaces = null, IKeyThrottle? throttle = null) : IHandshake
+internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorkspaceManager? workspaces = null, IKeyThrottle? throttle = null, IChangeBoard? board = null) : IHandshake
 {
     private readonly int maxLength = 1024;
 
@@ -35,6 +35,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
         HandshakeOutcome outcome;
         GuestGrant? grant = null;
         GuestIdentity? identity = null;
+        string? reason = null;
 
         try
         {
@@ -45,6 +46,25 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
             else if (supplied.Peer == true)
             {
                 outcome = HandshakeOutcome.Peer;
+            }
+            else if (supplied.PublicWorkspace is { } published)
+            {
+                try
+                {
+                    if (board is null || workspaces is null)
+                    {
+                        throw new RequestException("This workspace is not open to the public.");
+                    }
+
+                    grant = await board.Welcome(published, supplied.Name, supplied.Visitor, limit.Token) with { Address = from };
+                    identity = new GuestIdentity { WorkspaceId = published, WorkspaceName = (await workspaces.Get(published, limit.Token)).Name, Label = grant.Label, Level = GuestLevel.Reporter, IsPublic = true };
+                    outcome = HandshakeOutcome.Public;
+                }
+                catch (RequestException exception)
+                {
+                    reason = exception.Message;
+                    outcome = HandshakeOutcome.NotPublic;
+                }
             }
             else if (supplied.GuestKey is { } token)
             {
@@ -62,7 +82,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
                     }
                 }
 
-                identity = grant is not null && name is not null ? new GuestIdentity { WorkspaceId = grant.WorkspaceId, WorkspaceName = name, Label = grant.Label } : null;
+                identity = grant is not null && name is not null ? new GuestIdentity { WorkspaceId = grant.WorkspaceId, WorkspaceName = name, Label = grant.Label, Level = guests!.Level(grant.KeyId), CanInvite = guests.Get(grant.KeyId)?.CanInvite == true } : null;
                 outcome = known is null ? HandshakeOutcome.Throttled : identity is null ? HandshakeOutcome.WrongKey : HandshakeOutcome.Guest;
             }
             else
@@ -85,12 +105,12 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
             return outcome;
         }
 
-        if (outcome == HandshakeOutcome.Guest)
+        if (outcome is HandshakeOutcome.Guest or HandshakeOutcome.Public)
         {
             granted?.Invoke(grant!);
         }
 
-        await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new HandshakeResponse { Accepted = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Peer or HandshakeOutcome.Guest, Version = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest ? info.Version : null, Guest = identity }, options) + "\n"), cancellation);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new HandshakeResponse { Accepted = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Peer or HandshakeOutcome.Guest or HandshakeOutcome.Public, Version = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest or HandshakeOutcome.Public ? info.Version : null, Guest = identity, Reason = reason }, options) + "\n"), cancellation);
         await stream.FlushAsync(cancellation);
         return outcome;
     }

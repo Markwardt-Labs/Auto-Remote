@@ -119,5 +119,15 @@ public enum RemoteEventKind
     /// <summary>
     /// A workspace, <see cref="RemoteEvent.WorkspaceId" />, started or stopped counting as finished and not yet opened: it does since <see cref="RemoteEvent.Time" />, or no longer when that is <see langword="null" />.
     /// </summary>
-    FinishedChanged
+    FinishedChanged,
+
+    /// <summary>
+    /// The tracker of the workspace changed, or only the change <see cref="RemoteEvent.ChangeId" /> when that is given; clients that show it read it again.
+    /// </summary>
+    TrackerChanged,
+
+    /// <summary>
+    /// The prepared prompt <see cref="RemoteEvent.PromptId" /> was edited by <see cref="RemoteEvent.Splice" />, which made it <see cref="RemoteEvent.Revision" />.
+    /// </summary>
+    PreparedPromptEdited
 }

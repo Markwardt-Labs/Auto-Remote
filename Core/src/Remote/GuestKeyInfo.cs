@@ -56,7 +56,22 @@ public sealed record GuestKeyInfo
     public int Connections { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether guests of this key may merge pending changes of a workspace tracked in simple mode.
+    /// Gets a value indicating whether guests of this key may merge pending changes of a workspace tracked in simple mode, which its level says.
     /// </summary>
     public bool CanMerge { get; init; }
+
+    /// <summary>
+    /// Gets what the key allows in a workspace tracked in simple mode.
+    /// </summary>
+    public GuestLevel Level { get; init; } = GuestLevel.Developer;
+
+    /// <summary>
+    /// Gets a value indicating whether its holder may make keys below that level.
+    /// </summary>
+    public bool CanInvite { get; init; }
+
+    /// <summary>
+    /// Gets the key whose holder made this one, or <see langword="null" /> for the owner's.
+    /// </summary>
+    public Guid? CreatedBy { get; init; }
 }

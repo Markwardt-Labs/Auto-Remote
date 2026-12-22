@@ -31,6 +31,16 @@ internal enum HandshakeOutcome
     Guest,
 
     /// <summary>
+    /// Someone was let into the tracker of a workspace through public access.
+    /// </summary>
+    Public,
+
+    /// <summary>
+    /// Public access was asked for and not given, with the reason told to the client.
+    /// </summary>
+    NotPublic,
+
+    /// <summary>
     /// No complete handshake line arrived in time.
     /// </summary>
     TimedOut,

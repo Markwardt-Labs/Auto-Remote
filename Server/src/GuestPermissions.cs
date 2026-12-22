@@ -6,9 +6,24 @@ namespace Markwardt.AutoRemote.Server;
 internal interface IGuestPermissions
 {
     /// <summary>
-    /// Gets the commands a guest may send about the one workspace its key opens.
+    /// Gets the commands of the tracker that every level may send about the workspace, which are all a Reporter may send.
+    /// </summary>
+    IReadOnlySet<RemoteCommand> Reporting { get; }
+
+    /// <summary>
+    /// Gets the commands a guest from Developer up may send about the one workspace its key opens.
     /// </summary>
     IReadOnlySet<RemoteCommand> Scoped { get; }
+
+    /// <summary>
+    /// Gets the commands an Admin of a workspace tracked in simple mode may also send.
+    /// </summary>
+    IReadOnlySet<RemoteCommand> Administering { get; }
+
+    /// <summary>
+    /// Gets the commands a guest who may invite may also send, about keys below its own level.
+    /// </summary>
+    IReadOnlySet<RemoteCommand> Inviting { get; }
 
     /// <summary>
     /// Gets the commands a guest may send without naming a workspace; their answers hold nothing of other workspaces.
@@ -25,17 +40,18 @@ internal interface IGuestPermissions
     /// </summary>
     /// <param name="request">The request.</param>
     /// <param name="workspaceId">The workspace the guest's key opens.</param>
-    /// <param name="canMerge">Whether the guest's key may merge pending changes.</param>
+    /// <param name="access">What the connection may do, a Developer's when omitted.</param>
     /// <returns>The reason, or <see langword="null" /> when the request is allowed.</returns>
-    string? Refusal(RemoteRequest request, Guid workspaceId, bool canMerge = false);
+    string? Refusal(RemoteRequest request, Guid workspaceId, GuestAccess? access = null);
 
     /// <summary>
     /// Tells whether a guest is told of an event.
     /// </summary>
     /// <param name="remoteEvent">The event.</param>
     /// <param name="workspaceId">The workspace the guest's key opens.</param>
-    /// <returns><see langword="true" /> if the event is about that workspace.</returns>
-    bool Sees(RemoteEvent remoteEvent, Guid workspaceId);
+    /// <param name="level">The guest's level; a Reporter is told only of the tracker.</param>
+    /// <returns><see langword="true" /> if the guest may be told of it.</returns>
+    bool Sees(RemoteEvent remoteEvent, Guid workspaceId, GuestLevel level = GuestLevel.Developer);
 
     /// <summary>
     /// Narrows the list of workspaces to the one a guest may reach.
@@ -50,6 +66,15 @@ internal interface IGuestPermissions
 internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IGuestPermissions
 {
     /// <inheritdoc />
+    public IReadOnlySet<RemoteCommand> Reporting { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange, RemoteCommand.CreateChange, RemoteCommand.CommentChange, RemoteCommand.EditPreparedPrompt };
+
+    /// <inheritdoc />
+    public IReadOnlySet<RemoteCommand> Administering { get; } = new HashSet<RemoteCommand> { RemoteCommand.GetWorkspaceSettings, RemoteCommand.SetWorkspaceSettings };
+
+    /// <inheritdoc />
+    public IReadOnlySet<RemoteCommand> Inviting { get; } = new HashSet<RemoteCommand> { RemoteCommand.CreateGuestKey, RemoteCommand.ListGuestKeys, RemoteCommand.RevokeGuestKey, RemoteCommand.UpdateGuestKey, RemoteCommand.SetGuestKeyLevel };
+
+    /// <inheritdoc />
     public IReadOnlySet<RemoteCommand> Scoped { get; } = new HashSet<RemoteCommand>
     {
         RemoteCommand.GetWorkspaceState, RemoteCommand.GetHistory, RemoteCommand.GetLoop, RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.MoveQueuedInput, RemoteCommand.GetQueuedWork, RemoteCommand.CancelQueuedWork,
@@ -62,7 +87,8 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitCancel,
         RemoteCommand.StartLoop, RemoteCommand.CancelLoop, RemoteCommand.UpdateLoop,
         RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.RenameSideSession, RemoteCommand.DeleteSideSession, RemoteCommand.IntegrateSideSession, RemoteCommand.CancelIntegration, RemoteCommand.SetIntegrateWhenFinished, RemoteCommand.GetSessionChanges, RemoteCommand.GetSessionDiff,
-        RemoteCommand.StartChange, RemoteCommand.SetChangeComplete, RemoteCommand.MergeChange
+        RemoteCommand.StartChange, RemoteCommand.SetChangeComplete, RemoteCommand.MergeChange,
+        RemoteCommand.SetCommentsLocked, RemoteCommand.AddPreparedPrompt, RemoteCommand.RemovePreparedPrompt, RemoteCommand.SendPreparedPrompt, RemoteCommand.SetPromptAccess, RemoteCommand.DeleteChange
     };
 
     /// <inheritdoc />
@@ -71,28 +97,41 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
     /// <inheritdoc />
     public IReadOnlySet<RemoteCommand> Denied { get; } = new HashSet<RemoteCommand>
     {
-        RemoteCommand.CreateWorkspace, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.GetWorkspaceSettings, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GetAiEnvironment, RemoteCommand.SetAiEnvironment, RemoteCommand.ListLocalModels, RemoteCommand.ListImageModels,
+        RemoteCommand.CreateWorkspace, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.GetAiEnvironment, RemoteCommand.SetAiEnvironment, RemoteCommand.ListLocalModels, RemoteCommand.ListImageModels,
         RemoteCommand.MoveWorkspace, RemoteCommand.CreateGroup, RemoteCommand.MoveGroup, RemoteCommand.RenameGroup, RemoteCommand.DeleteGroup, RemoteCommand.ShiftGroup, RemoteCommand.DeleteWorkspace, RemoteCommand.ListFolders, RemoteCommand.CreateFolder,
         RemoteCommand.CloneWorkspace,
-        RemoteCommand.SetGuestKeyMerge, RemoteCommand.UpdateGuestKey, RemoteCommand.GitSetIdentity,
+        RemoteCommand.SetGuestKeyMerge, RemoteCommand.SetGuestKeyInvite, RemoteCommand.SetPublicAccess, RemoteCommand.GitSetIdentity,
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
         RemoteCommand.GetSwarm, RemoteCommand.SetSwarm, RemoteCommand.SetSwarmPeer, RemoteCommand.RevokeSwarmPeer, RemoteCommand.CreatePairingCode, RemoteCommand.PairWithCode, RemoteCommand.WriteDriveInvitation, RemoteCommand.ConfirmDrivePairing, RemoteCommand.SyncDrive, RemoteCommand.DelegateTask, RemoteCommand.GetSwarmTask, RemoteCommand.CancelSwarmTask, RemoteCommand.RetrySwarmTask, RemoteCommand.BringInSwarmTask, RemoteCommand.DiscardSwarmTask, RemoteCommand.SetSwarmTaskBringIn, RemoteCommand.ContinueSwarmTask, RemoteCommand.SetBringInCommit,
         RemoteCommand.SetTracking,
-        RemoteCommand.CreateGuestKey, RemoteCommand.ListGuestKeys, RemoteCommand.RevokeGuestKey,
         RemoteCommand.GetIsolation, RemoteCommand.MakeIsolated, RemoteCommand.CreateSnapshot, RemoteCommand.ResetToSnapshot, RemoteCommand.DeleteSnapshot, RemoteCommand.SetGitCredential, RemoteCommand.GetIsolationSetup, RemoteCommand.ConfigureIsolation, RemoteCommand.GetIsolationInstructions
     };
 
     /// <inheritdoc />
-    public string? Refusal(RemoteRequest request, Guid workspaceId, bool canMerge = false)
+    public string? Refusal(RemoteRequest request, Guid workspaceId, GuestAccess? access = null)
     {
-        if (Unscoped.Contains(request.Command))
+        access ??= new();
+        string refused = "A guest may not do this.";
+
+        if (access.Level == GuestLevel.Reporter)
+        {
+            if (!Reporting.Contains(request.Command))
+            {
+                return "A Reporter only reports changes and comments on them, in the web page.";
+            }
+        }
+        else if (Unscoped.Contains(request.Command))
         {
             return null;
         }
-
-        if (!Scoped.Contains(request.Command))
+        else if (Administering.Contains(request.Command) || Inviting.Contains(request.Command))
         {
-            return "A guest may not do this.";
+            bool allowed = access.IsSimple && (Administering.Contains(request.Command) ? access.Level == GuestLevel.Admin : access.CanInvite);
+            return !allowed ? refused : request.WorkspaceId == workspaceId ? null : "A guest key opens one workspace only.";
+        }
+        else if (!Scoped.Contains(request.Command) && !Reporting.Contains(request.Command))
+        {
+            return refused;
         }
 
         // A session of the workspace counts as the workspace itself.
@@ -101,13 +140,21 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
             return "A guest key opens one workspace only.";
         }
 
-        return request.Command == RemoteCommand.MergeChange && !canMerge ? "This guest key may not merge changes." : null;
+        return request.Command == RemoteCommand.MergeChange && access.Level < GuestLevel.Publisher ? "This guest key may not merge changes." : null;
     }
 
     /// <inheritdoc />
-    public bool Sees(RemoteEvent remoteEvent, Guid workspaceId)
+    public bool Sees(RemoteEvent remoteEvent, Guid workspaceId, GuestLevel level = GuestLevel.Developer)
+    {
+        // The chat, files and output of the workspace are not a Reporter's to see.
+        if (level == GuestLevel.Reporter)
+        {
+            return remoteEvent.Kind is RemoteEventKind.TrackerChanged or RemoteEventKind.PreparedPromptEdited && remoteEvent.WorkspaceId == workspaceId;
+        }
+
         // That the list changed names no workspace and tells nothing; the list a guest then reads is narrowed.
-        => remoteEvent.Kind == RemoteEventKind.WorkspacesChanged || remoteEvent.WorkspaceId == workspaceId || sessionOf?.Invoke(remoteEvent.WorkspaceId) == workspaceId;
+        return remoteEvent.Kind == RemoteEventKind.WorkspacesChanged || remoteEvent.WorkspaceId == workspaceId || sessionOf?.Invoke(remoteEvent.WorkspaceId) == workspaceId;
+    }
 
     /// <inheritdoc />
     public WorkspaceCatalog Narrow(WorkspaceCatalog catalog, Guid workspaceId)

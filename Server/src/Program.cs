@@ -102,8 +102,9 @@ internal static class Program
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, id => [.. integrations.Pending(id), .. bringIns.Pending(id)], null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
         IGuestPermissions guestPermissions = new GuestPermissions(id => workspaces.GetSide(id)?.ParentId);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops), new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, log, updates.IsSuspended), new DataRetention(workspaces, store, journal, new SessionRecords(host, workspaces), log), new WorkspaceTraces(workspaces, git, agents, log));
-        IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces, new KeyThrottle(TimeProvider.System)), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(info)), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys, guestPermissions), Console.Out);
+        IChangeBoard board = new ChangeBoard(workspaces, prompts, savedInputs, activity, agenda, guestKeys, events, TimeProvider.System);
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, swarm, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, swarm.Forget, isolation, credits, board.Merged), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops), new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, log, updates.IsSuspended), new DataRetention(workspaces, store, journal, new SessionRecords(host, workspaces), log), new WorkspaceTraces(workspaces, git, agents, log), board);
+        IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces, new KeyThrottle(TimeProvider.System), board), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(info)), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), link, guestKeys, guestPermissions, board), Console.Out);
         int code;
 
         try
@@ -117,6 +118,7 @@ internal static class Program
             await automation.Flush();
             await journal.Flush();
             await finishedWork.Flush();
+            await board.Flush();
             Console.WriteLine("Closed the AI sessions");
             await host.DisposeAsync();
             (isolation as IDisposable)?.Dispose();

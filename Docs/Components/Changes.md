@@ -16,7 +16,7 @@ A change is a side session the server manages. Sending a message with no change 
 
 Whenever the session of a change ends its work, its title is written again by the AI as the title of the whole change and a commit with that title as message is made on the branch, with whatever the work left uncommitted. The title is shown at the top of its chat tab.
 
-A change can be marked complete by the user while it is focused; it becomes incomplete again as soon as it starts working. Auto Merge in the workspace settings can also mark it to be merged then: Off never does, Owner does when the owner marks it complete, and On does whoever marks it, so that On lets a guest without Merge Access get a change merged. The list under the workspace title holds the pending changes with complete ones first, each with a Merge button once complete, and a New Change row that focuses no change. With no change focused the chat holds no history, only a message to prompt for a new change.
+A change can be marked complete by the user while it is focused; it becomes incomplete again as soon as it starts working. Auto Merge in the workspace settings can also mark it to be merged then: Off never does, Owner does when the owner marks it complete, and On also does when a guest who may merge marks it. The list under the workspace title holds the pending changes with complete ones first, each with a Merge button once complete, and a New Change row that focuses no change. The web client also shows the changes as a tracker. With no change focused the chat holds no history, only a message to prompt for a new change.
 
 ### Integration
 

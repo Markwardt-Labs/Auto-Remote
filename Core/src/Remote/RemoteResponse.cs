@@ -209,4 +209,14 @@ public sealed record RemoteResponse
     /// Gets the address guests reach the server at, as <c>host:port</c>, answering <see cref="RemoteCommand.CreateGuestKey" /> when the server's config names one.
     /// </summary>
     public string? PublicAddress { get; init; }
+
+    /// <summary>
+    /// Gets the tracker, answering <see cref="RemoteCommand.ListChanges" /> and <see cref="RemoteCommand.SetPublicAccess" />.
+    /// </summary>
+    public TrackerBoard? Board { get; init; }
+
+    /// <summary>
+    /// Gets the change, answering the commands of the tracker that are about one.
+    /// </summary>
+    public ChangeDetail? Change { get; init; }
 }

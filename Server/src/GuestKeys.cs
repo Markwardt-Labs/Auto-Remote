@@ -21,9 +21,11 @@ internal interface IGuestKeys
     /// <param name="email">The email that commits of the guest's work are made with.</param>
     /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
     /// <param name="cancellation">Cancels the write.</param>
+    /// <param name="level">What the key allows in a workspace tracked in simple mode.</param>
+    /// <param name="createdBy">The key whose holder makes it, or <see langword="null" /> for the owner.</param>
     /// <returns>The key as listed and its secret, which is not kept and cannot be asked for again.</returns>
     /// <exception cref="RequestException">The label is empty or too long, or the expiry has passed.</exception>
-    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, CancellationToken cancellation);
+    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, CancellationToken cancellation, GuestLevel level = GuestLevel.Developer, Guid? createdBy = null);
 
     /// <summary>
     /// Lists the keys of a workspace, the newest first.
@@ -38,8 +40,9 @@ internal interface IGuestKeys
     /// <param name="workspaceId">The workspace the key must belong to.</param>
     /// <param name="keyId">The key.</param>
     /// <param name="cancellation">Cancels the write.</param>
+    /// <param name="withCreated">Whether the keys its holder made, and those made with them in turn, are revoked too.</param>
     /// <returns><see langword="true" /> if the key exists for that workspace.</returns>
-    Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation);
+    Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation, bool withCreated = false);
 
     /// <summary>
     /// Gives a key merge access to pending changes, or takes it away.
@@ -83,6 +86,40 @@ internal interface IGuestKeys
     /// <param name="keyId">The key.</param>
     /// <returns><see langword="true" /> if it has merge access.</returns>
     bool CanMerge(Guid keyId);
+
+    /// <summary>
+    /// Gets the level a key has, whether or not it still works.
+    /// </summary>
+    /// <param name="keyId">The key.</param>
+    /// <returns>The level, <see cref="GuestLevel.Reporter" /> for a key that is revoked or unknown.</returns>
+    GuestLevel Level(Guid keyId);
+
+    /// <summary>
+    /// Gets what is known of a key that still works.
+    /// </summary>
+    /// <param name="keyId">The key.</param>
+    /// <returns>The key, or <see langword="null" /> when it is revoked, expired or unknown.</returns>
+    GuestKeyInfo? Get(Guid keyId);
+
+    /// <summary>
+    /// Changes the level of a key and drops its connections, which connect again with it.
+    /// </summary>
+    /// <param name="workspaceId">The workspace the key opens.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="level">The new level.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns><see langword="false" /> when the workspace has no such key.</returns>
+    Task<bool> SetLevel(Guid workspaceId, Guid keyId, GuestLevel level, CancellationToken cancellation);
+
+    /// <summary>
+    /// Lets the holder of a key make keys below its level, or no longer, and drops its connections, which connect again knowing it.
+    /// </summary>
+    /// <param name="workspaceId">The workspace the key opens.</param>
+    /// <param name="keyId">The key.</param>
+    /// <param name="canInvite">Whether it may.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns><see langword="false" /> when the workspace has no such key.</returns>
+    Task<bool> SetInvite(Guid workspaceId, Guid keyId, bool canInvite, CancellationToken cancellation);
 
     /// <summary>
     /// Revokes every key of a workspace that is gone.
@@ -158,7 +195,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
-    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, CancellationToken cancellation)
+    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, CancellationToken cancellation, GuestLevel level = GuestLevel.Developer, Guid? createdBy = null)
     {
         (string trimmed, string mail) = Checked(label, email);
 
@@ -169,7 +206,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         Guid id = Guid.NewGuid();
         string secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, Email = mail, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, Hash = Hash(secret) };
+        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, Email = mail, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, Hash = Hash(secret), Level = level, CreatedBy = createdBy };
 
         lock (gate)
         {
@@ -190,7 +227,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
-    public async Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation)
+    public async Task<bool> Revoke(Guid workspaceId, Guid keyId, CancellationToken cancellation, bool withCreated = false)
     {
         List<Action> drops;
 
@@ -203,6 +240,19 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
             found.IsRevoked = true;
             drops = Take(keyId);
+
+            // A key made by a key made by this one goes too, however long the chain.
+            Queue<Guid> makers = new(withCreated ? [keyId] : []);
+
+            while (makers.TryDequeue(out Guid maker))
+            {
+                foreach (StoredGuestKey made in keys.Where(key => key.CreatedBy == maker && key.WorkspaceId == workspaceId))
+                {
+                    made.IsRevoked = true;
+                    drops.AddRange(Take(made.Id));
+                    makers.Enqueue(made.Id);
+                }
+            }
         }
 
         Drop(drops);
@@ -238,12 +288,23 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
                 return false;
             }
 
-            found.CanMerge = canMerge;
+            if (LevelOf(found) is GuestLevel.Reporter or GuestLevel.Admin)
+            {
+                throw new RequestException($"This key is {(LevelOf(found) == GuestLevel.Admin ? "an Admin" : "a Reporter")}. Change its level in the tracker.");
+            }
+
+            found.Level = canMerge ? GuestLevel.Publisher : GuestLevel.Developer;
         }
 
         await Save(cancellation);
         return true;
     }
+
+    /// <inheritdoc />
+    public async Task<bool> SetLevel(Guid workspaceId, Guid keyId, GuestLevel level, CancellationToken cancellation) => await Change(workspaceId, keyId, key => key.Level = level, cancellation);
+
+    /// <inheritdoc />
+    public async Task<bool> SetInvite(Guid workspaceId, Guid keyId, bool canInvite, CancellationToken cancellation) => await Change(workspaceId, keyId, key => key.CanInvite = canInvite, cancellation);
 
     /// <inheritdoc />
     public async Task<bool> Update(Guid workspaceId, Guid keyId, string label, string email, CancellationToken cancellation)
@@ -288,7 +349,25 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     {
         lock (gate)
         {
-            return keys.FirstOrDefault(key => key.Id == keyId) is { IsRevoked: false, CanMerge: true };
+            return keys.FirstOrDefault(key => key.Id == keyId) is { IsRevoked: false } found && LevelOf(found) >= GuestLevel.Publisher;
+        }
+    }
+
+    /// <inheritdoc />
+    public GuestLevel Level(Guid keyId)
+    {
+        lock (gate)
+        {
+            return keys.FirstOrDefault(key => key.Id == keyId) is { IsRevoked: false } found ? LevelOf(found) : GuestLevel.Reporter;
+        }
+    }
+
+    /// <inheritdoc />
+    public GuestKeyInfo? Get(Guid keyId)
+    {
+        lock (gate)
+        {
+            return keys.FirstOrDefault(key => key.Id == keyId) is { } found && IsUsable(found) ? Describe(found) : null;
         }
     }
 
@@ -409,8 +488,34 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         LastUsedAt = key.LastUsedAt,
         IsRevoked = key.IsRevoked,
         Connections = live.TryGetValue(key.Id, out List<Action>? connections) ? connections.Count : 0,
-        CanMerge = key.CanMerge
+        CanMerge = LevelOf(key) >= GuestLevel.Publisher,
+        Level = LevelOf(key),
+        CanInvite = key.CanInvite,
+        CreatedBy = key.CreatedBy
     };
+
+    // A key stored before keys had levels has the one its merge access stands for.
+    private GuestLevel LevelOf(StoredGuestKey key) => key.Level ?? (key.CanMerge ? GuestLevel.Publisher : GuestLevel.Developer);
+
+    private async Task<bool> Change(Guid workspaceId, Guid keyId, Action<StoredGuestKey> change, CancellationToken cancellation)
+    {
+        List<Action> drops;
+
+        lock (gate)
+        {
+            if (keys.FirstOrDefault(key => key.Id == keyId && key.WorkspaceId == workspaceId) is not { } found)
+            {
+                return false;
+            }
+
+            change(found);
+            drops = Take(keyId);
+        }
+
+        Drop(drops);
+        await Save(cancellation);
+        return true;
+    }
 
     private async Task Save(CancellationToken cancellation)
     {
@@ -475,7 +580,13 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
         public bool IsRevoked { get; set; }
 
-        public bool CanMerge { get; set; }
+        public bool CanMerge { get; init; }
+
+        public GuestLevel? Level { get; set; }
+
+        public bool CanInvite { get; set; }
+
+        public Guid? CreatedBy { get; init; }
 
         public string Hash { get; init; } = string.Empty;
     }

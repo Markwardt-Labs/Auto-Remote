@@ -19,4 +19,9 @@ public sealed record HandshakeResponse
     /// Gets who the server took the connection for when a guest key was accepted, or <see langword="null" /> for the owner.
     /// </summary>
     public GuestIdentity? Guest { get; init; }
+
+    /// <summary>
+    /// Gets why the connection was refused, when there is more to say than that the key is wrong.
+    /// </summary>
+    public string? Reason { get; init; }
 }

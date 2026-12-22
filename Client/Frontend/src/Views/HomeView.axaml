@@ -1095,7 +1095,7 @@
                   <StackPanel Spacing="8" IsVisible="{Binding IsSimple}">
                     <local:FieldRow>
                       <TextBlock Text="Auto Merge" Classes="muted" />
-                      <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does, with or without Merge Access.">
+                      <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest who may merge does.">
                         <ComboBox.ItemTemplate>
                           <DataTemplate>
                             <TextBlock Text="{Binding Name}" />

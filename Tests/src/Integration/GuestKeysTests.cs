@@ -63,6 +63,53 @@ public sealed class GuestKeysTests : IDisposable
     }
 
     [Fact]
+    public async Task ALevelIsKeptAcrossRestartsAndARevokedKeyIsAReporterWithNoSay()
+    {
+        GuestKeys keys = await Opened();
+        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
+
+        Assert.Equal((GuestLevel.Developer, false, false), (info.Level, info.CanMerge, info.CanInvite));
+        Assert.True(await keys.SetLevel(workspace, info.Id, GuestLevel.Admin, CancellationToken.None));
+        Assert.True(await keys.SetInvite(workspace, info.Id, true, CancellationToken.None));
+        Assert.False(await keys.SetLevel(Guid.NewGuid(), info.Id, GuestLevel.Reporter, CancellationToken.None));
+
+        GuestKeyInfo kept = (await Opened()).Get(info.Id)!;
+        Assert.Equal((GuestLevel.Admin, true, true), (kept.Level, kept.CanMerge, kept.CanInvite));
+
+        await keys.Revoke(workspace, info.Id, CancellationToken.None);
+        Assert.Null(keys.Get(info.Id));
+        Assert.Equal(GuestLevel.Reporter, keys.Level(info.Id));
+        Assert.Equal(GuestLevel.Reporter, keys.Level(Guid.NewGuid()));
+    }
+
+    [Theory]
+    [InlineData(GuestLevel.Reporter)]
+    [InlineData(GuestLevel.Admin)]
+    public async Task MergeAccessIsNotSwitchedOnALevelOfTheTracker(GuestLevel level)
+    {
+        GuestKeys keys = await Opened();
+        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None, level);
+
+        await Assert.ThrowsAsync<RequestException>(() => keys.SetMerge(workspace, info.Id, false, CancellationToken.None));
+        Assert.Equal(level, keys.Level(info.Id));
+    }
+
+    [Fact]
+    public async Task RevokingAKeyCanTakeTheKeysItMadeWithIt()
+    {
+        GuestKeys keys = await Opened();
+        (GuestKeyInfo lead, _) = await keys.Create(workspace, "Lead", "lead@example.com", null, CancellationToken.None, GuestLevel.Publisher);
+        (GuestKeyInfo made, _) = await keys.Create(workspace, "Made", "made@example.com", null, CancellationToken.None, GuestLevel.Developer, lead.Id);
+        (GuestKeyInfo further, _) = await keys.Create(workspace, "Further", "further@example.com", null, CancellationToken.None, GuestLevel.Reporter, made.Id);
+        (GuestKeyInfo apart, _) = await keys.Create(workspace, "Apart", "apart@example.com", null, CancellationToken.None);
+
+        await keys.Revoke(workspace, lead.Id, CancellationToken.None, true);
+
+        Assert.Equal([apart.Id], keys.List(workspace).Where(key => !key.IsRevoked).Select(key => key.Id));
+        Assert.Equal(made.Id, keys.List(workspace).Single(key => key.Id == further.Id).CreatedBy);
+    }
+
+    [Fact]
     public async Task AKeyStopsWorkingWhenItExpires()
     {
         GuestKeys keys = await Opened();
@@ -164,16 +211,6 @@ public sealed class GuestKeysTests : IDisposable
         GuestKeyInfo restored = reopened.List(workspace).Single(key => key.Id == info.Id);
         Assert.Equal((1, 0), (restored.Uses, restored.Connections));
     }
-
-    private sealed class TestTime(DateTimeOffset start) : TimeProvider
-    {
-        private DateTimeOffset now = start;
-
-        public void Advance(TimeSpan by) => now += by;
-
-        public override DateTimeOffset GetUtcNow() => now;
-    }
-
     [Fact]
     public async Task SetMerge_GivesAKeyMergeAccessAndKeepsItAcrossARestart()
     {

@@ -25,7 +25,7 @@ internal interface IConnectionServer
 }
 
 /// <inheritdoc />
-internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IPeerListener? peers = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null) : IConnectionServer
+internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IPeerListener? peers = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IChangeBoard? board = null) : IConnectionServer
 {
     private readonly TimeSpan timeout = TimeSpan.FromSeconds(5);
 
@@ -109,6 +109,8 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                 {
                     HandshakeOutcome.Accepted => $"Accepted {remote}",
                     HandshakeOutcome.Guest => $"Accepted guest {remote}",
+                    HandshakeOutcome.Public => $"Accepted {remote} through public access",
+                    HandshakeOutcome.NotPublic => $"Refused {remote}: public access not given",
                     HandshakeOutcome.Peer => $"Swarm connection from {remote}",
                     HandshakeOutcome.WrongKey => $"Refused {remote}: wrong key",
                     HandshakeOutcome.Throttled => $"Refused {remote}: too many wrong keys from its address, connection closed without a reply",
@@ -142,18 +144,33 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                     handler.Admit(client, grant!);
                 }
 
+                if (outcome == HandshakeOutcome.Public)
+                {
+                    admission = grant is null ? null : board?.Admit(grant.WorkspaceId, address, client.Close);
+
+                    if (admission is null)
+                    {
+                        log.Write($"Dropped {remote}: the tracker takes no more public connections");
+                        return;
+                    }
+
+                    handler.Admit(client, grant!);
+                }
+
                 using IDisposable? watching = admission;
 
-                if (outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest)
+                if (outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest or HandshakeOutcome.Public)
                 {
                     DateTime connected = DateTime.UtcNow;
                     IMessageChannel channel = channels.Create(stream);
                     SemaphoreSlim writing = new(1, 1);
                     Channel<RemoteEvent> queue = Channel.CreateUnbounded<RemoteEvent>();
                     IGuestPermissions allowed = permissions ?? new GuestPermissions();
+                    // A key whose level changes is dropped, so what it had on connecting holds for the connection.
+                    GuestLevel level = grant is null ? GuestLevel.Admin : grant.Visitor is not null ? GuestLevel.Reporter : guests?.Level(grant.KeyId) ?? GuestLevel.Developer;
                     using IDisposable subscription = events.Subscribe(remoteEvent =>
                     {
-                        if (grant is null || allowed.Sees(remoteEvent, grant.WorkspaceId))
+                        if (grant is null || allowed.Sees(remoteEvent, grant.WorkspaceId, level))
                         {
                             queue.Writer.TryWrite(remoteEvent);
                         }

@@ -114,4 +114,39 @@ public sealed record RemoteEvent
     /// Gets the entry that is new or changed, for <see cref="RemoteEventKind.ActivityChanged" />.
     /// </summary>
     public ActivityEntry? ActivityEntry { get; init; }
+
+    /// <summary>
+    /// Gets the change meant, for the events of the tracker.
+    /// </summary>
+    public Guid? ChangeId { get; init; }
+
+    /// <summary>
+    /// Gets the prepared prompt that was edited.
+    /// </summary>
+    public Guid? PromptId { get; init; }
+
+    /// <summary>
+    /// Gets the revision the edit made.
+    /// </summary>
+    public int? Revision { get; init; }
+
+    /// <summary>
+    /// Gets the edit, on the text of the revision before.
+    /// </summary>
+    public TextSplice? Splice { get; init; }
+
+    /// <summary>
+    /// Gets what the client that made the edit called it, by which it knows its own.
+    /// </summary>
+    public string? EditId { get; init; }
+
+    /// <summary>
+    /// Gets the name of who made the edit.
+    /// </summary>
+    public string? Editor { get; init; }
+
+    /// <summary>
+    /// Gets the tag that marks the name of <see cref="Editor" /> as unverified, or <see langword="null" /> when a key stands behind it.
+    /// </summary>
+    public string? EditorTag { get; init; }
 }

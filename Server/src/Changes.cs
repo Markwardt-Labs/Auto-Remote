@@ -22,9 +22,10 @@ internal interface IChanges
     /// <param name="request">What the user asked for.</param>
     /// <param name="author">Who asked, the author of the change.</param>
     /// <param name="cancellation">Cancels the work.</param>
+    /// <param name="title">The title, which the AI writes from the request when omitted.</param>
     /// <returns>The session of the pending change.</returns>
     /// <exception cref="RequestException">The workspace is not tracked in simple mode, or the title or the session could not be made.</exception>
-    Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation);
+    Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null);
 
     /// <summary>
     /// Marks a complete pending change to be merged. The integration of the workspace takes the marked changes one at a time: it squashes the branch of the change, rebases it onto the main line with the AI of the workspace resolving conflicts, fast-forwards the main line to it, deletes the branch and removes the session of the change.
@@ -41,10 +42,11 @@ internal interface IChanges
     /// <param name="id">The session of the change.</param>
     /// <param name="complete">Whether it is complete.</param>
     /// <param name="isOwner">Whether the owner marks it, not a guest.</param>
+    /// <param name="mayMerge">Whether whoever marks it may have it merged.</param>
     /// <param name="cancellation">Cancels the call.</param>
     /// <returns>The session as it now is.</returns>
     /// <exception cref="RequestException">The session is no change, is working, or is being merged.</exception>
-    Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation);
+    Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, bool mayMerge, CancellationToken cancellation);
 
     /// <summary>
     /// Goes on with the changes that were marked to be merged before the server stopped.
@@ -67,7 +69,7 @@ internal interface IChanges
 /// <inheritdoc />
 internal sealed class Changes : IChanges
 {
-    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, Func<Guid, Task> forget, IIsolation? isolation = null, ICommitCredits? credits = null)
+    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, Func<Guid, Task> forget, IIsolation? isolation = null, ICommitCredits? credits = null, Func<Guid, Task>? merged = null)
     {
         this.workspaces = workspaces;
         this.sideSessions = sideSessions;
@@ -78,6 +80,7 @@ internal sealed class Changes : IChanges
         this.forget = forget;
         this.isolation = isolation;
         this.credits = credits;
+        this.merged = merged;
         events.Subscribe(Heard);
     }
 
@@ -98,6 +101,8 @@ internal sealed class Changes : IChanges
     private readonly IIsolation? isolation;
 
     private readonly ICommitCredits? credits;
+
+    private readonly Func<Guid, Task>? merged;
 
     private readonly HashSet<Guid> integrating = [];
 
@@ -134,7 +139,7 @@ internal sealed class Changes : IChanges
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation)
+    public async Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null)
     {
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
         RequireSimple(main);
@@ -145,8 +150,8 @@ internal sealed class Changes : IChanges
         }
 
         await Prepare(main, cancellation);
-        string title = await versioning.ChangeTitle(main, PromptPart.Split(request).Body.Trim(), cancellation);
-        return await sideSessions.CreateChange(mainId, title, request.Trim(), author, cancellation);
+        string named = title ?? await versioning.ChangeTitle(main, PromptPart.Split(request).Body.Trim(), cancellation);
+        return await sideSessions.CreateChange(mainId, named, request.Trim(), author, cancellation);
     }
 
     /// <inheritdoc />
@@ -165,7 +170,7 @@ internal sealed class Changes : IChanges
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation)
+    public async Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, bool mayMerge, CancellationToken cancellation)
     {
         StoredSideSession side = workspaces.GetSide(id) is { Title: not null } found ? found : throw new RequestException("This is not a change.");
 
@@ -183,7 +188,7 @@ internal sealed class Changes : IChanges
 
         AutoMergeMode mode = complete ? (await workspaces.Get(side.ParentId, cancellation)).AutoMerge : AutoMergeMode.Off;
 
-        if (mode == AutoMergeMode.On || mode == AutoMergeMode.Owner && isOwner)
+        if (mode == AutoMergeMode.On && mayMerge || mode == AutoMergeMode.Owner && isOwner)
         {
             await Merge(id, cancellation);
         }
@@ -242,6 +247,12 @@ internal sealed class Changes : IChanges
                 {
                     await WaitForMachine(mainId);
                     await MergeNow(next.Id, CancellationToken.None);
+
+                    if (merged is not null)
+                    {
+                        await merged(next.Id);
+                    }
+
                     await forget(next.Id);
                     await sideSessions.Delete(next.Id);
                 }

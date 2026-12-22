@@ -252,7 +252,42 @@ public sealed record RemoteRequest
     public Guid? KeyId { get; init; }
 
     /// <summary>
-    /// Gets for <see cref="RemoteCommand.CreateGuestKey" /> when the key stops working; it does not expire when omitted. The label is <see cref="Name" /> and the number of connections it allows <see cref="Limit" />, and <see cref="Force" /> confirms creating it for a workspace that is not isolated.
+    /// Gets for <see cref="RemoteCommand.CreateGuestKey" /> when the key stops working; it does not expire when omitted. The label is <see cref="Name" />, and <see cref="Force" /> confirms creating it for a workspace that is not isolated.
     /// </summary>
     public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>
+    /// Gets the change of the tracker meant.
+    /// </summary>
+    public Guid? ChangeId { get; init; }
+
+    /// <summary>
+    /// Gets the prepared prompt meant.
+    /// </summary>
+    public Guid? PromptId { get; init; }
+
+    /// <summary>
+    /// Gets the revision of the prepared prompt the request was made on.
+    /// </summary>
+    public int? Revision { get; init; }
+
+    /// <summary>
+    /// Gets the edit of <see cref="RemoteCommand.EditPreparedPrompt" />.
+    /// </summary>
+    public TextSplice? Splice { get; init; }
+
+    /// <summary>
+    /// Gets what the client calls its edit, which the event of the edit carries back.
+    /// </summary>
+    public string? EditId { get; init; }
+
+    /// <summary>
+    /// Gets who <see cref="RemoteCommand.SetPromptAccess" /> is about.
+    /// </summary>
+    public string? CollaboratorId { get; init; }
+
+    /// <summary>
+    /// Gets the level of <see cref="RemoteCommand.CreateGuestKey" />, which is <see cref="GuestLevel.Developer" /> when omitted, and of <see cref="RemoteCommand.SetGuestKeyLevel" />.
+    /// </summary>
+    public GuestLevel? Level { get; init; }
 }

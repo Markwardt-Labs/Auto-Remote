@@ -95,4 +95,26 @@ public sealed class HandshakeTests
 
         Assert.Equal(HandshakeOutcome.WrongKey, outcome);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Perform_LetsThePublicInOnlyWhereTheBoardWelcomesIt(bool open)
+    {
+        Guid workspaceId = Guid.NewGuid();
+        Mock<IChangeBoard> board = new();
+        board.Setup(x => x.Welcome(workspaceId, "Sam", "0123456789abcdef", It.IsAny<CancellationToken>()))
+            .Returns(open ? Task.FromResult(new GuestGrant(Guid.Empty, workspaceId, "Sam", string.Empty, "hash")) : Task.FromException<GuestGrant>(new RequestException("This workspace is not open to the public.")));
+        Mock<IWorkspaceManager> workspaces = new();
+        workspaces.Setup(x => x.Get(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspaceId, Folder = "/work/app" });
+        using DuplexStream stream = new(Encoding.UTF8.GetBytes($"{{\"accessKey\":\"\",\"publicWorkspace\":\"{workspaceId}\",\"name\":\"Sam\",\"visitor\":\"0123456789abcdef\"}}\n"));
+        GuestGrant? granted = null;
+
+        HandshakeOutcome outcome = await new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), Mock.Of<IGuestKeys>(), workspaces.Object, board: board.Object).Perform(stream, "secret", CancellationToken.None, found => granted = found);
+
+        string reply = Encoding.UTF8.GetString(stream.Written.ToArray());
+        Assert.Equal(open ? HandshakeOutcome.Public : HandshakeOutcome.NotPublic, outcome);
+        Assert.Equal(open, granted is not null);
+        Assert.Contains(open ? "\"isPublic\":true" : "This workspace is not open to the public.", reply);
+    }
 }

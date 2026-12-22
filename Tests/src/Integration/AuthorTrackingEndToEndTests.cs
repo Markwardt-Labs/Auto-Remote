@@ -157,7 +157,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task WithAutoMergeWhoMarksAChangeCompleteIsItsCommitter()
+    public async Task WithAutoMergeOnlyWhoMayMergeGetsAChangeMergedAndIsItsCommitter()
     {
         CancellationToken none = CancellationToken.None;
         (WorkspaceInfo workspace, _) = await Project(TrackingMode.Simple);
@@ -168,6 +168,13 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         await SwarmTestServer.Until(async () => await Change(change.Id) is { Side.State: SideSessionState.Ready });
         await Idle(change.Id);
 
+        await guest.SetChangeComplete(change.Id, true, none);
+
+        Assert.True(await Change(change.Id) is { Side: { IsComplete: true, IsMerging: false } });
+
+        GuestKeyInfo key = Assert.Single(await Connection.ListGuestKeys(workspace.Id, none));
+        await Connection.SetGuestKeyMerge(workspace.Id, key.Id, true, none);
+        await guest.SetChangeComplete(change.Id, false, none);
         await guest.SetChangeComplete(change.Id, true, none);
         await SwarmTestServer.Until(async () => await Change(change.Id) is null);
 

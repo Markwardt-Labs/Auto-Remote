@@ -649,5 +649,75 @@ public enum RemoteCommand
     /// <summary>
     /// Changes the name and email of the guest key in <c>keyId</c> to <c>name</c> and <c>email</c>; answered with the keys in <c>guestKeys</c>. Only the owner may.
     /// </summary>
-    UpdateGuestKey
+    UpdateGuestKey,
+
+    /// <summary>
+    /// Lists the changes of the tracker of a workspace tracked in simple mode, answered in <c>board</c>. A connection that asked is told of what happens to the tracker.
+    /// </summary>
+    ListChanges,
+
+    /// <summary>
+    /// Reads the change <c>changeId</c> with its discussion, its work and its prepared prompts, answered in <c>change</c>.
+    /// </summary>
+    GetChange,
+
+    /// <summary>
+    /// Reports a change titled <c>name</c> whose first prepared prompt is <c>text</c>. Nothing is sent to the AI.
+    /// </summary>
+    CreateChange,
+
+    /// <summary>
+    /// Adds <c>text</c> to the discussion of a change.
+    /// </summary>
+    CommentChange,
+
+    /// <summary>
+    /// Stops Reporters commenting on a change, or lets them again, as <c>enabled</c> says.
+    /// </summary>
+    SetCommentsLocked,
+
+    /// <summary>
+    /// Adds an empty prepared prompt to a change.
+    /// </summary>
+    AddPreparedPrompt,
+
+    /// <summary>
+    /// Makes the edit <c>splice</c> on the prepared prompt <c>promptId</c> as it stood at <c>revision</c>.
+    /// </summary>
+    EditPreparedPrompt,
+
+    /// <summary>
+    /// Removes a prepared prompt.
+    /// </summary>
+    RemovePreparedPrompt,
+
+    /// <summary>
+    /// Gives the AI the prepared prompt <c>promptId</c>, which must still stand at <c>revision</c>.
+    /// </summary>
+    SendPreparedPrompt,
+
+    /// <summary>
+    /// Lets <c>collaboratorId</c> edit the prepared prompt <c>promptId</c>, or every one of the change when it is omitted, or stops them, as <c>enabled</c> says.
+    /// </summary>
+    SetPromptAccess,
+
+    /// <summary>
+    /// Removes a change with its discussion and its work.
+    /// </summary>
+    DeleteChange,
+
+    /// <summary>
+    /// Lets anyone with the link into the tracker of a workspace, or no longer, as <c>enabled</c> says; owner only.
+    /// </summary>
+    SetPublicAccess,
+
+    /// <summary>
+    /// Gives the guest key <c>keyId</c> the level <c>level</c>.
+    /// </summary>
+    SetGuestKeyLevel,
+
+    /// <summary>
+    /// Lets the holder of the guest key <c>keyId</c> make keys below its own level, or no longer, as <c>enabled</c> says; owner only.
+    /// </summary>
+    SetGuestKeyInvite
 }

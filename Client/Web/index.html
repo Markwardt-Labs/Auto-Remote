@@ -701,6 +701,67 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .phone .tabs.bottom button { padding: 12px 0 11px; min-width: 0; }
 .phone .tabs.bottom button:hover:not(:disabled):not(.on) { background: var(--elevated); }
 .phone .tabs.bottom.unmarked button.on { color: var(--muted); border-bottom-color: transparent; background: var(--elevated); }
+.topbar.switching .menu { margin-right: 0; }
+.topbar.switching .tools { width: auto; align-items: center; gap: 4px; }
+.segments.view-switch { flex-wrap: nowrap; gap: 0; }
+.segments.view-switch button { padding: 4px 8px; font-size: 12px; border-radius: 0; }
+.segments.view-switch button:first-child { border-radius: 4px 0 0 4px; }
+.segments.view-switch button:last-child { border-radius: 0 4px 4px 0; }
+.spacer { flex: 1; }
+.tracker { position: absolute; inset: 0; display: flex; min-height: 0; }
+.tracker-side { width: 320px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--border); }
+.tracker-tools { display: flex; gap: 6px; padding: 8px; }
+.tracker-tools button { flex: 1; }
+.tracker-side > .error { padding: 0 10px 8px; }
+.change-list { flex: 1; overflow-y: auto; padding-bottom: 8px; }
+.change-group { padding: 10px 12px 4px; font-size: 12px; font-weight: 600; }
+.change-row { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 8px 12px; }
+.change-row:hover:not(:disabled) { background: var(--hover); }
+.change-row.on, .change-row.on:hover:not(:disabled) { background: var(--selection); }
+.change-name { overflow-wrap: anywhere; }
+.tracker-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.change-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.change-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 16px 4px; }
+.change-head .back { display: none; font-size: 24px; line-height: 1; padding: 2px 10px; }
+.change-title { min-width: 0; overflow-wrap: anywhere; }
+.change-title h2 { font-size: 20px; }
+.change-tools { padding: 0 16px; }
+.change-tools .actions-row:not(:empty) { margin: 4px 0 8px; }
+.change-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px; }
+.change-inner { max-width: 820px; margin: 0 auto; padding: 8px 0 16px; display: flex; flex-direction: column; gap: 12px; }
+.change-inner > * { flex: none; }
+.work-list > .msg:first-child { margin-top: 0; }
+.entry-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; white-space: normal; }
+.msg.user .bubble.queued { border-style: dashed; }
+.prepared { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 8px; background: var(--surface); }
+.prepared textarea { resize: vertical; background: var(--background); }
+.prepared textarea:read-only { color: var(--muted); }
+.prepared-foot { display: flex; align-items: center; gap: 6px; }
+.access { display: flex; flex-direction: column; gap: 6px; }
+.comment { border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 8px; }
+.comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.person { overflow-wrap: anywhere; }
+.person.verified::before { content: "✓ "; color: var(--git-added); }
+.person.unverified { font-style: italic; color: var(--warning); border-bottom: 1px dashed var(--warning); }
+.person small { opacity: .8; }
+.status { font-weight: 600; }
+.status.working, .status.merging { color: var(--accent-hover); }
+.status.paused { color: var(--warning); }
+.status.complete, .status.done { color: var(--git-added); }
+.tracker .dialog-wrap { position: absolute; }
+.guest-key select { width: auto; min-height: 32px; padding-top: 4px; padding-bottom: 4px; padding-right: 36px; }
+@media (max-width: 800px) {
+  .tracker-side { width: auto; flex: 1; border-right: 0; }
+  .tracker-main, .tracker.open .tracker-side { display: none; }
+  .tracker.open .tracker-main { display: flex; }
+  .change-head .back { display: block; }
+}
+.phone .tracker-side { width: auto; flex: 1; border-right: 0; }
+.phone .tracker-main, .phone .tracker.open .tracker-side { display: none; }
+.phone .tracker.open .tracker-main { display: flex; }
+.phone .change-head .back { display: block; }
+.phone .topbar.switching .menu { margin-right: 0; }
+.phone .topbar.switching .tools { width: auto; }
 /* Safari zooms the page in on a box with smaller text than this. */
 @supports (-webkit-touch-callout: none) {
   .phone input, .phone textarea, .phone select, .phone .composer .line-box { font-size: 16px; }
@@ -734,6 +795,19 @@ function takeLinkedKey() {
   history.replaceState(null, "", location.pathname + location.search);
   return key;
 }
+
+// A public link names its workspace after the #, which likewise is taken out of the address bar.
+function takeLinkedPublic() {
+  const match = servingServer && /^#public=([0-9a-fA-F-]{32,36})$/.exec(location.hash);
+
+  if (!match) {
+    return null;
+  }
+
+  history.replaceState(null, "", location.pathname + location.search);
+  return match[1].toLowerCase();
+}
+
 const numberedKey = "autoRemote.numbered.";
 
 function readNumbered(workspaceId) {
@@ -2095,7 +2169,7 @@ class Connection {
       socket.onopen = () => {
         opened = true;
         log(`WebSocket and TLS established with ${url}`);
-        socket.send(JSON.stringify(settings.guestKey ? { accessKey: "", guestKey: settings.guestKey } : { accessKey: settings.accessKey }));
+        socket.send(JSON.stringify(settings.publicWorkspace ? { accessKey: "", publicWorkspace: settings.publicWorkspace, name: settings.visitorName, visitor: visitorSecret() } : settings.guestKey ? { accessKey: "", guestKey: settings.guestKey } : { accessKey: settings.accessKey }));
       };
       socket.onerror = () => finish(reject, new Error(`Could not connect to ${url}. If the server uses a self-signed certificate, open https://${url.slice(6)} once and accept it.`));
       socket.onclose = () => finish(reject, new Error(`The server at ${url} closed the connection.`));
@@ -2116,7 +2190,9 @@ class Connection {
         } else {
           socket.onclose = null;
           socket.close();
-          finish(reject, new Error(settings.guestKey ? "The server refused the guest key." : "The server refused the access key."));
+          const refusal = new Error(reply?.reason ?? (settings.guestKey ? "The server refused the guest key." : settings.publicWorkspace ? "The server refused public access." : "The server refused the access key."));
+          refusal.refused = true;
+          finish(reject, refusal);
         }
       };
     });
@@ -2224,10 +2300,24 @@ class Connection {
   getIsolationInstructions() { return this.request("GetIsolationInstructions", {}).then(r => r.isolationSetup); }
   configureIsolation() { return this.request("ConfigureIsolation", {}).then(r => r.isolationSetup); }
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
-  createGuestKey(workspaceId, name, email, expiresAt, force) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, force }); }
+  createGuestKey(workspaceId, name, email, expiresAt, force, level) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, force, level }); }
+  setGuestKeyLevel(workspaceId, keyId, level, force) { return this.request("SetGuestKeyLevel", { workspaceId, keyId, level, force }).then(r => r.guestKeys); }
+  setGuestKeyInvite(workspaceId, keyId, enabled) { return this.request("SetGuestKeyInvite", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
   setGuestKeyMerge(workspaceId, keyId, enabled) { return this.request("SetGuestKeyMerge", { workspaceId, keyId, enabled }).then(r => r.guestKeys); }
   updateGuestKey(workspaceId, keyId, name, email) { return this.request("UpdateGuestKey", { workspaceId, keyId, name, email }).then(r => r.guestKeys); }
-  revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
+  revokeGuestKey(workspaceId, keyId, force) { return this.request("RevokeGuestKey", { workspaceId, keyId, force }).then(r => r.guestKeys); }
+  listChanges(workspaceId) { return this.request("ListChanges", { workspaceId }).then(r => r.board); }
+  getChange(workspaceId, changeId) { return this.request("GetChange", { workspaceId, changeId }).then(r => r.change); }
+  createChange(workspaceId, name, text) { return this.request("CreateChange", { workspaceId, name, text }).then(r => r.change); }
+  commentChange(workspaceId, changeId, text) { return this.request("CommentChange", { workspaceId, changeId, text }).then(r => r.change); }
+  setCommentsLocked(workspaceId, changeId, enabled) { return this.request("SetCommentsLocked", { workspaceId, changeId, enabled }).then(r => r.change); }
+  addPreparedPrompt(workspaceId, changeId) { return this.request("AddPreparedPrompt", { workspaceId, changeId }).then(r => r.change); }
+  editPreparedPrompt(workspaceId, changeId, promptId, revision, splice, editId) { return this.request("EditPreparedPrompt", { workspaceId, changeId, promptId, revision, splice, editId }); }
+  removePreparedPrompt(workspaceId, changeId, promptId) { return this.request("RemovePreparedPrompt", { workspaceId, changeId, promptId }).then(r => r.change); }
+  sendPreparedPrompt(workspaceId, changeId, promptId, revision) { return this.request("SendPreparedPrompt", { workspaceId, changeId, promptId, revision }).then(r => r.change); }
+  setPromptAccess(workspaceId, changeId, promptId, collaboratorId, enabled) { return this.request("SetPromptAccess", { workspaceId, changeId, promptId: promptId ?? undefined, collaboratorId, enabled }).then(r => r.change); }
+  deleteChange(workspaceId, changeId) { return this.request("DeleteChange", { workspaceId, changeId }); }
+  setPublicAccess(workspaceId, enabled) { return this.request("SetPublicAccess", { workspaceId, enabled }).then(r => r.board); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
   updateLoop(workspaceId, loop, loopStartedAt) { return this.request("UpdateLoop", { workspaceId, loop, loopStartedAt }); }
   cancelLoop(workspaceId, loopStartedAt) { return this.request("CancelLoop", { workspaceId, loopStartedAt }); }
@@ -3894,7 +3984,7 @@ class WorkspaceView {
       this.switches[key] = box;
       return h("label", { class: "check", title }, box, label);
     };
-    this.autoMergeSelect = h("select", { title: "Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does, with or without Merge Access." }, autoMerges.map(name => h("option", { value: name }, name)));
+    this.autoMergeSelect = h("select", { title: "Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest who may merge does." }, autoMerges.map(name => h("option", { value: name }, name)));
     this.autoMergeRow = settingsField("Auto Merge", this.autoMergeSelect);
     this.trackingError = new ErrorLine();
     this.trackingSelect = h("select", { onchange: () => { this.trackingError.set(null); this.showAutoMerge(); } }, trackings.map(name => h("option", { value: name }, name)));
@@ -8992,6 +9082,8 @@ class Home {
     this.sideSessions = [];
     this.shownSessions = new Map();
     this.activeId = null;
+    this.trackers = new Map();
+    this.tracked = null;
     this.awaited = null;
     this.tasked = new Set();
     this.sessionExpanded = null;
@@ -9091,12 +9183,15 @@ class Home {
     this.limitIndicator = h("button", { class: "flat icon loop-indicator limit-indicator", hidden: true, onclick: () => this.showLimitPause() }, icon("pause"));
     this.notifyButton = h("button", { class: "flat icon loop-indicator notify", hidden: true, onclick: () => this.toggleNotify() }, icon("bell"));
     this.title = h("div", { class: "title serif" }, this.sessionsButton, this.loopIndicator, this.limitIndicator, this.notifyButton);
-    this.gearButton = h("button", { class: "flat gear", title: "Workspace settings", hidden: !!this.connection.guest, onclick: () => this.active?.toggleSettings() }, "\u2699\uFE0E");
+    this.gearButton = h("button", { class: "flat gear", title: "Workspace settings", hidden: !!this.connection.guest, onclick: () => this.tracked ? this.tracked.showSettings() : this.active?.toggleSettings() }, "\u2699\uFE0E");
+    this.viewSwitch = segments(views, this.app.view, view => this.switchView(view));
+    this.viewSwitch.element.classList.add("view-switch");
+    this.viewSwitch.element.hidden = true;
     this.usageButton = h("button", { class: "flat usage", title: "AI usage limits", onclick: () => this.toggleUsage() });
     // The phone layout draws it as large as the app does.
     const bars = phone ? { box: "2 2 12 12", size: 22, stroke: 1.2 } : { box: "0 0 16 16", size: 18, stroke: 2 };
     this.usageButton.innerHTML = `<svg viewBox="${bars.box}" width="${bars.size}" height="${bars.size}"><path d="M3,13 L3,8 M8,13 L8,3 M13,13 L13,10" stroke="currentColor" stroke-width="${bars.stroke}" stroke-linecap="round" fill="none"/></svg>`;
-    this.tools = h("div", { class: "tools", hidden: true }, this.usageButton, this.gearButton);
+    this.tools = h("div", { class: "tools", hidden: true }, this.viewSwitch.element, this.usageButton, this.gearButton);
     this.topbar = h("div", { class: "topbar" }, this.menuButton, this.title, this.tools);
     this.content = h("div", { class: "content" });
     this.usageCard = h("div", { class: "usage-card" });
@@ -9250,7 +9345,7 @@ class Home {
 
   // Puts the view of the session that is to be on screen there, when it is not already.
   swap() {
-    if (!this.selected || this.activeId === this.shownOf(this.selected).id) {
+    if (!this.selected || (this.showsTracker(this.selected) ? this.tracked?.workspaceId === this.selected.id : !this.tracked && this.activeId === this.shownOf(this.selected).id)) {
       return;
     }
 
@@ -9264,13 +9359,54 @@ class Home {
     this.activate(this.shownOf(this.selected));
   }
 
+  // A workspace tracked in simple mode shows its changes, unless the full interface was chosen.
+  showsTracker(workspace) {
+    return !!workspace && (this.known(workspace.id) ?? workspace).tracking === "Simple" && this.app.view !== "full";
+  }
+
+  switchView(view) {
+    this.app.view = view;
+
+    if (view === "simple") {
+      this.active?.applySettings();
+      this.shownSessions.delete(this.selected?.id);
+    }
+
+    this.closeDialog();
+    this.activate(this.selected ? this.shownOf(this.selected) : null);
+  }
+
+  showTracker(workspace) {
+    let tracker = this.trackers.get(workspace.id);
+
+    if (!tracker) {
+      tracker = new TrackerView(this.connection, workspace.id, this.connection.guest);
+      this.trackers.set(workspace.id, tracker);
+      this.content.append(tracker.element);
+    }
+
+    tracker.element.hidden = false;
+    return tracker;
+  }
+
   activate(info) {
     for (const view of this.opened.values()) {
       view.element.hidden = true;
       view.blur();
     }
 
-    this.activeId = info?.id ?? null;
+    for (const tracker of this.trackers.values()) {
+      tracker.element.hidden = true;
+    }
+
+    const main = info ? this.known(this.mainOf(info.id)) ?? info : null;
+    const simple = !!main && main.tracking === "Simple";
+    this.tracked = this.showsTracker(main) ? this.showTracker(main) : null;
+    this.viewSwitch.element.hidden = !simple;
+    this.viewSwitch.set(this.app.view);
+    this.topbar.classList.toggle("switching", simple);
+    this.gearButton.hidden = this.tracked ? !this.tracked.mayEditSettings : !!this.connection.guest;
+    this.activeId = this.tracked ? null : info?.id ?? null;
     this.taskView.close();
     this.loopIndicator.hidden = true;
     this.limitIndicator.hidden = true;
@@ -9278,7 +9414,7 @@ class Home {
     this.topbar.classList.remove("working");
     this.updateTitle();
 
-    if (!info) {
+    if (!info || this.tracked) {
       this.resources.sync();
       return;
     }
@@ -9300,7 +9436,7 @@ class Home {
   updateTitle() {
     const info = this.selected ? this.known(this.activeId) ?? this.selected : null;
     this.titleText.textContent = info ? workspaceName(info.side?.title ? this.selected : info) : "Auto Remote";
-    this.sessionsButton.disabled = !info;
+    this.sessionsButton.disabled = !info || !!this.tracked;
     this.sideMarker.hidden = !info?.side || !!info.side.title;
   }
 
@@ -9716,6 +9852,15 @@ class Home {
 
     this.followRenames(named);
     this.followTasks();
+
+    for (const [id, tracker] of [...this.trackers]) {
+      if (!this.known(id)) {
+        tracker.dispose();
+        tracker.element.remove();
+        this.trackers.delete(id);
+      }
+    }
+
     this.buildEntries();
     this.renderDrawer();
     // The list may say that the workspace on screen finished, as after a connection that was lost.
@@ -9756,6 +9901,16 @@ class Home {
     this.refreshCatalog();
     this.refreshSwarm();
     this.taskView.read();
+
+    for (const tracker of this.trackers.values()) {
+      tracker.setWho(connection.guest);
+      tracker.reconnected(connection);
+    }
+
+    if (this.tracked) {
+      this.gearButton.hidden = !this.tracked.mayEditSettings;
+    }
+
     // What is shown is from before the connection was lost.
     this.refreshUsage();
 
@@ -10747,6 +10902,12 @@ class Home {
     }
 
     this.opened.clear();
+
+    for (const tracker of this.trackers.values()) {
+      tracker.dispose();
+    }
+
+    this.trackers.clear();
   }
 }
 
@@ -12400,7 +12561,10 @@ class IsolationSetupPanel {
 // The guest keys of one workspace, as its owner sees them in its settings. A new key shows once, as an invitation to copy, because the server keeps only a hash of it.
 class GuestKeysPanel {
   // Told once a key was created, changed or revoked, which changes who the chat, the activity and the queue name.
-  constructor(connection, workspaceId, namingChanged = () => {}) {
+  // The tracker manages the levels of keys and who may invite, for the owner and for guests allowed to invite; it names the level
+  // of whoever does so (none for the owner) and asks its questions in a popup.
+  constructor(connection, workspaceId, namingChanged = () => {}, tracker = null) {
+    this.tracker = tracker;
     this.namingChanged = namingChanged;
     this.connection = connection;
     this.workspaceId = workspaceId;
@@ -12421,10 +12585,12 @@ class GuestKeysPanel {
       h("button", { class: "block", onclick: () => navigator.clipboard?.writeText(this.link) }, "Copy Link"),
       h("button", { class: "block", onclick: () => { this.invitationBox.hidden = true; this.invitation.value = ""; } }, "Done"));
     this.blocked = h("div", { class: "muted", hidden: true }, "Guest keys need an isolated workspace.");
+    this.level = tracker ? this.levelSelect(this.grantable().includes("Developer") ? "Developer" : this.grantable()[0]) : null;
     this.newKey = h("div", { class: "stack tight" },
       h("h3", { class: "serif group" }, "New key"),
       this.label,
       this.email,
+      this.level,
       this.days,
       h("button", { class: "block", onclick: () => this.create(false) }, "Create Key"),
       this.warningBox,
@@ -12434,11 +12600,47 @@ class GuestKeysPanel {
       this.list,
       this.blocked,
       this.newKey);
-    this.section.hidden = !!connection.guest;
+    this.section.hidden = !!connection.guest && !tracker;
+  }
+
+  // The levels whoever looks may give: all of them for the owner, those below their own for a guest.
+  grantable() {
+    return this.tracker?.level ? guestLevels.slice(0, rankOf(this.tracker.level)) : guestLevels;
+  }
+
+  levelSelect(chosen) {
+    const select = h("select", { title: "Reporter: reports and discusses changes. Developer: also runs AI work. Publisher: also merges. Admin: also changes settings." }, this.grantable().map(name => h("option", { value: name }, name)));
+    select.value = chosen;
+    return select;
+  }
+
+  // Admin reaches the settings, which is asked about before it is given.
+  confirmLevel(level, action) {
+    if (level === "Admin") {
+      this.tracker.ask("Give the Admin level?", "An Admin can change the settings of the workspace, including the standing instructions and the setup script of new sessions.", "Give Admin", action, "danger");
+    } else {
+      action();
+    }
+  }
+
+  async setLevel(key, level, force = false) {
+    const result = await attempt(() => this.connection.setGuestKeyLevel(this.workspaceId, key.id, level, force), this.error);
+
+    if (result.ok) {
+      this.show(result.value);
+    } else if (!force && this.error.element.textContent.startsWith("Guests of this workspace can run commands")) {
+      this.tracker.ask("Raise this key?", this.error.element.textContent.replace("Confirm to create the key anyway.", ""), "Raise Level", () => this.setLevel(key, level, true), "danger");
+      this.error.set(null);
+    }
+  }
+
+  async setInvite(key, enabled) {
+    const result = await attempt(() => this.connection.setGuestKeyInvite(this.workspaceId, key.id, enabled), this.error);
+    this.show(result.ok ? result.value : this.keys);
   }
 
   async load() {
-    if (this.connection.guest) {
+    if (this.connection.guest && !this.tracker) {
       return;
     }
 
@@ -12448,11 +12650,17 @@ class GuestKeysPanel {
       this.show(result.value);
     }
 
+    if (this.connection.guest) {
+      return;
+    }
+
     const status = await attempt(() => this.connection.getIsolation(this.workspaceId), this.error);
 
     if (status.ok && status.value) {
-      this.blocked.hidden = !!status.value.allowsGuestKeys;
-      this.newKey.hidden = !status.value.allowsGuestKeys;
+      // A Reporter runs nothing, so the tracker offers its keys without an isolated workspace.
+      const blocked = !status.value.allowsGuestKeys;
+      this.blocked.hidden = !blocked;
+      this.newKey.hidden = blocked && !this.tracker;
     }
   }
 
@@ -12473,15 +12681,47 @@ class GuestKeysPanel {
         parts.push(`${key.connections} connected`);
       }
 
+      if (!this.tracker && (key.level === "Reporter" || key.level === "Admin")) {
+        parts.unshift(key.level);
+      }
+
       return h("div", { class: "guest-key" },
         h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, key.email), h("div", { class: "muted small" }, parts.join(", "))),
         this.editing?.id === key.id ? this.editor(key) : h("div", { class: "actions" },
-          h("button", { hidden: key.isRevoked || !this.simple, onclick: () => this.toggleMerge(key) }, key.canMerge ? "Merge Access: On" : "Merge Access: Off"),
+          this.tracker ? this.levelControls(key) : h("button", { hidden: key.isRevoked || !this.simple || key.level === "Reporter" || key.level === "Admin", onclick: () => this.toggleMerge(key) }, key.canMerge ? "Merge Access: On" : "Merge Access: Off"),
           h("button", { hidden: key.isRevoked, onclick: () => this.edit(key) }, "Edit"),
-          h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke")));
+          h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.askRevoke(key) }, "Revoke")));
     });
     this.keys = keys;
     this.list.replaceChildren(...rows);
+  }
+
+  levelControls(key) {
+    if (key.isRevoked) {
+      return null;
+    }
+
+    const select = this.levelSelect(key.level);
+    select.addEventListener("change", () => {
+      const level = select.value;
+      select.value = key.level;
+      this.confirmLevel(level, () => this.setLevel(key, level));
+    });
+    const invite = h("input", { type: "checkbox", checked: key.canInvite, onchange: () => this.setInvite(key, invite.checked) });
+    return [select, this.tracker.level || key.level === "Reporter" ? null : h("label", { class: "check", title: "May create keys, and change those below its own level" }, invite, "Can Invite")];
+  }
+
+  askRevoke(key) {
+    const cameFrom = other => !!other && (other.createdBy === key.id || cameFrom(this.keys.find(maker => maker.id === other.createdBy)));
+    const made = !this.connection.guest && this.keys.some(other => !other.isRevoked && cameFrom(other));
+
+    if (made) {
+      this.tracker
+        ? this.tracker.ask("Revoke this key?", "It created other keys, which can be revoked with it.", "Revoke With Its Keys", () => this.revoke(key, true), "danger", ["Revoke Only This Key", () => this.revoke(key)])
+        : this.revoke(key);
+    } else {
+      this.revoke(key);
+    }
   }
 
   // What was typed is kept apart from the rows, which are drawn again when anything about the keys changes.
@@ -12535,7 +12775,14 @@ class GuestKeysPanel {
     this.warningBox.hidden = !message;
   }
 
-  async create(confirmed) {
+  async create(confirmed, admin = false) {
+    const level = this.level?.value;
+
+    if (level === "Admin" && !confirmed && !admin) {
+      this.confirmLevel(level, () => this.create(false, true));
+      return;
+    }
+
     const label = this.label.value.trim();
     const email = this.email.value.trim();
     let expiresAt = null;
@@ -12557,7 +12804,7 @@ class GuestKeysPanel {
       expiresAt = new Date(Date.now() + days * 86400000).toISOString();
     }
 
-    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, confirmed), this.error);
+    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, confirmed, level), this.error);
 
     if (result.ok) {
       const [host, port] = splitAddress(result.value.publicAddress ?? this.connection.address);
@@ -12576,8 +12823,8 @@ class GuestKeysPanel {
     }
   }
 
-  async revoke(key) {
-    const result = await attempt(() => this.connection.revokeGuestKey(this.workspaceId, key.id), this.error);
+  async revoke(key, withCreated = false) {
+    const result = await attempt(() => this.connection.revokeGuestKey(this.workspaceId, key.id, withCreated), this.error);
 
     if (result.ok) {
       this.show(result.value);
@@ -12589,6 +12836,994 @@ class GuestKeysPanel {
 function splitAddress(address) {
   const colon = address.lastIndexOf(":");
   return colon > 0 ? [address.slice(0, colon).replace(/^\[|\]$/g, ""), Number.parseInt(address.slice(colon + 1), 10)] : [address, 0];
+}
+
+// The levels of the guests of a workspace tracked in simple mode, lowest first.
+const guestLevels = ["Reporter", "Developer", "Publisher", "Admin"];
+const rankOf = level => guestLevels.indexOf(level);
+const changeGroups = ["Working", "Merging", "Paused", "Complete", "Ready", "Open", "Done"];
+const views = [["simple", "Simple"], ["full", "Full"]];
+
+// The difference of two texts as one replaced stretch, which is how edits of a prepared prompt are sent.
+function spliceBetween(from, to) {
+  const most = Math.min(from.length, to.length);
+  let start = 0;
+  let tail = 0;
+
+  while (start < most && from[start] === to[start]) {
+    start++;
+  }
+
+  while (tail < most - start && from[from.length - 1 - tail] === to[to.length - 1 - tail]) {
+    tail++;
+  }
+
+  // A pair of surrogates is one character, which no edit cuts in two.
+  if (start > 0 && /[\uD800-\uDBFF]/.test(from[start - 1])) {
+    start--;
+  }
+
+  if (tail > 0 && /[\uDC00-\uDFFF]/.test(from[from.length - tail])) {
+    tail--;
+  }
+
+  return { start, length: from.length - start - tail, text: to.slice(start, to.length - tail) };
+}
+
+const applySplice = (text, splice) => text.slice(0, splice.start) + splice.text + text.slice(splice.start + splice.length);
+
+// Restates an edit to follow another made to the same text, exactly as the server's TextSplice.After does.
+function spliceAfter(splice, first) {
+  const end = splice.start + splice.length;
+  const firstEnd = first.start + first.length;
+  const shift = first.text.length - first.length;
+
+  if (end <= first.start) {
+    return splice;
+  }
+
+  if (splice.start >= firstEnd) {
+    return { ...splice, start: splice.start + shift };
+  }
+
+  const start = Math.min(splice.start, first.start);
+  return { start, length: Math.max(end, firstEnd) + shift - start, text: splice.start < first.start ? splice.text + first.text : first.text + splice.text };
+}
+
+// A name with a key behind it is told apart from one that was only typed in.
+function personChip(person) {
+  return person.isVerified === false || person.tag
+    ? h("span", { class: "person unverified", title: "Came through public access, so anyone can use this name" }, person.name, h("small", {}, ` #${person.tag}`))
+    : h("span", { class: "person verified", title: "Signed in with a key" }, person.name);
+}
+
+const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
+
+function visitorSecret() {
+  const key = "autoRemote.visitor";
+  let secret = localStorage.getItem(key);
+
+  if (!secret) {
+    secret = randomId() + randomId();
+    localStorage.setItem(key, secret);
+  }
+
+  return secret;
+}
+
+// One prepared prompt, which everyone who sees it watches being written. The server orders the edits; this keeps its text as last told
+// (the shadow), at most one edit of its own on the way, and whatever was typed since in the box.
+class PreparedEditor {
+  constructor(page, prompt) {
+    this.page = page;
+    this.id = prompt.id;
+    this.shadow = prompt.text;
+    this.revision = prompt.revision;
+    this.inflight = null;
+    this.timer = null;
+    this.typingTimer = null;
+    this.area = h("textarea", { rows: 3, value: prompt.text, placeholder: "Prompt", oninput: () => { this.resize(); this.later(200); } });
+    this.typing = h("span", { class: "muted small typing" });
+    this.accessButton = h("button", { onclick: () => { this.access.hidden = !this.access.hidden; } }, "Access");
+    this.removeButton = h("button", { onclick: () => this.page.removePrompt(this) }, "Remove");
+    this.sendButton = h("button", { class: "primary", onclick: () => this.page.send(this) }, "Send");
+    this.access = h("div", { class: "access", hidden: true });
+    this.element = h("div", { class: "prepared" }, this.area,
+      h("div", { class: "prepared-foot" }, this.typing, h("span", { class: "spacer" }), this.accessButton, this.removeButton, this.sendButton),
+      this.access);
+  }
+
+  resize() {
+    this.area.style.height = "auto";
+
+    if (this.area.scrollHeight > 0) {
+      this.area.style.height = `${Math.min(this.area.scrollHeight + 2, 360)}px`;
+    }
+  }
+
+  show(prompt, detail, runs) {
+    this.adopt(prompt);
+    this.area.readOnly = !prompt.canEdit;
+    this.removeButton.hidden = !runs;
+    this.sendButton.hidden = !runs;
+    const people = detail.collaborators.filter(someone => !someone.isPublic || someone.ownPromptId === prompt.id);
+    this.accessButton.hidden = !runs || people.length === 0;
+
+    if (this.accessButton.hidden) {
+      this.access.hidden = true;
+    }
+
+    this.access.replaceChildren(...people.map(someone => this.page.accessRow(someone, (prompt.editors ?? []).includes(someone.id), this.id)));
+  }
+
+  // Takes the text of a fresh read, unless an edit on its way will tell of it.
+  adopt(prompt) {
+    if (this.inflight || prompt.revision <= this.revision) {
+      return;
+    }
+
+    this.remote(spliceBetween(this.shadow, prompt.text));
+    this.revision = prompt.revision;
+  }
+
+  // After a lost connection an edit on its way may or may not have arrived.
+  resume(prompt) {
+    if (this.inflight && prompt.text === applySplice(this.shadow, this.inflight.splice)) {
+      this.shadow = prompt.text;
+      this.revision = prompt.revision;
+    }
+
+    this.inflight = null;
+
+    if (prompt.revision !== this.revision) {
+      this.remote(spliceBetween(this.shadow, prompt.text));
+      this.revision = prompt.revision;
+    }
+
+    this.flush();
+  }
+
+  heard(event) {
+    if (event.revision <= this.revision) {
+      return;
+    }
+
+    if (event.revision !== this.revision + 1) {
+      this.inflight = null;
+      this.page.reload();
+      return;
+    }
+
+    if (this.inflight && event.editId === this.inflight.editId) {
+      this.shadow = applySplice(this.shadow, event.splice);
+      this.revision = event.revision;
+      this.inflight = null;
+      this.flush();
+      return;
+    }
+
+    this.remote(event.splice);
+    this.revision = event.revision;
+    this.typing.replaceChildren(personChip({ name: event.editor, tag: event.editorTag }), " is typing");
+    clearTimeout(this.typingTimer);
+    this.typingTimer = setTimeout(() => this.typing.replaceChildren(), 2500);
+  }
+
+  remote(change) {
+    const before = this.area.value;
+    const expected = this.inflight ? applySplice(this.shadow, this.inflight.splice) : this.shadow;
+    this.shadow = applySplice(this.shadow, change);
+
+    if (this.inflight) {
+      this.inflight.splice = spliceAfter(this.inflight.splice, change);
+    }
+
+    const next = this.inflight ? applySplice(this.shadow, this.inflight.splice) : this.shadow;
+    const value = before === expected ? next : applySplice(next, spliceAfter(spliceBetween(expected, before), spliceBetween(expected, next)));
+    this.setValue(value);
+  }
+
+  setValue(value) {
+    const before = this.area.value;
+
+    if (value === before) {
+      return;
+    }
+
+    const change = spliceBetween(before, value);
+    const moved = at => at <= change.start ? at : at >= change.start + change.length ? at + change.text.length - change.length : change.start + change.text.length;
+    const [start, end] = [this.area.selectionStart, this.area.selectionEnd];
+    const focused = document.activeElement === this.area;
+    this.area.value = value;
+
+    if (focused) {
+      this.area.setSelectionRange(moved(start), moved(end));
+    }
+
+    this.resize();
+  }
+
+  later(wait) {
+    this.timer ??= setTimeout(() => {
+      this.timer = null;
+      this.flush();
+    }, wait);
+  }
+
+  flush() {
+    if (this.inflight || this.area.value === this.shadow || this.gone) {
+      return;
+    }
+
+    const splice = spliceBetween(this.shadow, this.area.value);
+    const editId = randomId();
+    this.inflight = { splice, editId };
+    this.page.view.connection.editPreparedPrompt(this.page.view.workspaceId, this.page.id, this.id, this.revision, splice, editId).catch(exception => {
+      if (this.inflight?.editId !== editId || this.page.view.connection.closed) {
+        return;
+      }
+
+      this.inflight = null;
+      this.page.error.set(exception.message);
+
+      if (exception.message.startsWith("Too much")) {
+        this.later(5000);
+      } else {
+        this.setValue(this.shadow);
+        this.page.reload();
+      }
+    });
+  }
+
+  // Whether everything typed here has reached the server.
+  async settle() {
+    for (let tries = 0; tries < 100; tries++) {
+      if (!this.inflight && this.area.value === this.shadow) {
+        return true;
+      }
+
+      this.flush();
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+
+    return false;
+  }
+
+  dispose() {
+    this.flush();
+    this.gone = true;
+    clearTimeout(this.timer);
+    clearTimeout(this.typingTimer);
+  }
+}
+
+// One change: the discussion about it, and the work of the AI on it with the prompts being prepared.
+class ChangePage {
+  constructor(view, id) {
+    this.view = view;
+    this.id = id;
+    this.detail = null;
+    this.tab = "work";
+    this.editors = new Map();
+    this.error = new ErrorLine();
+    this.failure = new ErrorLine();
+    this.head = h("div", { class: "change-head" });
+    this.actions = h("div", { class: "actions-row" });
+    this.workList = h("div", { class: "work-list" });
+    this.prompts = h("div", { class: "stack" });
+    this.addButton = h("button", { onclick: () => this.run(() => this.view.connection.addPreparedPrompt(this.view.workspaceId, this.id)) }, "Add Prompt");
+    this.allButton = h("button", { onclick: () => { this.allAccess.hidden = !this.allAccess.hidden; } }, "Prompt Access");
+    this.allAccess = h("div", { class: "access", hidden: true });
+    this.work = h("div", { class: "change-scroll" }, h("div", { class: "change-inner" }, this.workList, this.failure.element, this.prompts, h("div", { class: "actions-row" }, this.addButton, this.allButton), this.allAccess));
+    this.comments = h("div", { class: "comments" });
+    this.commentBox = h("textarea", { rows: 3, placeholder: "Comment" });
+    this.commentButton = h("button", { class: "primary", onclick: () => this.comment() }, "Comment");
+    this.lockButton = h("button", { onclick: () => this.run(() => this.view.connection.setCommentsLocked(this.view.workspaceId, this.id, !this.detail.isLocked)) });
+    this.lockedNote = h("div", { class: "muted" }, "Comments are locked.");
+    this.composer = h("div", { class: "stack tight" }, this.commentBox, h("div", { class: "actions-row" }, this.commentButton));
+    this.discussion = h("div", { class: "change-scroll", hidden: true }, h("div", { class: "change-inner" }, this.comments, this.lockedNote, this.composer, h("div", { class: "actions-row" }, this.lockButton)));
+    this.workTab = h("button", { class: "on", onclick: () => this.show("work") }, "AI Work");
+    this.discussionTab = h("button", { onclick: () => this.show("discussion") }, "Discussion");
+    this.element = h("div", { class: "change-page" }, this.head, h("div", { class: "change-tools" }, this.actions, this.error.element), h("div", { class: "tabs" }, this.workTab, this.discussionTab), this.work, this.discussion);
+  }
+
+  show(tab) {
+    this.tab = tab;
+    this.work.hidden = tab !== "work";
+    this.discussion.hidden = tab !== "discussion";
+    this.workTab.classList.toggle("on", tab === "work");
+    this.discussionTab.classList.toggle("on", tab === "discussion");
+
+    for (const editor of this.editors.values()) {
+      editor.resize();
+    }
+  }
+
+  async reload(resuming = false) {
+    this.resuming ||= resuming;
+
+    if (this.reading) {
+      this.again = true;
+      return;
+    }
+
+    this.reading = true;
+
+    do {
+      this.again = false;
+
+      try {
+        const detail = await this.view.connection.getChange(this.view.workspaceId, this.id);
+        const resume = this.resuming;
+        this.resuming = false;
+        this.render(detail, resume);
+      } catch (exception) {
+        this.error.set(exception.message);
+
+        if (exception.message === "The change no longer exists.") {
+          this.view.pages.delete(this.id);
+          this.dispose();
+
+          if (this.view.page === this) {
+            this.view.close();
+          }
+        }
+      }
+    } while (this.again && !this.gone);
+
+    this.reading = false;
+  }
+
+  async run(action) {
+    const result = await attempt(action, this.error);
+
+    if (result.ok && result.value?.summary) {
+      this.render(result.value);
+    }
+
+    return result.ok;
+  }
+
+  heard(event) {
+    this.editors.get(event.promptId)?.heard(event);
+  }
+
+  get runs() {
+    return this.view.rank >= rankOf("Developer");
+  }
+
+  render(detail, resume = false) {
+    if (this.gone) {
+      return;
+    }
+
+    this.detail = detail;
+    const summary = detail.summary;
+    const done = summary.status === "Done";
+    this.head.replaceChildren(
+      h("button", { class: "flat back", title: "Back to the changes", onclick: () => this.view.close() }, "‹"),
+      h("div", { class: "change-title" },
+        h("h2", { class: "serif selectable" }, summary.title),
+        h("div", { class: "muted small" }, h("span", { class: `status ${summary.status.toLowerCase()}` }, summary.status), " ", personChip(summary.reporter), ` · ${messageStamp(summary.createdAt)}`)));
+    this.renderActions();
+    this.failure.set(detail.error ?? null);
+    const atEnd = this.work.scrollHeight - this.work.scrollTop - this.work.clientHeight < 40;
+    this.workList.replaceChildren(...detail.work.map(entry => this.entry(entry)));
+    this.renderPrompts(detail, done, resume);
+    this.discussionTab.textContent = detail.comments.length > 0 ? `Discussion (${detail.comments.length})` : "Discussion";
+    this.comments.replaceChildren(...detail.comments.map(comment => h("div", { class: "comment" },
+      h("div", {}, personChip(comment.author), h("span", { class: "muted small" }, ` ${messageStamp(comment.time)}`)),
+      h("div", { class: "comment-text selectable" }, comment.text))));
+    const barred = detail.isLocked && !this.runs;
+    this.lockedNote.hidden = !detail.isLocked;
+    this.composer.hidden = barred;
+    this.lockButton.hidden = !this.runs;
+    this.lockButton.textContent = detail.isLocked ? "Unlock Comments" : "Lock Comments";
+
+    if (atEnd) {
+      this.work.scrollTop = this.work.scrollHeight;
+    }
+  }
+
+  entry(entry) {
+    if (entry.role === "Assistant") {
+      return h("div", { class: "msg assistant" }, h("div", { class: "bubble md" }, ...renderMarkdown(entry.text).childNodes), h("div", { class: "stamp" }, messageStamp(entry.time)));
+    }
+
+    return h("div", { class: "msg user" }, h("div", { class: `bubble${entry.isQueued ? " queued" : ""}` },
+      h("div", { class: "entry-head" },
+        personChip({ name: entry.sender, isVerified: true }),
+        entry.isQueued ? h("span", { class: "muted small" }, "Queued") : null,
+        h("span", { class: "spacer" }),
+        entry.isQueued && this.runs ? h("button", { class: "small", onclick: () => this.run(async () => { await this.view.connection.discardSavedInput(this.detail.sessionId, entry.inputId); this.reload(); }) }, "Remove") : null),
+      h("div", { class: "selectable" }, entry.text),
+      h("div", { class: "stamp muted" }, messageStamp(entry.time))));
+  }
+
+  renderPrompts(detail, done, resume) {
+    const wanted = new Set(done ? [] : detail.prompts.map(prompt => prompt.id));
+
+    for (const [id, editor] of this.editors) {
+      if (!wanted.has(id)) {
+        editor.gone = true;
+        editor.dispose();
+        editor.element.remove();
+        this.editors.delete(id);
+      }
+    }
+
+    let at = 0;
+
+    for (const prompt of done ? [] : detail.prompts) {
+      let editor = this.editors.get(prompt.id);
+
+      if (!editor) {
+        editor = new PreparedEditor(this, prompt);
+        this.editors.set(prompt.id, editor);
+      } else if (resume) {
+        editor.resume(prompt);
+      }
+
+      editor.show(prompt, detail, this.runs);
+
+      // A box that stays where it is keeps the focus of whoever types in it.
+      if (this.prompts.children[at] !== editor.element) {
+        this.prompts.insertBefore(editor.element, this.prompts.children[at] ?? null);
+        editor.resize();
+      }
+
+      at++;
+    }
+
+    const people = detail.collaborators.filter(someone => !someone.isPublic);
+    this.addButton.hidden = done || !this.runs;
+    this.allButton.hidden = done || !this.runs || people.length === 0;
+
+    if (this.allButton.hidden) {
+      this.allAccess.hidden = true;
+    }
+
+    this.allAccess.replaceChildren(...people.map(someone => this.accessRow(someone, someone.hasAll, null)));
+  }
+
+  accessRow(someone, granted, promptId) {
+    const box = h("input", { type: "checkbox", checked: granted, onchange: async () => {
+      if (!await this.run(() => this.view.connection.setPromptAccess(this.view.workspaceId, this.id, promptId, someone.id, box.checked))) {
+        box.checked = !box.checked;
+      }
+    } });
+    return h("label", { class: "check" }, box, h("span", {}, personChip(someone.person), promptId ? " may edit this prompt" : " may edit all prompts"));
+  }
+
+  renderActions() {
+    const { summary, sessionId } = this.detail;
+    const status = summary.status;
+    const connection = () => this.view.connection;
+    const buttons = [];
+    const button = (label, action, type = "") => buttons.push(h("button", { class: type, onclick: action }, label));
+
+    if (this.runs && sessionId && status !== "Done" && status !== "Merging") {
+      if (status === "Working") {
+        button("Pause", () => this.run(async () => { await connection().pauseWorkspace(sessionId); this.reload(); }));
+      }
+
+      if (status === "Paused") {
+        button("Resume", () => this.run(async () => { await connection().resumeAutomation(sessionId); this.reload(); }));
+      }
+
+      if (status === "Working" || status === "Paused") {
+        button("Stop", () => this.run(async () => { await connection().stopWorkspace(sessionId); this.reload(); }));
+      }
+
+      if (summary.isComplete) {
+        button("Mark Incomplete", () => this.complete(false));
+      } else {
+        button("Mark Complete", () => this.unsent("Mark Complete", () => this.complete(true)));
+      }
+
+      if (summary.isComplete && status !== "Working" && this.view.rank >= rankOf("Publisher")) {
+        button("Merge", () => this.unsent("Merge", () => this.run(async () => { await connection().mergeChange(sessionId); this.reload(); })), "primary");
+      }
+    }
+
+    if (this.runs && status !== "Merging") {
+      button("Delete", () => this.view.ask("Delete this change?",
+        status === "Done" ? "Its record here is removed. The merged work stays." : "Its discussion and all work that is not merged are lost.",
+        "Delete Change", async () => {
+          if (await this.run(() => connection().deleteChange(this.view.workspaceId, this.id))) {
+            this.view.pages.delete(this.id);
+            this.dispose();
+            this.view.close();
+          }
+        }, "danger"));
+    }
+
+    this.actions.replaceChildren(...buttons);
+  }
+
+  complete(complete) {
+    return this.run(async () => {
+      await this.view.connection.setChangeComplete(this.detail.sessionId, complete);
+      this.reload();
+    });
+  }
+
+  // Merging ends the change, and with it the prompts that were not sent.
+  unsent(confirm, action) {
+    if ([...this.editors.values()].some(editor => editor.area.value.trim())) {
+      this.view.ask(`${confirm}?`, "Prepared prompts that were not sent are discarded when the change merges.", confirm, action);
+    } else {
+      action();
+    }
+  }
+
+  async send(editor) {
+    editor.sendButton.disabled = true;
+
+    if (await editor.settle()) {
+      await this.run(() => this.view.connection.sendPreparedPrompt(this.view.workspaceId, this.id, editor.id, editor.revision));
+    } else {
+      this.error.set("The prompt has not reached the server yet. Try again.");
+    }
+
+    editor.sendButton.disabled = false;
+  }
+
+  removePrompt(editor) {
+    const remove = () => this.run(() => this.view.connection.removePreparedPrompt(this.view.workspaceId, this.id, editor.id));
+
+    if (editor.area.value.trim()) {
+      this.view.ask("Remove this prompt?", "What is written in it is lost.", "Remove Prompt", remove, "danger");
+    } else {
+      remove();
+    }
+  }
+
+  async comment() {
+    const text = this.commentBox.value.trim();
+
+    if (!text) {
+      return;
+    }
+
+    this.commentButton.disabled = true;
+
+    if (await this.run(() => this.view.connection.commentChange(this.view.workspaceId, this.id, text))) {
+      this.commentBox.value = "";
+    }
+
+    this.commentButton.disabled = false;
+  }
+
+  dispose() {
+    for (const editor of this.editors.values()) {
+      editor.dispose();
+    }
+
+    this.gone = true;
+  }
+}
+
+// Who else may get into a workspace tracked in simple mode: the public, and the holders of guest keys.
+class PeoplePage {
+  constructor(view) {
+    this.view = view;
+    this.error = new ErrorLine();
+    this.isPublic = view.board?.isPublic === true;
+    this.publicButton = h("button", { onclick: () => this.togglePublic() });
+    this.linkButton = h("button", { onclick: () => this.copyLink() }, "Copy Public Link");
+    this.publicSection = h("div", { class: "stack tight", hidden: !view.isHost }, h("div", { class: "actions-row" }, this.publicButton, this.linkButton), this.error.element);
+    this.keys = new GuestKeysPanel(view.connection, view.workspaceId, () => {}, { level: view.isHost ? null : view.level, ask: (...question) => view.ask(...question) });
+    this.element = h("div", { class: "change-page" },
+      h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "People"))),
+      h("div", { class: "change-scroll" }, h("div", { class: "change-inner" }, this.publicSection, this.keys.section)));
+    this.show();
+    this.keys.load();
+  }
+
+  show() {
+    this.publicButton.textContent = this.isPublic ? "Public Access: On" : "Public Access: Off";
+    this.linkButton.hidden = !this.isPublic;
+  }
+
+  togglePublic() {
+    const set = async enabled => {
+      const result = await attempt(() => this.view.connection.setPublicAccess(this.view.workspaceId, enabled), this.error);
+
+      if (result.ok) {
+        this.isPublic = result.value.isPublic;
+        this.show();
+      }
+    };
+
+    if (this.isPublic) {
+      set(false);
+    } else {
+      this.view.ask("Turn on public access?", "Anyone with the link can report changes and comment, without signing in.", "Turn On Public Access", () => set(true));
+    }
+  }
+
+  async copyLink() {
+    const result = await attempt(() => this.view.connection.request("ListChanges", { workspaceId: this.view.workspaceId }), this.error);
+
+    if (result.ok) {
+      const [host, port] = splitAddress(result.value.publicAddress ?? this.view.connection.address);
+      navigator.clipboard?.writeText(formatLink(host, port, `public=${this.view.workspaceId}`));
+    }
+  }
+}
+
+// The settings an Admin may change, which are also what the owner reaches from the simple interface.
+class TrackerSettingsPage {
+  constructor(view) {
+    this.view = view;
+    this.current = null;
+    this.error = new ErrorLine();
+    const choice = names => h("select", {}, names.map(name => h("option", { value: name }, name)));
+    this.capability = choice(capabilities);
+    this.effort = choice(efforts);
+    this.autoMerge = choice(autoMerges);
+    this.autoMerge.title = "Merges a change once it is marked complete. Owner: only when the owner marks it. On: also when a guest who may merge does.";
+    this.status = h("input", { type: "number", min: "1", max: "1440", step: "1" });
+    this.instructions = h("textarea", { rows: 4, placeholder: "Standing instructions for the AI..." });
+    this.commitName = h("input", { type: "text" });
+    this.commitEmail = h("input", { type: "text" });
+    this.files = h("textarea", { rows: 3, placeholder: ".env" });
+    this.script = h("input", { type: "text", placeholder: "Scripts/setup.cs" });
+    this.save = h("button", { class: "primary", disabled: true, onclick: () => this.apply() }, "Save");
+    this.element = h("div", { class: "change-page" },
+      h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "Settings"))),
+      h("div", { class: "change-scroll" }, h("div", { class: "change-inner settings" },
+        settingsField("Capability", this.capability),
+        settingsField("Effort", this.effort),
+        settingsField("Auto Merge", this.autoMerge),
+        settingsField("Status interval (minutes)", this.status),
+        settingsField("Instructions", this.instructions),
+        settingsField("Commit Name", this.commitName),
+        settingsField("Commit Email", this.commitEmail),
+        settingsField("Files to copy into new sessions (one path per line)", this.files),
+        settingsField("Session setup script", this.script),
+        this.error.element,
+        h("div", { class: "actions-row" }, this.save))));
+    this.load();
+  }
+
+  async load() {
+    const result = await attempt(() => this.view.connection.getWorkspaceSettings(this.view.workspaceId), this.error);
+
+    if (result.ok) {
+      this.show(result.value);
+    }
+  }
+
+  show(settings) {
+    this.current = settings;
+    this.capability.value = settings.capability;
+    this.effort.value = settings.effort;
+    this.autoMerge.value = settings.autoMerge ?? "Off";
+    this.status.value = settings.statusMinutes ?? "";
+    this.status.placeholder = settings.globalStatusMinutes ?? "";
+    this.instructions.value = settings.instructions ?? "";
+    this.commitName.value = settings.commitName ?? "";
+    this.commitEmail.value = settings.commitEmail ?? "";
+    this.commitName.placeholder = settings.globalCommitName ?? "";
+    this.commitEmail.placeholder = settings.globalCommitEmail ?? "";
+    this.files.value = settings.sessionFiles ?? "";
+    this.script.value = settings.sessionSetupScript ?? "";
+    this.save.disabled = false;
+  }
+
+  async apply() {
+    this.save.disabled = true;
+    const result = await attempt(() => this.view.connection.setWorkspaceSettings(this.view.workspaceId, {
+      ...this.current,
+      capability: this.capability.value,
+      effort: this.effort.value,
+      autoMerge: this.autoMerge.value,
+      statusMinutes: this.status.value.trim() === "" ? undefined : Math.min(1440, Math.max(1, Math.round(Number(this.status.value)))),
+      instructions: this.instructions.value.trim(),
+      commitName: this.commitName.value.trim() || undefined,
+      commitEmail: this.commitEmail.value.trim() || undefined,
+      sessionFiles: this.files.value.trim() || undefined,
+      sessionSetupScript: this.script.value.trim() || undefined
+    }), this.error);
+    this.save.disabled = false;
+
+    if (result.ok) {
+      this.view.close();
+    }
+  }
+}
+
+// The form a change is reported with.
+class NewChangePage {
+  constructor(view) {
+    this.view = view;
+    this.error = new ErrorLine();
+    this.title = h("input", { type: "text", placeholder: "Title", maxLength: 200 });
+    this.text = h("textarea", { rows: 8, placeholder: "Prompt" });
+    this.button = h("button", { class: "primary", onclick: () => this.create() }, "Create Change");
+    this.element = h("div", { class: "change-page" },
+      h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "New Change"))),
+      h("div", { class: "change-scroll" }, h("div", { class: "change-inner stack" }, this.title, this.text, this.error.element, h("div", { class: "actions-row" }, this.button))));
+  }
+
+  async create() {
+    if (!this.title.value.trim()) {
+      this.error.set("Enter a title.");
+      return;
+    }
+
+    this.button.disabled = true;
+    const result = await attempt(() => this.view.connection.createChange(this.view.workspaceId, this.title.value.trim(), this.text.value), this.error);
+    this.button.disabled = false;
+
+    if (result.ok) {
+      this.view.open(result.value.summary.id, result.value);
+    }
+  }
+}
+
+// The simple interface of one workspace tracked in simple mode: its changes beside the one that is open.
+class TrackerView {
+  constructor(connection, workspaceId, who, named = () => {}) {
+    this.connection = connection;
+    this.workspaceId = workspaceId;
+    this.named = named;
+    this.board = null;
+    this.page = null;
+    this.pages = new Map();
+    this.openId = null;
+    this.error = new ErrorLine();
+    this.newButton = h("button", { class: "primary", onclick: () => this.turn(new NewChangePage(this)) }, "New Change");
+    this.peopleButton = h("button", { onclick: () => this.turn(new PeoplePage(this)) }, "People");
+    this.list = h("div", { class: "change-list" });
+    this.main = h("div", { class: "tracker-main" });
+    this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
+    this.element = h("div", { class: "tracker" },
+      h("div", { class: "tracker-side" }, h("div", { class: "tracker-tools" }, this.newButton, this.peopleButton), this.error.element, this.list),
+      this.main,
+      this.dialogHost);
+    this.setWho(who);
+    this.listener = event => this.heard(event);
+    connection.listeners.add(this.listener);
+    this.reload();
+  }
+
+  // The level of whoever looks, which is highest for the owner.
+  setWho(who) {
+    this.who = who;
+    this.isHost = !who;
+    this.level = who?.level ?? "Admin";
+    this.rank = rankOf(this.level);
+    this.peopleButton.hidden = !(this.isHost || who?.canInvite);
+  }
+
+  get mayEditSettings() {
+    return this.isHost || this.level === "Admin";
+  }
+
+  heard(event) {
+    if (event.workspaceId !== this.workspaceId) {
+      return;
+    }
+
+    if (event.kind === "PreparedPromptEdited") {
+      this.pages.get(event.changeId)?.heard(event);
+    } else if (event.kind === "TrackerChanged") {
+      this.reload();
+
+      if (this.page instanceof ChangePage && (!event.changeId || event.changeId === this.page.id)) {
+        this.page.reload();
+      }
+    }
+  }
+
+  async reload() {
+    if (this.reading) {
+      this.again = true;
+      return;
+    }
+
+    this.reading = true;
+
+    do {
+      this.again = false;
+
+      try {
+        this.board = await this.connection.listChanges(this.workspaceId);
+        this.error.set(null);
+        this.named(this.board.name);
+        this.renderList();
+      } catch (exception) {
+        this.error.set(exception.message);
+      }
+    } while (this.again);
+
+    this.reading = false;
+  }
+
+  renderList() {
+    const changes = this.board?.changes ?? [];
+    this.list.replaceChildren(...changeGroups.flatMap(status => {
+      const group = changes.filter(change => change.status === status);
+      return group.length === 0 ? [] : [h("div", { class: "change-group muted" }, status), ...group.map(change => h("button", { class: `change-row${change.id === this.openId ? " on" : ""}`, onclick: () => this.open(change.id) },
+        h("span", { class: "change-name" }, change.title),
+        h("span", { class: "muted small" }, personChip(change.reporter), change.comments > 0 ? ` · ${change.comments} ${change.comments === 1 ? "comment" : "comments"}` : "")))];
+    }));
+  }
+
+  turn(page, id = null) {
+    this.page = page;
+    this.openId = id;
+    this.main.replaceChildren(...page ? [page.element] : []);
+    this.element.classList.toggle("open", !!page);
+    this.renderList();
+  }
+
+  open(id, detail = null) {
+    if (this.openId === id) {
+      return;
+    }
+
+    let page = this.pages.get(id);
+
+    if (!page) {
+      page = new ChangePage(this, id);
+      this.pages.set(id, page);
+    }
+
+    this.turn(page, id);
+
+    if (detail) {
+      page.render(detail);
+    } else {
+      page.reload();
+    }
+  }
+
+  close() {
+    this.turn(null);
+  }
+
+  showSettings() {
+    if (this.page instanceof TrackerSettingsPage) {
+      this.close();
+    } else {
+      this.turn(new TrackerSettingsPage(this));
+    }
+  }
+
+  ask(title, body, confirm, action, type = "primary", other = null) {
+    const close = () => { this.dialogHost.hidden = true; };
+    this.dialogHost.replaceChildren(h("div", { class: "dialog" },
+      h("h3", { class: "serif" }, title),
+      h("div", { class: "muted" }, body),
+      h("button", { class: `block ${type}`, onclick: () => { close(); action(); } }, confirm),
+      other ? h("button", { class: "block", onclick: () => { close(); other[1](); } }, other[0]) : null,
+      h("button", { class: "block", onclick: close }, "Cancel")));
+    this.dialogHost.hidden = false;
+  }
+
+  reconnected(connection) {
+    this.connection.listeners.delete(this.listener);
+    this.connection = connection;
+    connection.listeners.add(this.listener);
+
+    if (this.page instanceof PeoplePage || this.page instanceof TrackerSettingsPage) {
+      this.close();
+    }
+
+    this.reload();
+
+    for (const page of this.pages.values()) {
+      page.reload(true);
+    }
+  }
+
+  dispose() {
+    this.connection.listeners.delete(this.listener);
+
+    for (const page of this.pages.values()) {
+      page.dispose();
+    }
+  }
+}
+
+// The whole screen of those who only have the simple interface: the public, and Reporters. It stands where Home stands.
+class TrackerHome {
+  constructor(app, connection) {
+    this.app = app;
+    this.connection = connection;
+    this.opened = new Map();
+    this.resources = { sync: () => {} };
+    this.titleText = h("span", { class: "name" }, app.name);
+    this.menuButton = h("button", { class: "flat menu", title: "Servers", onclick: () => this.setDrawer(true) }, "☰");
+    this.signInButton = h("button", { hidden: !connection.guest?.isPublic, onclick: () => app.manager.signIn() }, "Sign In");
+    this.topbar = h("div", { class: "topbar switching" }, this.menuButton, h("div", { class: "title serif" }, this.titleText), h("div", { class: "tools" }, this.signInButton));
+    this.switcher = app.manager.switcher();
+    this.drawer = h("div", { class: "drawer", hidden: true },
+      h("div", { class: "drawer-head" }, this.switcher.element),
+      h("div", { class: "drawer-lists" }),
+      h("div", { class: "actions" }, h("button", { class: "block", onclick: () => app.manager.add() }, "Add Server")));
+    this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
+    this.view = new TrackerView(connection, connection.guest.workspaceId, connection.guest, name => { this.titleText.textContent = name; });
+    this.element = h("div", { class: "home" }, this.topbar, h("div", { class: "content" }, this.view.element), this.scrim, this.drawer);
+  }
+
+  setDrawer(open) {
+    this.drawer.hidden = this.scrim.hidden = !open;
+  }
+
+  setOffline(offline) {
+    this.topbar.classList.toggle("offline", offline);
+  }
+
+  async start() {
+  }
+
+  lookAtFocused() {
+  }
+
+  show() {
+    return false;
+  }
+
+  reconnected(connection) {
+    this.setOffline(false);
+    this.connection = connection;
+    this.view.setWho(connection.guest);
+    this.view.reconnected(connection);
+  }
+
+  dispose() {
+    this.switcher.dispose();
+    this.view.dispose();
+  }
+}
+
+// Asks whoever opens a public link for the name they are shown as.
+class PublicDialog {
+  constructor(manager, workspaceId) {
+    this.manager = manager;
+    this.workspaceId = workspaceId;
+    this.error = new ErrorLine();
+    this.progress = h("div", { class: "progress", hidden: true });
+    this.known = manager.publicEntry(workspaceId);
+    this.name = h("input", { type: "text", value: this.known?.saved.visitorName ?? "", maxLength: 40, autocomplete: "nickname" });
+    this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Continue");
+    this.name.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
+    this.element = h("div", { class: "connect server-dialog" },
+      h("div", { class: "form" },
+        h("h1", { class: "serif" }, "Your Name"),
+        h("div", { class: "muted" }, "Display name"), this.name,
+        this.error.element,
+        this.button,
+        h("button", { class: "block", onclick: () => manager.signIn() }, "Sign In"),
+        this.progress));
+  }
+
+  async connect() {
+    const name = this.name.value.trim();
+
+    if (!name) {
+      this.error.set("Enter a name.");
+      return;
+    }
+
+    const saved = { id: this.known?.saved.id ?? newId(), name: this.known?.saved.name ?? servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: "", publicWorkspace: this.workspaceId, visitorName: name };
+    this.progress.hidden = false;
+    this.button.disabled = true;
+    const result = await attempt(() => Connection.open(saved), this.error);
+    this.progress.hidden = true;
+    this.button.disabled = false;
+
+    if (result.ok) {
+      saved.name = result.value.guest?.workspaceName || saved.name;
+      saved.workspaceId = this.workspaceId;
+      await this.manager.acceptPublic(saved, result.value);
+    }
+  }
 }
 
 class ServerDialog {
@@ -12613,6 +13848,7 @@ class ServerDialog {
       this.trust.textContent = address;
     };
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
+    this.view = segments(views, defaults.view ?? "simple");
     this.removeButton = h("button", { class: "block", hidden: !editing, onclick: () => this.askRemove(true) }, "Remove Server");
     this.removeQuestion = h("div", { hidden: true },
       h("div", {}, `Remove ${editing?.name ?? ""} from this client?`),
@@ -12628,6 +13864,7 @@ class ServerDialog {
         h("div", { class: "muted" }, "Host"), this.host,
         h("div", { class: "muted" }, "Port"), this.port,
         h("div", { class: "muted" }, "Access key"), this.key,
+        h("div", { class: "muted" }, "View"), this.view.element,
         this.error.element,
         this.button,
         h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
@@ -12662,7 +13899,7 @@ class ServerDialog {
       return;
     }
 
-    const saved = { id: this.editing?.saved.id ?? newId(), name: this.name.value.trim() || host, host, port, accessKey: this.key.value };
+    const saved = { id: this.editing?.saved.id ?? newId(), name: this.name.value.trim() || host, host, port, accessKey: this.key.value, view: this.view.value };
     this.progress.hidden = false;
     this.button.disabled = true;
     const result = await attempt(() => Connection.open(saved), this.error);
@@ -12684,10 +13921,12 @@ class SignInDialog {
     this.key = h("input", { type: "password", value: key, autocomplete: "current-password" });
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
     this.key.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
+    this.view = segments(views, "simple");
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Sign In"),
         h("div", { class: "muted" }, "Key"), this.key,
+        h("div", { class: "muted" }, "View"), this.view.element,
         this.error.element,
         this.button,
         h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
@@ -12703,7 +13942,7 @@ class SignInDialog {
     }
 
     const guest = key.startsWith("ar1.");
-    const saved = { id: newId(), name: servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: guest ? "" : key, ...guest ? { guestKey: key } : {} };
+    const saved = { id: newId(), name: servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: guest ? "" : key, view: this.view.value, ...guest ? { guestKey: key } : {} };
     this.progress.hidden = false;
     this.button.disabled = true;
     const result = await attempt(() => Connection.open(saved), this.error);
@@ -12794,11 +14033,13 @@ class SharedDialog {
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
     const submit = event => { if (event.key === "Enter") { this.connect(); } };
     [this.name, this.key].forEach(box => box.addEventListener("keydown", submit));
+    this.view = segments(views, "simple");
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Add Shared Workspace"),
         h("div", { class: "muted" }, "Name"), this.name,
         h("div", { class: "muted" }, "Invitation"), this.key,
+        h("div", { class: "muted" }, "View"), this.view.element,
         this.error.element,
         this.button,
         h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
@@ -12813,7 +14054,7 @@ class SharedDialog {
       return;
     }
 
-    const saved = { id: newId(), name: this.name.value.trim(), host: invitation.host, port: invitation.port, accessKey: "", guestKey: invitation.key };
+    const saved = { id: newId(), name: this.name.value.trim(), host: invitation.host, port: invitation.port, accessKey: "", guestKey: invitation.key, view: this.view.value };
     this.progress.hidden = false;
     this.button.disabled = true;
     const result = await attempt(() => Connection.open(saved), this.error);
@@ -12846,7 +14087,17 @@ class Server {
   }
 
   get isGuest() {
-    return !!this.saved.guestKey;
+    return !!this.saved.guestKey || !!this.saved.publicWorkspace;
+  }
+
+  // Which interface the workspaces tracked in simple mode open in.
+  get view() {
+    return this.saved.view ?? "simple";
+  }
+
+  set view(value) {
+    this.saved.view = value;
+    this.manager.persist();
   }
 
   get detail() {
@@ -12913,7 +14164,7 @@ class Server {
     this.close();
     this.connection = connection;
     this.state = "connected";
-    this.home = new Home(this, connection);
+    this.home = connection.guest?.level === "Reporter" ? new TrackerHome(this, connection) : new Home(this, connection);
     this.manager.checkVersion(this.saved, connection);
     this.watch(connection);
     this.show(this.home.element);
@@ -12953,6 +14204,12 @@ class Server {
           return;
         }
 
+        // A change of level can turn one screen into the other.
+        if ((fresh.guest?.level === "Reporter") !== (this.home instanceof TrackerHome)) {
+          await this.open(fresh);
+          return;
+        }
+
         this.connection = fresh;
         this.manager.checkVersion(this.saved, fresh);
         this.watch(fresh);
@@ -12961,7 +14218,7 @@ class Server {
         this.manager.changed();
         return;
       } catch (exception) {
-        if (/refused/.test(exception.message)) {
+        if (exception.refused) {
           this.goOffline(exception.message);
           return;
         }
@@ -13071,9 +14328,12 @@ class App {
 
     window.addEventListener("hashchange", () => {
       const key = takeLinkedKey();
+      const workspace = takeLinkedPublic();
 
       if (key) {
         this.openLinked(key);
+      } else if (workspace) {
+        this.openPublic(workspace);
       }
     });
 
@@ -13178,14 +14438,58 @@ class App {
     this.watchNotifications();
     const starting = Promise.all(this.every().map(server => server.start()));
     const linked = takeLinkedKey();
+    const published = takeLinkedPublic();
+    let signedIn = null;
 
     if (linked) {
       this.openLinked(linked);
+    } else if (published) {
+      signedIn = this.openPublic(published);
     } else if (this.every().length === 0) {
       this.add();
     }
 
     await starting;
+    signedIn?.home?.show?.(published);
+  }
+
+  publicEntry(workspaceId) {
+    return this.guests.find(server => server.saved.publicWorkspace === workspaceId && isServing(server.saved));
+  }
+
+  // A public link opens the normal app for whoever is signed in with more than it gives, and otherwise asks for a name.
+  openPublic(workspaceId) {
+    const signedIn = this.every().find(server => isServing(server.saved) && !server.saved.publicWorkspace && (!server.saved.guestKey || server.saved.workspaceId === workspaceId));
+
+    if (signedIn) {
+      this.closeDialog();
+      this.select(signedIn);
+      signedIn.home?.show?.(workspaceId);
+      return signedIn;
+    }
+
+    this.dialogHost.replaceChildren(new PublicDialog(this, workspaceId).element);
+    return null;
+  }
+
+  signIn() {
+    this.dialogHost.replaceChildren(new SignInDialog(this).element);
+  }
+
+  async acceptPublic(saved, connection) {
+    let server = this.publicEntry(saved.publicWorkspace);
+
+    if (server) {
+      server.saved = saved;
+    } else {
+      server = new Server(this, saved);
+      this.guests.push(server);
+    }
+
+    this.closeDialog();
+    this.select(server);
+    await server.open(connection);
+    this.persist();
   }
 
   render() {
@@ -13270,6 +14574,7 @@ class App {
   }
 
   async acceptShared(saved, connection) {
+    saved.workspaceId = connection.guest?.workspaceId;
     const server = new Server(this, saved);
     this.guests.push(server);
     this.closeDialog();

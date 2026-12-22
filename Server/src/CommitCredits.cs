@@ -22,6 +22,14 @@ internal interface ICommitCredits
     Task Withdraw(Guid id, IReadOnlyList<Guid> tickets);
 
     /// <summary>
+    /// Credits people for a session without changing who last asked, such as those who wrote a prompt that another sent.
+    /// </summary>
+    /// <param name="id">The workspace or session.</param>
+    /// <param name="people">Who to credit.</param>
+    /// <returns>A task that completes once they are credited.</returns>
+    Task CoAuthor(Guid id, IReadOnlyList<Contributor> people);
+
+    /// <summary>
     /// Credits someone whatever their work changes, as the one who starts a change.
     /// </summary>
     /// <param name="id">The session.</param>
@@ -170,6 +178,13 @@ internal sealed class CommitCredits : ICommitCredits
             await workspaces.UpdateCredit(id, credit => credit is null ? null : credit with { Pending = [.. credit.Pending.Where(entry => !tickets.Contains(entry.Ticket))] });
             await Publish(id, false);
         }
+    }
+
+    /// <inheritdoc />
+    public async Task CoAuthor(Guid id, IReadOnlyList<Contributor> people)
+    {
+        await workspaces.UpdateCredit(id, credit => Add(Open(credit), people));
+        await Publish(id, false);
     }
 
     /// <inheritdoc />

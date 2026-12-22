@@ -20,6 +20,8 @@ The saved inputs of each workspace are an `inputs/<id>.json` file beside it, a J
 
 `automation.json` holds what each chat does by itself: whether it is stopped or paused and by what error, whether the current work is to be committed, or an ended loop still is, the current work and the work to be done again, and what the AI is still to be told; `loops.json` holds the running loops (their settings, with the parts of the prompt where there are any, which are an addition that leaves the version as it is, start, deadline, runs and next run). Both are at version 1 and one that cannot be read counts as empty. `activity/<id>.json` is the activity of each chat, a JSON array of the newest 500 entries, deleted with its workspace; one that cannot be read starts over. `workspaces.json` also carries `isSandboxed` of a workspace, written only when it is on.
 
+The tracker of a workspace is `changes/<workspace id>.json`, and `changes/<change id>.work` is the conversation of a merged change; neither carries a version. `guestkeys.json` keys without a `level` are Publisher when they had merge access and Developer otherwise.
+
 `finished.json` holds the workspaces that finished and have not been opened since (`finished`, each identifier with its time) and those whose AI worked and whose work is not over yet (`working`), so that neither is lost with a restart. It is at version 1 and one that cannot be read counts as empty.
 
 `update-pause.json` holds the workspaces and side sessions whose work a server update paused and has not yet told to resume (`workspaces`, their identifiers). It is at version 1 and one that cannot be read counts as empty.
