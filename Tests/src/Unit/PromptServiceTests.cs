@@ -1124,11 +1124,11 @@ public sealed class PromptServiceTests : IDisposable
     [Fact]
     public async Task Prompt_RefusesASessionThatCannotBeMadeWithItsMessageAndLeavesTheWorkspaceReady()
     {
-        Broken("Local models need a model for every capability.");
+        Broken("Local needs a model for every capability.");
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Prompt(workspace.Id, "hello", CancellationToken.None));
 
-        Assert.Contains("Local models need a model", exception.Message);
+        Assert.Contains("Local needs a model", exception.Message);
         Assert.False(service.IsBusy(workspace.Id));
         Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
     }

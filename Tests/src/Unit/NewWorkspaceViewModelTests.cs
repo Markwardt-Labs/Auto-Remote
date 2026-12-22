@@ -100,7 +100,7 @@ public sealed class NewWorkspaceViewModelTests
         NewWorkspaceViewModel model = await Opened();
 
         Assert.Equal(AiService.Codex, model.Provider.Service);
-        Assert.Equal(["Claude Code", "OpenAI Codex", "Local models"], model.Provider.Services.Select(choice => choice.Name));
+        Assert.Equal(["Claude Code", "OpenAI Codex", "Local"], model.Provider.Services.Select(choice => choice.Name));
     }
 
     [Fact]

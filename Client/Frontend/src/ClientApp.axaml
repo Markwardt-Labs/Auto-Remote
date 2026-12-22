@@ -135,6 +135,9 @@
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
     </Style>
+    <Style Selector="Button.tab.sub">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
     <Style Selector="Button.tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Hover}" />
     </Style>

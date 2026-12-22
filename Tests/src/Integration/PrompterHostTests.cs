@@ -673,13 +673,13 @@ public sealed class PrompterHostTests : IDisposable
         Mock<IPrompter> broken = new();
         broken.SetupGet(x => x.Environment).Returns(new PromptEnvironment());
         broken.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        broken.Setup(x => x.Create(It.IsAny<PromptSetup>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ArgumentException("Local models need a model for every capability."));
+        broken.Setup(x => x.Create(It.IsAny<PromptSetup>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ArgumentException("Local needs a model for every capability."));
         PrompterHost host = new(_ => broken.Object);
         await host.Configure(Config, CancellationToken.None);
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.CreateSession(temp.Path, AiService.Local, null, CancellationToken.None));
 
-        Assert.Contains("Local models need a model", exception.Message);
+        Assert.Contains("Local needs a model", exception.Message);
     }
 
     [Fact]

@@ -131,7 +131,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     {
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-        foreach (StackPanel tab in window.GetVisualDescendants().OfType<StackPanel>().Where(panel => panel.Name?.EndsWith("Settings", StringComparison.Ordinal) == true))
+        foreach (StackPanel tab in window.GetVisualDescendants().OfType<StackPanel>().Where(panel => panel.Name?.EndsWith("Settings", StringComparison.Ordinal) == true || panel.Name?.EndsWith("Provider", StringComparison.Ordinal) == true))
         {
             tab.IsVisible = true;
         }
@@ -5752,7 +5752,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
 
-        (List<string> ofWorkspace, List<string> ofServer, List<string> problems, bool resources) = await fixture.Run(() =>
+        (List<string> ofWorkspace, List<string> ofServer, List<string> ofProviders, bool barFollows, List<string> problems, bool resources) = await fixture.Run(() =>
         {
             List<string> problems = [];
 
@@ -5806,12 +5806,27 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Window global = new() { Width = width, Height = 2400, Content = new EnvironmentView { DataContext = environment } };
             global.Show();
             List<string> ofServer = Visit(global, environment.Tabs, "General", "Prompts", "Providers", "System");
+            List<string> ofProviders = [];
+            Avalonia.Controls.Primitives.UniformGrid bar = global.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.UniformGrid>().Single(grid => grid.Name == "ProviderTabs");
+            bool barFollows = !bar.IsEffectivelyVisible;
+            environment.Tabs.Selected = "Providers";
+
+            foreach (string name in new[] { "Claude", "Codex", "Local", "Images" })
+            {
+                environment.ProviderTabs.Selected = name;
+                Visit(global, environment.Tabs, "Providers");
+                ofProviders.Add(string.Join(' ', global.GetVisualDescendants().OfType<StackPanel>().Where(panel => panel.Name?.EndsWith("Provider", StringComparison.Ordinal) == true && panel.IsEffectivelyVisible).Select(panel => panel.Name)));
+            }
+
+            barFollows &= bar.IsEffectivelyVisible;
             global.Close();
-            return (ofWorkspace, ofServer, problems, resources);
+            return (ofWorkspace, ofServer, ofProviders, barFollows, problems, resources);
         });
 
         Assert.Equal(["GeneralSettings", "AccessSettings", "PromptsSettings", "GuestsSettings", "StatusSettings"], ofWorkspace);
         Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SystemSettings"], ofServer);
+        Assert.Equal(["ClaudeProvider", "CodexProvider", "LocalProvider", "ImagesProvider"], ofProviders);
+        Assert.True(barFollows);
         Assert.Empty(problems);
         Assert.True(resources);
     }

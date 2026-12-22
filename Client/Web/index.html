@@ -513,6 +513,7 @@ button.refbtn .ref { margin: 0; }
 .tabs.settings-tabs { width: 100%; max-width: 640px; margin: 0 auto; }
 .tabs.settings-tabs button { padding: 7px 4px; }
 .tabs.settings-tabs button.alert { color: var(--danger); }
+.tabs.sub-tabs button { background: transparent; }
 .settings-tab { display: flex; flex-direction: column; gap: 8px; }
 .settings-tab[hidden] { display: none; }
 h3.group { font-size: 15px; margin-top: 12px; }
@@ -931,7 +932,7 @@ function promptLabels(edit) {
 const services = {
   ClaudeCode: { label: "Claude Code", takesKey: true },
   Codex: { label: "OpenAI Codex", takesKey: true },
-  Local: { label: "Local models", takesKey: false }
+  Local: { label: "Local", takesKey: false }
 };
 const capabilities = ["Fast", "Balanced", "Strong", "Max"];
 const efforts = ["Low", "Medium", "High", "Max"];
@@ -10997,7 +10998,13 @@ class AiEnvironmentScreen {
     this.imageNames = h("datalist", { id: "image-model-names" });
     this.resourcesBox = h("div", { class: "stack tight" });
     this.resourcesSection = settingsGroup("Resources", this.resourcesBox);
-    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "System"], () => this.resources.sync());
+    this.providerTabs = new SettingsTabs(["Claude", "Codex", "Local", "Images"], () => {});
+    this.providerTabs.bar.classList.add("sub-tabs");
+    this.providerTabs.bar.hidden = true;
+    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "System"], name => {
+      this.providerTabs.bar.hidden = name !== "Providers";
+      this.resources.sync();
+    });
     this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.tabs.selected === "System", () => this.resources.render(this.resourcesBox, null));
     this.resources.render(this.resourcesBox, null);
     this.isolationSetup = new IsolationSetupPanel(connection);
@@ -11022,7 +11029,7 @@ class AiEnvironmentScreen {
 
   rows(listId) {
     return capabilities.map(name => {
-      const model = h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: false, style: "flex:1;min-width:0" });
+      const model = h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: false });
       model.setAttribute("list", listId);
       return { name, model, element: settingsField(name, model) };
     });
@@ -11088,7 +11095,7 @@ class AiEnvironmentScreen {
     const instructions = this.field("Instructions", this.newInstructions);
     access.classList.add("top");
     instructions.classList.add("top");
-    const providerTool = (name, command, folder, key, max) => settingsGroup(name,
+    const providerTool = (name, command, folder, key, max) => this.providerTabs.panel(name,
       this.field("Command", command),
       this.field("Configuration folder (optional)", folder),
       key.element,
@@ -11110,9 +11117,9 @@ class AiEnvironmentScreen {
         this.tabs.panel("Prompts",
           settingsGroup("Saved prompts", this.promptEditor.element)),
         this.tabs.panel("Providers",
-          providerTool("Claude Code", this.claudeCommand, this.claudeFolder, this.claudeKey, this.claudeMax),
-          providerTool("OpenAI Codex", this.codexCommand, this.codexFolder, this.codexKey, this.codexMax),
-          settingsGroup("Local models",
+          providerTool("Claude", this.claudeCommand, this.claudeFolder, this.claudeKey, this.claudeMax),
+          providerTool("Codex", this.codexCommand, this.codexFolder, this.codexKey, this.codexMax),
+          this.providerTabs.panel("Local",
             this.field("When busy", this.workMode),
             this.field("OpenCode command", this.localCommand),
             this.field("Model server address", this.localServer),
@@ -11120,7 +11127,7 @@ class AiEnvironmentScreen {
             this.localNote,
             h("div", { class: "actions-row" }, h("button", { onclick: () => this.refreshLocal() }, "Refresh Models")),
             ...this.localRows.map(row => row.element)),
-          settingsGroup("Image generation",
+          this.providerTabs.panel("Images",
             this.field("Service", this.imageSelect),
             this.openAiBox,
             this.imageBox,
@@ -11132,6 +11139,7 @@ class AiEnvironmentScreen {
     this.element = h("div", { class: "newws" },
       this.header,
       this.tabs.bar,
+      this.providerTabs.bar,
       this.sections,
       h("div", { class: "foot" }, this.error.element, this.notice));
   }

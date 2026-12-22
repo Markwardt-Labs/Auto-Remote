@@ -111,6 +111,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     public SettingsTabsViewModel Tabs { get; } = new("General");
 
     /// <summary>
+    /// Gets the sub-tabs of the Providers tab.
+    /// </summary>
+    public SettingsTabsViewModel ProviderTabs { get; } = new("Claude");
+
+    /// <summary>
     /// Gets the isolation section: what the server's computer needs for isolated workspaces and the button that configures it.
     /// </summary>
     public IsolationSetupViewModel IsolationSetup { get; }

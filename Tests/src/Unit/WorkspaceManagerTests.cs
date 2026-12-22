@@ -118,7 +118,7 @@ public sealed class WorkspaceManagerTests
     {
         StoredWorkspace pending = new() { Id = Guid.NewGuid(), Folder = "/work/old", Service = AiService.Local };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [pending] });
-        host.Mock.Setup(x => x.CreateSession("/work/old", AiService.Local, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Local models need a model for every capability."));
+        host.Mock.Setup(x => x.CreateSession("/work/old", AiService.Local, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Local needs a model for every capability."));
 
         await manager.Open("workspaces.json", CancellationToken.None);
 

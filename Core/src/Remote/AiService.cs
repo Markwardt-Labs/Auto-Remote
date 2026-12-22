@@ -36,7 +36,7 @@ public static class AiServiceExtensions
         public string Label() => service switch
         {
             AiService.Codex => "OpenAI Codex",
-            AiService.Local => "Local models",
+            AiService.Local => "Local",
             _ => "Claude Code"
         };
 

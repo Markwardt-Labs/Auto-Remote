@@ -71,7 +71,7 @@ public sealed record AiEnvironment
     public string? LocalServerNote { get; init; }
 
     /// <summary>
-    /// Gets the model to run for each capability. Local models cannot run without one for every capability.
+    /// Gets the model to run for each capability. Local cannot run without one for every capability.
     /// </summary>
     public CapabilityNames LocalModels { get; init; } = new();
 

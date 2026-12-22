@@ -392,7 +392,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
         if (Partial(environment.LocalModels))
         {
-            throw new RequestException("Local models need a model for every capability, or none at all.");
+            throw new RequestException("Local needs a model for every capability, or none at all.");
         }
 
         if (environment.ImageGeneration == ImageGenerationKind.OpenAi && string.IsNullOrEmpty(environment.OpenAiApiKey))

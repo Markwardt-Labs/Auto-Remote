@@ -10,12 +10,20 @@
       <local:TouchButton Grid.Column="1" Content="Close" Command="{Binding CloseCommand}" Classes="flat" />
     </Grid>
 
-    <UniformGrid Name="SettingsTabs" Rows="1" MaxWidth="640" Grid.Row="1" DataContext="{Binding Tabs}">
-      <local:TouchButton Content="General" Command="{Binding SelectCommand}" CommandParameter="General" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}" />
-      <local:TouchButton Content="Prompts" Command="{Binding SelectCommand}" CommandParameter="Prompts" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}" />
-      <local:TouchButton Content="Providers" Command="{Binding SelectCommand}" CommandParameter="Providers" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}" />
-      <local:TouchButton Content="System" Command="{Binding SelectCommand}" CommandParameter="System" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}" />
-    </UniformGrid>
+    <StackPanel Grid.Row="1">
+      <UniformGrid Name="SettingsTabs" Rows="1" MaxWidth="640" DataContext="{Binding Tabs}">
+        <local:TouchButton Content="General" Command="{Binding SelectCommand}" CommandParameter="General" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}" />
+        <local:TouchButton Content="Prompts" Command="{Binding SelectCommand}" CommandParameter="Prompts" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}" />
+        <local:TouchButton Content="Providers" Command="{Binding SelectCommand}" CommandParameter="Providers" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}" />
+        <local:TouchButton Content="System" Command="{Binding SelectCommand}" CommandParameter="System" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}" />
+      </UniformGrid>
+      <UniformGrid Name="ProviderTabs" Rows="1" MaxWidth="640" DataContext="{Binding ProviderTabs}" IsVisible="{Binding $parent[UserControl].DataContext.Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
+        <local:TouchButton Content="Claude" Command="{Binding SelectCommand}" CommandParameter="Claude" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Claude}" />
+        <local:TouchButton Content="Codex" Command="{Binding SelectCommand}" CommandParameter="Codex" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Codex}" />
+        <local:TouchButton Content="Local" Command="{Binding SelectCommand}" CommandParameter="Local" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Local}" />
+        <local:TouchButton Content="Images" Command="{Binding SelectCommand}" CommandParameter="Images" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Images}" />
+      </UniformGrid>
+    </StackPanel>
 
     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="0,12,0,12" MaxWidth="640">
@@ -101,111 +109,115 @@
           <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
         </StackPanel>
         <StackPanel Name="ProvidersSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
-          <TextBlock Text="Claude Code" Classes="group" />
-          <local:FieldRow>
-            <TextBlock Text="Command" Classes="muted" />
-            <TextBox Text="{Binding ClaudeCommand}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
-            <TextBox Text="{Binding ClaudeConfigFolder}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="API key" Classes="muted" />
-            <TextBox Text="{Binding ClaudeApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearClaudeApiKey}" IsVisible="{Binding HasClaudeApiKey}" />
-          <local:FieldRow>
-            <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
-            <NumericUpDown Value="{Binding ClaudeMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
-          </local:FieldRow>
-          <TextBlock Text="OpenAI Codex" Classes="group" />
-          <local:FieldRow>
-            <TextBlock Text="Command" Classes="muted" />
-            <TextBox Text="{Binding CodexCommand}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
-            <TextBox Text="{Binding CodexConfigFolder}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="API key" Classes="muted" />
-            <TextBox Text="{Binding CodexApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearCodexApiKey}" IsVisible="{Binding HasCodexApiKey}" />
-          <local:FieldRow>
-            <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
-            <NumericUpDown Value="{Binding CodexMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
-          </local:FieldRow>
-          <TextBlock Text="Local models" Classes="group" />
-          <local:FieldRow>
-            <TextBlock Text="When busy" Classes="muted" />
-            <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side.">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="OpenCode command" Classes="muted" />
-            <TextBox Text="{Binding LocalCommand}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="Model server address" Classes="muted" />
-            <TextBox Text="{Binding LocalServer}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="Ollama command" Classes="muted" />
-            <TextBox Text="{Binding OllamaCommand}" TextInputOptions.AutoCapitalization="False" />
-          </local:FieldRow>
-          <TextBlock Text="{Binding LocalServerNote}" IsVisible="{Binding HasLocalServerNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
-          <local:TouchButton Content="Refresh Models" Command="{Binding RefreshLocalModelsCommand}" HorizontalAlignment="Left" />
-          <ItemsControl ItemsSource="{Binding LocalRows}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate>
-                <local:FieldRow Margin="0,4">
-                  <TextBlock Text="{Binding Name}" Classes="muted" />
-                  <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.LocalModelNames}" HorizontalAlignment="Stretch" />
-                </local:FieldRow>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <TextBlock Text="Image generation" Classes="group" />
-          <local:FieldRow>
-            <TextBlock Text="Service" Classes="muted" />
-            <ComboBox ItemsSource="{Binding ImageKinds}" SelectedItem="{Binding SelectedImage}" HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </local:FieldRow>
-          <StackPanel Spacing="8" IsVisible="{Binding UsesOpenAi}">
+          <StackPanel Name="ClaudeProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Claude}">
             <local:FieldRow>
-              <TextBlock Text="OpenAI API key" Classes="muted" />
-              <TextBox Text="{Binding OpenAiApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
+              <TextBlock Text="Command" Classes="muted" />
+              <TextBox Text="{Binding ClaudeCommand}" TextInputOptions.AutoCapitalization="False" />
             </local:FieldRow>
-            <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearOpenAiApiKey}" IsVisible="{Binding HasOpenAiApiKey}" />
+            <local:FieldRow>
+              <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
+              <TextBox Text="{Binding ClaudeConfigFolder}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="API key" Classes="muted" />
+              <TextBox Text="{Binding ClaudeApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearClaudeApiKey}" IsVisible="{Binding HasClaudeApiKey}" />
+            <local:FieldRow>
+              <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
+              <NumericUpDown Value="{Binding ClaudeMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
+            </local:FieldRow>
           </StackPanel>
-          <StackPanel Spacing="8" IsVisible="{Binding UsesLocalImages}">
+          <StackPanel Name="CodexProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Codex}">
             <local:FieldRow>
-              <TextBlock Text="Stable Diffusion server address" Classes="muted" TextWrapping="Wrap" />
-              <TextBox Text="{Binding LocalImageServer}" TextInputOptions.AutoCapitalization="False" />
+              <TextBlock Text="Command" Classes="muted" />
+              <TextBox Text="{Binding CodexCommand}" TextInputOptions.AutoCapitalization="False" />
             </local:FieldRow>
-            <local:TouchButton Content="Refresh Checkpoints" Command="{Binding RefreshImageModelsCommand}" HorizontalAlignment="Left" />
-            <ItemsControl ItemsSource="{Binding ImageRows}">
+            <local:FieldRow>
+              <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
+              <TextBox Text="{Binding CodexConfigFolder}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="API key" Classes="muted" />
+              <TextBox Text="{Binding CodexApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearCodexApiKey}" IsVisible="{Binding HasCodexApiKey}" />
+            <local:FieldRow>
+              <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
+              <NumericUpDown Value="{Binding CodexMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
+            </local:FieldRow>
+          </StackPanel>
+          <StackPanel Name="LocalProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Local}">
+            <local:FieldRow>
+              <TextBlock Text="When busy" Classes="muted" />
+              <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side.">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="OpenCode command" Classes="muted" />
+              <TextBox Text="{Binding LocalCommand}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="Model server address" Classes="muted" />
+              <TextBox Text="{Binding LocalServer}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="Ollama command" Classes="muted" />
+              <TextBox Text="{Binding OllamaCommand}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <TextBlock Text="{Binding LocalServerNote}" IsVisible="{Binding HasLocalServerNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+            <local:TouchButton Content="Refresh Models" Command="{Binding RefreshLocalModelsCommand}" HorizontalAlignment="Left" />
+            <ItemsControl ItemsSource="{Binding LocalRows}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
                   <local:FieldRow Margin="0,4">
                     <TextBlock Text="{Binding Name}" Classes="muted" />
-                    <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.ImageModelNames}" HorizontalAlignment="Stretch" />
+                    <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.LocalModelNames}" HorizontalAlignment="Stretch" />
                   </local:FieldRow>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+          </StackPanel>
+          <StackPanel Name="ImagesProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Images}">
+            <local:FieldRow>
+              <TextBlock Text="Service" Classes="muted" />
+              <ComboBox ItemsSource="{Binding ImageKinds}" SelectedItem="{Binding SelectedImage}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </local:FieldRow>
+            <StackPanel Spacing="8" IsVisible="{Binding UsesOpenAi}">
+              <local:FieldRow>
+                <TextBlock Text="OpenAI API key" Classes="muted" />
+                <TextBox Text="{Binding OpenAiApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
+              </local:FieldRow>
+              <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearOpenAiApiKey}" IsVisible="{Binding HasOpenAiApiKey}" />
+            </StackPanel>
+            <StackPanel Spacing="8" IsVisible="{Binding UsesLocalImages}">
+              <local:FieldRow>
+                <TextBlock Text="Stable Diffusion server address" Classes="muted" TextWrapping="Wrap" />
+                <TextBox Text="{Binding LocalImageServer}" TextInputOptions.AutoCapitalization="False" />
+              </local:FieldRow>
+              <local:TouchButton Content="Refresh Checkpoints" Command="{Binding RefreshImageModelsCommand}" HorizontalAlignment="Left" />
+              <ItemsControl ItemsSource="{Binding ImageRows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <local:FieldRow Margin="0,4">
+                      <TextBlock Text="{Binding Name}" Classes="muted" />
+                      <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.ImageModelNames}" HorizontalAlignment="Stretch" />
+                    </local:FieldRow>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
           </StackPanel>
         </StackPanel>
         <StackPanel Name="SystemSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}">
