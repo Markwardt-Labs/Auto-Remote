@@ -204,4 +204,9 @@ public sealed record RemoteResponse
     /// Gets the secret of the key that <see cref="RemoteCommand.CreateGuestKey" /> made, which is shown only once.
     /// </summary>
     public string? GuestKey { get; init; }
+
+    /// <summary>
+    /// Gets the address guests reach the server at, as <c>host:port</c>, answering <see cref="RemoteCommand.CreateGuestKey" /> when the server's config names one.
+    /// </summary>
+    public string? PublicAddress { get; init; }
 }

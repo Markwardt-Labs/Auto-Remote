@@ -1232,10 +1232,7 @@
                       <TextBlock Text="New key" Classes="group" />
                       <TextBox Text="{Binding Label}" PlaceholderText="Name" />
                       <TextBox Text="{Binding Email}" PlaceholderText="Email" />
-                      <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                        <TextBox Grid.Column="0" Text="{Binding Days}" PlaceholderText="Days Until Expiry" />
-                        <TextBox Grid.Column="1" Text="{Binding Uses}" PlaceholderText="Use Limit" />
-                      </Grid>
+                      <TextBox Text="{Binding Days}" PlaceholderText="Days Until Expiry" />
                       <local:TouchButton Content="Create Key" Command="{Binding CreateCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                       <StackPanel Spacing="8" IsVisible="{Binding HasWarning}">
                         <TextBlock Text="{Binding Warning}" Classes="error" TextWrapping="Wrap" />
@@ -1245,6 +1242,7 @@
                       <StackPanel Spacing="8" IsVisible="{Binding HasInvitation}">
                         <TextBox Name="InvitationBox" Text="{Binding Invitation, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" />
                         <local:TouchButton Content="Copy Invitation" Click="OnCopyInvitationClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                        <local:TouchButton Content="Copy Link" Click="OnCopyLinkClick" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                         <local:TouchButton Content="Done" Command="{Binding DismissCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                       </StackPanel>
                     </StackPanel>

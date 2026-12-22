@@ -33,5 +33,10 @@ internal enum HandshakeOutcome
     /// <summary>
     /// No complete handshake line arrived in time.
     /// </summary>
-    TimedOut
+    TimedOut,
+
+    /// <summary>
+    /// The key was not tried, since the client's address presented too many wrong ones lately.
+    /// </summary>
+    Throttled
 }

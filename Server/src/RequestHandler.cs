@@ -49,6 +49,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private bool guestKeysWithoutIsolation;
 
+    private string? publicAddress;
+
     // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
     private readonly HashSet<RemoteCommand> refusedWhenDelegated =
     [
@@ -90,6 +92,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     public async Task Open(ServerConfig config, CancellationToken cancellation)
     {
         guestKeysWithoutIsolation = config.GuestKeysWithoutIsolation;
+        publicAddress = config.PublicAddress;
         isolation?.Open(config);
         agents?.Open(config.DataFolder);
 
@@ -803,8 +806,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     throw new RequestException("Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to create the key anyway.");
                 }
 
-                (GuestKeyInfo _, string secret) = await store.Create(shared, Require(request.Name, "name"), Require(request.Email, "email"), request.ExpiresAt, request.Limit, cancellation);
-                return new RemoteResponse { Id = 0, GuestKey = secret, GuestKeys = store.List(shared) };
+                (GuestKeyInfo _, string secret) = await store.Create(shared, Require(request.Name, "name"), Require(request.Email, "email"), request.ExpiresAt, cancellation);
+                return new RemoteResponse { Id = 0, GuestKey = secret, GuestKeys = store.List(shared), PublicAddress = publicAddress };
             case RemoteCommand.ListGuestKeys:
                 await workspaces.Get(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, GuestKeys = Guests().List(RequireWorkspace(request)) };

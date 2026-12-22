@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="$(PkgWhisper_net_Runtime_Vulkan)/build/$(WhisperNative)/*" LogicalName="whisper-native/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\Client\Web\index.html" LogicalName="web/index.html" />
+    <EmbeddedResource Include="..\Client\Mobile\Resources\mipmap-xxxhdpi\appicon.png" LogicalName="web/icon.png" />
   </ItemGroup>
 
   <ItemGroup>

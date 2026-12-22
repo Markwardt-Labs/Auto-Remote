@@ -27,3 +27,4 @@ global using System.IO.Pipes;
 global using System.Runtime.Versioning;
 global using System.Security.AccessControl;
 global using System.Security.Principal;
+global using System.IO.Compression;

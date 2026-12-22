@@ -33,7 +33,7 @@ public sealed class LocalConnectTests : IDisposable
         handler.Setup(item => item.Handle(It.IsAny<RemoteRequest>(), It.IsAny<object>(), It.IsAny<CancellationToken>())).ReturnsAsync((RemoteRequest request, object _, CancellationToken _) => new RemoteResponse { Id = request.Id, Catalog = new WorkspaceCatalog { Groups = [], Workspaces = [] } });
         IAppInfo info = Mock.Of<IAppInfo>(item => item.Version == "1.2.3");
         ILocalListener local = new LocalListener(info, Endpoint(), new ILocalAccess.Factory(), Mock.Of<ILog>());
-        ConnectionServer server = new(new Handshake(info), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler.Object, new EventHub(), Mock.Of<ILog>(), local);
+        ConnectionServer server = new(new Handshake(info), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"))), new CertificateProvider(), handler.Object, new EventHub(), Mock.Of<ILog>(), local);
         TaskCompletionSource<int> listening = new();
         string fingerprint = string.Empty;
         server.Listening += value => listening.SetResult(value);

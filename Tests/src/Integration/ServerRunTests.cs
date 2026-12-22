@@ -26,7 +26,7 @@ public sealed class ServerRunTests : IAsyncLifetime
                 logged.Add(message);
             }
         });
-        ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(), new CertificateProvider(), handler.Object, new EventHub(), log.Object);
+        ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3")), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"))), new CertificateProvider(), handler.Object, new EventHub(), log.Object);
         TaskCompletionSource<int> listening = new();
         server.Listening += value => listening.SetResult(value);
         server.Certified += value => fingerprint = value;
@@ -141,16 +141,55 @@ public sealed class ServerRunTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AnswersPlainHttpRequestsSoBrowsersCanTrustTheCertificate()
+    public async Task ServesTheWebClientToAPlainHttpRequestAndLogsWhatItSent()
     {
         using TcpClient client = new();
         await client.ConnectAsync(IPAddress.Loopback, port);
         using SslStream stream = new(client.GetStream(), false, (_, _, _, _) => true);
         await stream.AuthenticateAsClientAsync("localhost");
-        await stream.WriteAsync(Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: x\r\n\r\n"));
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("GET /?q=secret HTTP/1.1\r\nHost: x\r\n\r\n"));
         using StreamReader reader = new(stream);
 
-        Assert.StartsWith("HTTP/1.1 200", await reader.ReadLineAsync());
+        string response = await reader.ReadToEndAsync();
+
+        Assert.StartsWith("HTTP/1.1 200", response);
+        Assert.EndsWith("</html>\n", response);
+        string[] lines = await WaitForLog(items => items.Any(line => line.StartsWith("Answered 127.0.0.1:")));
+        Assert.Single(lines, line => line.StartsWith("Answered 127.0.0.1:") && line.EndsWith(": sent the web client"));
+        Assert.DoesNotContain(lines, line => line.Contains("secret"));
+    }
+
+    [Fact]
+    public async Task AfterTooManyWrongKeys_AnAddressGetsNoAnswerEvenToTheRightOne()
+    {
+        using CancellationTokenSource ending = new();
+        Mock<ILog> log = new();
+        List<string> lines = [];
+        log.Setup(item => item.Write(It.IsAny<string>())).Callback<string>(message =>
+        {
+            lock (lines)
+            {
+                lines.Add(message);
+            }
+        });
+        ConnectionServer limited = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), throttle: new KeyThrottle(TimeProvider.System)), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"))), new CertificateProvider(), Mock.Of<IRequestHandler>(), new EventHub(), log.Object);
+        TaskCompletionSource<int> listening = new();
+        limited.Listening += value => listening.SetResult(value);
+        Task serving = limited.Run(new ServerConfig { Port = 0, Key = "secret", DataFolder = temp.Combine("limited") }, ending.Token);
+        port = await listening.Task;
+
+        for (int index = 0; index < 10; index++)
+        {
+            Assert.Equal("{\"accepted\":false}", await Connect("nope"));
+        }
+
+        using ClientWebSocket socket = await OpenSocket();
+        await socket.SendAsync(Encoding.UTF8.GetBytes("{\"accessKey\":\"secret\"}"), WebSocketMessageType.Text, true, CancellationToken.None);
+        await Assert.ThrowsAsync<WebSocketException>(() => socket.ReceiveAsync(new byte[256], CancellationToken.None));
+        await ending.CancelAsync();
+        await serving;
+
+        Assert.Contains(lines, line => line.Contains("too many wrong keys"));
     }
 
     [Fact]

@@ -14,7 +14,7 @@ Documentation for this repository's own tooling and workflow.
   - `MobileServer.cs`, `DesktopServer.cs` and `WebServer.cs` run the server with a dev config and app data under `Scripts/Support/Data/`, rewritten on each start (port 52679, access key `dev`; reachable from the emulator at `10.0.2.2` and from the desktop client at `localhost`, which also offers Connect to Local Server because the config sets no `localUsers`; the browser needs `localhost` and its self-signed certificate accepted once by opening `https://localhost:52679`).
   - `MobileClient.cs` deploys the Android client (`Client/Mobile/`) to an emulator, starting the first AVD if no device is attached, launches it and streams its log until interrupted. An emulator the script started is stopped when the script ends; an already attached device is left running.
   - `DesktopClient.cs` builds and runs the desktop client (`Client/Desktop/`) until its window is closed, with its saved settings under `Scripts/Support/Data/` (via the desktop client's `--data-folder <path>` argument, which makes it use that folder instead of the user's application data).
-  - `WebClient.cs` serves `Client/Web/index.html` at `http://localhost:8080/`, re-reading the file on each request, and opens it in the default browser.
+  - `WebClient.cs` serves `Client/Web/index.html` at `http://localhost:8080/`, re-reading the file on each request, and opens it in the default browser. The server serves the page too, but as built into it, so this is what shows edits on a refresh.
 
 ## Publishing
 

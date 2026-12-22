@@ -66,6 +66,21 @@ internal sealed class ConfigLoader : IConfigLoader
             throw new InvalidDataException($"Config 'defaultFolder' '{config.DefaultFolder}' is not an existing folder.");
         }
 
-        return config;
+        return string.IsNullOrWhiteSpace(config.PublicAddress) ? config with { PublicAddress = null } : config with { PublicAddress = HostAndPort(config.PublicAddress.Trim(), config.Port) };
+    }
+
+    private string HostAndPort(string address, int port)
+    {
+        string secure = "https://";
+        bool web = address.StartsWith(secure, StringComparison.OrdinalIgnoreCase);
+        string bare = (web ? address[secure.Length..] : address).TrimEnd('/');
+
+        // A scheme of its own, so that a port that was not written is told apart from one that was.
+        if (!Uri.TryCreate($"autoremote://{bare}", UriKind.Absolute, out Uri? parsed) || parsed.Host.Length == 0 || parsed.UserInfo.Length > 0 || parsed.PathAndQuery.Trim('/').Length > 0 || parsed.Fragment.Length > 0 || parsed.Port == 0)
+        {
+            throw new InvalidDataException("Config 'publicAddress' must be a host or host:port.");
+        }
+
+        return $"{parsed.Host}:{(parsed.Port > 0 ? parsed.Port : web ? 443 : port)}";
     }
 }

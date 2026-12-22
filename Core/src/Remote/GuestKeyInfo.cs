@@ -36,11 +36,6 @@ public sealed record GuestKeyInfo
     public DateTimeOffset? ExpiresAt { get; init; }
 
     /// <summary>
-    /// Gets how many connections the key allows in all, or <see langword="null" /> for any number.
-    /// </summary>
-    public int? MaxUses { get; init; }
-
-    /// <summary>
     /// Gets how many connections were made with the key.
     /// </summary>
     public int Uses { get; init; }

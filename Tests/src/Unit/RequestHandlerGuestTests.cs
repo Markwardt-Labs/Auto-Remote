@@ -65,7 +65,7 @@ public sealed class RequestHandlerGuestTests
         RemoteResponse response = await Send(guest, command, workspace.Id);
 
         Assert.Equal("A guest may not do this.", response.Error);
-        guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
+        guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()), Times.Never);
         workspaces.Verify(x => x.Delete(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -92,17 +92,18 @@ public sealed class RequestHandlerGuestTests
     [Fact]
     public async Task CreateGuestKey_NeedsTheConfirmationAndThenReturnsTheSecretAndTheList()
     {
-        await handler.Open(new ServerConfig { Key = "k", DataFolder = Path.Combine(Path.GetTempPath(), "autoremote-" + Guid.NewGuid().ToString("N")), GuestKeysWithoutIsolation = true }, CancellationToken.None).ContinueWith(_ => { });
+        await handler.Open(new ServerConfig { Key = "k", DataFolder = Path.Combine(Path.GetTempPath(), "autoremote-" + Guid.NewGuid().ToString("N")), GuestKeysWithoutIsolation = true, PublicAddress = "public.example:443" }, CancellationToken.None).ContinueWith(_ => { });
         GuestKeyInfo info = new() { Id = Guid.NewGuid(), WorkspaceId = workspace.Id, Label = "Ada", CreatedAt = DateTimeOffset.UtcNow };
-        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, 3, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
+        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
         guests.Setup(x => x.List(workspace.Id)).Returns([info]);
 
-        RemoteResponse unconfirmed = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Email = "ada@example.com", Limit = 3 }, owner, CancellationToken.None);
-        RemoteResponse confirmed = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Email = "ada@example.com", Limit = 3, Force = true }, owner, CancellationToken.None);
+        RemoteResponse unconfirmed = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Email = "ada@example.com" }, owner, CancellationToken.None);
+        RemoteResponse confirmed = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.CreateGuestKey, WorkspaceId = workspace.Id, Name = "Ada", Email = "ada@example.com", Force = true }, owner, CancellationToken.None);
 
         Assert.Contains("run commands as the user the server runs as", unconfirmed.Error);
         Assert.Null(confirmed.Error);
         Assert.Equal("ar1.secret", confirmed.GuestKey);
+        Assert.Equal("public.example:443", confirmed.PublicAddress);
         Assert.Equal(info, Assert.Single(confirmed.GuestKeys!));
     }
 

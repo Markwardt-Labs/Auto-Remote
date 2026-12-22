@@ -74,14 +74,14 @@ public sealed class RequestHandlerIsolationTests
         RemoteResponse response = await Send(RemoteCommand.CreateGuestKey, name: "Ada", force: true);
 
         Assert.Equal("Guest keys need an isolated workspace. Make the workspace isolated first.", response.Error);
-        guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
+        guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task CreateGuestKey_CanMakeTheWorkspaceIsolatedFirstAndNeedsNoConfirmationThen()
     {
         GuestKeyInfo info = new() { Id = Guid.NewGuid(), WorkspaceId = workspace.Id, Label = "Ada", CreatedAt = DateTimeOffset.UtcNow };
-        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, null, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
+        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
         guests.Setup(x => x.List(workspace.Id)).Returns([info]);
         isolation.Setup(x => x.Make(workspace.Id, workspace.Folder, It.IsAny<CancellationToken>())).Callback(BecomeIsolated).ReturnsAsync(machine);
 
@@ -97,7 +97,7 @@ public sealed class RequestHandlerIsolationTests
     {
         BecomeIsolated();
         GuestKeyInfo info = new() { Id = Guid.NewGuid(), WorkspaceId = workspace.Id, Label = "Ada", CreatedAt = DateTimeOffset.UtcNow };
-        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, null, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
+        guests.Setup(x => x.Create(workspace.Id, "Ada", "ada@example.com", null, It.IsAny<CancellationToken>())).ReturnsAsync((info, "ar1.secret"));
         guests.Setup(x => x.List(workspace.Id)).Returns([info]);
 
         RemoteResponse response = await Send(RemoteCommand.CreateGuestKey, name: "Ada");

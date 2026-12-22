@@ -12,12 +12,13 @@ internal interface IHandshake
     /// <param name="accessKey">The key the client must supply.</param>
     /// <param name="cancellation">Cancels the handshake.</param>
     /// <param name="granted">Called with what the key opens when a guest key was accepted, before the client is answered.</param>
-    /// <returns>How the handshake ended; the client is answered in every case except <see cref="HandshakeOutcome.TimedOut" />.</returns>
-    Task<HandshakeOutcome> Perform(Stream stream, string accessKey, CancellationToken cancellation, Action<GuestGrant>? granted = null);
+    /// <param name="from">Where the client connects from, which limits the wrong keys it may present, or <see langword="null" /> for no limit.</param>
+    /// <returns>How the handshake ended; the client is answered in every case except <see cref="HandshakeOutcome.TimedOut" /> and <see cref="HandshakeOutcome.Throttled" />.</returns>
+    Task<HandshakeOutcome> Perform(Stream stream, string accessKey, CancellationToken cancellation, Action<GuestGrant>? granted = null, IPAddress? from = null);
 }
 
 /// <inheritdoc />
-internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorkspaceManager? workspaces = null) : IHandshake
+internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorkspaceManager? workspaces = null, IKeyThrottle? throttle = null) : IHandshake
 {
     private readonly int maxLength = 1024;
 
@@ -26,7 +27,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
     private readonly TimeSpan timeout = TimeSpan.FromSeconds(5);
 
     /// <inheritdoc />
-    public async Task<HandshakeOutcome> Perform(Stream stream, string accessKey, CancellationToken cancellation, Action<GuestGrant>? granted = null)
+    public async Task<HandshakeOutcome> Perform(Stream stream, string accessKey, CancellationToken cancellation, Action<GuestGrant>? granted = null, IPAddress? from = null)
     {
         using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         limit.CancelAfter(timeout);
@@ -47,7 +48,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
             }
             else if (supplied.GuestKey is { } token)
             {
-                grant = guests?.Find(token);
+                bool? known = Try(from, () => (grant = guests?.Find(token)) is not null);
                 string? name = null;
 
                 if (grant is not null && workspaces is not null)
@@ -62,16 +63,26 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
                 }
 
                 identity = grant is not null && name is not null ? new GuestIdentity { WorkspaceId = grant.WorkspaceId, WorkspaceName = name, Label = grant.Label } : null;
-                outcome = identity is null ? HandshakeOutcome.WrongKey : HandshakeOutcome.Guest;
+                outcome = known is null ? HandshakeOutcome.Throttled : identity is null ? HandshakeOutcome.WrongKey : HandshakeOutcome.Guest;
             }
             else
             {
-                outcome = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(supplied.AccessKey), Encoding.UTF8.GetBytes(accessKey)) ? HandshakeOutcome.Accepted : HandshakeOutcome.WrongKey;
+                outcome = Try(from, () => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(supplied.AccessKey), Encoding.UTF8.GetBytes(accessKey))) switch
+                {
+                    true => HandshakeOutcome.Accepted,
+                    false => HandshakeOutcome.WrongKey,
+                    null => HandshakeOutcome.Throttled
+                };
             }
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
             return HandshakeOutcome.TimedOut;
+        }
+
+        if (outcome == HandshakeOutcome.Throttled)
+        {
+            return outcome;
         }
 
         if (outcome == HandshakeOutcome.Guest)
@@ -83,6 +94,8 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
         await stream.FlushAsync(cancellation);
         return outcome;
     }
+
+    private bool? Try(IPAddress? from, Func<bool> matches) => throttle is null || from is null ? matches() : throttle.Try(from, matches);
 
     private HandshakeRequest? Parse(byte[]? line)
     {

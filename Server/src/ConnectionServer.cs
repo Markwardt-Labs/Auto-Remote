@@ -38,7 +38,9 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
     /// <inheritdoc />
     public async Task Run(ServerConfig config, CancellationToken cancellation)
     {
-        using X509Certificate2 certificate = await certificates.Load(config, cancellation);
+        X509Certificate2Collection chain = await certificates.Load(config, cancellation);
+        using X509Certificate2 certificate = chain[0];
+        SslStreamCertificateContext? context = chain.Count > 1 ? SslStreamCertificateContext.Create(certificate, [.. chain.Skip(1)]) : null;
         string fingerprint = Convert.ToHexString(certificate.GetCertHash(HashAlgorithmName.SHA256));
         Certified?.Invoke(fingerprint);
         TcpListener listener = new(IPAddress.Any, config.Port);
@@ -51,7 +53,8 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
             channel = local?.Run(config, port, fingerprint, closing.Token) ?? channel;
             Listening?.Invoke(port);
-            await Accept(listener, config.Key, certificate, cancellation);
+            SslServerAuthenticationOptions secured = context is null ? new() { ServerCertificate = certificate } : new() { ServerCertificateContext = context };
+            await Accept(listener, config.Key, secured, cancellation);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -64,18 +67,19 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
         }
     }
 
-    private async Task Accept(TcpListener listener, string accessKey, X509Certificate2 certificate, CancellationToken cancellation)
+    private async Task Accept(TcpListener listener, string accessKey, SslServerAuthenticationOptions secured, CancellationToken cancellation)
     {
         while (true)
         {
             TcpClient client = await listener.AcceptTcpClientAsync(cancellation);
-            _ = Serve(client, accessKey, certificate, cancellation);
+            _ = Serve(client, accessKey, secured, cancellation);
         }
     }
 
-    private async Task Serve(TcpClient client, string accessKey, X509Certificate2 certificate, CancellationToken cancellation)
+    private async Task Serve(TcpClient client, string accessKey, SslServerAuthenticationOptions secured, CancellationToken cancellation)
     {
         string remote = $"{client.Client.RemoteEndPoint}";
+        IPAddress? address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
         log.Write($"Connection from {remote}");
 
         using (client)
@@ -86,25 +90,28 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                 using (CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
                 {
                     limit.CancelAfter(timeout);
-                    await secure.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, limit.Token);
+                    await secure.AuthenticateAsServerAsync(secured, limit.Token);
                 }
 
                 log.Write($"TLS established with {remote} ({secure.SslProtocol})");
 
-                if (await upgrade.Accept(secure, cancellation) is not { } stream)
+                string? answered = null;
+
+                if (await upgrade.Accept(secure, description => answered = description, cancellation) is not { } stream)
                 {
-                    log.Write($"Refused {remote}: it sent no WebSocket upgrade in time or something other than one");
+                    log.Write(answered is null ? $"Refused {remote}: it sent no WebSocket upgrade in time or something other than one" : $"Answered {remote}: {answered}");
                     return;
                 }
 
                 GuestGrant? grant = null;
-                HandshakeOutcome outcome = await handshake.Perform(stream, accessKey, cancellation, found => grant = found);
+                HandshakeOutcome outcome = await handshake.Perform(stream, accessKey, cancellation, found => grant = found, address);
                 log.Write(outcome switch
                 {
                     HandshakeOutcome.Accepted => $"Accepted {remote}",
                     HandshakeOutcome.Guest => $"Accepted guest {remote}",
                     HandshakeOutcome.Peer => $"Swarm connection from {remote}",
                     HandshakeOutcome.WrongKey => $"Refused {remote}: wrong key",
+                    HandshakeOutcome.Throttled => $"Refused {remote}: too many wrong keys from its address, connection closed without a reply",
                     HandshakeOutcome.TimedOut => $"Refused {remote}: no handshake line within {timeout.TotalSeconds:0} seconds, connection closed without a reply",
                     _ => $"Refused {remote}: the connection closed or sent something that is not a handshake line"
                 });

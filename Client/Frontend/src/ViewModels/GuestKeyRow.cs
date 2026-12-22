@@ -39,7 +39,7 @@ internal sealed record GuestKeyRow(GuestKeyInfo Info, bool IsEditing = false)
     {
         get
         {
-            List<string> parts = [Info.IsRevoked ? "Revoked" : Info.ExpiresAt is { } end && end <= DateTimeOffset.UtcNow ? "Expired" : "Active", Info.MaxUses is { } limit ? $"{Info.Uses} of {limit} uses" : $"{Info.Uses} uses"];
+            List<string> parts = [Info.IsRevoked ? "Revoked" : Info.ExpiresAt is { } end && end <= DateTimeOffset.UtcNow ? "Expired" : "Active", $"{Info.Uses} uses"];
 
             if (Info.LastUsedAt is { } last)
             {

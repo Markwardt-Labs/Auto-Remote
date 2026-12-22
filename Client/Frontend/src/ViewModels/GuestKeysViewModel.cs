@@ -60,8 +60,6 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
     private string days = string.Empty;
 
-    private string uses = string.Empty;
-
     private string editedLabel = string.Empty;
 
     private string editedEmail = string.Empty;
@@ -133,15 +131,6 @@ internal sealed class GuestKeysViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets or sets how many times the key to create may be used to connect, or empty for no limit.
-    /// </summary>
-    public string Uses
-    {
-        get => uses;
-        set => Set(ref uses, value);
-    }
-
-    /// <summary>
     /// Gets a value indicating whether no key can be created until the workspace is isolated.
     /// </summary>
     public bool NeedsIsolation
@@ -184,6 +173,11 @@ internal sealed class GuestKeysViewModel : ViewModelBase
             }
         }
     }
+
+    /// <summary>
+    /// Gets the web client link of the key that <see cref="Invitation" /> shows.
+    /// </summary>
+    public string? Link { get; private set; }
 
     /// <summary>
     /// Gets a value indicating whether the invitation of a new key shows.
@@ -282,7 +276,6 @@ internal sealed class GuestKeysViewModel : ViewModelBase
 
     private async Task Create(bool confirmed)
     {
-        int? limit = null;
         DateTimeOffset? expires = null;
 
         if (string.IsNullOrWhiteSpace(label) || string.IsNullOrWhiteSpace(email))
@@ -302,32 +295,22 @@ internal sealed class GuestKeysViewModel : ViewModelBase
             expires = time.GetUtcNow().AddDays(count);
         }
 
-        if (!string.IsNullOrWhiteSpace(uses))
-        {
-            if (!int.TryParse(uses, out int count) || count < 1)
-            {
-                Error = "The uses must be a whole number of at least 1.";
-                return;
-            }
-
-            limit = count;
-        }
-
-        (string Secret, IReadOnlyList<GuestKeyInfo> Keys)? made = null;
+        (string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress)? created = null;
 
         try
         {
-            if (await Attempt(async () => made = await connection.CreateGuestKey(workspaceId, label.Trim(), email.Trim(), expires, limit, confirmed, CancellationToken.None)) && made is { } result)
+            if (await Attempt(async () => created = await connection.CreateGuestKey(workspaceId, label.Trim(), email.Trim(), expires, confirmed, CancellationToken.None)) && created is { } result)
             {
                 Warning = null;
                 Show(result.Keys);
                 NamingChanged?.Invoke();
-                (string host, int port) = Split(connection.Address);
-                Invitation = new Invitation(host, port, result.Secret).ToString();
+                (string host, int port) = Split(result.PublicAddress ?? connection.Address);
+                Invitation made = new(host, port, result.Secret);
+                Link = made.Link;
+                Invitation = made.ToString();
                 Label = string.Empty;
                 Email = string.Empty;
                 Days = string.Empty;
-                Uses = string.Empty;
             }
         }
         finally

@@ -206,9 +206,22 @@ public sealed class SharedWorkspaceTests : IDisposable
     }
 
     [Theory]
+    [InlineData("https://host.example:52679/#ar1.abc.def", "host.example", 52679, "https://host.example:52679/#ar1.abc.def")]
+    [InlineData("https://host.example/#ar1.abc.def", "host.example", 443, "https://host.example/#ar1.abc.def")]
+    public void ALink_IsReadAsTheInvitationItStandsFor(string text, string host, int port, string link)
+    {
+        Invitation? read = Invitation.Parse(text);
+
+        Assert.Equal(new Invitation(host, port, "ar1.abc.def"), read);
+        Assert.Equal(link, read!.Link);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("ar1.abc.def")]
     [InlineData("https://host.example:1/ar1.abc.def")]
+    [InlineData("https://host.example:1/#other")]
+    [InlineData("http://host.example:1/#ar1.abc.def")]
     [InlineData("arguest://host.example/ar1.abc.def")]
     [InlineData("arguest://host.example:1/other")]
     public void TextThatIsNotAnInvitation_IsRefused(string text) => Assert.Null(Invitation.Parse(text));

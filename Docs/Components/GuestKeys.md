@@ -4,7 +4,7 @@ A guest key lets another person work in one workspace without the access key of 
 
 ## Keys
 
-`GuestKeys` stores `guestkeys.json` in the data folder: per key an identifier, the workspace, the name and email of who it is for, creation, optional expiry and use limit, the use count, the last use, whether it was revoked, and the SHA-256 hash of the secret. The secret exists only in the answer to `CreateGuestKey`. The handshake finds the key by the identifier inside the token and compares hashes in constant time, so a wrong secret and an unknown key look the same. Admitting a connection counts a use and registers a callback that drops the connection, which `Revoke` calls; the count of those callbacks is the live connections shown in the list.
+`GuestKeys` stores `guestkeys.json` in the data folder: per key an identifier, the workspace, the name and email of who it is for, creation, optional expiry, the use count, the last use, whether it was revoked, and the SHA-256 hash of the secret. The secret exists only in the answer to `CreateGuestKey`. The handshake finds the key by the identifier inside the token and compares hashes in constant time, so a wrong secret and an unknown key look the same. Admitting a connection counts a use and registers a callback that drops the connection, which `Revoke` calls; the count of those callbacks is the live connections shown in the list. `KeyThrottle` limits the wrong keys an address may present; it checks a key under its lock, so guesses sent at once count one by one.
 
 ## Roles
 

@@ -10,9 +10,9 @@ internal interface ICertificateProvider
     /// </summary>
     /// <param name="config">The server settings.</param>
     /// <param name="cancellation">Cancels the load.</param>
-    /// <returns>The certificate, with its private key.</returns>
-    /// <exception cref="InvalidDataException">The configured certificate file is missing or cannot be read.</exception>
-    Task<X509Certificate2> Load(ServerConfig config, CancellationToken cancellation);
+    /// <returns>The certificate with its private key, followed by the other certificates of its file, which are the chain to send with it.</returns>
+    /// <exception cref="InvalidDataException">The configured certificate file is missing or cannot be read, or holds no private key.</exception>
+    Task<X509Certificate2Collection> Load(ServerConfig config, CancellationToken cancellation);
 }
 
 /// <inheritdoc />
@@ -21,7 +21,7 @@ internal sealed class CertificateProvider : ICertificateProvider
     private readonly string generatedName = "certificate.pfx";
 
     /// <inheritdoc />
-    public async Task<X509Certificate2> Load(ServerConfig config, CancellationToken cancellation)
+    public async Task<X509Certificate2Collection> Load(ServerConfig config, CancellationToken cancellation)
     {
         if (config.CertificateFile is { Length: > 0 } configured)
         {
@@ -50,11 +50,13 @@ internal sealed class CertificateProvider : ICertificateProvider
         return await Read(path, null, cancellation);
     }
 
-    private async Task<X509Certificate2> Read(string path, string? password, CancellationToken cancellation)
+    private async Task<X509Certificate2Collection> Read(string path, string? password, CancellationToken cancellation)
     {
         try
         {
-            return X509CertificateLoader.LoadPkcs12(await File.ReadAllBytesAsync(path, cancellation), password);
+            X509Certificate2[] found = [.. X509CertificateLoader.LoadPkcs12Collection(await File.ReadAllBytesAsync(path, cancellation), password)];
+            X509Certificate2 own = found.FirstOrDefault(certificate => certificate.HasPrivateKey) ?? throw new InvalidDataException($"The certificate '{path}' holds no private key.");
+            return [own, .. found.Where(certificate => certificate != own)];
         }
         catch (Exception exception) when (exception is IOException or CryptographicException or UnauthorizedAccessException)
         {

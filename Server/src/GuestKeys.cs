@@ -20,11 +20,10 @@ internal interface IGuestKeys
     /// <param name="label">Who the key is for.</param>
     /// <param name="email">The email that commits of the guest's work are made with.</param>
     /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
-    /// <param name="maxUses">How many connections the key allows in all, or <see langword="null" /> for any number.</param>
     /// <param name="cancellation">Cancels the write.</param>
     /// <returns>The key as listed and its secret, which is not kept and cannot be asked for again.</returns>
-    /// <exception cref="RequestException">The label is empty or too long, the expiry has passed or the limit is below one.</exception>
-    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation);
+    /// <exception cref="RequestException">The label is empty or too long, or the expiry has passed.</exception>
+    Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, CancellationToken cancellation);
 
     /// <summary>
     /// Lists the keys of a workspace, the newest first.
@@ -97,7 +96,7 @@ internal interface IGuestKeys
     /// Checks the secret a guest presents without using the key up.
     /// </summary>
     /// <param name="secret">The key a guest sent.</param>
-    /// <returns>What the key opens, or <see langword="null" /> when it is not a key, was revoked, expired or is used up.</returns>
+    /// <returns>What the key opens, or <see langword="null" /> when it is not a key, was revoked or expired.</returns>
     GuestGrant? Find(string secret);
 
     /// <summary>
@@ -105,7 +104,7 @@ internal interface IGuestKeys
     /// </summary>
     /// <param name="grant">What <see cref="Find" /> returned.</param>
     /// <param name="drop">Closes the connection.</param>
-    /// <returns>What ends the watch when the connection ends, or <see langword="null" /> when the key cannot take another connection.</returns>
+    /// <returns>What ends the watch when the connection ends, or <see langword="null" /> when the key no longer works.</returns>
     IDisposable? Admit(GuestGrant grant, Action drop);
 }
 
@@ -159,7 +158,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
     }
 
     /// <inheritdoc />
-    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, int? maxUses, CancellationToken cancellation)
+    public async Task<(GuestKeyInfo Info, string Secret)> Create(Guid workspaceId, string label, string email, DateTimeOffset? expiresAt, CancellationToken cancellation)
     {
         (string trimmed, string mail) = Checked(label, email);
 
@@ -168,14 +167,9 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
             throw new RequestException("The expiry must be in the future.");
         }
 
-        if (maxUses is < 1)
-        {
-            throw new RequestException("The number of connections must be at least 1.");
-        }
-
         Guid id = Guid.NewGuid();
         string secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, Email = mail, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, MaxUses = maxUses, Hash = Hash(secret) };
+        StoredGuestKey stored = new() { Id = id, WorkspaceId = workspaceId, Label = trimmed, Email = mail, CreatedAt = time.GetUtcNow(), ExpiresAt = expiresAt, Hash = Hash(secret) };
 
         lock (gate)
         {
@@ -377,7 +371,7 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
 
     private string Hash(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
 
-    private bool IsUsable(StoredGuestKey key) => !key.IsRevoked && (key.ExpiresAt is not { } end || end > time.GetUtcNow()) && (key.MaxUses is not { } max || key.Uses < max);
+    private bool IsUsable(StoredGuestKey key) => !key.IsRevoked && (key.ExpiresAt is not { } end || end > time.GetUtcNow());
 
     private List<Action> Take(Guid keyId)
     {
@@ -411,7 +405,6 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         Email = Address(key.Id, key.Email),
         CreatedAt = key.CreatedAt,
         ExpiresAt = key.ExpiresAt,
-        MaxUses = key.MaxUses,
         Uses = key.Uses,
         LastUsedAt = key.LastUsedAt,
         IsRevoked = key.IsRevoked,
@@ -475,8 +468,6 @@ internal sealed class GuestKeys(TimeProvider time) : IGuestKeys
         public DateTimeOffset CreatedAt { get; init; }
 
         public DateTimeOffset? ExpiresAt { get; init; }
-
-        public int? MaxUses { get; init; }
 
         public int Uses { get; set; }
 

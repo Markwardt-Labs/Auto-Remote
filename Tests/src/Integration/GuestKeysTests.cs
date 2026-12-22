@@ -22,7 +22,7 @@ public sealed class GuestKeysTests : IDisposable
     {
         GuestKeys keys = await Opened();
 
-        (GuestKeyInfo info, string secret) = await keys.Create(workspace, " Ada ", "guest@example.com", null, null, CancellationToken.None);
+        (GuestKeyInfo info, string secret) = await keys.Create(workspace, " Ada ", "guest@example.com", null, CancellationToken.None);
 
         Assert.Equal(("Ada", workspace, 0, false), (info.Label, info.WorkspaceId, info.Uses, info.IsRevoked));
         Assert.Equal(info.Id, Assert.Single(keys.List(workspace)).Id);
@@ -34,14 +34,13 @@ public sealed class GuestKeysTests : IDisposable
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
-    public async Task Create_RefusesAnEmptyLabelAnExpiredExpiryAndALimitBelowOne(string label)
+    public async Task Create_RefusesABadLabelAndAnExpiryThatHasPassed(string label)
     {
         GuestKeys keys = await Opened();
 
-        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, label, "guest@example.com", null, null, CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, new string('x', 81), "guest@example.com", null, null, CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, "a", "guest@example.com", time.GetUtcNow(), null, CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, "a", "guest@example.com", null, 0, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, label, "guest@example.com", null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, new string('x', 81), "guest@example.com", null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, "a", "guest@example.com", time.GetUtcNow(), CancellationToken.None));
     }
 
     [Theory]
@@ -55,8 +54,8 @@ public sealed class GuestKeysTests : IDisposable
     public async Task Find_RejectsAWrongSecretForARealKeyAndOtherWorkspacesKeysStayApart()
     {
         GuestKeys keys = await Opened();
-        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, null, CancellationToken.None);
-        await keys.Create(Guid.NewGuid(), "Bob", "guest@example.com", null, null, CancellationToken.None);
+        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
+        await keys.Create(Guid.NewGuid(), "Bob", "guest@example.com", null, CancellationToken.None);
 
         Assert.Null(keys.Find($"ar1.{info.Id:N}.wrong"));
         Assert.NotNull(keys.Find(secret));
@@ -67,7 +66,7 @@ public sealed class GuestKeysTests : IDisposable
     public async Task AKeyStopsWorkingWhenItExpires()
     {
         GuestKeys keys = await Opened();
-        (_, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", time.GetUtcNow().AddHours(1), null, CancellationToken.None);
+        (_, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", time.GetUtcNow().AddHours(1), CancellationToken.None);
 
         Assert.NotNull(keys.Find(secret));
 
@@ -77,10 +76,10 @@ public sealed class GuestKeysTests : IDisposable
     }
 
     [Fact]
-    public async Task AKeyWithALimitAllowsThatManyConnectionsAndAuditsEachOne()
+    public async Task AKeyAllowsAnyNumberOfConnectionsAndAuditsEachOne()
     {
         GuestKeys keys = await Opened();
-        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, 2, CancellationToken.None);
+        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
         GuestGrant grant = keys.Find(secret)!;
 
         using IDisposable? first = keys.Admit(grant, () => { });
@@ -89,8 +88,7 @@ public sealed class GuestKeysTests : IDisposable
 
         Assert.NotNull(first);
         Assert.NotNull(second);
-        Assert.Null(keys.Admit(grant, () => { }));
-        Assert.Null(keys.Find(secret));
+        Assert.NotNull(keys.Find(secret));
         GuestKeyInfo listed = Assert.Single(keys.List(workspace));
         Assert.Equal((2, 2, time.GetUtcNow()), (listed.Uses, listed.Connections, listed.LastUsedAt));
         Assert.Equal(info.Id, listed.Id);
@@ -100,7 +98,7 @@ public sealed class GuestKeysTests : IDisposable
     public async Task EndingAConnectionTakesItOutOfTheLiveCount()
     {
         GuestKeys keys = await Opened();
-        (_, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, null, CancellationToken.None);
+        (_, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
         IDisposable connection = keys.Admit(keys.Find(secret)!, () => { })!;
 
         Assert.Equal(1, keys.List(workspace)[0].Connections);
@@ -114,7 +112,7 @@ public sealed class GuestKeysTests : IDisposable
     public async Task Revoke_DropsTheLiveConnectionsAndTheKeyNoLongerWorks()
     {
         GuestKeys keys = await Opened();
-        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, null, CancellationToken.None);
+        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
         int dropped = 0;
         keys.Admit(keys.Find(secret)!, () => dropped++);
         keys.Admit(keys.Find(secret)!, () => dropped++);
@@ -134,8 +132,8 @@ public sealed class GuestKeysTests : IDisposable
     {
         GuestKeys keys = await Opened();
         Guid other = Guid.NewGuid();
-        (_, string mine) = await keys.Create(workspace, "Ada", "guest@example.com", null, null, CancellationToken.None);
-        (_, string theirs) = await keys.Create(other, "Bob", "guest@example.com", null, null, CancellationToken.None);
+        (_, string mine) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
+        (_, string theirs) = await keys.Create(other, "Bob", "guest@example.com", null, CancellationToken.None);
         int dropped = 0;
         keys.Admit(keys.Find(mine)!, () => dropped++);
 
@@ -150,8 +148,8 @@ public sealed class GuestKeysTests : IDisposable
     public async Task TheKeysSurviveARestartWithTheirUseAndRevocation()
     {
         GuestKeys keys = await Opened();
-        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, 5, CancellationToken.None);
-        (GuestKeyInfo revoked, string gone) = await keys.Create(workspace, "Bob", "guest@example.com", null, null, CancellationToken.None);
+        (GuestKeyInfo info, string secret) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
+        (GuestKeyInfo revoked, string gone) = await keys.Create(workspace, "Bob", "guest@example.com", null, CancellationToken.None);
         keys.Admit(keys.Find(secret)!, () => { });
         await keys.Revoke(workspace, revoked.Id, CancellationToken.None);
         for (int attempt = 0; attempt < 100 && !(await File.ReadAllTextAsync(temp.Combine("guestkeys.json"))).Contains("\"uses\": 1"); attempt++)
@@ -164,7 +162,7 @@ public sealed class GuestKeysTests : IDisposable
         Assert.NotNull(reopened.Find(secret));
         Assert.Null(reopened.Find(gone));
         GuestKeyInfo restored = reopened.List(workspace).Single(key => key.Id == info.Id);
-        Assert.Equal((1, 5, 0), (restored.Uses, restored.MaxUses, restored.Connections));
+        Assert.Equal((1, 0), (restored.Uses, restored.Connections));
     }
 
     private sealed class TestTime(DateTimeOffset start) : TimeProvider
@@ -180,7 +178,7 @@ public sealed class GuestKeysTests : IDisposable
     public async Task SetMerge_GivesAKeyMergeAccessAndKeepsItAcrossARestart()
     {
         GuestKeys keys = await Opened();
-        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, null, CancellationToken.None);
+        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
         Assert.False(keys.CanMerge(info.Id));
 
         Assert.True(await keys.SetMerge(workspace, info.Id, true, CancellationToken.None));
@@ -200,6 +198,6 @@ public sealed class GuestKeysTests : IDisposable
     {
         GuestKeys keys = await Opened();
 
-        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, name, email, null, null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => keys.Create(workspace, name, email, null, CancellationToken.None));
     }
 }

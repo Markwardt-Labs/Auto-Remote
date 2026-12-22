@@ -805,6 +805,14 @@ public sealed partial class HomeView : UserControl
         }
     }
 
+    private async void OnCopyLinkClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    {
+        if ((sender as Control)?.DataContext is GuestKeysViewModel { Link: { } link } && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(link);
+        }
+    }
+
     private async void OnCopyNameClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
         if (NodeOf(sender) is { } node && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)

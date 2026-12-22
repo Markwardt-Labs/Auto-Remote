@@ -14,8 +14,9 @@ The server reads one JSON file at startup (the path passed as the first argument
 | `speechCommand` | none | Executable that turns a recording into text instead of the built-in model; when set, `speechModel` is not used. |
 | `speechArguments` | `[]` | Arguments of the speech command, in which `{file}` is replaced by the path of the recorded WAV file. |
 | `dotnetCommand` | `dotnet` | .NET executable that runs scripts and tasks with `run --file`; only needed for scripts. |
-| `certificateFile` | none | PFX certificate presented to clients. |
+| `certificateFile` | none | PFX certificate presented to clients, sent with the other certificates of the file as its chain. |
 | `certificatePassword` | none | Password of the PFX certificate, if it has one. |
+| `publicAddress` | none | Address guests reach the server at (`host` or `host:port`), named in the invitations and links of new guest keys in place of the address the owner connected with. Without a port it is `port`, or 443 when written as `https://host`. |
 | `guestKeysWithoutIsolation` | `false` | Opt-out of requiring isolation for guest keys: when on, keys may be created for a workspace that is not isolated (a guest then runs commands as the server's user) after the client confirms a warning. |
 | `incusCommand` | `incus` | Command that runs Incus for isolated workspaces. |
 | `isolation` | `images:ubuntu/24.04`, 4 CPUs, 8GiB memory, 40GiB disk, bridge `armbr0` (`10.77.0.1/24`) | How an isolated workspace's virtual machine is made: `image`, `cpus`, `memory`, `disk`, `bridge`, `bridgeAddress`. |

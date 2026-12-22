@@ -51,6 +51,11 @@ internal sealed record ServerConfig
     public string? CertificatePassword { get; init; }
 
     /// <summary>
+    /// Gets the address guests reach the server at, as <c>host</c> or <c>host:port</c>, which the invitations and links of new guest keys name in place of the address the owner connects with. Without a port it is the server's port, or 443 when written as an <c>https://</c> address.
+    /// </summary>
+    public string? PublicAddress { get; init; }
+
+    /// <summary>
     /// Gets the Whisper model that turns speech into text inside the server for voice input: a model name such as <c>small.en</c>, downloaded into the <c>models</c> folder of the data folder the first time, or the path of an existing <c>ggml</c> model file. Empty turns the built-in voice input off, unless <see cref="SpeechCommand" /> is set.
     /// </summary>
     public string? SpeechModel { get; init; } = "small.en";
