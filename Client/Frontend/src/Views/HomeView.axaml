@@ -529,14 +529,14 @@
             </ItemsControl>
             <local:AdaptiveRow Name="ChatInputRow" Grid.Row="2" MinFillWidth="70">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-                <local:TouchButton Classes="icon" ToolTip.Tip="Attach files" Click="OnAttachClick" IsEnabled="{Binding TakesTyping}" VerticalAlignment="Center">
+                <local:TouchButton Classes="icon" ToolTip.Tip="Attach files" Click="OnAttachClick" VerticalAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource AttachIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
                 <local:TouchButton Classes="icon" Classes.recording="{Binding IsRecording}" ToolTip.Tip="{Binding DictateTip}" Command="{Binding DictateCommand}" IsVisible="{Binding CanDictate}" VerticalAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource MicIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
               </StackPanel>
-              <TextBox Name="ChatInput" Classes="bare spacedLines" Text="{Binding Input}" PlaceholderText="{Binding Placeholder}" IsEnabled="{Binding TakesTyping}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" />
+              <TextBox Name="ChatInput" Classes="bare spacedLines" Text="{Binding Input}" PlaceholderText="{Binding Placeholder}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" />
               <WrapPanel Name="ChatButtons" Classes="messageButtons" Margin="4,0,-2,0" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <local:TouchButton Name="StoredInputsButton" Classes="action" Command="{Binding ToggleStoredInputsCommand}" ToolTip.Tip="{Binding StoredInputsTip}" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
@@ -598,7 +598,7 @@
                 <local:TouchButton Name="SendButton" Content="↑" Command="{Binding $parent[local:HomeView].DataContext.Active.SubmitCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.OpenSendOptionsCommand}" ToolTip.Tip="Send. Right-click or hold for Send Options" ToolTip.Placement="Top" Classes="primary" Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowSendButton, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="18" />
-                <local:TouchButton Command="{Binding $parent[local:HomeView].DataContext.BeginStopCommand}" Classes="primary" Width="34" Height="34" CornerRadius="4" Padding="0" ToolTip.Tip="{Binding $parent[local:HomeView].DataContext.Active.StopTip, FallbackValue='Stop the work and keep what it did'}" ToolTip.Placement="Top"
+                <local:TouchButton Command="{Binding $parent[local:HomeView].DataContext.BeginStopCommand}" Classes="primary" Width="34" Height="34" CornerRadius="4" Padding="0" ToolTip.Tip="Stop the work and keep what it did" ToolTip.Placement="Top"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowHaltButtons, FallbackValue=False}"
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Path Data="M1,1 L11,1 L11,11 L1,11 Z" Fill="White" Width="12" Height="12" />
@@ -1033,10 +1033,9 @@
             </UniformGrid>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
              <StackPanel DataContext="{Binding Settings}" Margin="20,12,20,20" Spacing="8" MaxWidth="640">
-              <TextBlock Text="This workspace runs a task delegated by another server, so its settings cannot be changed." IsVisible="{Binding IsLocked}" Classes="muted" TextWrapping="Wrap" />
               <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
               <StackPanel Name="GeneralSettings" Spacing="8" IsVisible="{Binding $parent[UserControl].DataContext.SettingsTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}">
-                <StackPanel Spacing="8" IsEnabled="{Binding CanEdit}">
+                <StackPanel Spacing="8">
                   <local:FieldRow>
                     <TextBlock Text="AI provider" Classes="muted" />
                     <TextBlock Text="{Binding ProviderName}" VerticalAlignment="Center" />
@@ -1126,7 +1125,7 @@
                 </StackPanel>
               </StackPanel>
               <StackPanel Name="AccessSettings" Spacing="8" IsVisible="{Binding $parent[UserControl].DataContext.SettingsTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Access}">
-                <StackPanel Spacing="2" IsEnabled="{Binding CanEdit}">
+                <StackPanel Spacing="2">
                   <CheckBox IsChecked="{Binding IsSandboxed}" Content="Sandbox" IsVisible="{Binding $parent[UserControl].DataContext.CanRelocate}" ToolTip.Tip="No shell, and no files outside the workspace except what Auto Remote shares." />
                   <TextBlock Name="SandboxWarning" Text="Windows cannot fully sandbox the AI, which may still reach the rest of the server." Foreground="{DynamicResource Warning}" TextWrapping="Wrap" FontSize="12">
                     <TextBlock.IsVisible>
@@ -1138,7 +1137,6 @@
                   </TextBlock>
                   <CheckBox IsChecked="{Binding IsWebAllowed}" Content="Use the web" />
                   <CheckBox IsChecked="{Binding IsImageGenerationAllowed}" Content="Generate images" />
-                  <CheckBox IsChecked="{Binding IsDelegationAllowed}" Content="Let the AI delegate work" ToolTip.Tip="The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task." />
                 </StackPanel>
                 <StackPanel IsVisible="{Binding HasSessionSettings}">
                   <StackPanel Spacing="8" DataContext="{Binding $parent[ScrollViewer].DataContext.Isolation}" IsVisible="{Binding CanManage}">
@@ -1172,7 +1170,7 @@
                 </StackPanel>
               </StackPanel>
               <StackPanel Name="PromptsSettings" Spacing="8" IsVisible="{Binding $parent[UserControl].DataContext.SettingsTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}">
-                <StackPanel Spacing="8" IsEnabled="{Binding CanEdit}">
+                <StackPanel Spacing="8">
                   <TextBlock Text="Instructions" Classes="group" />
                   <TextBox Text="{Binding Instructions}" PlaceholderText="Standing instructions for the AI..." AcceptsReturn="True" TextWrapping="Wrap" MinHeight="90" MaxHeight="220" />
                   <TextBlock Text="Saved prompts" Classes="group" />
@@ -1421,22 +1419,10 @@
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowSessionPanel}" Spacing="8">
               <StackPanel IsVisible="{Binding ShowSession}" Spacing="8">
-                <TextBlock Name="SessionNameLabel" Text="{Binding NameLabel}" Classes="muted" Margin="0,6,0,0" />
+                <TextBlock Name="SessionNameLabel" Text="Name" Classes="muted" Margin="0,6,0,0" />
                 <TextBox Name="NewSessionName" Text="{Binding Name}" />
-                <TextBlock Text="Run On" Classes="muted" Margin="0,6,0,0" />
-                <ComboBox Name="RunOn" ItemsSource="{Binding Targets}" SelectedItem="{Binding Target}" HorizontalAlignment="Stretch">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate>
-                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-                <StackPanel IsVisible="{Binding IsRemote}" Spacing="8">
-                  <TextBlock Text="Expected Result (optional)" Classes="muted" Margin="0,6,0,0" />
-                  <TextBox Text="{Binding ExpectedResult}" PlaceholderText="Expected result and how to check it" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="120" />
-                </StackPanel>
               </StackPanel>
-              <StackPanel IsVisible="{Binding ShowStartingFiles}" Spacing="4">
+              <StackPanel Spacing="4">
                 <TextBlock Text="Starting files" Classes="muted" Margin="0,6,0,0" />
                 <RadioButton GroupName="SessionStart" Content="Current Commit" IsChecked="{Binding UseCurrentCommit, Mode=TwoWay}" />
                 <RadioButton GroupName="SessionStart" Content="Current Files" IsChecked="{Binding UseCurrentFiles, Mode=TwoWay}" />
@@ -1444,7 +1430,7 @@
               <StackPanel IsVisible="{Binding ShowSession}" Spacing="8">
                 <TextBlock Text="When Done" Classes="muted" Margin="0,6,0,0" />
                 <WrapPanel>
-                  <RadioButton GroupName="SessionDone" Content="{Binding BringInText}" IsChecked="{Binding BringsIn, Mode=TwoWay}" Margin="0,0,16,0" />
+                  <RadioButton GroupName="SessionDone" Content="Bring Into Main" IsChecked="{Binding BringsIn, Mode=TwoWay}" Margin="0,0,16,0" />
                   <RadioButton GroupName="SessionDone" Content="Keep Separate" IsChecked="{Binding KeepsSeparate, Mode=TwoWay}" />
                 </WrapPanel>
               </StackPanel>
@@ -1469,7 +1455,6 @@
           <TextBlock DockPanel.Dock="Top" Text="{Binding Heading}" Classes="serif" FontSize="16" Margin="8,2,8,8" />
           <TextBlock DockPanel.Dock="Bottom" Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" Margin="8,6,8,0" />
           <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-           <StackPanel>
             <ItemsControl ItemsSource="{Binding Entries}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
@@ -1501,48 +1486,10 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Text="Delegated Tasks" Classes="muted" FontSize="11" IsVisible="{Binding HasTasks}" Margin="8,8,8,2" />
-            <ItemsControl Name="DelegatedTaskList" ItemsSource="{Binding Tasks}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <local:TouchButton Classes="flat session" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="8,5" Command="{Binding $parent[ItemsControl].DataContext.OpenTaskCommand}" CommandParameter="{Binding}">
-                    <TextBlock Text="{Binding Row}" TextWrapping="Wrap" FontSize="12" />
-                  </local:TouchButton>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-           </StackPanel>
           </ScrollViewer>
         </DockPanel>
       </Border>
     </Grid>
-
-    <Border Name="TaskDetailOverlay" Focusable="True" IsVisible="{Binding Sessions.HasTask}" Background="{DynamicResource Background}">
-      <Grid RowDefinitions="Auto,*,Auto" Margin="16" MaxWidth="720" DataContext="{Binding Sessions.OpenedTask}">
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-          <StackPanel Grid.Column="0" Spacing="2">
-            <TextBlock Text="{Binding Title, FallbackValue=''}" Classes="serif" FontSize="20" TextWrapping="Wrap" />
-            <TextBlock Text="{Binding Status, FallbackValue=''}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
-          </StackPanel>
-          <local:TouchButton Grid.Column="1" Content="Close" Command="{Binding CloseCommand}" Classes="flat" VerticalAlignment="Top" />
-        </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-          <local:SwarmTaskBodyView DataContext="{Binding Detail, FallbackValue={x:Null}}" Margin="0,4,0,8" />
-        </ScrollViewer>
-        <StackPanel Grid.Row="2" Spacing="4">
-          <TextBlock Text="{Binding Error, FallbackValue=''}" IsVisible="{Binding HasError, FallbackValue=False}" Classes="error" TextWrapping="Wrap" />
-          <TextBlock Text="{Binding Outcome, FallbackValue=''}" IsVisible="{Binding HasOutcome, FallbackValue=False}" Classes="muted" TextWrapping="Wrap" />
-          <WrapPanel Name="TaskActions">
-            <local:TouchButton Content="{Binding BringInText, FallbackValue=''}" Command="{Binding BringInCommand}" IsVisible="{Binding CanBringIn, FallbackValue=False}" Classes="primary" Margin="0,4,8,0" />
-            <local:TouchButton Content="Continue Here" Command="{Binding ContinueCommand}" IsVisible="{Binding CanContinue, FallbackValue=False}" Margin="0,4,8,0" />
-            <local:TouchButton Content="{Binding WhenDoneText, FallbackValue=''}" Classes="action" Classes.toggled="{Binding BringsIn, FallbackValue=False}" Command="{Binding ToggleWhenDoneCommand}" IsVisible="{Binding ShowWhenDone, FallbackValue=False}" ToolTip.Tip="Switch what happens once the task is done" Margin="0,4,8,0" />
-            <local:TouchButton Content="Retry Task" Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry, FallbackValue=False}" Margin="0,4,8,0" />
-            <local:TouchButton Content="Cancel Task" Command="{Binding CancelTaskCommand}" IsVisible="{Binding CanCancel, FallbackValue=False}" Classes="danger" Margin="0,4,8,0" />
-            <local:TouchButton Content="Discard Task" Command="{Binding DiscardCommand}" IsVisible="{Binding CanDiscard, FallbackValue=False}" Margin="0,4,8,0" />
-          </WrapPanel>
-        </StackPanel>
-      </Grid>
-    </Border>
 
     <Border Name="SessionDialogOverlay" IsVisible="{Binding Sessions.IsPrompting}" Background="{DynamicResource Scrim}">
       <Border Name="SessionDialogCard" Focusable="True" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="20" Padding="20" Margin="24" MaxWidth="420" VerticalAlignment="Center">
@@ -1615,10 +1562,6 @@
               <DataTemplate>
                 <Panel>
                   <TextBlock IsVisible="{Binding IsGroup}" Text="{Binding Text}" FontWeight="SemiBold" Margin="{Binding Indent}" TextTrimming="CharacterEllipsis" />
-                  <StackPanel IsVisible="{Binding IsTask}" Margin="{Binding Indent}">
-                    <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" FontSize="13" />
-                    <TextBlock Text="{Binding Detail}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
                   <StackPanel IsVisible="{Binding IsWorkspace}" Margin="{Binding Indent}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                       <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -1723,7 +1666,6 @@
           <local:TouchButton IsVisible="{Binding IsRenamingGroup}" Content="Rename" Command="{Binding ConfirmRenameGroupCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           <StackPanel IsVisible="{Binding IsStoppingWork}" Spacing="12">
             <TextBlock Text="Stop the work?" Classes="serif" FontSize="20" />
-            <TextBlock Text="{Binding StopNote}" IsVisible="{Binding HasStopNote}" Classes="muted" TextWrapping="Wrap" />
             <local:TouchButton Content="Stop" Command="{Binding ConfirmHaltCommand}" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
           </StackPanel>
           <StackPanel IsVisible="{Binding IsDeleting}" Spacing="12">

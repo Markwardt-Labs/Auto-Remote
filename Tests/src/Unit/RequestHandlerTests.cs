@@ -46,7 +46,6 @@ public sealed class RequestHandlerTests
 
     private readonly Mock<IWorkQueue> queue = new();
 
-    private readonly Mock<ISwarmService> swarm = new();
 
     private readonly Mock<ISideSessions> sideSessions = new();
 
@@ -82,13 +81,12 @@ public sealed class RequestHandlerTests
             return new WorkTicket(false, Task.FromResult(true));
         });
         queue.SetupGet(x => x.Waiting).Returns([]);
-        swarm.SetupGet(x => x.Delegations).Returns([]);
         sideRepository.SetupGet(x => x.BranchPrefix).Returns("auto-remote/session/");
         workspaces.Setup(x => x.Sides(It.IsAny<Guid?>())).Returns([]);
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
         versioning.Setup(x => x.Perform(It.IsAny<WorkspaceInfo>(), It.IsAny<bool>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>())).Returns((WorkspaceInfo _, bool _, Func<CancellationToken, Task> action, CancellationToken cancellation, bool _) => action(cancellation));
         finishedWork.Setup(x => x.List()).Returns([]);
-        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, swarm.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object, updates.Object);
+        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object, updates.Object);
     }
 
     [Fact]
@@ -341,55 +339,6 @@ public sealed class RequestHandlerTests
 
         Assert.Null(response.Error);
         prompts.Verify(x => x.Prompt(workspace.Id, "go", It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Theory]
-    [InlineData(RemoteCommand.Prompt)]
-    [InlineData(RemoteCommand.SetWorkspaceSettings)]
-    [InlineData(RemoteCommand.StartLoop)]
-    [InlineData(RemoteCommand.RunScript)]
-    [InlineData(RemoteCommand.UploadAttachment)]
-    [InlineData(RemoteCommand.GitCommit)]
-    [InlineData(RemoteCommand.GetGitDiff)]
-    [InlineData(RemoteCommand.DelegateTask)]
-    [InlineData(RemoteCommand.ContinueLimitPause)]
-    [InlineData(RemoteCommand.UpdateLoop)]
-    public async Task Handle_ADelegatedWorkspaceTakesNoWorkSettingsScriptsOrGit(RemoteCommand command)
-    {
-        swarm.Setup(x => x.IsDelegated(workspace.Id)).Returns(true);
-
-        RemoteResponse refused = await handler.Handle(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspace.Id, Text = "go" }, owner, CancellationToken.None);
-
-        Assert.Equal("This workspace runs a task delegated by another server, so it takes nothing else.", refused.Error);
-        prompts.VerifyNoOtherCalls();
-        scripts.VerifyNoOtherCalls();
-        git.VerifyNoOtherCalls();
-    }
-
-    [Fact]
-    public async Task Handle_ADelegatedWorkspaceShowsNoRepositoryWithoutRunningGit()
-    {
-        swarm.Setup(x => x.IsDelegated(workspace.Id)).Returns(true);
-
-        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GetGitStatus, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
-
-        Assert.False(response.Git?.IsRepo);
-        git.VerifyNoOtherCalls();
-    }
-
-    [Theory]
-    [InlineData(RemoteCommand.StopWorkspace)]
-    [InlineData(RemoteCommand.CancelWorkspace)]
-    [InlineData(RemoteCommand.CancelQueuedWork)]
-    public async Task Handle_StoppingADelegatedWorkspaceCancelsItsTaskSoTheSenderIsTold(RemoteCommand command)
-    {
-        swarm.Setup(x => x.IsDelegated(workspace.Id)).Returns(true);
-
-        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
-
-        Assert.Null(response.Error);
-        swarm.Verify(x => x.CancelByOwner(workspace.Id), Times.Once);
-        control.VerifyNoOtherCalls();
     }
 
     [Theory]
@@ -1452,20 +1401,5 @@ public sealed class RequestHandlerTests
         Assert.Contains("saved prompts [Mine] -> []", line);
         Assert.DoesNotContain("a long prompt", line);
         Assert.DoesNotContain("capability", line);
-    }
-
-    [Theory]
-    [InlineData("port it\nRun with capability: Max\nRun with effort: Low", "port it", AiCapability.Max, AiEffort.Low)]
-    [InlineData("port it\nRun with effort: High", "port it", AiCapability.Fast, AiEffort.High)]
-    [InlineData("port it", "port it", AiCapability.Fast, AiEffort.Medium)]
-    public async Task Handle_DelegateTask_GivesTheWorkerWhatWasChosenForItOrElseWhatTheWorkspaceIsSetTo(string instructions, string sent, AiCapability capability, AiEffort effort)
-    {
-        prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Capability = AiCapability.Fast, Effort = AiEffort.Medium });
-        SwarmTaskRequest? delegated = null;
-        swarm.Setup(x => x.Delegate(workspace.Id, It.IsAny<SwarmTaskRequest>(), It.IsAny<CancellationToken>())).Callback<Guid, SwarmTaskRequest, CancellationToken>((_, task, _) => delegated = task).Returns(Task.CompletedTask);
-
-        await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.DelegateTask, WorkspaceId = workspace.Id, Task = new SwarmTaskRequest { Title = "port", Instructions = instructions } }, owner, CancellationToken.None);
-
-        Assert.Equal((sent, capability, effort), (delegated!.Instructions, delegated.Capability, delegated.Effort));
     }
 }

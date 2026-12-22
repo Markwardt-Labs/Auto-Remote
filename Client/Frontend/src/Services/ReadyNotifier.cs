@@ -19,7 +19,7 @@ public interface IReadyNotifier
     void Clear(Guid workspaceId);
 
     /// <summary>
-    /// Shows a notification with a message of its own, such as that a task the user delegated ended; activating it is meant to open the workspace.
+    /// Shows a notification with a message of its own, such as that a workspace needs attention; activating it is meant to open the workspace.
     /// </summary>
     /// <param name="workspaceId">The workspace it is about.</param>
     /// <param name="message">What it says.</param>

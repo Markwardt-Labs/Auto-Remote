@@ -50,7 +50,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 _ = active!.ShowSessionChanges();
             }
         };
-        Sessions.Made += made => Await(made, false);
         ToggleUsageCommand = new AsyncCommand(_ =>
         {
             IsUsageOpen = !isUsageOpen;
@@ -92,8 +91,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                     MoveWorkspaceRequested?.Invoke(selected);
                 }
             },
-            () => CanChangeSelected);
-        BeginRenameCommand = new AsyncCommand(_ => BeginRename(selected), () => CanChangeSelected);
+            () => CanEditSelected);
+        BeginRenameCommand = new AsyncCommand(_ => BeginRename(selected), () => CanEditSelected);
         ConfirmRenameCommand = new AsyncCommand(_ => Rename());
         BeginDeleteCommand = new AsyncCommand(_ => BeginDelete(selected), () => CanEditSelected);
         ConfirmDeleteCommand = new AsyncCommand(_ => Delete());
@@ -184,20 +183,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private readonly HashSet<Guid> waiting = [];
 
-    private readonly Dictionary<Guid, WorkspaceDelegation> delegations = [];
-
-    private readonly List<SwarmTaskInfo> swarmTasks = [];
-
     // The entries of the activity the user was told need attention, each of which is told once.
     private readonly HashSet<Guid> attended = [];
-
-    private readonly HashSet<Guid> followed = [];
-
-    private readonly HashSet<Guid> held = [];
-
-    private bool refreshingSwarm;
-
-    private bool refreshSwarmAgain;
 
     private readonly Dictionary<Guid, WorkspaceViewModel> opened = [];
 
@@ -520,9 +507,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets a value indicating whether the button that turns the ready notification on and off shows: the app can notify, and the focused workspace has work that is not over, being busy, looping, having more to come by itself, waiting for the local AI or for tasks it delegated, or its notification is on.
+    /// Gets a value indicating whether the button that turns the ready notification on and off shows: the app can notify, and the focused workspace has work that is not over, being busy, looping, having more to come by itself, waiting for the local AI, or its notification is on.
     /// </summary>
-    public bool CanNotify => notifier is not null && active is { } view && (view.NotifyWhenReady || view.State != WorkspaceState.Ready || view.IsLooping || view.HasMoreToCome || HasTasksUnderWay(view.Workspace.Id));
+    public bool CanNotify => notifier is not null && active is { } view && (view.NotifyWhenReady || view.State != WorkspaceState.Ready || view.IsLooping || view.HasMoreToCome);
 
     /// <summary>
     /// Gets a value indicating whether the user is told once the work of the focused workspace is over.
@@ -563,21 +550,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether the focused workspace can be renamed or deleted: it is focused, shows its main session and is <see cref="WorkspaceState.Ready" />.
     /// </summary>
     public bool CanEditSelected => selected is not null && !IsSideSession && (active?.State ?? WorkspaceState.Ready) == WorkspaceState.Ready;
-
-    /// <summary>
-    /// Gets a value indicating whether the focused workspace can be renamed or moved: <see cref="CanEditSelected" />, and it runs no task another server delegated, which still lets it be deleted.
-    /// </summary>
-    public bool CanChangeSelected => CanEditSelected && active?.Delegation is null;
-
-    /// <summary>
-    /// Gets what stopping the work of a delegated workspace means, or <see langword="null" /> for any other workspace.
-    /// </summary>
-    public string? StopNote => active?.Delegation is { } task ? $"This cancels the task delegated by {task.From}, which is told." : null;
-
-    /// <summary>
-    /// Gets a value indicating whether <see cref="StopNote" /> has something to say.
-    /// </summary>
-    public bool HasStopNote => StopNote is not null;
 
     /// <summary>
     /// Gets a value indicating whether a workspace is focused.
@@ -641,8 +613,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 Raise(nameof(IsEditing));
                 Raise(nameof(IsHalting));
                 Raise(nameof(IsStoppingWork));
-                Raise(nameof(StopNote));
-                Raise(nameof(HasStopNote));
                 Raise(nameof(CancelEditText));
                 Raise(nameof(NeedsName));
             }
@@ -1040,13 +1010,10 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     }
 
     // A new session is switched to as soon as it is set up, unless the user went somewhere else in the meantime.
-    private void Await(WorkspaceInfo made, bool hasTask)
+    private void Await(WorkspaceInfo made)
     {
-        if (hasTask)
-        {
-            tasked.Add(made.Id);
-            keeper?.Hold(made.Id, made.Name);
-        }
+        tasked.Add(made.Id);
+        keeper?.Hold(made.Id, made.Name);
 
         if (selected is not null && made.Side?.ParentId == selected.Id)
         {
@@ -1101,7 +1068,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         rows.AddRange(mine.Select(session => Row(session, session.Side!.Title ?? session.Side.Name, session.Side)));
-        Sessions.Show(selected, rows, [.. swarmTasks.Where(task => task.WorkspaceId is { } owner && MainOf(owner) == selected.Id).OrderBy(task => task.CreatedAt)]);
+        Sessions.Show(selected, rows);
     }
 
     private ResourceBadge Badge(Guid workspace)
@@ -1182,29 +1149,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
             Selected = workspaces.FirstOrDefault(workspace => focus is { } id && workspace.Id == MainOf(id)) ?? (focusFirst ? Entries.FirstOrDefault(entry => entry.IsWorkspace)?.Workspace : null);
             IsDrawerOpen = Selected is null;
-            await RefreshSwarm();
         }
     }
-
-    /// <summary>
-    /// Says whether a drawer row offers to rename, move and delete what it shows, which a delegated task does not and nothing does for a guest.
-    /// </summary>
-    /// <param name="entry">The row.</param>
-    /// <returns><see langword="true" /> when it does.</returns>
-    public bool OffersActions(DrawerEntry entry) => CanManage && !entry.IsTask;
-
-    /// <summary>
-    /// Notifies the user when each of these tasks, delegated by hand from this client, ends.
-    /// </summary>
-    /// <param name="tasks">The tasks.</param>
-    public void Follow(IReadOnlyList<Guid> tasks)
-    {
-        followed.UnionWith(tasks);
-        _ = RefreshSwarm();
-    }
-
-    // The AI is told about a job whose remaining tasks wait on a lost one, so nothing of it is under way any more.
-    private bool IsUnderWay(SwarmTaskInfo task) => task.IsActive && !(task.State == SwarmTaskState.Waiting && swarmTasks.Any(other => other.JobId == task.JobId && other.State == SwarmTaskState.Lost));
 
     /// <summary>
     /// Stops following the server and lets go of everything the screen opened, once it is replaced for good.
@@ -1222,9 +1168,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         opened.Clear();
-        held.Clear();
-        followed.Clear();
-        Sessions.CloseTask();
         Usage.Dispose();
         Resources.Dispose();
     }
@@ -1235,7 +1178,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     {
         IsOffline = false;
         _ = Refresh();
-        _ = RefreshSwarm();
     }
 
     private void Receive(RemoteEvent remoteEvent)
@@ -1274,10 +1216,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 BuildEntries();
             }
         }
-        else if (remoteEvent.Kind == RemoteEventKind.SwarmChanged)
-        {
-            _ = RefreshSwarm();
-        }
         else if (remoteEvent.Kind == RemoteEventKind.QueueChanged)
         {
             waitingHeard[remoteEvent.WorkspaceId] = remoteEvent.Queue is not null;
@@ -1297,94 +1235,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private async Task RefreshSwarm()
-    {
-        if (IsGuest)
-        {
-            return;
-        }
-
-        if (refreshingSwarm)
-        {
-            refreshSwarmAgain = true;
-            return;
-        }
-
-        refreshingSwarm = true;
-
-        try
-        {
-            do
-            {
-                refreshSwarmAgain = false;
-                SwarmStatus? status;
-
-                try
-                {
-                    status = await connection.GetSwarm(CancellationToken.None);
-                }
-                catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
-                {
-                    return;
-                }
-
-                if (status is null)
-                {
-                    return;
-                }
-
-                foreach (SwarmTaskInfo task in status.Tasks.Where(task => !task.IsActive && followed.Contains(task.Id)))
-                {
-                    followed.Remove(task.Id);
-                    notifier?.Announce(task.WorkspaceId ?? Guid.Empty, $"Delegated task \"{task.Title}\": {task.State}");
-                }
-
-                swarmTasks.Clear();
-                swarmTasks.AddRange(status.Tasks.Where(task => !task.IsIncoming));
-                RaiseNotify();
-
-                foreach (Guid id in held.ToList())
-                {
-                    Recheck(id);
-                }
-
-                BuildEntries();
-            }
-            while (refreshSwarmAgain);
-        }
-        finally
-        {
-            refreshingSwarm = false;
-        }
-    }
-
-    // A wait for delegated tasks can end without anything happening in the workspace itself.
-    private void Recheck(Guid id)
-    {
-        List<SwarmTaskInfo> followedUp = [.. swarmTasks.Where(task => task.WorkspaceId == id && IsAwaited(task))];
-
-        if (followedUp.Count == 0)
-        {
-            held.Remove(id);
-
-            // Tasks that were all discarded lead to nothing, so nothing more would end the wait; ones that were brought in end it with the work that brought them in.
-            if (opened.TryGetValue(id, out WorkspaceViewModel? discarded) && discarded.State == WorkspaceState.Ready && !discarded.HasMoreToCome)
-            {
-                keeper?.Release(id);
-                discarded.NotifyWhenReady = false;
-            }
-        }
-        else if (followedUp.All(task => task.IsManual && task.State is SwarmTaskState.Failed or SwarmTaskState.Cancelled or SwarmTaskState.Lost) && opened.TryGetValue(id, out WorkspaceViewModel? view) && view.State == WorkspaceState.Ready && view.NotifyWhenReady && Workspace(id) is { } workspace)
-        {
-            // A task of the user that did not end well brings nothing in.
-            Conclude(view, workspace);
-        }
-    }
-
     private WorkspaceInfo? Workspace(Guid id) => workspaces.Concat(sideSessions).FirstOrDefault(known => known.Id == id);
-
-    // A task delegated by hand that is to stay separate leads to no work of the workspace.
-    private bool IsAwaited(SwarmTaskInfo task) => !task.IsManual || task.BringIn;
 
     private async Task Refresh()
     {
@@ -1559,17 +1410,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             Mark(waiting, id, waits);
         }
 
-        delegations.Clear();
-
-        foreach (WorkspaceDelegation delegation in catalog.Delegations)
-        {
-            delegations[delegation.WorkspaceId] = delegation;
-        }
-
         foreach ((Guid id, WorkspaceViewModel view) in opened)
         {
-            view.Delegation = delegations.GetValueOrDefault(id);
-
             if (Workspace(id) is { } known)
             {
                 view.ShowTracking(known.Tracking, known.Side?.Title);
@@ -1615,12 +1457,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             return existing;
         }
 
-        WorkspaceViewModel created = new(connection, workspace, layout, drafts, recorder, preferences)
-        {
-            Delegation = delegations.GetValueOrDefault(workspace.Id)
-        };
-        created.SessionMade += made => Await(made, true);
-        created.Delegated += Follow;
+        WorkspaceViewModel created = new(connection, workspace, layout, drafts, recorder, preferences);
+        created.SessionMade += Await;
         created.SessionNames = () => sideSessions.Where(session => session.Side!.ParentId == MainOf(workspace.Id)).Select(session => session.Side!.Name);
         // What was edited in main's settings applies to the session made next.
         created.SendOptions.PrepareMain = id => opened.TryGetValue(id, out WorkspaceViewModel? main) ? main.Settings.Apply() : Task.FromResult(true);
@@ -1628,11 +1466,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         created.Chat.PromptStarted += () => keeper?.Hold(workspace.Id, NameOf(workspace));
         created.Chat.PromptFailed += () =>
         {
-            if (held.Contains(workspace.Id))
-            {
-                created.NotifyWhenReady = true;
-            }
-            else if (!created.NotifyWhenReady)
+            if (!created.NotifyWhenReady)
             {
                 keeper?.Release(workspace.Id);
             }
@@ -1715,8 +1549,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     // Sessions and workspaces can be renamed while their view stays.
     private string NameOf(WorkspaceInfo workspace) => workspaces.Concat(sideSessions).FirstOrDefault(known => known.Id == workspace.Id)?.Name ?? workspace.Name;
 
-    private bool HasTasksUnderWay(Guid id) => swarmTasks.Any(task => task.WorkspaceId == id && IsAwaited(task) && IsUnderWay(task));
-
     // What is up next is read anew first: the server may not have told yet of what the work that just ended leads to, such as that it is tried again.
     private async Task Settle(WorkspaceViewModel view, WorkspaceInfo workspace, bool wasLong)
     {
@@ -1744,16 +1576,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     // Tells the user that the work they wait for is over, unless more of it is still to come.
     private void Conclude(WorkspaceViewModel view, WorkspaceInfo workspace)
     {
-        // While tasks delegated from the workspace are under way its work is not over, so the app stays kept alive and the user is told once it has dealt with them.
-        if (HasTasksUnderWay(workspace.Id))
-        {
-            held.Add(workspace.Id);
-            return;
-        }
-
-        held.Remove(workspace.Id);
-
-        // Nor is it while more is to come by itself, such as queued inputs, a retry or the next run of a loop, unless it is all held until resumed, or while work waits for the local AI.
+        // The work is not over while more is to come by itself, such as queued inputs, a retry or the next run of a loop, unless it is all held until resumed, or while work waits for the local AI.
         if (view.HasMoreToCome)
         {
             return;
@@ -1776,19 +1599,12 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         if (view.NotifyWhenReady)
         {
             view.NotifyWhenReady = false;
-            held.Remove(id);
             keeper?.Release(id);
             return;
         }
 
         keeper?.Hold(id, NameOf(view.Workspace));
         view.NotifyWhenReady = true;
-
-        // One that is ready while tasks it delegated are under way waits for them as if it had been waited for all along.
-        if (view.State == WorkspaceState.Ready && HasTasksUnderWay(id))
-        {
-            held.Add(id);
-        }
     }
 
     private void RaiseNotify()
@@ -1955,7 +1771,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
     private IEnumerable<WorkspaceInfo> Ordered(IEnumerable<WorkspaceInfo> listed) => listed.OrderByDescending(workspace => AnySession(workspace.Id, busy)).ThenByDescending(workspace => AnySession(workspace.Id, looping)).ThenByDescending(workspace => workspace.LastUpdated ?? DateTimeOffset.MinValue).ThenBy(workspace => workspace.Name, StringComparer.OrdinalIgnoreCase);
 
-    private DrawerEntry WorkspaceRow(WorkspaceInfo workspace, int depth) => new() { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), IsBusy = busy.Contains(workspace.Id), Resources = Badge(workspace.Id), DelegatedBy = delegations.GetValueOrDefault(workspace.Id)?.From };
+    private DrawerEntry WorkspaceRow(WorkspaceInfo workspace, int depth) => new() { Workspace = workspace, Depth = depth, IsWorking = AnySession(workspace.Id, busy), IsLooping = AnySession(workspace.Id, looping), IsQueued = AnySession(workspace.Id, waiting), IsBusy = busy.Contains(workspace.Id), Resources = Badge(workspace.Id) };
 
     private void BuildTopSections()
     {
@@ -2028,23 +1844,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
     }
 
-    // The task opens over the workspace it is listed under, whose session list holds it too.
-    private void ShowDelegated(SwarmTaskInfo task)
-    {
-        if (task.WorkspaceId is not { } owner)
-        {
-            return;
-        }
-
-        if (selected?.Id != MainOf(owner) && workspaces.FirstOrDefault(workspace => workspace.Id == MainOf(owner)) is { } main)
-        {
-            Selected = main;
-        }
-
-        IsDrawerOpen = false;
-        _ = Sessions.Open(task);
-    }
-
     private Task ShowTopRow(DrawerEntry? entry)
     {
         if (entry?.Workspace is { } workspace)
@@ -2083,11 +1882,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         foreach (WorkspaceInfo workspace in Ordered(workspaces.Where(workspace => Parent(workspace.GroupId) == parent && (!IsFiltering || showAll || Matches(workspace)))))
         {
             into.Add(WorkspaceRow(workspace, depth));
-
-            foreach (SwarmTaskInfo task in swarmTasks.Where(task => task.WorkspaceId is { } owner && MainOf(owner) == workspace.Id && (task.IsActive || task.State == SwarmTaskState.Lost)).OrderBy(task => task.CreatedAt))
-            {
-                into.Add(new DrawerEntry { DelegatedTask = task, Depth = depth + 1 });
-            }
         }
     }
 
@@ -2106,11 +1900,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             }
 
             ShowFocusedAsSelected();
-        }
-        else if (entry.DelegatedTask is { } task)
-        {
-            ShowFocusedAsSelected();
-            ShowDelegated(task);
         }
         else if (entry.Workspace is { } workspace)
         {

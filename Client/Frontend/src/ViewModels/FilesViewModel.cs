@@ -135,11 +135,6 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
     public event Action<string>? ScriptRequested;
 
     /// <summary>
-    /// Gets or sets a value indicating whether script and task files can be run, which they cannot in a workspace that runs a delegated task; it is set before the tree is first read.
-    /// </summary>
-    public bool RunsScripts { get; set; } = true;
-
-    /// <summary>
     /// Gets the git state of the workspace.
     /// </summary>
     public GitViewModel Git { get; }
@@ -700,7 +695,7 @@ internal sealed class FilesViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private bool CanRun(FileEntry entry) => RunsScripts && !entry.IsFolder && (entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".task", StringComparison.OrdinalIgnoreCase));
+    private bool CanRun(FileEntry entry) => !entry.IsFolder && (entry.Name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || entry.Name.EndsWith(".task", StringComparison.OrdinalIgnoreCase));
 
     private void Apply(IEnumerable<FileNode> nodes)
     {

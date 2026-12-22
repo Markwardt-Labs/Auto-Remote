@@ -11,13 +11,13 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
 
     private readonly ManualResetEventSlim release = new(true);
 
-    private SwarmTestServer server = null!;
+    private TestServer server = null!;
 
     private IServerConnection Connection => server.Connection;
 
     public async Task InitializeAsync()
     {
-        server = await SwarmTestServer.Start(temp.Path, "server", guestsNeedNoMachine: true);
+        server = await TestServer.Start(temp.Path, "server", guestsNeedNoMachine: true);
         server.Ai = Work;
     }
 
@@ -98,7 +98,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     private async Task<ChangeDetail> Until(TrackerClient client, Guid workspace, Guid change, Func<ChangeDetail, bool> ready)
     {
         ChangeDetail detail = null!;
-        await SwarmTestServer.Until(
+        await TestServer.Until(
             async () => ready(detail = (await client.Ok(RemoteCommand.GetChange, workspace, request => request with { ChangeId = change })).Change!),
             () => System.Threading.Tasks.Task.FromResult($"{detail.Summary.Status}, {detail.Error}, {detail.Work.Count} entries"));
         return detail;
@@ -194,7 +194,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         WorkspaceInfo started = await Connection.StartChange(workspace.Id, "add a greeting", CancellationToken.None);
 
         ChangeSummary listed = null!;
-        await SwarmTestServer.Until(async () => (listed = (await owner.Ok(RemoteCommand.ListChanges, workspace.Id, request => request)).Board!.Changes.SingleOrDefault()!) is { Status: ChangeStatus.Ready });
+        await TestServer.Until(async () => (listed = (await owner.Ok(RemoteCommand.ListChanges, workspace.Id, request => request)).Board!.Changes.SingleOrDefault()!) is { Status: ChangeStatus.Ready });
         ChangeDetail detail = await Until(owner, workspace.Id, listed.Id, change => change.Work.Count >= 2);
         Assert.Equal(started.Id, detail.SessionId);
         Assert.Equal("Owner", listed.Reporter.Name);

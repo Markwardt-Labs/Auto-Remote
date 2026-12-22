@@ -148,18 +148,6 @@ public sealed partial class HomeView : UserControl
             };
         }
 
-        if (this.FindControl<Border>("TaskDetailOverlay") is { } taskDetail)
-        {
-            // It takes the keyboard, so that Escape closes it.
-            taskDetail.PropertyChanged += (_, args) =>
-            {
-                if (args.Property == Visual.IsVisibleProperty && taskDetail.IsVisible)
-                {
-                    Avalonia.Threading.Dispatcher.UIThread.Post(() => taskDetail.Focus(), Avalonia.Threading.DispatcherPriority.Background);
-                }
-            };
-        }
-
         if (this.FindControl<Grid>("SessionList") is { } sessionList && this.FindControl<Border>("SessionCard") is { } card)
         {
             // Opening it leaves the keyboard nowhere, since the title is held back while it is clicked, and Escape has to reach it.
@@ -568,12 +556,6 @@ public sealed partial class HomeView : UserControl
             return false;
         }
 
-        if (key == Avalonia.Input.Key.Escape && home.Sessions.HasTask)
-        {
-            home.Sessions.CloseTask();
-            return true;
-        }
-
         if (key != Avalonia.Input.Key.Escape || !home.Sessions.IsOpen)
         {
             return false;
@@ -768,7 +750,7 @@ public sealed partial class HomeView : UserControl
     // A right click, the menu key or a held finger on a row of the drawer offers what can be done with what it shows.
     private void OnEntryMenuRequested(object? sender, Avalonia.Input.ContextRequestedEventArgs args)
     {
-        if (DataContext is not HomeViewModel home || args.Source is not Control { DataContext: DrawerEntry entry } source || !home.OffersActions(entry))
+        if (DataContext is not HomeViewModel home || args.Source is not Control { DataContext: DrawerEntry entry } source || !home.CanManage)
         {
             return;
         }

@@ -7,7 +7,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
     private readonly GitService git = new();
 
-    private SwarmTestServer server = null!;
+    private TestServer server = null!;
 
     private readonly List<ManualResetEventSlim> held = [];
 
@@ -20,7 +20,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         string dotnet = temp.Combine("fake-dotnet");
         // Scripts are run as "dotnet run --file <script>"; this one runs the script's lines with the shell.
         await Executable(dotnet, "#!/bin/sh\nexec /bin/sh \"$3\"\n");
-        server = await SwarmTestServer.Start(temp.Path, "server", dotnet);
+        server = await TestServer.Start(temp.Path, "server", dotnet);
         server.Ai = Work;
     }
 
@@ -115,25 +115,25 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
     private async Task<WorkspaceInfo> Side(Guid main, string name = "fix-login", SideSessionStart start = SideSessionStart.Files, string? task = null, bool bringIn = false)
     {
         WorkspaceInfo made = await Connection.CreateSideSession(main, name, start, task, bringIn, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Session(made.Id) is { Side.State: SideSessionState.Ready }, async () => string.Join("; ", (await Sessions()).Select(session => $"{session.Side!.State} {session.Side.Error}")));
+        await TestServer.Until(async () => await Session(made.Id) is { Side.State: SideSessionState.Ready }, async () => string.Join("; ", (await Sessions()).Select(session => $"{session.Side!.State} {session.Side.Error}")));
         return (await Session(made.Id))!;
     }
 
-    private async Task Idle(Guid id) => await SwarmTestServer.Until(async () => await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready);
+    private async Task Idle(Guid id) => await TestServer.Until(async () => await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready);
 
     private async Task<string> Chat(Guid id) => string.Join("\n", (await Connection.GetHistory(id, null, null, null, CancellationToken.None)).Messages.Select(message => message.Text));
 
     private async Task Say(Guid id, string text)
     {
         await Connection.Prompt(id, text, CancellationToken.None);
-        await SwarmTestServer.Until(async () => (await Chat(id)).Contains($"did: {text.Split(' ')[0]}") && await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready, () => Chat(id));
+        await TestServer.Until(async () => (await Chat(id)).Contains($"did: {text.Split(' ')[0]}") && await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready, () => Chat(id));
     }
 
     // How often main was given a request to integrate: each time it is sent, it shows in main's chat.
     private async Task<int> Requests(Guid main)
         => (await Connection.GetHistory(main, null, null, null, CancellationToken.None)).Messages.Count(message => message.Role == MessageRole.User && message.Text.StartsWith("Integrate the side session", StringComparison.Ordinal));
 
-    private async Task Requested(Guid main, int times) => await SwarmTestServer.Until(async () => await Requests(main) == times, async () => $"{await Requests(main)} requests");
+    private async Task Requested(Guid main, int times) => await TestServer.Until(async () => await Requests(main) == times, async () => $"{await Requests(main)} requests");
 
     // Main's AI is held on the request it was given until the test lets it end, and then says what it did without confirming it.
     private (Task<string> Requested, ManualResetEventSlim Release) HoldTheRequest(Func<FakePromptSession, FakePrompt, IEnumerable<PromptEvent>>? then = null)
@@ -150,7 +150,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         return (requested.Task.WaitAsync(TimeSpan.FromSeconds(15)), release);
     }
 
-    private async Task Gone(WorkspaceInfo side) => await SwarmTestServer.Until(async () => await Session(side.Id) is null, async () => $"{(await Session(side.Id))?.Side?.State} {(await Session(side.Id))?.Side?.Error}");
+    private async Task Gone(WorkspaceInfo side) => await TestServer.Until(async () => await Session(side.Id) is null, async () => $"{(await Session(side.Id))?.Side?.State} {(await Session(side.Id))?.Side?.Error}");
 
     private async Task<IReadOnlyList<ActivityEntry>> Activity(Guid id) => (await Connection.GetActivity(id, null, 100, CancellationToken.None)).Entries;
 
@@ -176,7 +176,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
     private async Task<IReadOnlyList<ChatMessage>> Messages(Guid id) => (await Connection.GetHistory(id, null, null, null, CancellationToken.None)).Messages;
 
     private async Task Answered(Guid main, Func<ChatMessage, bool> which, int count = 1)
-        => await SwarmTestServer.Until(async () => (await Messages(main)).Count(which) >= count && (await Sessions()).Count == 0, async () => string.Join("; ", (await Messages(main)).Select(message => message.Text)));
+        => await TestServer.Until(async () => (await Messages(main)).Count(which) >= count && (await Sessions()).Count == 0, async () => string.Join("; ", (await Messages(main)).Select(message => message.Text)));
 
     [Fact]
     public async Task ASpeculationAnswersInTheChatOfItsWorkspaceAndIsThenRemoved()
@@ -217,7 +217,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         await Connection.Speculate(workspace.Id, SideSessionStart.Commit, "first question", CancellationToken.None);
         await Connection.Speculate(workspace.Id, SideSessionStart.Files, "second question", CancellationToken.None);
-        await SwarmTestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }, { Side.State: SideSessionState.Ready }]);
+        await TestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }, { Side.State: SideSessionState.Ready }]);
         IReadOnlyList<WorkspaceInfo> sessions = await Sessions();
 
         Assert.All(sessions, session => Assert.Equal((true, "Speculation", workspace.Id), (session.Side!.IsSpeculation, session.Side.Name, session.Side.ParentId)));
@@ -249,10 +249,10 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
             return [new PromptMessageEvent { Text = "too late" }];
         };
         await Connection.Speculate(workspace.Id, SideSessionStart.Files, "slow question", CancellationToken.None);
-        await SwarmTestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }]);
+        await TestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }]);
         server.Ai = Work;
 
-        await server.Restart("server");
+        await server.Restart();
         release.Set();
         await Answered(workspace.Id, message => message.IsNotice);
 
@@ -380,7 +380,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         WorkspaceInfo side = await Side(workspace.Id, task: "write task.txt done after setup");
 
-        await SwarmTestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(side.Folder, "task.txt"))), async () => (await Session(side.Id))!.Side!.Error ?? "no task");
+        await TestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(side.Folder, "task.txt"))), async () => (await Session(side.Id))!.Side!.Error ?? "no task");
         Assert.Equal("key\n", await File.ReadAllTextAsync(Path.Combine(side.Folder, "prepared.txt")));
         Assert.Equal((null, null), ((await Session(side.Id))!.Side!.Error, (await Session(side.Id))!.Side!.UnsentTask));
         Assert.False(File.Exists(Path.Combine(folder, "prepared.txt")));
@@ -494,7 +494,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         await Connection.IntegrateSideSession(side.Id, CancellationToken.None);
 
-        await SwarmTestServer.Until(async () => await Session(side.Id) is null, async () => $"{(await Session(side.Id))?.Side?.State} {(await Session(side.Id))?.Side?.Error} {await Chat(workspace.Id)}");
+        await TestServer.Until(async () => await Session(side.Id) is null, async () => $"{(await Session(side.Id))?.Side?.State} {(await Session(side.Id))?.Side?.Error} {await Chat(workspace.Id)}");
         await Idle(workspace.Id);
         Assert.Equal([side.Folder, side.Folder + ".integration"], shared);
         Assert.Contains("side.txt", files);
@@ -534,7 +534,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         await Connection.IntegrateSideSession(side.Id, CancellationToken.None);
 
-        await SwarmTestServer.Until(async () => (await Session(side.Id))?.Side is { State: SideSessionState.Ready, Error: not null }, async () => $"{await Requests(workspace.Id)} requests");
+        await TestServer.Until(async () => (await Session(side.Id))?.Side is { State: SideSessionState.Ready, Error: not null }, async () => $"{await Requests(workspace.Id)} requests");
         await Idle(workspace.Id);
         await Task.Delay(600);
         Assert.Equal(2, await Requests(workspace.Id));
@@ -542,7 +542,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         Assert.Equal((false, "Needs attention: it was not brought in. Bringing it in was not confirmed."), (given.IntegrateWhenFinished, given.Error));
         Assert.True(File.Exists(Path.Combine(side.Folder, "side.txt")));
         Assert.False(Directory.Exists(side.Folder + ".integration"));
-        await SwarmTestServer.Until(() => Task.FromResult(Main(folder).SharedFolders.Count == 0));
+        await TestServer.Until(() => Task.FromResult(Main(folder).SharedFolders.Count == 0));
         Assert.Contains(await Activity(workspace.Id), entry => entry is { Source: ActivitySource.BringIn, NeedsAttention: true, Commit: null });
         Assert.False((await Connection.GetAgenda(workspace.Id, CancellationToken.None)).IsStopped);
 
@@ -562,12 +562,12 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         await Connection.IntegrateSideSession(side.Id, CancellationToken.None);
 
-        await SwarmTestServer.Until(async () => (await Session(side.Id))?.Side is { State: SideSessionState.Ready, Error: not null });
+        await TestServer.Until(async () => (await Session(side.Id))?.Side is { State: SideSessionState.Ready, Error: not null });
         await Idle(workspace.Id);
         await Task.Delay(400);
         Assert.Equal(1, await Requests(workspace.Id));
         Assert.Contains("The two designs cannot be combined.", (await Session(side.Id))!.Side!.Error);
-        await SwarmTestServer.Until(async () => (await Activity(workspace.Id)).Any(entry => entry is { Source: ActivitySource.BringIn, Outcome: ActivityOutcome.Unfinished, NeedsAttention: true, Reason: "The two designs cannot be combined." }));
+        await TestServer.Until(async () => (await Activity(workspace.Id)).Any(entry => entry is { Source: ActivitySource.BringIn, Outcome: ActivityOutcome.Unfinished, NeedsAttention: true, Reason: "The two designs cannot be combined." }));
     }
 
     [Fact]
@@ -583,7 +583,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         await Gone(made);
         await Idle(workspace.Id);
-        await SwarmTestServer.Until(async () => (await Activity(workspace.Id)).Any(entry => entry is { Source: ActivitySource.BringIn, Outcome: ActivityOutcome.Done, Commit: not null }), async () => string.Join("; ", (await Activity(workspace.Id)).Select(entry => $"{entry.Title} {entry.Outcome} {entry.Commit} {entry.CommitError}")));
+        await TestServer.Until(async () => (await Activity(workspace.Id)).Any(entry => entry is { Source: ActivitySource.BringIn, Outcome: ActivityOutcome.Done, Commit: not null }), async () => string.Join("; ", (await Activity(workspace.Id)).Select(entry => $"{entry.Title} {entry.Outcome} {entry.Commit} {entry.CommitError}")));
         Assert.Equal("made by the task\n", await File.ReadAllTextAsync(Path.Combine(folder, "task.txt")));
         Assert.Equal(1, await Requests(workspace.Id));
         Assert.Equal("2", await Git(folder, "rev-list", "--count", "HEAD"));
@@ -617,7 +617,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         await Connection.Prompt(workspace.Id, "long work", CancellationToken.None);
         await Connection.IntegrateSideSession(side.Id, CancellationToken.None);
         AgendaItem? waiting = null;
-        await SwarmTestServer.Until(async () => (waiting = (await Connection.GetAgenda(workspace.Id, CancellationToken.None)).Items.SingleOrDefault(item => item.Kind == AgendaKind.BringIn)) is not null);
+        await TestServer.Until(async () => (waiting = (await Connection.GetAgenda(workspace.Id, CancellationToken.None)).Items.SingleOrDefault(item => item.Kind == AgendaKind.BringIn)) is not null);
         Assert.Equal((side.Id, "Bring in fix-login", true), (waiting!.Id, waiting.Title, waiting.AutoCommit));
         // It has a turn of its own, so it does not join the work under way.
         await Task.Delay(400);
@@ -647,7 +647,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         await Connection.CancelIntegration(side.Id, CancellationToken.None);
 
         Assert.Equal(SideSessionState.Ready, (await Session(side.Id))!.Side!.State);
-        await SwarmTestServer.Until(() => Task.FromResult(Main(folder).SharedFolders.Count == 0));
+        await TestServer.Until(() => Task.FromResult(Main(folder).SharedFolders.Count == 0));
         Assert.False(Directory.Exists(side.Folder + ".integration"));
         string late = Use(Main(folder), "finish_integration", new { integration_id = id });
         Assert.Contains("Nothing was removed", late);
@@ -819,7 +819,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         };
 
         await Connection.IntegrateSideSession(side.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Session(side.Id) is null);
+        await TestServer.Until(async () => await Session(side.Id) is null);
         await Idle(workspace.Id);
 
         Assert.True(before);
@@ -835,7 +835,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         // Git runs this as it makes the files of the session, which holds the making open.
         await Executable(Path.Combine(folder, ".git", "hooks", "post-checkout"), "#!/bin/sh\nsleep 2\n");
         Task<WorkspaceInfo> creating = Connection.CreateSideSession(workspace.Id, "slow", SideSessionStart.Files, "write never.txt never", false, CancellationToken.None);
-        await SwarmTestServer.Until(async () => (await Sessions()).Count == 1);
+        await TestServer.Until(async () => (await Sessions()).Count == 1);
         WorkspaceInfo made = (await Sessions())[0];
 
         await Connection.DeleteSideSession(made.Id, CancellationToken.None);
@@ -925,7 +925,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
             return CopyAndFinish(session, prompt);
         };
 
-        await server.Restart("server");
+        await server.Restart();
 
         // What the AI of the server that is gone still does reaches nobody.
         release.Set();
@@ -937,7 +937,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         Assert.True(File.Exists(Path.Combine(folder, "side.txt")));
         Assert.Equal(2, await Requests(workspace.Id));
         // It stays the same piece of work, whose AI is told to look at what is there already.
-        await SwarmTestServer.Until(async () => (await Activity(workspace.Id)).Where(entry => entry.Source == ActivitySource.BringIn).Select(entry => entry.Outcome).SequenceEqual([ActivityOutcome.Done]), async () => string.Join("; ", (await Activity(workspace.Id)).Select(entry => $"{entry.Title} {entry.Outcome} {entry.Reason}")));
+        await TestServer.Until(async () => (await Activity(workspace.Id)).Where(entry => entry.Source == ActivitySource.BringIn).Select(entry => entry.Outcome).SequenceEqual([ActivityOutcome.Done]), async () => string.Join("; ", (await Activity(workspace.Id)).Select(entry => $"{entry.Title} {entry.Outcome} {entry.Reason}")));
         string[] asked = AiGot("Integrate the side session");
         Assert.DoesNotContain("The server restarted", asked[0]);
         Assert.Contains("The server restarted while you were bringing this in. Check what is already here", asked[^1]);
@@ -993,7 +993,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         await Assert.ThrowsAsync<RemoteException>(() => Connection.Prompt(side.Id, "write x.txt y", CancellationToken.None));
         Assert.Equal(SideSessionState.Creating, (await Session(side.Id))!.Side!.State);
 
-        await server.Restart("server");
+        await server.Restart();
 
         Assert.Empty(await Sessions());
         await NothingIsLeft(folder, side);

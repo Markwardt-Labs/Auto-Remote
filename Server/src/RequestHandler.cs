@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISwarmService swarm, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null, IChangeBoard? board = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null, IChangeBoard? board = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -50,13 +50,6 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     private bool guestKeysWithoutIsolation;
 
     private string? publicAddress;
-
-    // A delegated task runs code another server sent, under permissions its sender was given, so its workspace takes nothing else: no further prompts or settings, and no git, which would run whatever configuration the AI wrote into a repository it made there.
-    private readonly HashSet<RemoteCommand> refusedWhenDelegated =
-    [
-        RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.SetAutoCommit, RemoteCommand.MoveQueuedInput, RemoteCommand.PauseWorkspace, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.SetBringInCommit, RemoteCommand.UploadAttachment, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.SetWorkspaceSettings, RemoteCommand.GenerateCommitMessage, RemoteCommand.RunScript, RemoteCommand.DelegateTask,
-        RemoteCommand.GetGitChanges, RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitSetIdentity
-    ];
 
     // What would start work or git while an update waits for everything to pause.
     private readonly HashSet<RemoteCommand> refusedWhileUpdating =
@@ -133,13 +126,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             await updates.Open(config.DataFolder, cancellation);
         }
 
-        await swarm.Open(config, cancellation);
         await sideSessions.Open(config, cancellation);
         await integrations.Open(cancellation);
         journal.Open(config.DataFolder);
         // Before any restored work starts, so work that is to be committed is.
         await followUps.Open(config.DataFolder, cancellation);
-        await swarm.Automate();
         await loops.Open(config.DataFolder, cancellation);
         // Only now, so a request to integrate that was restored with the queue is taken out before it can be sent.
         queue.Resume();
@@ -361,25 +352,6 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             throw new RequestException("The server is updating.");
         }
 
-        if (request.WorkspaceId is { } target && swarm.IsDelegated(target))
-        {
-            if (refusedWhenDelegated.Contains(request.Command))
-            {
-                throw new RequestException("This workspace runs a task delegated by another server, so it takes nothing else.");
-            }
-
-            if (request.Command == RemoteCommand.GetGitStatus)
-            {
-                return new RemoteResponse { Id = 0, Git = new GitStatus { IsRepo = false } };
-            }
-
-            if (request.Command is RemoteCommand.StopWorkspace or RemoteCommand.CancelWorkspace)
-            {
-                await swarm.CancelByOwner(target);
-                return new RemoteResponse { Id = 0 };
-            }
-        }
-
         if (request.WorkspaceId is { } sessionId && workspaces.GetSide(sessionId) is { } side)
         {
             // A session that is being set up, integrated or removed is closed to everything but getting out of that.
@@ -429,7 +401,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             throw new RequestException("The side session no longer exists.");
         }
 
-        if (request.WorkspaceId is { } trackedId && (gitActions.Contains(request.Command) || gitReads.Contains(request.Command) || request.Command is RemoteCommand.GetGitStatus or RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop or RemoteCommand.DelegateTask or RemoteCommand.CreateSideSession or RemoteCommand.Speculate or RemoteCommand.IntegrateSideSession))
+        if (request.WorkspaceId is { } trackedId && (gitActions.Contains(request.Command) || gitReads.Contains(request.Command) || request.Command is RemoteCommand.GetGitStatus or RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop or RemoteCommand.CreateSideSession or RemoteCommand.Speculate or RemoteCommand.IntegrateSideSession))
         {
             WorkspaceInfo tracked = await workspaces.Get(trackedId, cancellation);
 
@@ -463,7 +435,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     return new RemoteResponse { Id = 0, GitHistory = await changes.History(trackedId, request.Skip ?? 0, Math.Clamp(request.Limit ?? 30, 1, 200), cancellation) };
                 }
 
-                if (request.Command is RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop or RemoteCommand.DelegateTask && tracked.Side is null)
+                if (request.Command is RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop && tracked.Side is null)
                 {
                     throw new RequestException("Start a change to give the AI work in this workspace.");
                 }
@@ -516,7 +488,6 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, Workspace = await sideSessions.Rename(RequireWorkspace(request), Require(request.Name, "name"), cancellation) };
             case RemoteCommand.DeleteSideSession:
                 Guid removed = RequireWorkspace(request);
-                await swarm.Forget(removed);
                 await sideSessions.Delete(removed);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.IntegrateSideSession:
@@ -656,14 +627,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await workspaces.RequireDeletable(deleting.Id, request.DeleteFolder && !wasIsolated, cancellation);
                 await integrations.Forget(deleting.Id);
 
-                foreach ((Guid session, StoredSideSession _) in workspaces.Sides(deleting.Id))
-                {
-                    await swarm.Forget(session);
-                }
-
                 await sideSessions.DeleteAll(deleting.Id);
                 watcher.Forget(deleting.Id);
-                await swarm.Forget(deleting.Id);
                 await queue.Cancel(deleting.Id);
                 await loops.Cancel(deleting.Id);
                 // The machine goes first: when it cannot be deleted the workspace stays, rather than leaving a machine nothing knows of.
@@ -856,48 +821,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.GetErrors:
                 return new RemoteResponse { Id = 0, Errors = await errors.List(RequireWorkspace(request), cancellation) };
-            case RemoteCommand.GetSwarm:
-                return await Swarm(() => Task.CompletedTask, cancellation);
-            case RemoteCommand.SetSwarm:
-                return await Swarm(() => swarm.SetServer(request.SwarmServer ?? throw new RequestException("The request needs swarm settings.")), cancellation);
-            case RemoteCommand.SetSwarmPeer:
-                return await Swarm(() => swarm.SetPeer(request.SwarmPeer ?? throw new RequestException("The request needs a paired server.")), cancellation);
-            case RemoteCommand.RevokeSwarmPeer:
-                return await Swarm(() => swarm.Revoke(Require(request.PeerId, "peer")), cancellation);
-            case RemoteCommand.CreatePairingCode:
-                return await Swarm(() =>
-                {
-                    swarm.CreateCode();
-                    return Task.CompletedTask;
-                }, cancellation);
-            case RemoteCommand.PairWithCode:
-                return await Swarm(async () => await swarm.PairWithCode(Require(request.Address, "address"), Require(request.Code, "code"), cancellation), cancellation);
-            case RemoteCommand.WriteDriveInvitation:
-                return await Swarm(async () => await swarm.WriteInvitation(cancellation), cancellation);
-            case RemoteCommand.ConfirmDrivePairing:
-                return await Swarm(() => swarm.ConfirmDrivePairing(Require(request.PeerId, "peer"), cancellation), cancellation);
-            case RemoteCommand.SyncDrive:
-                return await Swarm(async () => await swarm.SyncDrive(cancellation), cancellation);
-            case RemoteCommand.DelegateTask:
-                RequireNotIsolated(RequireWorkspace(request));
-                return await Swarm(async () => await swarm.Delegate(RequireWorkspace(request), await Chosen(RequireWorkspace(request), request.Task ?? throw new RequestException("The request needs a task."), cancellation), cancellation), cancellation);
-            case RemoteCommand.GetSwarmTask:
-                return new RemoteResponse { Id = 0, SwarmTask = await swarm.Detail(RequireTask(request), cancellation) };
-            case RemoteCommand.CancelSwarmTask:
-                return await Swarm(() => swarm.Cancel(RequireTask(request)), cancellation);
-            case RemoteCommand.RetrySwarmTask:
-                return await Swarm(() => swarm.Retry(RequireTask(request), cancellation), cancellation);
-            case RemoteCommand.BringInSwarmTask:
-                return await Swarm(async () => await swarm.BringIn(RequireTask(request)), cancellation);
-            case RemoteCommand.SetSwarmTaskBringIn:
-                return await Swarm(() => swarm.SetBringIn(RequireTask(request), request.Enabled ?? throw new RequestException("The request needs enabled.")), cancellation);
-            case RemoteCommand.ContinueSwarmTask:
-                return new RemoteResponse { Id = 0, Workspace = await swarm.Continue(RequireTask(request), request.Name, cancellation) };
             case RemoteCommand.SetBringInCommit:
                 await SetBringInCommit(RequireWorkspace(request), request.InputId ?? throw new RequestException("The request needs what is brought in."), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation);
                 return new RemoteResponse { Id = 0 };
-            case RemoteCommand.DiscardSwarmTask:
-                return await Swarm(() => swarm.Discard(RequireTask(request), cancellation), cancellation);
             case RemoteCommand.GetQueuedWork:
                 await workspaces.Get(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, Queue = queue.Get(RequireWorkspace(request)) };
@@ -1154,60 +1080,21 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         return new RemoteResponse { Id = 0, Queue = ticket.Queued ? queue.Get(id) : null };
     }
 
-    // What waits to be brought into a workspace is a side session of it or the result of a task it delegated.
     private async Task SetBringInCommit(Guid workspaceId, Guid id, bool commit, CancellationToken cancellation)
     {
         await workspaces.Get(workspaceId, cancellation);
 
-        if (workspaces.Sides(workspaceId).Any(entry => entry.Id == id))
+        if (!workspaces.Sides(workspaceId).Any(entry => entry.Id == id))
         {
-            await integrations.SetCommit(id, commit);
-        }
-        else
-        {
-            await swarm.SetBringInCommit(workspaceId, id, commit);
-        }
-    }
-
-    private async Task<RemoteResponse> Swarm(Func<Task<string?>> action, CancellationToken cancellation)
-    {
-        string? report = await action();
-        return new RemoteResponse { Id = 0, Swarm = await swarm.Status(report, cancellation) };
-    }
-
-    private Task<RemoteResponse> Swarm(Func<Task> action, CancellationToken cancellation) => Swarm(async () =>
-    {
-        await action();
-        return (string?)null;
-    }, cancellation);
-
-    // A task sent from the message box carries what was chosen for it as lines at the end of its instructions, which would end up in the middle of what the worker is told.
-    private async Task<SwarmTaskRequest> Chosen(Guid id, SwarmTaskRequest task, CancellationToken cancellation)
-    {
-        RunChoice choice = RunChoice.Of(task.Instructions);
-
-        if (choice != RunChoice.Default)
-        {
-            (string body, string files) = PromptPart.Split(task.Instructions);
-            task = task with { Instructions = PromptPart.Attach(body, string.Join('\n', files.Split('\n').Where(line => !RunChoice.IsLine(line)))) };
+            throw new RequestException("Nothing with that identifier waits to be brought in.");
         }
 
-        WorkspaceSettings? settings = (choice.Capability ?? task.Capability) is null || (choice.Effort ?? task.Effort) is null ? await prompts.GetSettings(id, cancellation) : null;
-        return task with { Capability = choice.Capability ?? task.Capability ?? settings?.Capability, Effort = choice.Effort ?? task.Effort ?? settings?.Effort };
+        await integrations.SetCommit(id, commit);
     }
-
-    private Guid RequireTask(RemoteRequest request) => request.TaskId ?? throw new RequestException("The request needs a task.");
 
     private async Task<QueueStatus?> CancelQueued(Guid id, bool keep, CancellationToken cancellation)
     {
         await workspaces.Get(id, cancellation);
-
-        if (swarm.IsDelegated(id))
-        {
-            QueueStatus? waiting = queue.Get(id);
-            await swarm.CancelByOwner(id);
-            return waiting;
-        }
 
         // Given up first, so no queued input is sent in the place of the work that is cancelled.
         if (queue.Get(id) is not null)
@@ -1513,7 +1400,6 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         Note("sandbox", before.IsSandboxed, after.IsSandboxed);
         Note("web", before.IsWebAllowed, after.IsWebAllowed);
         Note("images", before.IsImageGenerationAllowed, after.IsImageGenerationAllowed);
-        Note("delegation", before.IsDelegationAllowed, after.IsDelegationAllowed);
         Note("instructions", before.Instructions ?? string.Empty, after.Instructions ?? string.Empty);
         Note("status interval", before.StatusMinutes, after.StatusMinutes);
         // Their texts can be long, so the log names them.
@@ -1544,7 +1430,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         WorkspaceCatalog catalog = await workspaces.List(cancellation);
         List<WorkspaceInfo> all = [.. catalog.Workspaces, .. catalog.Sessions];
         IReadOnlyList<FinishedWorkspace> done = [.. finishedWork.List().Where(entry => catalog.Workspaces.Any(workspace => workspace.Id == entry.WorkspaceId))];
-        return catalog with { Finished = done, Looping = [.. all.Where(workspace => loops.Get(workspace.Id) is not null).Select(workspace => workspace.Id)], Busy = [.. all.Where(workspace => activity.Get(workspace.Id) != WorkspaceState.Ready).Select(workspace => workspace.Id)], Queued = queue.Waiting, Delegations = swarm.Delegations };
+        return catalog with { Finished = done, Looping = [.. all.Where(workspace => loops.Get(workspace.Id) is not null).Select(workspace => workspace.Id)], Busy = [.. all.Where(workspace => activity.Get(workspace.Id) != WorkspaceState.Ready).Select(workspace => workspace.Id)], Queued = queue.Waiting };
     }
 
     private Guid RequireWorkspace(RemoteRequest request) => request.WorkspaceId ?? throw new RequestException("The request needs a workspace.");
@@ -1553,7 +1439,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     {
         if (workspaces.GetIsolated(id) is not null)
         {
-            throw new RequestException("An isolated workspace cannot be renamed, moved or delegate tasks.");
+            throw new RequestException("An isolated workspace cannot be renamed or moved.");
         }
     }
 

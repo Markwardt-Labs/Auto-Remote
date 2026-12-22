@@ -27,14 +27,12 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.RenameWorkspace)]
     [InlineData(RemoteCommand.ListFolders)]
     [InlineData(RemoteCommand.UpdateServer)]
-    [InlineData(RemoteCommand.GetSwarm)]
     [InlineData(RemoteCommand.CreateGuestKey)]
     [InlineData(RemoteCommand.ListGuestKeys)]
     [InlineData(RemoteCommand.RevokeGuestKey)]
     [InlineData(RemoteCommand.GetResources)]
     [InlineData(RemoteCommand.SetTracking)]
     [InlineData(RemoteCommand.GitSetIdentity)]
-    [InlineData(RemoteCommand.DelegateTask)]
     [InlineData(RemoteCommand.MakeIsolated)]
     [InlineData(RemoteCommand.ResetToSnapshot)]
     [InlineData(RemoteCommand.SetGitCredential)]
@@ -71,8 +69,7 @@ public sealed class GuestPermissionsTests
             Busy = [workspaceId, other],
             Looping = [other],
             Queued = [workspaceId],
-            Finished = [new FinishedWorkspace { WorkspaceId = other, At = DateTimeOffset.UtcNow }, new FinishedWorkspace { WorkspaceId = workspaceId, At = DateTimeOffset.UtcNow }],
-            Delegations = [new WorkspaceDelegation { WorkspaceId = other, From = "x", Title = "t" }]
+            Finished = [new FinishedWorkspace { WorkspaceId = other, At = DateTimeOffset.UtcNow }, new FinishedWorkspace { WorkspaceId = workspaceId, At = DateTimeOffset.UtcNow }]
         };
 
         WorkspaceCatalog narrowed = permissions.Narrow(catalog, workspaceId);
@@ -86,7 +83,6 @@ public sealed class GuestPermissionsTests
         Assert.Empty(narrowed.Looping);
         Assert.Equal([workspaceId], narrowed.Queued);
         Assert.Equal(workspaceId, Assert.Single(narrowed.Finished).WorkspaceId);
-        Assert.Empty(narrowed.Delegations);
         Assert.True(narrowed.IsSandboxPartial);
     }
 
@@ -95,7 +91,7 @@ public sealed class GuestPermissionsTests
     {
         Assert.True(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = workspaceId }, workspaceId));
         Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = Guid.NewGuid() }, workspaceId));
-        Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.SwarmChanged, WorkspaceId = Guid.Empty }, workspaceId));
+        Assert.False(permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = Guid.Empty }, workspaceId));
     }
 
     [Theory]

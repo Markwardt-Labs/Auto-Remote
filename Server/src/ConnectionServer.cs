@@ -25,7 +25,7 @@ internal interface IConnectionServer
 }
 
 /// <inheritdoc />
-internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IPeerListener? peers = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IChangeBoard? board = null) : IConnectionServer
+internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IChangeBoard? board = null) : IConnectionServer
 {
     private readonly TimeSpan timeout = TimeSpan.FromSeconds(5);
 
@@ -111,23 +111,11 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                     HandshakeOutcome.Guest => $"Accepted guest {remote}",
                     HandshakeOutcome.Public => $"Accepted {remote} through public access",
                     HandshakeOutcome.NotPublic => $"Refused {remote}: public access not given",
-                    HandshakeOutcome.Peer => $"Swarm connection from {remote}",
                     HandshakeOutcome.WrongKey => $"Refused {remote}: wrong key",
                     HandshakeOutcome.Throttled => $"Refused {remote}: too many wrong keys from its address, connection closed without a reply",
                     HandshakeOutcome.TimedOut => $"Refused {remote}: no handshake line within {timeout.TotalSeconds:0} seconds, connection closed without a reply",
                     _ => $"Refused {remote}: the connection closed or sent something that is not a handshake line"
                 });
-
-                if (outcome == HandshakeOutcome.Peer && peers is not null)
-                {
-                    await peers.Serve(channels.Create(stream), length =>
-                    {
-                        if (stream is WebSocketLineStream lines)
-                        {
-                            lines.MaxMessageLength = length;
-                        }
-                    }, remote, cancellation);
-                }
 
                 IDisposable? admission = null;
 

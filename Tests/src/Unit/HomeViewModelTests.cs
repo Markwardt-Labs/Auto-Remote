@@ -1006,21 +1006,19 @@ public sealed class HomeViewModelTests
     }
 
     [Fact]
-    public async Task ADrawerRow_OffersActionsAsFarAsItsWorkspaceAllows()
+    public async Task ADrawerRow_AllowsAsMuchAsItsWorkspaceDoes()
     {
         await model.Start();
         DrawerEntry idle = model.Entries.First(entry => entry.Workspace == second);
         State(second, WorkspaceState.Working);
         DrawerEntry busy = model.Entries.First(entry => entry.Workspace == second);
 
-        Assert.Equal((true, true, true, true), (model.OffersActions(idle), idle.ShowRename, idle.CanRename, idle.CanDelete));
+        Assert.Equal((true, true, true, true), (model.CanManage, idle.ShowRename, idle.CanRename, idle.CanDelete));
         Assert.Equal((false, false), (busy.CanRename, busy.CanDelete));
         Assert.False((idle with { Workspace = second with { IsIsolated = true } }).ShowRename);
-        Assert.Equal((false, true), ((idle with { DelegatedBy = "there" }).CanRename, (idle with { DelegatedBy = "there" }).CanDelete));
-        Assert.False(model.OffersActions(new DrawerEntry { DelegatedTask = new SwarmTaskInfo { Id = Guid.NewGuid(), JobId = Guid.NewGuid(), Title = "t", State = SwarmTaskState.Running } }));
 
         connection.SetupGet(x => x.Guest).Returns(new GuestIdentity { WorkspaceId = first.Id, WorkspaceName = "a", Label = "g" });
-        Assert.False(model.OffersActions(idle));
+        Assert.False(model.CanManage);
     }
 
     [Fact]

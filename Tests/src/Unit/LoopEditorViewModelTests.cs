@@ -9,7 +9,7 @@ public sealed class LoopEditorViewModelTests
         connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         git = new GitViewModel(connection.Object, workspace.Id);
-        listing = new PromptCombinerViewModel(new PromptPickerViewModel(connection.Object, workspace.Id, _ => Task.CompletedTask, _ => Task.CompletedTask), () => true);
+        listing = new PromptCombinerViewModel(new PromptPickerViewModel(connection.Object, workspace.Id, _ => Task.CompletedTask, _ => Task.CompletedTask));
         editor = new LoopEditorViewModel(connection.Object, workspace, git, () => running, () => next, listing);
         running = Loop(new LoopSettings { Prompt = "check it", IntervalSeconds = 600, Condition = LoopCondition.Runs, Runs = 8, AutoCommit = true });
     }

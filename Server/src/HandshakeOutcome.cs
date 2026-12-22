@@ -21,11 +21,6 @@ internal enum HandshakeOutcome
     Invalid,
 
     /// <summary>
-    /// The client is a paired server, which sends no key and gets only the exchange of signed packages.
-    /// </summary>
-    Peer,
-
-    /// <summary>
     /// A guest key was accepted.
     /// </summary>
     Guest,

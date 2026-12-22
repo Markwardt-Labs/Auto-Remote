@@ -22,14 +22,9 @@ public enum ActivitySource
     Loop,
 
     /// <summary>
-    /// Bringing in the work of side sessions or delegated tasks.
+    /// Bringing in the work of side sessions.
     /// </summary>
     BringIn,
-
-    /// <summary>
-    /// The results of tasks the AI delegated.
-    /// </summary>
-    DelegatedResults,
 
     /// <summary>
     /// No work: what runs by itself was paused automatically.

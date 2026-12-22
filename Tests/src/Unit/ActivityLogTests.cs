@@ -88,6 +88,21 @@ public sealed class ActivityLogTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_KeepsTheActivityThatNamesASourceOnlyAnEarlierReleaseHad()
+    {
+        log.Add(id, Entry("results"));
+        await Read(log);
+        string file = Assert.Single(Directory.GetFiles(temp.Combine("activity")));
+        await File.WriteAllTextAsync(file, (await File.ReadAllTextAsync(file)).Replace("\"Queue\"", "\"DelegatedResults\""));
+        ActivityLog restarted = new(events.Object);
+        restarted.Open(temp.Path);
+
+        ActivityEntry read = Assert.Single((await Read(restarted)).Entries);
+
+        Assert.Equal(("results", ActivitySource.BringIn), (read.Title, read.Source));
+    }
+
+    [Fact]
     public async Task Delete_RemovesTheActivityOfAWorkspace()
     {
         log.Add(id, Entry("one"));

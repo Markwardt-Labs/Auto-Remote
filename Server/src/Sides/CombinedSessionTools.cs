@@ -14,7 +14,4 @@ internal sealed class CombinedSessionTools(IReadOnlyList<ISessionTools> parts) :
             await part.Offer(workspace, session, cancellation);
         }
     }
-
-    /// <inheritdoc />
-    public bool Keeps(Guid workspaceId) => parts.Any(part => part.Keeps(workspaceId));
 }

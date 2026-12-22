@@ -23,11 +23,8 @@ public sealed class EnvironmentViewModelTests
         SavedPrompts = [new SavedPrompt { Id = new Guid("22222222-2222-2222-2222-222222222222"), Name = "Check", Prompt = "check everything" }, new SavedPrompt { Id = new Guid("33333333-3333-3333-3333-333333333333"), Name = "Write", Prompt = "write more" }]
     };
 
-    private SwarmStatus swarm = new() { Server = new SwarmServer { Name = "here", Fingerprint = "AAAA-BBBB" } };
-
     public EnvironmentViewModelTests()
     {
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(() => swarm);
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
     }
 
@@ -56,40 +53,17 @@ public sealed class EnvironmentViewModelTests
         return model;
     }
 
-    [Fact]
-    public async Task Closing_SendsTheEditsOfTheSwarmSectionAndStaysOpenWhileOneIsRefused()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Load_NotesWhetherTheServerCannotFullySandbox(bool partial)
     {
-        connection.Setup(x => x.SetSwarm(It.IsAny<SwarmServer>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The server needs a name."));
-        using EnvironmentViewModel model = Open();
-        await model.Load();
-        Assert.Equal("here", model.Swarm.ServerName);
-        model.Swarm.ServerName = " ";
-
-        model.CloseCommand.Execute(null);
-
-        Assert.False(closed);
-        Assert.Equal("The server needs a name.", model.Swarm.Error);
-        connection.Setup(x => x.SetSwarm(It.IsAny<SwarmServer>(), It.IsAny<CancellationToken>())).ReturnsAsync((SwarmServer server, CancellationToken _) => swarm = swarm with { Server = server });
-        model.Swarm.ServerName = "box";
-
-        model.CloseCommand.Execute(null);
-
-        Assert.True(closed);
-        Assert.Equal("box", swarm.Server.Name);
-        Assert.Empty(saved);
-    }
-
-    [Fact]
-    public async Task Dispose_StopsFollowingTheSwarm()
-    {
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [], IsSandboxPartial = partial });
         EnvironmentViewModel model = Open();
+
         await model.Load();
-        connection.Invocations.Clear();
 
-        model.Dispose();
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SwarmChanged, WorkspaceId = Guid.Empty });
-
-        connection.Verify(x => x.GetSwarm(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal(partial, model.IsSandboxPartial);
     }
 
     [Fact]

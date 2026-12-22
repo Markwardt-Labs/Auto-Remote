@@ -45,12 +45,6 @@ internal sealed record StoredWorkspace
     public bool ShowWork { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the AI of the workspace may delegate tasks to paired servers.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool AllowDelegation { get; init; }
-
-    /// <summary>
     /// Gets a value indicating whether the AI of the workspace is sandboxed. Off unless set, also for workspaces an older server stored.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

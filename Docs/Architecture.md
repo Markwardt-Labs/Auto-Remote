@@ -24,7 +24,7 @@ The protocol is not versioned beyond the release, so the server tells its versio
 
 ## Access key handshake before any traffic
 
-Clients authenticate with a single shared access key sent as the first line on the connection, before the server accepts anything else. A paired server of the swarm sends no key: its connection can only pair with a one-time code or exchange sealed packages. A per-user account system was rejected as unneeded for a single-owner server. A desktop client on the server's own machine can get the key from a channel that only the allowed operating system accounts can use, never from the fact that it connects from localhost.
+Clients authenticate with a single shared access key sent as the first line on the connection, before the server accepts anything else. A per-user account system was rejected as unneeded for a single-owner server. A desktop client on the server's own machine can get the key from a channel that only the allowed operating system accounts can use, never from the fact that it connects from localhost.
 
 ## Always `wss`, on one port
 
@@ -40,7 +40,7 @@ Replies, the working state and file system changes reach the client as events on
 
 ## Side sessions are worktrees that an AI integrates
 
-Several AI sessions working one folder at once would overwrite each other, so a side session works in a git worktree of its own. Bringing it back is a task for main's AI rather than a merge: main has usually moved on and may hold uncommitted work, which an AI can adapt to and a merge cannot. The same goes for the results of delegated tasks and of tasks they depend on. The AI uses git or edits files as it sees fit. This is meant to run unattended, so nothing asks for approval or checks the outcome, and nothing is kept to undo it with.
+Several AI sessions working one folder at once would overwrite each other, so a side session works in a git worktree of its own. Bringing it back is a task for main's AI rather than a merge: main has usually moved on and may hold uncommitted work, which an AI can adapt to and a merge cannot. The AI uses git or edits files as it sees fit. This is meant to run unattended, so nothing asks for approval or checks the outcome, and nothing is kept to undo it with.
 
 ## Git runs on the server only
 
@@ -60,15 +60,11 @@ The mobile, desktop and web clients are one product in three shells: a change to
 
 ## The AI is trusted with unattended work
 
-The server schedules what users give the AI (messages, queued inputs, loops, new sessions and delegations) and records what comes of it, but never judges or approves the work. It only holds work back when the user stops it or something fails, until the user resumes it, and for usage limits and server updates. The AI says itself when it cannot finish something, and whatever is not finished is told to its next turn.
+The server schedules what users give the AI (messages, queued inputs, loops and new sessions) and records what comes of it, but never judges or approves the work. It only holds work back when the user stops it or something fails, until the user resumes it, and for usage limits and server updates. The AI says itself when it cannot finish something, and whatever is not finished is told to its next turn.
 
 ## Local AI work is queued between whole pieces of work
 
-One machine's models serve one session far better than several, so by default local work yields: it runs one piece at a time, the owner's before anything delegated. The server decides when a piece of work starts and never sits between the AI tool and the model server, which keeps every tool and model working as it does without Auto Remote, at the cost of not being able to share the model between sessions request by request. This is a setting rather than a rule because stronger hardware can serve several sessions at once.
-
-## A swarm delegates tasks, not model requests
-
-Servers share work as self-contained tasks (instructions and a git snapshot in, a commit and a report out) rather than by sharing models or sessions. A task survives slow and broken links and even a drive carried by hand, needs no shared files or credentials in the direct and air gapped modes, and its result can be reviewed before it touches anything. The price is that a worker knows only what the instructions say. Each pair of servers trusts each other by keys exchanged at pairing, not by the access key or TLS certificates, so a paired server gets to hand over tasks and nothing else, and what those tasks may do is decided on the machine that runs them.
+One machine's models serve one session far better than several, so by default local work yields: it runs one piece at a time. The server decides when a piece of work starts and never sits between the AI tool and the model server, which keeps every tool and model working as it does without Auto Remote, at the cost of not being able to share the model between sessions request by request. This is a setting rather than a rule because stronger hardware can serve several sessions at once.
 
 ## Scripts run on the server, beside everything else
 

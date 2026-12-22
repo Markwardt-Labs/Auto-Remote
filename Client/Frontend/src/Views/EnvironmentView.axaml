@@ -14,7 +14,6 @@
       <local:TouchButton Content="General" Command="{Binding SelectCommand}" CommandParameter="General" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}" />
       <local:TouchButton Content="Prompts" Command="{Binding SelectCommand}" CommandParameter="Prompts" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}" />
       <local:TouchButton Content="Providers" Command="{Binding SelectCommand}" CommandParameter="Providers" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}" />
-      <local:TouchButton Content="Swarm" Command="{Binding SelectCommand}" CommandParameter="Swarm" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Swarm}" />
       <local:TouchButton Content="System" Command="{Binding SelectCommand}" CommandParameter="System" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}" />
     </UniformGrid>
 
@@ -70,13 +69,12 @@
                 <TextBlock.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
                     <Binding Path="NewIsSandboxed" />
-                    <Binding Path="Swarm.IsSandboxPartial" />
+                    <Binding Path="IsSandboxPartial" />
                   </MultiBinding>
                 </TextBlock.IsVisible>
               </TextBlock>
               <CheckBox IsChecked="{Binding NewIsWebAllowed}" Content="Use the web" />
               <CheckBox IsChecked="{Binding NewIsImageGenerationAllowed}" Content="Generate images" />
-              <CheckBox IsChecked="{Binding NewIsDelegationAllowed}" Content="Let the AI delegate work" ToolTip.Tip="The AI may send tasks, with the code of the workspace, to the paired servers that receive work." />
               <CheckBox IsChecked="{Binding NewShowWork}" Content="Show the work of the AI in the chat" />
             </StackPanel>
           </local:FieldRow>
@@ -142,7 +140,7 @@
           <TextBlock Text="Local models" Classes="group" />
           <local:FieldRow>
             <TextBlock Text="When busy" Classes="muted" />
-            <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue, your own before delegated work. Simultaneous runs work side by side.">
+            <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side.">
               <ComboBox.ItemTemplate>
                 <DataTemplate>
                   <TextBlock Text="{Binding Name}" />
@@ -150,12 +148,6 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
           </local:FieldRow>
-          <StackPanel IsVisible="{Binding RunsSimultaneously}">
-            <local:FieldRow>
-              <TextBlock Text="Delegated tasks at once" Classes="muted" />
-              <NumericUpDown Value="{Binding DelegatedTaskLimit}" Minimum="1" Maximum="16" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
-            </local:FieldRow>
-          </StackPanel>
           <local:FieldRow>
             <TextBlock Text="OpenCode command" Classes="muted" />
             <TextBox Text="{Binding LocalCommand}" TextInputOptions.AutoCapitalization="False" />
@@ -216,9 +208,6 @@
             </ItemsControl>
           </StackPanel>
         </StackPanel>
-        <StackPanel Name="SwarmSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Swarm}">
-          <local:SwarmView DataContext="{Binding Swarm}" />
-        </StackPanel>
         <StackPanel Name="SystemSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}">
           <StackPanel Spacing="4" DataContext="{Binding Resources}">
             <TextBlock Text="Resources" Classes="group" />
@@ -264,11 +253,8 @@
     <StackPanel Grid.Row="3" Spacing="8">
       <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" />
       <TextBlock Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Classes="muted" />
-      <TextBlock Text="{Binding Swarm.Error}" IsVisible="{Binding Swarm.HasError}" Classes="error" TextWrapping="Wrap" />
-      <TextBlock Text="{Binding Swarm.Outcome}" IsVisible="{Binding Swarm.HasOutcome}" Classes="muted" TextWrapping="Wrap" />
     </StackPanel>
   </Grid>
-  <local:SwarmOverlayView DataContext="{Binding Swarm}" />
   <local:UpdateDialogView DataContext="{Binding Update}" IsVisible="{Binding IsOpen, FallbackValue=False}" />
   </Grid>
 </UserControl>

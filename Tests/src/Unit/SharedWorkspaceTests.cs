@@ -39,7 +39,6 @@ public sealed class SharedWorkspaceTests : IDisposable
         connection.SetupGet(x => x.ServerVersion).Returns("1.0.0");
         connection.SetupGet(x => x.Guest).Returns(guest);
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer() });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
     }
@@ -190,7 +189,6 @@ public sealed class SharedWorkspaceTests : IDisposable
         await Add(invitation);
         await Task.Delay(100);
 
-        guestConnection.Verify(x => x.GetSwarm(It.IsAny<CancellationToken>()), Times.Never);
         guestConnection.Verify(x => x.GetWorkspaceSettings(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

@@ -120,7 +120,7 @@ public sealed class WorkQueueTests : IDisposable
         Assert.True(waiting.Queued);
         Assert.Equal(["a"], Sent());
         QueueStatus status = queue.Get(second)!;
-        Assert.Equal((1, "b", false), (status.Position, status.Text, status.Delegated));
+        Assert.Equal((1, "b"), (status.Position, status.Text));
         Assert.Equal(["one"], status.Running);
         Assert.Equal([second], queue.Waiting);
         Assert.False(waiting.Started.IsCompleted);
@@ -162,77 +162,6 @@ public sealed class WorkQueueTests : IDisposable
         Assert.True(joined.Queued);
         Assert.Equal("look\n\nand this\nAttached file: /data/1.png\nAttached file: /data/2.txt", queue.Get(second)!.Text);
         Assert.Equal([second], queue.Waiting);
-    }
-
-    [Fact]
-    public async Task Yield_StartsDirectWorkInOrderBeforeDelegatedWorkThatWasQueuedEarlier()
-    {
-        Guid running = Workspace("running");
-        Guid delegated = Workspace("delegated");
-        Guid early = Workspace("early");
-        Guid late = Workspace("late");
-        await Submit(running, "running");
-        await Submit(delegated, "delegated", WorkSource.Delegated);
-        await Submit(early, "early");
-        await Submit(late, "late");
-
-        Assert.Equal((3, 1, 2), (queue.Get(delegated)!.Position, queue.Get(early)!.Position, queue.Get(late)!.Position));
-
-        Finish(running);
-        await Until(() => Sent().Count == 2);
-        Finish(early);
-        await Until(() => Sent().Count == 3);
-        Finish(late);
-        await Until(() => Sent().Count == 4);
-
-        Assert.Equal(["running", "early", "late", "delegated"], Sent());
-    }
-
-    [Fact]
-    public async Task Yield_NeverInterruptsRunningDelegatedWorkAndTakesNoMoreDelegatedWorkWhileAnythingRunsOrWaits()
-    {
-        Assert.Equal(1, queue.FreeDelegatedSlots);
-        Guid delegated = Workspace("delegated");
-        Guid direct = Workspace("direct");
-        await Submit(delegated, "task", WorkSource.Delegated);
-
-        Assert.Equal(0, queue.FreeDelegatedSlots);
-        WorkTicket mine = await Submit(direct, "mine");
-
-        Assert.True(mine.Queued);
-        Assert.Equal(["task"], Sent());
-
-        Finish(delegated);
-        await Until(() => Sent().Count == 2);
-
-        Assert.Equal(0, queue.FreeDelegatedSlots);
-        Finish(direct);
-        await Until(() => queue.FreeDelegatedSlots == 1);
-    }
-
-    [Fact]
-    public async Task Simultaneous_RunsWorkSideBySideAndLimitsOnlyTheDelegatedTasks()
-    {
-        environment = new AiEnvironment { LocalWorkMode = LocalWorkMode.Simultaneous, DelegatedTaskLimit = 1 };
-        Guid one = Workspace("one");
-        Guid two = Workspace("two");
-        Guid first = Workspace("first");
-        Guid next = Workspace("next");
-
-        await Submit(one, "a");
-        await Submit(two, "b");
-        Assert.Equal(1, queue.FreeDelegatedSlots);
-        WorkTicket started = await Submit(first, "t1", WorkSource.Delegated);
-        WorkTicket waiting = await Submit(next, "t2", WorkSource.Delegated);
-
-        Assert.False(started.Queued);
-        Assert.True(waiting.Queued);
-        Assert.Equal(["a", "b", "t1"], Sent());
-        Assert.Equal(0, queue.FreeDelegatedSlots);
-
-        Finish(first);
-
-        Assert.True(await waiting.Started.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
@@ -523,7 +452,9 @@ public sealed class WorkQueueTests : IDisposable
             Assert.Contains(published, remoteEvent => remoteEvent.Kind == RemoteEventKind.Failed && remoteEvent.WorkspaceId == two && remoteEvent.Error!.Contains("OpenCode is missing."));
         }
 
-        Assert.Equal(1, queue.FreeDelegatedSlots);
+        refusal = null;
+        Assert.False((await Submit(Workspace("three"), "c")).Queued);
+
     }
 
     [Fact]
@@ -602,38 +533,16 @@ public sealed class WorkQueueTests : IDisposable
     }
 
     [Fact]
-    public async Task AReportNeverJoinsOtherWorkAndCountsAsStartedOnceAPromptOfTheUserTakesItAlong()
+    public async Task Open_DropsTheEntriesThatOnlyAnEarlierReleaseHadAndKeepsTheRest()
     {
-        Guid one = Workspace("one");
-        Guid two = Workspace("two");
-        Guid three = Workspace("three");
-        await Submit(one, "a");
-        await Submit(two, "mine");
-        WorkTicket report = await Submit(three, "report", WorkSource.Report);
+        Guid kept = Workspace("kept");
+        string file = Path.Combine(temp.Path, "queue.json");
+        await File.WriteAllTextAsync(file, $$"""{"version":1,"entries":[{"workspaceId":"{{Workspace("task")}}","text":"task","source":"Delegated"},{"workspaceId":"{{Workspace("report")}}","text":"report","source":"Report"},{"workspaceId":"{{kept}}","text":"mine","source":"Direct"}]}""");
 
-        await Assert.ThrowsAsync<RequestException>(() => Submit(two, "another report", WorkSource.Report));
-        Assert.False(report.Started.IsCompleted);
-        await Submit(three, "and this", WorkSource.Direct);
-
-        Assert.True(await report.Started.WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Equal("report\n\nand this", queue.Get(three)?.Text);
-        Assert.Equal(2, queue.Get(three)?.Position);
-    }
-
-    [Fact]
-    public async Task AWaitingReportIsNotRestoredAfterARestartSinceTheSwarmGivesItAgain()
-    {
-        Guid running = Workspace("running");
-        Guid reported = Workspace("reported");
         await queue.Open(temp.Path, CancellationToken.None);
-        await Submit(running, "a");
-        await Submit(reported, "report", WorkSource.Report);
-        busy.Clear();
-        WorkQueue restarted = new(workspaces.Object, prompts.Object, host.Object, new WorkspaceActivity(events), savedInputs.Object, new EventHub());
 
-        await restarted.Open(temp.Path, CancellationToken.None);
-
-        Assert.Empty(restarted.Waiting);
+        Assert.Equal([kept], queue.Waiting);
+        Assert.True(File.Exists(file + ".v1.bak"));
     }
 
     [Fact]
@@ -663,20 +572,19 @@ public sealed class WorkQueueTests : IDisposable
         await Assert.ThrowsAsync<RequestException>(() => Submit(one, "a"));
         await Assert.ThrowsAsync<RequestException>(() => Submit(one, "  "));
 
-        Assert.Equal(1, queue.FreeDelegatedSlots);
+        refusal = null;
+        Assert.False((await Submit(Workspace("two"), "b")).Queued);
     }
 
     [Fact]
-    public async Task TheQueueSurvivesARestartButNotLoopRunsNorDelegatedTasksWhichTheSwarmSubmitsAgain()
+    public async Task TheQueueSurvivesARestartButNotLoopRuns()
     {
         Guid running = Workspace("running");
         Guid second = Workspace("second");
-        Guid third = Workspace("third");
         Guid looping = Workspace("looping");
         await queue.Open(temp.Path, CancellationToken.None);
         await Submit(running, "a");
         await Submit(second, "b");
-        await Submit(third, "c", WorkSource.Delegated);
         await Submit(looping, "loop", WorkSource.Loop);
         await Until(() => File.Exists(Path.Combine(temp.Path, "queue.json")) && File.ReadAllText(Path.Combine(temp.Path, "queue.json")).Contains("loop", StringComparison.OrdinalIgnoreCase));
         busy.Clear();
@@ -697,7 +605,6 @@ public sealed class WorkQueueTests : IDisposable
         await Until(() => Sent().Count == 1);
         Assert.Equal(["b"], Sent());
         Assert.Empty(restarted.Waiting);
-        Assert.Null(restarted.Get(third));
         Assert.Null(restarted.Get(looping));
     }
 

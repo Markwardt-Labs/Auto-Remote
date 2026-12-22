@@ -1006,7 +1006,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
         {
             process.Kill(true);
             cancellation.ThrowIfCancellationRequested();
-            throw new RequestException("Git took too long.") { IsTemporary = true };
+            throw new RequestException("Git took too long.");
         }
     }
 }

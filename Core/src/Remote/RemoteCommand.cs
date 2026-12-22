@@ -382,81 +382,6 @@ public enum RemoteCommand
     CancelQueuedWork,
 
     /// <summary>
-    /// Reads the swarm of the server: its settings, the paired servers, the pairings waiting on the drive and the delegated tasks; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    GetSwarm,
-
-    /// <summary>
-    /// Changes the swarm settings of the server to <see cref="RemoteRequest.SwarmServer" />, ignoring what is read only; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    SetSwarm,
-
-    /// <summary>
-    /// Changes the settings of the paired server <see cref="RemoteRequest.SwarmPeer" />: whether to send work to it and accept its work, the delivery mode, the address and the permissions of its tasks; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    SetSwarmPeer,
-
-    /// <summary>
-    /// Forgets the paired server <see cref="RemoteRequest.PeerId" />, which can then neither send nor receive anything, and ends the tasks given to it and those it gave; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    RevokeSwarmPeer,
-
-    /// <summary>
-    /// Makes a code another server can pair with over the network once within fifteen minutes; answered in <see cref="RemoteResponse.Swarm" /> with <see cref="SwarmStatus.PairingCode" />.
-    /// </summary>
-    CreatePairingCode,
-
-    /// <summary>
-    /// Pairs with the server at <see cref="RemoteRequest.Address" /> that made the code <see cref="RemoteRequest.Code" />; answered in <see cref="RemoteResponse.Swarm" />. Refused when it cannot be reached or does not accept the code.
-    /// </summary>
-    PairWithCode,
-
-    /// <summary>
-    /// Writes an invitation to pair into the drive folder; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    WriteDriveInvitation,
-
-    /// <summary>
-    /// Pairs with the server <see cref="RemoteRequest.PeerId" /> of a pairing found on the drive, after a person compared its fingerprint, and writes the acceptance of an invitation to the drive; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    ConfirmDrivePairing,
-
-    /// <summary>
-    /// Reads everything on the drive addressed to this server and writes what waits for the air gapped servers; answered in <see cref="RemoteResponse.Swarm" /> with what happened in <see cref="SwarmStatus.Report" />.
-    /// </summary>
-    SyncDrive,
-
-    /// <summary>
-    /// Delegates the task <see cref="RemoteRequest.Task" /> from <see cref="RemoteRequest.WorkspaceId" /> by hand; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    DelegateTask,
-
-    /// <summary>
-    /// Reads everything about the delegated task <see cref="RemoteRequest.TaskId" />; answered in <see cref="RemoteResponse.SwarmTask" />.
-    /// </summary>
-    GetSwarmTask,
-
-    /// <summary>
-    /// Cancels the delegated task <see cref="RemoteRequest.TaskId" />, outgoing or incoming; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    CancelSwarmTask,
-
-    /// <summary>
-    /// Delegates the failed, cancelled or lost outgoing task <see cref="RemoteRequest.TaskId" /> again from the same instructions and code; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    RetrySwarmTask,
-
-    /// <summary>
-    /// Has the AI of the task's workspace bring the result of the finished task <see cref="RemoteRequest.TaskId" /> into it, in a turn of its own; the task is removed once the AI confirms it. Answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    BringInSwarmTask,
-
-    /// <summary>
-    /// Removes the ended task <see cref="RemoteRequest.TaskId" /> from the list, with its result branch; answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    DiscardSwarmTask,
-
-    /// <summary>
     /// Makes a side session of the workspace <see cref="RemoteRequest.WorkspaceId" /> names, called <see cref="RemoteRequest.Name" />, with files starting from <see cref="RemoteRequest.Start" /> and, when <see cref="RemoteRequest.Text" /> is given, that first task. Answered with the session in <see cref="RemoteResponse.Workspace" /> while it is still being set up.
     /// </summary>
     CreateSideSession,
@@ -545,16 +470,6 @@ public enum RemoteCommand
     /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was paused, stopped or an error paused it: work that failed, queued inputs, the loop and what is to be brought in. An AI that was told to pause is told to resume its unfinished work. Changes nothing when it was not held.
     /// </summary>
     ResumeAutomation,
-
-    /// <summary>
-    /// Sets with <see cref="RemoteRequest.Enabled" /> whether the delegated task <see cref="RemoteRequest.TaskId" /> is brought into its workspace by itself once it is done; turning it off also cancels bringing it in that has not started. Answered in <see cref="RemoteResponse.Swarm" />.
-    /// </summary>
-    SetSwarmTaskBringIn,
-
-    /// <summary>
-    /// Makes a side session that starts from the result of the finished delegated task <see cref="RemoteRequest.TaskId" />, named <see cref="RemoteRequest.Name" /> or after the task, to go on with it by hand; answered in <see cref="RemoteResponse.Workspace" />.
-    /// </summary>
-    ContinueSwarmTask,
 
     /// <summary>
     /// Sets with <see cref="RemoteRequest.Enabled" /> whether the changes are committed after the AI brought in what <see cref="RemoteRequest.InputId" /> names, a bring-in of the agenda of <see cref="RemoteRequest.WorkspaceId" />.

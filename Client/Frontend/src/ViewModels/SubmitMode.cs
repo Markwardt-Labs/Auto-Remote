@@ -26,7 +26,7 @@ internal enum SubmitMode
     Draft,
 
     /// <summary>
-    /// It starts a side session, or a task delegated to a paired server.
+    /// It starts a side session.
     /// </summary>
     Fork
 }

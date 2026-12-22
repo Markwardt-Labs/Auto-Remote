@@ -76,7 +76,7 @@ public sealed record ActivityEntry
     public IReadOnlyList<string> Files { get; init; } = [];
 
     /// <summary>
-    /// Gets what else happened to it, such as retries, restarts, delegations and stops, oldest first.
+    /// Gets what else happened to it, such as retries, restarts and stops, oldest first.
     /// </summary>
     public IReadOnlyList<string> Notes { get; init; } = [];
 

@@ -13,11 +13,4 @@ internal interface ISessionTools
     /// <param name="cancellation">Cancels the work.</param>
     /// <returns>A task that completes once done.</returns>
     Task Offer(WorkspaceInfo workspace, IPromptSession session, CancellationToken cancellation);
-
-    /// <summary>
-    /// Tells whether the session a workspace has must not be replaced, because what it may do was set on it and a new one would start with the owner's defaults.
-    /// </summary>
-    /// <param name="workspaceId">The workspace.</param>
-    /// <returns><see langword="true" /> if only the stored session may be used.</returns>
-    bool Keeps(Guid workspaceId);
 }

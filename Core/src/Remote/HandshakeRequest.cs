@@ -11,11 +11,6 @@ public sealed record HandshakeRequest
     public required string AccessKey { get; init; }
 
     /// <summary>
-    /// Gets whether the client is a paired server, which sends no key: it proves who it is with signed messages and may only exchange those.
-    /// </summary>
-    public bool? Peer { get; init; }
-
-    /// <summary>
     /// Gets the guest key of a guest, who then sends an empty access key and may only reach the one workspace the key opens.
     /// </summary>
     public string? GuestKey { get; init; }

@@ -220,8 +220,6 @@ internal sealed class ServerSession : ServerChoice, IAsyncDisposable
                 {
                     return;
                 }
-
-                environment.Dispose();
             }
 
             Screen = shown;
@@ -479,11 +477,7 @@ internal sealed class ServerSession : ServerChoice, IAsyncDisposable
         opening.EnvironmentRequested += async () =>
         {
             EnvironmentViewModel configuring = new(opened, update);
-            configuring.Closed += () =>
-            {
-                configuring.Dispose();
-                Screen = opening;
-            };
+            configuring.Closed += () => Screen = opening;
             Screen = configuring;
             await configuring.Load();
         };

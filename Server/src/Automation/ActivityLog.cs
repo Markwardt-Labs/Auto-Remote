@@ -235,7 +235,9 @@ internal sealed class ActivityLog(IEventHub events, ILog? log = null, int maxEnt
         {
             try
             {
-                list = JsonSerializer.Deserialize<List<ActivityEntry>>(await File.ReadAllTextAsync(PathOf(id)), options) ?? [];
+                JsonNode? content = JsonNode.Parse(await File.ReadAllTextAsync(PathOf(id)));
+                Upgrade(content);
+                list = content.Deserialize<List<ActivityEntry>>(options) ?? [];
             }
             catch (JsonException exception)
             {
@@ -245,6 +247,18 @@ internal sealed class ActivityLog(IEventHub events, ILog? log = null, int maxEnt
 
         entries[id] = list;
         return list;
+    }
+
+    // A source an earlier release had would start the whole activity over.
+    private void Upgrade(JsonNode? content)
+    {
+        foreach (JsonObject entry in (content as JsonArray)?.OfType<JsonObject>() ?? [])
+        {
+            if (entry["source"]?.GetValue<string>() == "DelegatedResults")
+            {
+                entry["source"] = nameof(ActivitySource.BringIn);
+            }
+        }
     }
 
     private async Task Save(Guid id, List<ActivityEntry> list)

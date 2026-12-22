@@ -19,8 +19,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         this.workspaceId = workspaceId;
         this.drafts = drafts;
         SendCommand = new AsyncCommand(_ => Send(false), () => blockReason is null && HasContent);
-        PauseCommand = new AsyncCommand(_ => Attempt(() => connection.PauseWorkspace(workspaceId, CancellationToken.None)), () => !isDelegated && !IsPaused && !HasContent);
-        ResumeCommand = new AsyncCommand(_ => ResumeAutomation(), () => !isDelegated && IsPaused);
+        PauseCommand = new AsyncCommand(_ => Attempt(() => connection.PauseWorkspace(workspaceId, CancellationToken.None)), () => !IsPaused && !HasContent);
+        ResumeCommand = new AsyncCommand(_ => ResumeAutomation(), () => IsPaused);
         Messages.CollectionChanged += (_, _) => Raise(nameof(PauseNote));
         ConfirmOverLimitCommand = new AsyncCommand(_ => ConfirmOverLimit());
         QueueOverLimitCommand = new AsyncCommand(_ => QueueOverLimit());
@@ -30,14 +30,14 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
             return Task.CompletedTask;
         });
         CancelLimitPauseCommand = new AsyncCommand(_ => CancelLimitPause());
-        ContinueLimitPauseCommand = new AsyncCommand(_ => ContinueLimitPause(), () => !isDelegated && CanContinueLimitPause);
+        ContinueLimitPauseCommand = new AsyncCommand(_ => ContinueLimitPause(), () => CanContinueLimitPause);
         CancelQueuedCommand = new AsyncCommand(_ => CancelQueued());
         RemoveAttachmentCommand = new AsyncCommand(parameter => Remove(parameter), null);
         ToggleStoredInputsCommand = new AsyncCommand(_ =>
         {
             IsStoredInputsOpen = !IsStoredInputsOpen;
             return Task.CompletedTask;
-        }, () => !isDelegated);
+        });
         OpenStoredInputsCommand = new AsyncCommand(_ =>
         {
             IsStoredInputsOpen = true;
@@ -48,19 +48,19 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
             IsStoredInputsOpen = false;
             return Task.CompletedTask;
         });
-        ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, () => !isDelegated, false);
+        ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, null, false);
         // What is typed can be queued whatever the workspace is doing, a commit included.
-        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => !isDelegated && HasContent);
+        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => HasContent);
         ToggleAutoCommitCommand = new AsyncCommand(_ => ToggleAutoCommit());
-        ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation(), () => !isDelegated);
-        StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)), () => !isDelegated);
+        ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation());
+        StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)));
         AskDeleteSavedInputCommand = new AsyncCommand(parameter =>
         {
             DeletingInput = parameter as SavedInput;
             return Task.CompletedTask;
-        }, () => !isDelegated);
-        MoveQueuedUpCommand = new AsyncCommand(parameter => MoveQueued(parameter, -1), () => !isDelegated, false);
-        MoveQueuedDownCommand = new AsyncCommand(parameter => MoveQueued(parameter, 1), () => !isDelegated, false);
+        });
+        MoveQueuedUpCommand = new AsyncCommand(parameter => MoveQueued(parameter, -1), null, false);
+        MoveQueuedDownCommand = new AsyncCommand(parameter => MoveQueued(parameter, 1), null, false);
         ConfirmDeleteSavedInputCommand = new AsyncCommand(_ =>
         {
             SavedInput? deleted = deletingInput;
@@ -146,8 +146,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
     private readonly List<MessageParts> submitted = [];
 
-    private bool isDelegated;
-
     private OverLimitAsk? overLimit;
 
     private ChatMessage? streaming;
@@ -227,40 +225,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
             }
         }
     }
-
-    /// <summary>
-    /// Gets or sets a value indicating whether the workspace runs a task another server delegated, which closes the message box altogether.
-    /// </summary>
-    public bool IsDelegated
-    {
-        get => isDelegated;
-        set
-        {
-            if (Set(ref isDelegated, value))
-            {
-                if (value)
-                {
-                    IsStoredInputsOpen = false;
-                }
-
-                Raise(nameof(TakesTyping));
-                ToggleStoredInputsCommand.Refresh();
-                AskDeleteSavedInputCommand.Refresh();
-                MoveQueuedUpCommand.Refresh();
-                MoveQueuedDownCommand.Refresh();
-                QueueCommand.Refresh();
-                ResumeAutomationCommand.Refresh();
-                ContinueLimitPauseCommand.Refresh();
-                StopRetryingCommand.Refresh();
-                ToggleAgendaCommitCommand.Refresh();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the message box and its attach button can be used, which they cannot while <see cref="IsDelegated" />.
-    /// </summary>
-    public bool TakesTyping => !isDelegated;
 
     /// <summary>
     /// Gets or sets why the AI cannot be given work now, such as git running in the workspace, or <see langword="null" /> when it can; it is shown as the hint of the message box.
@@ -2224,12 +2188,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         }
 
         Queue = null;
-
-        if (waiting.Delegated)
-        {
-            Notice = "The delegated task was cancelled.";
-            return;
-        }
 
         if (removed is not { Text.Length: > 0 })
         {

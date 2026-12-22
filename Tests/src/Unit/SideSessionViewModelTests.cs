@@ -227,7 +227,7 @@ public sealed class SideSessionViewModelTests : IDisposable
 
         NewSession();
         Options.Name = "second";
-        Assert.Equal((true, "Bring Into Main"), (Options.UseCurrentCommit, Options.BringInText));
+        Assert.True(Options.UseCurrentCommit);
         Options.ConfirmCommand.Execute(null);
 
         connection.Verify(x => x.CreateSideSession(main.Id, "second", SideSessionStart.Commit, "do it", true, It.IsAny<CancellationToken>()), Times.Once);
@@ -521,95 +521,6 @@ public sealed class SideSessionViewModelTests : IDisposable
 
         Assert.Equal(main.Id, model.Selected!.Id);
         Assert.False(model.IsDrawerOpen);
-    }
-
-    [Fact]
-    public async Task TasksASessionDelegatedShowUnderItsWorkspace()
-    {
-        SwarmTaskInfo task = new() { Id = Guid.NewGuid(), JobId = Guid.NewGuid(), WorkspaceId = side.Id, Title = "from the side", State = SwarmTaskState.Running, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "s" }, Tasks = [task] });
-
-        await Open();
-
-        await Until(() => model.Entries.Any(entry => entry.IsTask));
-        int at = model.Entries.IndexOf(model.Entries.Single(entry => entry.IsTask));
-        Assert.Equal(main.Id, model.Entries[at - 1].Workspace!.Id);
-    }
-
-    private SwarmTaskInfo Delegated(Guid owner, SwarmTaskState state, string title, int minutes = 0) => new() { Id = Guid.NewGuid(), JobId = Guid.NewGuid(), WorkspaceId = owner, Title = title, State = state, PeerName = "box", CreatedAt = DateTimeOffset.UnixEpoch.AddMinutes(minutes), UpdatedAt = DateTimeOffset.UnixEpoch };
-
-    private void Swarm(params SwarmTaskInfo[] tasks) => connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "s" }, Tasks = tasks });
-
-    [Fact]
-    public async Task TheListHasTheTasksDelegatedFromMainAndItsSessions()
-    {
-        Swarm(Delegated(side.Id, SwarmTaskState.Queued, "later", 2), Delegated(main.Id, SwarmTaskState.Running, "first", 1), Delegated(other.Id, SwarmTaskState.Running, "elsewhere"), Delegated(main.Id, SwarmTaskState.Running, "incoming") with { IsIncoming = true });
-
-        await Open();
-        await Until(() => model.Sessions.HasTasks);
-
-        Assert.Equal(["first \u00B7 box \u00B7 Running", "later \u00B7 box \u00B7 Waiting on box"], model.Sessions.Tasks.Select(task => task.Row));
-
-        model.Selected = other;
-
-        Assert.Equal(["elsewhere \u00B7 box \u00B7 Running"], model.Sessions.Tasks.Select(task => task.Row));
-    }
-
-    private async Task<RemoteTaskViewModel> Opened(SwarmTaskInfo task)
-    {
-        Swarm(task);
-        connection.Setup(x => x.GetSwarmTask(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmTaskDetail { Task = task, Instructions = "do it", Report = "done it" });
-        await Open();
-        await Until(() => model.Sessions.HasTasks);
-        model.Sessions.IsOpen = true;
-        model.Sessions.OpenTaskCommand.Execute(model.Sessions.Tasks[0]);
-        await Until(() => model.Sessions.OpenedTask?.Detail is not null);
-        Assert.False(model.Sessions.IsOpen);
-        return model.Sessions.OpenedTask!;
-    }
-
-    [Fact]
-    public async Task AFinishedDelegatedTaskCanBeBroughtInContinuedOrDiscarded()
-    {
-        SwarmTaskInfo task = Delegated(main.Id, SwarmTaskState.Done, "port it") with { Branch = "swarm/x", BringIn = true };
-        RemoteTaskViewModel view = await Opened(task);
-
-        Assert.Equal((true, true, true, false, false, true), (view.CanBringIn, view.CanContinue, view.ShowWhenDone, view.CanCancel, view.CanRetry, view.CanDiscard));
-        Assert.Equal(("Bring Into Main", "When Done: Bring Into Main", "done it"), (view.BringInText, view.WhenDoneText, view.Detail!.Report));
-
-        view.BringInCommand.Execute(null);
-        view.ToggleWhenDoneCommand.Execute(null);
-
-        connection.Verify(x => x.BringInSwarmTask(task.Id, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.SetSwarmTaskBringIn(task.Id, false, It.IsAny<CancellationToken>()), Times.Once);
-
-        WorkspaceInfo made = Side("port-it", SideSessionState.Creating);
-        connection.Setup(x => x.ContinueSwarmTask(task.Id, null, It.IsAny<CancellationToken>())).ReturnsAsync(made);
-        catalog = Catalog(side, made);
-
-        view.ContinueCommand.Execute(null);
-
-        Assert.False(model.Sessions.HasTask);
-        Change(Catalog(side, With(made, current => current with { State = SideSessionState.Ready })));
-        Assert.Equal(made.Id, model.Active!.Workspace.Id);
-    }
-
-    [Fact]
-    public async Task ADelegatedTaskOfASideSessionIsBroughtIntoItAndOneThatIsRemovedCloses()
-    {
-        SwarmTaskInfo task = Delegated(side.Id, SwarmTaskState.Running, "port it");
-        RemoteTaskViewModel view = await Opened(task);
-
-        Assert.Equal(("Bring Into fix-login", "When Done: Keep Separate", true, false), (view.BringInText, view.WhenDoneText, view.CanCancel, view.CanBringIn));
-        view.ToggleWhenDoneCommand.Execute(null);
-        view.CancelTaskCommand.Execute(null);
-        connection.Verify(x => x.SetSwarmTaskBringIn(task.Id, true, It.IsAny<CancellationToken>()), Times.Once);
-        connection.Verify(x => x.CancelSwarmTask(task.Id, It.IsAny<CancellationToken>()), Times.Once);
-
-        connection.Setup(x => x.GetSwarmTask(task.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("That task is gone."));
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.SwarmTaskChanged, WorkspaceId = Guid.Empty, TaskId = task.Id });
-
-        Assert.False(model.Sessions.HasTask);
     }
 
     [Fact]

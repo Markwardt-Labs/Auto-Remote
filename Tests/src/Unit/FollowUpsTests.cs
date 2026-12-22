@@ -106,8 +106,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
     private volatile bool busy;
 
-    private bool awaited;
-
     private bool held;
 
     private bool suspended;
@@ -137,7 +135,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
     private FollowUps Create(IWorkspaceLoops? looping = null)
     {
         automation = new AutomationStore();
-        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, looping ?? loops.Object, guard.Object, events, journal, automation, new FailureKinds(), _ => Task.FromResult(awaited), _ => held, TimeSpan.FromMilliseconds(10), null, null, _ => updating);
+        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, looping ?? loops.Object, guard.Object, events, journal, automation, new FailureKinds(), _ => held, TimeSpan.FromMilliseconds(10), null, _ => updating);
     }
 
     private Task Open() => followUps.Open(temp.Path, stopping.Token);
@@ -915,25 +913,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
         Assert.Empty(Sent());
         Assert.True(followUps.IsStopped(workspace.Id));
-    }
-
-    [Fact]
-    public async Task DelegatedTasks_DoNotHoldTheCommitBackButTheQueueWaitsForThem()
-    {
-        await Open();
-        Send("delegate the rest");
-        followUps.SetAutoCommit(workspace.Id, true);
-        awaited = true;
-        await Queue("after the results");
-
-        End();
-
-        await Until(() => Commits() == 1);
-        await Task.Delay(100);
-        Assert.Single(Sent());
-        Assert.True(followUps.MayBringIn(workspace.Id) || activity.Get(workspace.Id) != WorkspaceState.Ready);
-        awaited = false;
-        await Until(() => Sent().Count == 2);
     }
 
     [Fact]

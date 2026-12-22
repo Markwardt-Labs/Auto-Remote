@@ -54,7 +54,7 @@ internal interface IFollowUps : IWorkCompletion
     bool GoesFirst(Guid id);
 
     /// <summary>
-    /// Checks whether a workspace is to wait before anything new runs by itself: the user stopped it, an error paused it, or tasks its AI delegated are under way.
+    /// Checks whether a workspace is to wait before anything new runs by itself: the user stopped it, or an error paused it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <returns><see langword="true" /> if it is.</returns>
@@ -108,7 +108,7 @@ internal interface IFollowUps : IWorkCompletion
     void Mark(Guid id, bool resumed, string text);
 
     /// <summary>
-    /// Pauses everything that runs by itself because of an error, until the user resumes it. A usage limit the provider confirms is waited out instead, which needs no user. A delegated task is not paused, since its failure goes back to whoever asked for it.
+    /// Pauses everything that runs by itself because of an error, until the user resumes it. A usage limit the provider confirms is waited out instead, which needs no user.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="error">The error.</param>
@@ -180,7 +180,7 @@ internal interface IFollowUps : IWorkCompletion
     bool IsHolding(Guid id);
 
     /// <summary>
-    /// Checks whether a workspace can take a turn that brings other work into it now. Waiting for delegated tasks does not stand in the way.
+    /// Checks whether a workspace can take a turn that brings other work into it now.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <returns><see langword="true" /> if it can.</returns>
@@ -204,14 +204,6 @@ internal interface IFollowUps : IWorkCompletion
     /// <param name="shortfall">What it left undone, as for <see cref="Expect" />.</param>
     /// <returns><see langword="false" /> when other work is on its way, so nothing is expected.</returns>
     bool TryExpect(Guid id, WorkStep step, Action<WorkEnd>? ended = null, Func<string?>? shortfall = null);
-
-    /// <summary>
-    /// Sets again what is asked as restored work ends, which does not survive a restart by itself.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="stepId">The work.</param>
-    /// <param name="shortfall">What it left undone, as for <see cref="Expect" />.</param>
-    void Require(Guid id, Guid stepId, Func<string?> shortfall);
 
     /// <summary>
     /// Takes note that expected work was taken, to run now or wait for the local AI.
@@ -262,7 +254,7 @@ internal interface IFollowUps : IWorkCompletion
 }
 
 /// <inheritdoc />
-internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, Task<bool>> awaited, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? isolated = null, Func<Guid, bool>? updating = null, ICommitCredits? credits = null, ISenderScope? senders = null) : IFollowUps
+internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? updating = null, ICommitCredits? credits = null, ISenderScope? senders = null) : IFollowUps
 {
     private readonly Lock gate = new();
 
@@ -290,7 +282,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
     private readonly string resumePrompt = "resume unfinished work";
 
-    private readonly string restarted = "The server restarted while you were working on this. Check what was already done, including commands you ran and tasks you delegated, so nothing is repeated, and then finish it.";
+    private readonly string restarted = "The server restarted while you were working on this. Check what was already done, including commands you ran, so nothing is repeated, and then finish it.";
 
     private CancellationToken stopping;
 
@@ -333,8 +325,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             {
             }
 
-            // The swarm takes up the work of a task another server delegated, or ends it, unless an update paused it, which goes on.
-            if ((isolated?.Invoke(workspace.Id) != true || updating?.Invoke(workspace.Id) == true) && stored.TryGetValue(workspace.Id, out StoredAutomation? state))
+            if (stored.TryGetValue(workspace.Id, out StoredAutomation? state))
             {
                 Restore(workspace.Id, state);
             }
@@ -849,11 +840,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     /// <inheritdoc />
     public void Halt(Guid id, string error)
     {
-        if (isolated?.Invoke(id) == true)
-        {
-            return;
-        }
-
         lock (gate)
         {
             Hold(Entry(id), error);
@@ -928,7 +914,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         lock (gate)
         {
-            return following.TryGetValue(id, out Following? entry) && (entry.IsStopped || entry.IsAwaited);
+            return following.TryGetValue(id, out Following? entry) && (entry.IsStopped);
         }
     }
 
@@ -1015,15 +1001,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
             Expect(id, step, ended, shortfall);
             return true;
-        }
-    }
-
-    /// <inheritdoc />
-    public void Require(Guid id, Guid stepId, Func<string?> shortfall)
-    {
-        lock (gate)
-        {
-            Entry(id).Shortfalls[stepId] = shortfall;
         }
     }
 
@@ -1324,12 +1301,9 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             entry.Step = null;
             entry.Expected = null;
 
-            kept = Resumable(id, entry, step);
+            kept = Resumable(entry, step);
 
-            if (isolated?.Invoke(id) != true)
-            {
-                Hold(entry, error);
-            }
+            Hold(entry, error);
 
             if (kept)
             {
@@ -1419,8 +1393,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             return following.TryGetValue(id, out Following? entry)
-                ? new FollowState(entry.IsCommitting, entry.IsDue || entry.IsLoopCommit, entry.IsStopped, entry.IsAwaited, entry.Step, entry.Retry, entry.RetryAt, entry.RetryReason, entry.HoldUntil, entry.HoldReason, entry.Error, entry.IsPaused)
-                : new FollowState(false, false, false, false, null, null, null, null, null, null);
+                ? new FollowState(entry.IsCommitting, entry.IsDue || entry.IsLoopCommit, entry.IsStopped, entry.Step, entry.Retry, entry.RetryAt, entry.RetryReason, entry.HoldUntil, entry.HoldReason, entry.Error, entry.IsPaused)
+                : new FollowState(false, false, false, null, null, null, null, null, null);
         }
     }
 
@@ -1518,7 +1492,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 WorkStep? step = entry.Step ?? entry.Expected;
 
-                if (entry.IsCommitting || entry.IsArmed || entry.UserChoice == false || step is { Source: ActivitySource.Queue or ActivitySource.BringIn or ActivitySource.DelegatedResults, Commit: false })
+                if (entry.IsCommitting || entry.IsArmed || entry.UserChoice == false || step is { Source: ActivitySource.Queue or ActivitySource.BringIn, Commit: false })
                 {
                     return false;
                 }
@@ -1547,14 +1521,14 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         lock (gate)
         {
-            return queued || looping || following.TryGetValue(id, out Following? entry) && (entry.Retry is not null || entry.IsAwaited || entry.IsHeld || (entry.Step ?? entry.Expected)?.IsUnattended == true);
+            return queued || looping || following.TryGetValue(id, out Following? entry) && (entry.Retry is not null || entry.IsHeld || (entry.Step ?? entry.Expected)?.IsUnattended == true);
         }
     }
 
     private bool Retryable(WorkStep step) => step.Source == ActivitySource.Queue || step.Preface is not null;
 
     // Called with the lock held. Whether work that failed is kept to be done again on resume. A run of a loop is, since the loop may be over by then. What is brought in is asked for again by whoever asks for it. A message sent while the chat is held already is the user trying something, who sees the error.
-    private bool Resumable(Guid id, Following entry, WorkStep step) => (Retryable(step) || step.Source == ActivitySource.Loop || step.Source == ActivitySource.Send && !entry.IsStopped) && isolated?.Invoke(id) != true;
+    private bool Resumable(Following entry, WorkStep step) => Retryable(step) || step.Source == ActivitySource.Loop || step.Source == ActivitySource.Send && !entry.IsStopped;
 
     // Called with the lock held.
     private void Hold(Following entry, string error)
@@ -1782,7 +1756,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             journal.Change(id, step.Id, current => current with { Report = Report(result) });
             entry.Step = null;
 
-            if (Resumable(id, entry, step))
+            if (Resumable(entry, step))
             {
                 string? preface = result.Answered || !passing ? $"The previous attempt at this ended with an error: {reason} Check what was already done, and then finish it." : step.Preface;
                 PutOff(id, entry, step with { Commit = armed || step.Commit == true && choice != false }, reason, preface);
@@ -1798,10 +1772,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
 
             // Held at once, so whoever hears that the work ended finds nothing else may start.
-            if (isolated?.Invoke(id) != true)
-            {
-                Hold(entry, reason);
-            }
+            Hold(entry, reason);
         }
 
         Keep();
@@ -2313,7 +2284,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 foreach (Guid id in known.Union(savedInputs.Waiting))
                 {
-                    await Attend(id, () => LookAround(id));
+                    await Attend(id, () =>
+                    {
+                        LookAround(id);
+                        return Task.CompletedTask;
+                    });
                 }
 
                 // A commit that is due goes first, then work that is tried again, then the queued inputs, of which a loop holds those behind its next run.
@@ -2359,15 +2334,13 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     // Kept ready, since what a stop has to know is asked while states are locked.
-    private async Task LookAround(Guid id)
+    private void LookAround(Guid id)
     {
-        bool waiting = await awaited(id);
         bool holds = held?.Invoke(id) == true;
 
         lock (gate)
         {
             Following entry = Entry(id);
-            entry.IsAwaited = waiting;
             entry.IsHeld = holds;
         }
     }
@@ -2588,12 +2561,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
             lock (gate)
             {
-                return !following.TryGetValue(id, out Following? entry) || entry.Retry is null && !entry.IsAwaited && (entry.HoldUntil is not { } until || until <= DateTimeOffset.UtcNow);
+                return !following.TryGetValue(id, out Following? entry) || entry.Retry is null && (entry.HoldUntil is not { } until || until <= DateTimeOffset.UtcNow);
             }
         }
 
-        // Asked here too, as the pump may not have looked since the tasks were delegated.
-        if (!Wanted() || await awaited(id))
+        if (!Wanted())
         {
             return;
         }
@@ -2799,8 +2771,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public string? Error { get; set; }
 
         public bool IsMarked { get; set; }
-
-        public bool IsAwaited { get; set; }
 
         public bool IsHeld { get; set; }
 

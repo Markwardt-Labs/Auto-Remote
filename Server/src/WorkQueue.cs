@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Decides when the work of workspaces that run on the local AI starts. In the yielding mode only one local AI session works at a time and other work waits here; the work of this server's user comes before delegated work. Work of the other providers always starts at once.
+/// Decides when the work of workspaces that run on the local AI starts. In the yielding mode only one local AI session works at a time and other work waits here. Work of the other providers always starts at once.
 /// </summary>
 internal interface IWorkQueue
 {
@@ -9,11 +9,6 @@ internal interface IWorkQueue
     /// Gets the identifiers of the workspaces with work waiting.
     /// </summary>
     IReadOnlyList<Guid> Waiting { get; }
-
-    /// <summary>
-    /// Gets how many more delegated tasks this server would take now: in the yielding mode one when nothing runs or waits, otherwise what is left of the limit.
-    /// </summary>
-    int FreeDelegatedSlots { get; }
 
     /// <summary>
     /// Gets the workspaces whose restored work is to be committed once it is done.
@@ -139,6 +134,18 @@ internal interface IWorkQueue
 /// <inheritdoc />
 internal sealed class WorkQueue : IWorkQueue
 {
+    // Entries of sources an earlier release had would keep the whole file from being read.
+    private static void DropDelegated(JsonObject content)
+    {
+        if (content["entries"] is JsonArray entries)
+        {
+            foreach (JsonNode entry in entries.OfType<JsonNode>().Where(entry => entry["source"]?.GetValue<string>() is "Delegated" or "Report").ToList())
+            {
+                entries.Remove(entry);
+            }
+        }
+    }
+
     /// <summary>
     /// Initializes a new instance of the <see cref="WorkQueue" /> class.
     /// </summary>
@@ -205,7 +212,7 @@ internal sealed class WorkQueue : IWorkQueue
     // Marked under the lock that takes the work out, so whatever tells the clients next also says that it will not start.
     private readonly HashSet<Guid> unstartable = [];
 
-    private readonly IStoredFile stored = new StoredFile([], true);
+    private readonly IStoredFile stored = new StoredFile([DropDelegated], true);
 
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -233,22 +240,6 @@ internal sealed class WorkQueue : IWorkQueue
     public IReadOnlyList<Guid> RestoredCommits => restoredCommits;
 
     /// <inheritdoc />
-    public int FreeDelegatedSlots
-    {
-        get
-        {
-            AiEnvironment environment = host.Get();
-
-            lock (gate)
-            {
-                return environment.LocalWorkMode == LocalWorkMode.Yield
-                    ? entries.Count == 0 && slots.Count == 0 ? 1 : 0
-                    : Math.Max(0, environment.DelegatedTaskLimit - slots.Values.Count(slot => slot.Delegated) - entries.Count(entry => entry.Delegated));
-            }
-        }
-    }
-
-    /// <inheritdoc />
     public async Task Open(string dataFolder, CancellationToken cancellation)
     {
         stopping = cancellation;
@@ -267,7 +258,7 @@ internal sealed class WorkQueue : IWorkQueue
         {
         }
 
-        // A restored loop submits its own run, and the swarm submits the delegated tasks it still has to do itself.
+        // A restored loop submits its own run.
         foreach (StoredEntry waiting in restored.Where(entry => entry.Source == WorkSource.Direct))
         {
             try
@@ -347,7 +338,6 @@ internal sealed class WorkQueue : IWorkQueue
         }
 
         Entry? entry = null;
-        Entry? joined = null;
         bool starting = false;
         bool steering = false;
 
@@ -370,7 +360,7 @@ internal sealed class WorkQueue : IWorkQueue
                     entry = new Entry(id, waiting.Name, false) { Text = text, Source = source, Senders = senders?.Current ?? [], Sequence = waiting.Sequence };
                     entries.Insert(entries.IndexOf(waiting), entry);
                 }
-                else if (source is WorkSource.Loop or WorkSource.Report)
+                else if (source == WorkSource.Loop)
                 {
                     throw new RequestException("The workspace already has queued work.");
                 }
@@ -378,13 +368,6 @@ internal sealed class WorkQueue : IWorkQueue
                 {
                     waiting.Text = Merge(waiting.Text, text);
                     entry = waiting;
-                }
-                else if (waiting.Source == WorkSource.Report)
-                {
-                    // The report goes along with the user's prompt, in the place it had.
-                    joined = waiting;
-                    entry = new Entry(id, waiting.Name, false) { Text = Merge(waiting.Text, text), Source = source, Senders = [.. waiting.Senders.Concat(senders?.Current ?? []).Distinct()], Sequence = waiting.Sequence };
-                    entries[entries.IndexOf(waiting)] = entry;
                 }
                 else
                 {
@@ -436,7 +419,6 @@ internal sealed class WorkQueue : IWorkQueue
         taken?.Invoke();
         Changed();
         await Save();
-        joined?.Started.TrySetResult(true);
         Pump();
         return new WorkTicket(true, entry!.Started.Task);
     }
@@ -719,8 +701,7 @@ internal sealed class WorkQueue : IWorkQueue
         }
         catch (RequestException exception) when (exception.IsHalted)
         {
-            // A stopped report counts as told, so its text has to stay with the user.
-            await Keep(entry, entry.Source == WorkSource.Report);
+            await Keep(entry);
             Settle(entry.Workspace, true);
             entry.Started.TrySetResult(false);
             return;
@@ -774,11 +755,11 @@ internal sealed class WorkQueue : IWorkQueue
     }
 
     // What the user wrote is not lost with a prompt that will not start.
-    private async Task Keep(Entry entry, bool alsoReport = false)
+    private async Task Keep(Entry entry)
     {
         Changed([entry.Workspace]);
 
-        if (entry.Source != WorkSource.Direct && !alsoReport)
+        if (entry.Source != WorkSource.Direct)
         {
             return;
         }
@@ -907,21 +888,17 @@ internal sealed class WorkQueue : IWorkQueue
             return false;
         }
 
-        AiEnvironment environment = host.Get();
-
-        if (environment.LocalWorkMode == LocalWorkMode.Simultaneous)
+        if (host.Get().LocalWorkMode == LocalWorkMode.Simultaneous)
         {
-            return !entry.Delegated || slots.Values.Count(slot => slot.Delegated) < environment.DelegatedTaskLimit && !entries.Any(other => other != entry && other.Delegated && other.Sequence < entry.Sequence && Startable(other));
+            return true;
         }
 
-        return (slots.Count == 0 || entry.IsReservation && slots.ContainsKey(entry.Workspace)) && !entries.Any(other => other != entry && Precedes(other, entry) && Startable(other));
+        return (slots.Count == 0 || entry.IsReservation && slots.ContainsKey(entry.Workspace)) && !entries.Any(other => other != entry && other.Sequence < entry.Sequence && Startable(other));
     }
 
     private bool Startable(Entry entry) => entry.IsReservation || !suspended && !slots.ContainsKey(entry.Workspace) && activity.Get(entry.Workspace) == WorkspaceState.Ready;
 
-    private bool Precedes(Entry first, Entry second) => first.Delegated == second.Delegated ? first.Sequence < second.Sequence : second.Delegated;
-
-    private IEnumerable<Entry> Ordered() => entries.OrderBy(entry => entry.Delegated).ThenBy(entry => entry.Sequence);
+    private IEnumerable<Entry> Ordered() => entries.OrderBy(entry => entry.Sequence);
 
     private void Occupy(Entry entry)
     {
@@ -930,8 +907,6 @@ internal sealed class WorkQueue : IWorkQueue
             slot = new Slot(entry.Name);
             slots[entry.Workspace] = slot;
         }
-
-        slot.Delegated |= entry.Delegated;
 
         if (entry.IsReservation)
         {
@@ -952,7 +927,7 @@ internal sealed class WorkQueue : IWorkQueue
             return null;
         }
 
-        return new QueueStatus { Position = ordered.IndexOf(found) + 1, Text = found.Text, Running = [.. slots.Where(slot => slot.Key != id).Select(slot => slot.Value.Name).Order(StringComparer.OrdinalIgnoreCase)], Delegated = found.Delegated };
+        return new QueueStatus { Position = ordered.IndexOf(found) + 1, Text = found.Text, Running = [.. slots.Where(slot => slot.Key != id).Select(slot => slot.Value.Name).Order(StringComparer.OrdinalIgnoreCase)] };
     }
 
     // Clients cannot tell from an emptied queue whether the work starts, so a prompt that never will is marked.
@@ -1040,8 +1015,6 @@ internal sealed class WorkQueue : IWorkQueue
 
         public WorkSource Source { get; set; }
 
-        public bool Delegated => Source == WorkSource.Delegated;
-
         public long Sequence { get; init; }
 
         public bool IsAbandoned { get; set; }
@@ -1056,8 +1029,6 @@ internal sealed class WorkQueue : IWorkQueue
         public bool Starting { get; set; }
 
         public int Holds { get; set; }
-
-        public bool Delegated { get; set; }
     }
 
     private sealed class Reservation(Action release) : IAsyncDisposable

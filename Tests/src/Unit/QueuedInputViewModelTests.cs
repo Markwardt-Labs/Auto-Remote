@@ -236,27 +236,6 @@ public sealed class QueuedInputViewModelTests
     }
 
     [Fact]
-    public async Task DelegatedWorkspace_ListsItsStoredInputsWithNothingToDoWithThem()
-    {
-        await Started();
-        SavedInput draft = Input("draft");
-        Saved(draft);
-        Chat.OpenStoredInputsCommand.Execute(null);
-
-        model.Active!.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
-
-        Assert.False(Chat.IsStoredInputsOpen);
-        Assert.Equal((false, false), (Chat.MoveQueuedUpCommand.CanExecute(draft), Chat.MoveQueuedDownCommand.CanExecute(draft)));
-        Assert.Equal((false, false, false), (Chat.ToggleStoredInputsCommand.CanExecute(null), model.Active!.OpenStoredCommand.CanExecute(draft), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
-        Assert.Equal((true, true), (Chat.OpenStoredInputsCommand.CanExecute(null), Chat.CloseStoredInputsCommand.CanExecute(null)));
-
-        model.Active.Delegation = null;
-
-        Assert.True(model.Active.OpenStoredCommand.CanExecute(draft));
-        Assert.Equal((true, true), (Chat.ToggleStoredInputsCommand.CanExecute(null), Chat.AskDeleteSavedInputCommand.CanExecute(draft)));
-    }
-
-    [Fact]
     public async Task Agenda_IsReadOnOpeningAndFollowedAsItChanges()
     {
         connection.Setup(x => x.GetAgenda(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Pending(Item(AgendaKind.BringIn, "Bring in fix")) with { Status = "1 up next" });

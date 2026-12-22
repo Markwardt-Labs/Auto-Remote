@@ -41,7 +41,7 @@ public sealed class LoopNoChangeTests
         });
         following.Setup(x => x.GoesFirst(workspace.Id)).Returns(false);
         following.Setup(x => x.TryExpect(workspace.Id, It.IsAny<WorkStep>(), It.IsAny<Action<WorkEnd>?>(), It.IsAny<Func<string?>?>())).Callback((Guid _, WorkStep _, Action<WorkEnd>? end, Func<string?>? _) => expected = end).Returns(true);
-        following.Setup(x => x.Describe(workspace.Id)).Returns(new FollowState(false, false, false, false, null, null, null, null, null, null));
+        following.Setup(x => x.Describe(workspace.Id)).Returns(new FollowState(false, false, false, null, null, null, null, null, null));
         events.Subscribe(remoteEvent =>
         {
             if (remoteEvent.Kind == RemoteEventKind.LoopChanged && remoteEvent.Loop is null)

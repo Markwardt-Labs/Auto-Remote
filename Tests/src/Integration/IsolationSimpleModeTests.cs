@@ -4,19 +4,19 @@ public sealed class IsolationSimpleModeTests
 {
     private readonly string? command = Environment.GetEnvironmentVariable("AUTO_REMOTE_INCUS");
 
-    private async Task<IServerConnection> Guest(SwarmTestServer server, string secret)
+    private async Task<IServerConnection> Guest(TestServer server, string secret)
         => await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, CancellationToken.None);
 
-    private async Task<WorkspaceInfo> Started(SwarmTestServer server, IServerConnection connection, Guid main, string request)
+    private async Task<WorkspaceInfo> Started(TestServer server, IServerConnection connection, Guid main, string request)
     {
         WorkspaceInfo change = await connection.StartChange(main, request, CancellationToken.None);
-        await SwarmTestServer.Until(async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == change.Id) is { Side.State: SideSessionState.Ready });
-        await SwarmTestServer.Until(async () => await server.Connection.GetWorkspaceState(change.Id, CancellationToken.None) == WorkspaceState.Ready && (await server.Connection.ListFiles(change.Id, string.Empty, false, CancellationToken.None)).Entries.Any(entry => entry.Name == "shared.txt"));
+        await TestServer.Until(async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == change.Id) is { Side.State: SideSessionState.Ready });
+        await TestServer.Until(async () => await server.Connection.GetWorkspaceState(change.Id, CancellationToken.None) == WorkspaceState.Ready && (await server.Connection.ListFiles(change.Id, string.Empty, false, CancellationToken.None)).Entries.Any(entry => entry.Name == "shared.txt"));
         return change;
     }
 
-    private async Task Gone(SwarmTestServer server, Guid id)
-        => await SwarmTestServer.Until(async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.All(session => session.Id != id), async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == id)?.Side?.Error ?? "still there");
+    private async Task Gone(TestServer server, Guid id)
+        => await TestServer.Until(async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.All(session => session.Id != id), async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == id)?.Side?.Error ?? "still there");
 
     [IncusFact]
     public async Task AnIsolatedWorkspaceInSimpleModeMergesChangesForTheOwnerAndGuests()
@@ -29,7 +29,7 @@ public sealed class IsolationSimpleModeTests
         CommandRunner runner = new();
         string? instance = null;
         int conflicts = 0;
-        SwarmTestServer server = await SwarmTestServer.Start(root, "server", incusCommand: command);
+        TestServer server = await TestServer.Start(root, "server", incusCommand: command);
         server.Ai = (session, prompt) =>
         {
             string text = prompt.Text.Split("\n\n[Auto Remote]\n")[0];
@@ -74,8 +74,8 @@ public sealed class IsolationSimpleModeTests
             Assert.False(Directory.Exists(Path.Combine(folder, ".git")));
 
             WorkspaceInfo change = await server.Connection.StartChange(workspace.Id, "write feature.txt hello", none);
-            await SwarmTestServer.Until(async () => (await server.Connection.ListWorkspaces(none)).Sessions.FirstOrDefault(session => session.Id == change.Id) is { Side.State: SideSessionState.Ready });
-            await SwarmTestServer.Until(async () => await server.Connection.GetWorkspaceState(change.Id, none) == WorkspaceState.Ready && (await server.Connection.ReadFile(change.Id, "feature.txt", none)).Text == "hello\n");
+            await TestServer.Until(async () => (await server.Connection.ListWorkspaces(none)).Sessions.FirstOrDefault(session => session.Id == change.Id) is { Side.State: SideSessionState.Ready });
+            await TestServer.Until(async () => await server.Connection.GetWorkspaceState(change.Id, none) == WorkspaceState.Ready && (await server.Connection.ReadFile(change.Id, "feature.txt", none)).Text == "hello\n");
 
             Assert.True((await server.Connection.ListFiles(workspace.Id, string.Empty, false, none)).Entries.All(entry => entry.Name != "feature.txt"));
             (int sessionCode, string sessionFiles) = await runner.Run(command!, ["exec", instance, "--", "ls", "-a", "/work"], none);
@@ -85,7 +85,7 @@ public sealed class IsolationSimpleModeTests
 
             await server.Connection.SetChangeComplete(change.Id, true, none);
             await server.Connection.MergeChange(change.Id, none);
-            await SwarmTestServer.Until(async () => (await server.Connection.ListWorkspaces(none)).Sessions.All(session => session.Id != change.Id), async () => (await server.Connection.ListWorkspaces(none)).Sessions.FirstOrDefault()?.Side?.Error ?? "still there");
+            await TestServer.Until(async () => (await server.Connection.ListWorkspaces(none)).Sessions.All(session => session.Id != change.Id), async () => (await server.Connection.ListWorkspaces(none)).Sessions.FirstOrDefault()?.Side?.Error ?? "still there");
 
             Assert.Equal("hello\n", (await server.Connection.ReadFile(workspace.Id, "feature.txt", none)).Text);
             GitHistory history = await server.Connection.GetGitHistory(workspace.Id, 0, null, none);

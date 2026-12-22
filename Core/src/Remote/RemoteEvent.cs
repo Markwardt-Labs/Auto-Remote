@@ -11,7 +11,7 @@ public sealed record RemoteEvent
     public required RemoteEventKind Kind { get; init; }
 
     /// <summary>
-    /// Gets the workspace the event is about, or <see cref="Guid.Empty" /> for <see cref="RemoteEventKind.WorkspacesChanged" />, which is about all of them, and for <see cref="RemoteEventKind.SwarmChanged" /> and <see cref="RemoteEventKind.SwarmTaskChanged" />.
+    /// Gets the workspace the event is about, or <see cref="Guid.Empty" /> for <see cref="RemoteEventKind.WorkspacesChanged" />, which is about all of them.
     /// </summary>
     public required Guid WorkspaceId { get; init; }
 
@@ -74,11 +74,6 @@ public sealed record RemoteEvent
     /// Gets the work of the workspace that waits for the local AI, for <see cref="RemoteEventKind.QueueChanged" />; <see langword="null" /> when nothing waits any more.
     /// </summary>
     public QueueStatus? Queue { get; init; }
-
-    /// <summary>
-    /// Gets the delegated task <see cref="RemoteEventKind.SwarmTaskChanged" /> is about.
-    /// </summary>
-    public Guid? TaskId { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether the piece of text of a <see cref="RemoteEventKind.MessageDelta" /> is the reasoning of the AI and not its answer; omitted for the answer.

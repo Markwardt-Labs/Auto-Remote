@@ -92,16 +92,6 @@ public enum RemoteEventKind
     QueueChanged,
 
     /// <summary>
-    /// The swarm changed: its settings, paired servers or tasks; clients that show them read it again. The workspace identifier is empty.
-    /// </summary>
-    SwarmChanged,
-
-    /// <summary>
-    /// The conversation or the state of the delegated task <see cref="RemoteEvent.TaskId" /> changed. The workspace identifier is empty.
-    /// </summary>
-    SwarmTaskChanged,
-
-    /// <summary>
     /// Whether the changes of a workspace are committed once its work is over changed; <see cref="RemoteEvent.AutoCommit" /> carries the new state. <see cref="AutoCommitState.Committing" /> is told before the AI is told to have stopped working.
     /// </summary>
     AutoCommitChanged,

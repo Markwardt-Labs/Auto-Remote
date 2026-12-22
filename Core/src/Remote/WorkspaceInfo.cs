@@ -80,11 +80,6 @@ public sealed record WorkspaceInfo
     public bool IsIsolated { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the AI of the workspace may delegate tasks to paired servers.
-    /// </summary>
-    public bool AllowDelegation { get; init; }
-
-    /// <summary>
     /// Gets how the history of the workspace is tracked.
     /// </summary>
     public TrackingMode Tracking { get; init; } = TrackingMode.Full;

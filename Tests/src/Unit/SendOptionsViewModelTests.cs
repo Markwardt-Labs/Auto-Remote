@@ -9,17 +9,12 @@ public sealed class SendOptionsViewModelTests
         connection.Setup(x => x.GetGitStatus(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new GitStatus { IsRepo = true, Branch = "main" });
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(() => swarm);
         connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
     }
 
     private readonly Mock<IServerConnection> connection = new();
 
     private readonly WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
-
-    private SwarmStatus swarm = new() { Server = new SwarmServer(), Peers = [Peer("a", "box", true), Peer("b", "listener", false)] };
-
-    private static SwarmPeer Peer(string id, string name, bool sends) => new() { Id = id, Name = name, Fingerprint = "f", Mode = SwarmMode.Direct, SendWork = sends };
 
     private async Task<WorkspaceViewModel> Started()
     {
@@ -392,8 +387,7 @@ public sealed class SendOptionsViewModelTests
 
         options.IsSpeculate = true;
 
-        Assert.Equal((true, false, false, false, false, true, "Speculate"), (options.IsSpeculate, options.ShowRepeat, options.ShowLoop, options.ShowCommitChoice, options.ShowSession, options.ShowStartingFiles, options.ConfirmText));
-        Assert.True(options.ShowSessionPanel);
+        Assert.Equal((true, false, false, false, false, true, "Speculate"), (options.IsSpeculate, options.ShowRepeat, options.ShowLoop, options.ShowCommitChoice, options.ShowSession, options.ShowSessionPanel, options.ConfirmText));
         Assert.True(options.UseCurrentFiles);
         options.SelectedCapability = options.Capabilities.First(choice => choice.Value == AiCapability.Strong);
         options.UseCurrentCommit = true;
@@ -507,7 +501,7 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task ANewSessionOnThisServerTakesTheAttachedFilesWhichAnotherServerCannot()
+    public async Task ANewSessionTakesTheAttachedFiles()
     {
         (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("go");
         Uploads("a.txt", "/data/a.txt");
@@ -515,10 +509,6 @@ public sealed class SendOptionsViewModelTests
         options.IsFork = true;
         options.Name = "second";
 
-        options.Target = options.Targets[1];
-        Assert.Equal(("Attached files cannot be sent to another server.", false), (options.UnavailableNote, options.ConfirmCommand.CanExecute(null)));
-
-        options.Target = options.Targets[0];
         Confirm(options);
         await Task.Delay(20);
 
@@ -550,54 +540,6 @@ public sealed class SendOptionsViewModelTests
         Assert.True(options.ConfirmCommand.CanExecute(null));
     }
 
-    [Fact]
-    public async Task RunOn_OffersThisServerEachPeerThatReceivesWorkAndAnyOfThem()
-    {
-        (_, SendOptionsViewModel options) = await Opened();
-
-        Assert.Equal(["This Server", "box", "Any Server"], options.Targets.Select(target => target.Name));
-
-        swarm = new SwarmStatus { Server = new SwarmServer(), Peers = [Peer("b", "listener", false)] };
-        await options.Open();
-
-        Assert.Equal(["This Server"], options.Targets.Select(target => target.Name));
-        Assert.True(options.Target.IsLocal);
-    }
-
-    [Theory]
-    [InlineData(1, "a")]
-    [InlineData(2, null)]
-    public async Task ARemoteNewSessionDelegatesATaskThatIsBroughtInUnlessKeptSeparate(int target, string? peer)
-    {
-        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened(" port the parser ");
-        options.IsFork = true;
-        options.Target = options.Targets[target];
-
-        Assert.Equal(("Delegate Task", "Title", true, false), (options.ConfirmText, options.NameLabel, options.BringsIn, options.ShowStartingFiles));
-        Confirm(options);
-        Assert.Equal("Enter a title.", options.Error);
-        options.Name = " port it ";
-
-        options.ExpectedResult = "it builds";
-        options.SelectedCapability = options.Capabilities.Single(choice => choice.Value == AiCapability.Strong);
-        SwarmTaskInfo added = new() { Id = Guid.NewGuid(), Title = "port it", State = SwarmTaskState.Pending };
-        SwarmTaskRequest? sent = null;
-        connection.Setup(x => x.DelegateTask(workspace.Id, It.IsAny<SwarmTaskRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, SwarmTaskRequest request, CancellationToken _) =>
-        {
-            sent = request;
-            return swarm with { Tasks = [added] };
-        });
-        IReadOnlyList<Guid>? followed = null;
-        view.Delegated += ids => followed = ids;
-
-        Confirm(options);
-
-        Assert.Equal(("port it", "port the parser\nRun with capability: Strong", "it builds", (AiCapability?)null, peer, true), (sent!.Title, sent.Instructions, sent.ExpectedResult, sent.Capability, sent.PeerId, sent.BringIn));
-        Assert.Equal([added.Id], followed);
-        Assert.Equal((false, string.Empty, "The task was delegated."), (options.IsOpen, view.Chat.Input, view.Chat.Notice));
-        connection.Verify(x => x.CreateSideSession(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
     [Theory]
     [InlineData(null, true)]
     [InlineData(false, false)]
@@ -621,19 +563,11 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task ANewSessionElsewhereIsNotMadeWithAttachedFilesNorAnyAfterASettingsSaveThatFailed()
+    public async Task NoNewSessionIsMadeAfterASettingsSaveThatFailed()
     {
-        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened("work");
+        (_, SendOptionsViewModel options) = await Opened("work");
         options.IsFork = true;
         options.Name = "second";
-        view.Chat.Attach("a.txt", new byte[] { 1 });
-        options.Target = options.Targets[1];
-
-        Assert.False(options.ConfirmCommand.CanExecute(null));
-        Confirm(options);
-
-        view.Chat.Attachments.Clear();
-        options.Target = options.Targets[0];
         options.PrepareMain = _ => Task.FromResult(false);
         Confirm(options);
 
@@ -791,16 +725,6 @@ public sealed class SendOptionsViewModelTests
 
         Assert.False(view.SendOptions.IsOpen);
         connection.Verify(x => x.Prompt(workspace.Id, "do it", It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task InADelegatedWorkspaceItIsNotOffered()
-    {
-        (WorkspaceViewModel view, SendOptionsViewModel options) = await Opened();
-
-        view.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
-
-        Assert.Equal((false, false, false), (options.IsOpen, view.OpenSendOptionsCommand.CanExecute(null), view.OpenSendOptionsCommand.CanExecute(SavedPrompt.DefaultReview)));
     }
 
     [Theory]
@@ -1064,10 +988,6 @@ public sealed class SendOptionsViewModelTests
         view.OpenStoredCommand.Execute(input with { IsConverting = true });
         view.OpenStoredCommand.Execute(input with { Error = "Nothing was heard." });
         Assert.False(options.IsOpen);
-
-        view.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
-
-        Assert.False(view.OpenStoredCommand.CanExecute(input));
     }
 
     [Fact]

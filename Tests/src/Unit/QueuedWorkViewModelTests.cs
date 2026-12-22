@@ -114,19 +114,6 @@ public sealed class QueuedWorkViewModelTests
     }
 
     [Fact]
-    public async Task CancellingTheQueuedWorkOfADelegatedTaskSaysTheTaskWasCancelled()
-    {
-        await chat.Start();
-        QueueStatus task = Waiting("the task") with { Delegated = true };
-        connection.Setup(x => x.CancelQueuedWork(workspaceId, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(task);
-        Queue(task);
-
-        chat.CancelQueuedCommand.Execute(null);
-
-        Assert.Equal(("The delegated task was cancelled.", string.Empty), (chat.Notice, chat.Input));
-    }
-
-    [Fact]
     public async Task ARefusedCancelLeavesTheWorkShownAsWaiting()
     {
         await chat.Start();
@@ -158,7 +145,7 @@ public sealed class QueuedWorkViewModelTests
     }
 
     [Fact]
-    public async Task TheEnvironmentScreenSendsTheModeAndTheDelegatedLimitAndShowsTheLimitOnlyForSimultaneous()
+    public async Task TheEnvironmentScreenSendsTheMode()
     {
         List<AiEnvironment> saved = [];
         connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
@@ -167,18 +154,15 @@ public sealed class QueuedWorkViewModelTests
             saved.Add(given);
             return given;
         });
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer() });
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
         EnvironmentViewModel model = new(connection.Object);
         await model.Load();
 
-        Assert.Equal((LocalWorkMode.Yield, false), (model.SelectedWorkMode.Value, model.RunsSimultaneously));
+        Assert.Equal(LocalWorkMode.Yield, model.SelectedWorkMode.Value);
 
         model.SelectedWorkMode = model.WorkModes[1];
-        model.DelegatedTaskLimit = 40;
-        Assert.True(model.RunsSimultaneously);
         model.CloseCommand.Execute(null);
 
-        Assert.Equal((LocalWorkMode.Simultaneous, 16), (saved.Single().LocalWorkMode, saved.Single().DelegatedTaskLimit));
+        Assert.Equal(LocalWorkMode.Simultaneous, saved.Single().LocalWorkMode);
     }
 }

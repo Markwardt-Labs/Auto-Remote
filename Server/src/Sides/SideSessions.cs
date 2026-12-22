@@ -39,17 +39,6 @@ internal interface ISideSessions
     Task Speculate(Guid mainId, string question, SideSessionStart start, CancellationToken cancellation);
 
     /// <summary>
-    /// Makes a side session that goes on with the result of a delegated task: its files are as the task left them, what it changed is measured against what the task started from, its AI knows what the AI of the workspace the task came from knew, and its chat starts with the task's report. It is kept separate until the user brings it in.
-    /// </summary>
-    /// <param name="originId">The workspace or side session the task was delegated from; a side session of the latter belongs to the same main workspace.</param>
-    /// <param name="name">The name of the session.</param>
-    /// <param name="from">What it starts from.</param>
-    /// <param name="cancellation">Cancels the creation.</param>
-    /// <returns>The session, which is being set up.</returns>
-    /// <exception cref="RequestException">The workspace cannot have side sessions, the name is taken or something could not be made.</exception>
-    Task<WorkspaceInfo> Continue(Guid originId, string name, SideSessionContinuation from, CancellationToken cancellation);
-
-    /// <summary>
     /// Makes the session of a pending change in a workspace tracked in simple mode: a branch whose empty first commit holds the title, started from the commit main has checked out, and the request as the first task, which is sent once the session is set up. It is merged into main only when the user asks.
     /// </summary>
     /// <param name="mainId">The main workspace.</param>
@@ -194,10 +183,10 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
     }
 
     /// <inheritdoc />
-    public Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, Contributor? author, CancellationToken cancellation) => Create(mainId, name, start, firstTask, bringIn, null, null, null, author, cancellation);
+    public Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, Contributor? author, CancellationToken cancellation) => Create(mainId, name, start, firstTask, bringIn, null, author, cancellation);
 
     /// <inheritdoc />
-    public Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, Contributor author, CancellationToken cancellation) => Create(mainId, $"change-{Guid.NewGuid():N}"[..14], SideSessionStart.Commit, task, false, null, null, title, author, cancellation);
+    public Task<WorkspaceInfo> CreateChange(Guid mainId, string title, string task, Contributor author, CancellationToken cancellation) => Create(mainId, $"change-{Guid.NewGuid():N}"[..14], SideSessionStart.Commit, task, false, title, author, cancellation);
 
     /// <inheritdoc />
     public async Task Speculate(Guid mainId, string question, SideSessionStart start, CancellationToken cancellation)
@@ -207,17 +196,10 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
             throw new RequestException("Ask a question.");
         }
 
-        await Create(mainId, speculationName, start, question, false, null, null, null, null, cancellation, QuestionOf(question));
+        await Create(mainId, speculationName, start, question, false, null, null, cancellation, QuestionOf(question));
     }
 
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> Continue(Guid originId, string name, SideSessionContinuation from, CancellationToken cancellation)
-    {
-        WorkspaceInfo origin = await workspaces.Get(originId, cancellation);
-        return await Create(origin.Side?.ParentId ?? originId, name, SideSessionStart.Files, null, false, from, originId, null, null, cancellation);
-    }
-
-    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, SideSessionContinuation? continuation, Guid? knowledge, string? title, Contributor? author, CancellationToken cancellation, string? question = null)
+    private async Task<WorkspaceInfo> Create(Guid mainId, string name, SideSessionStart start, string? firstTask, bool bringIn, string? title, Contributor? author, CancellationToken cancellation, string? question = null)
     {
         IReadOnlyList<Contributor> askedBy = senders?.Current ?? [];
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
@@ -271,7 +253,7 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
 
             try
             {
-                await Make(main, id, start, continuation, knowledge ?? main.Id, title is null ? author : null, askedBy, work.Cancel.Token);
+                await Make(main, id, start, title is null ? author : null, askedBy, work.Cancel.Token);
             }
             catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException or OperationCanceledException)
             {
@@ -646,13 +628,11 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         return string.Join('\n', lines);
     }
 
-    private async Task Make(WorkspaceInfo main, Guid id, SideSessionStart start, SideSessionContinuation? continuation, Guid knowledge, Contributor? asked, IReadOnlyList<Contributor> askedBy, CancellationToken cancellation)
+    private async Task Make(WorkspaceInfo main, Guid id, SideSessionStart start, Contributor? asked, IReadOnlyList<Contributor> askedBy, CancellationToken cancellation)
     {
         StoredSideSession side = workspaces.GetSide(id) ?? throw new RequestException("The side session no longer exists.");
         // Git is not cut off by a removal: what it makes is removed whole once it is done.
-        (string commit, string tree) = continuation is null
-            ? await repository.Create(main.Folder, id, side.Folder, start, stopping)
-            : await repository.CreateFrom(main.Folder, id, side.Folder, continuation.BaseCommit, continuation.ResultCommit, stopping);
+        (string commit, string tree) = await repository.Create(main.Folder, id, side.Folder, start, stopping);
         cancellation.ThrowIfCancellationRequested();
 
         if (side.Title is { } title)
@@ -679,8 +659,8 @@ internal sealed class SideSessions(IWorkspaceManager workspaces, ISideSessionRep
         }
 
         // An empty chat of its own, so that what its AI learned before it was made is never shown or read back as its chat.
-        await store.SaveMessages(id, continuation is null ? [] : [new ChatMessage { Role = MessageRole.Assistant, Text = continuation.Report, Time = DateTimeOffset.UtcNow }], CancellationToken.None);
-        string fork = await prompts.Fork(knowledge, side.Folder, cancellation);
+        await store.SaveMessages(id, [], CancellationToken.None);
+        string fork = await prompts.Fork(main.Id, side.Folder, cancellation);
 
         try
         {

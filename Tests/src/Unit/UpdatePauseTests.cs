@@ -50,7 +50,7 @@ public sealed class UpdatePauseTests : IDisposable
 
             return Task.CompletedTask;
         });
-        followUps.Setup(x => x.Describe(It.IsAny<Guid>())).Returns((Guid id) => new FollowState(false, false, false, false, steps.GetValueOrDefault(id), null, null, null, null, null));
+        followUps.Setup(x => x.Describe(It.IsAny<Guid>())).Returns((Guid id) => new FollowState(false, false, false, steps.GetValueOrDefault(id), null, null, null, null, null));
     }
 
     public void Dispose()

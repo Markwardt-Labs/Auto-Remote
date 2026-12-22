@@ -17,16 +17,6 @@ internal enum WorkSource
     Loop,
 
     /// <summary>
-    /// The report of a job of delegated tasks, which counts as direct work. The swarm keeps it and gives it again until it started, so it does not wait across a restart.
-    /// </summary>
-    Report,
-
-    /// <summary>
-    /// A task another server delegated, which starts only after all direct work that could start.
-    /// </summary>
-    Delegated,
-
-    /// <summary>
     /// The request to integrate a side session, which goes before a loop's next prompt and goes along with other work that waits.
     /// </summary>
     Integration

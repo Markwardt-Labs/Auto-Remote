@@ -102,7 +102,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.CloneWorkspace,
         RemoteCommand.SetPublicAccess, RemoteCommand.GitSetIdentity,
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
-        RemoteCommand.GetSwarm, RemoteCommand.SetSwarm, RemoteCommand.SetSwarmPeer, RemoteCommand.RevokeSwarmPeer, RemoteCommand.CreatePairingCode, RemoteCommand.PairWithCode, RemoteCommand.WriteDriveInvitation, RemoteCommand.ConfirmDrivePairing, RemoteCommand.SyncDrive, RemoteCommand.DelegateTask, RemoteCommand.GetSwarmTask, RemoteCommand.CancelSwarmTask, RemoteCommand.RetrySwarmTask, RemoteCommand.BringInSwarmTask, RemoteCommand.DiscardSwarmTask, RemoteCommand.SetSwarmTaskBringIn, RemoteCommand.ContinueSwarmTask, RemoteCommand.SetBringInCommit,
+        RemoteCommand.SetBringInCommit,
         RemoteCommand.SetTracking,
         RemoteCommand.GetIsolation, RemoteCommand.MakeIsolated, RemoteCommand.CreateSnapshot, RemoteCommand.ResetToSnapshot, RemoteCommand.DeleteSnapshot, RemoteCommand.SetGitCredential, RemoteCommand.GetIsolationSetup, RemoteCommand.ConfigureIsolation, RemoteCommand.GetIsolationInstructions
     };
@@ -171,8 +171,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
             Looping = [.. catalog.Looping.Where(visible.Contains)],
             Busy = [.. catalog.Busy.Where(visible.Contains)],
             Queued = [.. catalog.Queued.Where(visible.Contains)],
-            Finished = [.. catalog.Finished.Where(finished => visible.Contains(finished.WorkspaceId))],
-            Delegations = []
+            Finished = [.. catalog.Finished.Where(finished => visible.Contains(finished.WorkspaceId))]
         };
     }
 }

@@ -5,11 +5,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
 {
     private readonly Mock<IServerConnection> connection = AnsweringServer();
 
-    // The global settings read the swarm with the environment; a test that needs more of either sets it up itself.
     private static Mock<IServerConnection> AnsweringServer()
     {
         Mock<IServerConnection> server = new();
-        server.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer() });
         server.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
         return server;
     }
@@ -127,88 +125,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.True(button);
         Assert.True(marked);
         Assert.True(gone);
-    }
-
-    [Theory]
-    [InlineData(390)]
-    [InlineData(1000)]
-    public async Task EnvironmentView_HasASwarmSectionWithThePeerItsSwitchesAndAnOpenedTaskWithItsActions(int width)
-    {
-        SwarmTaskInfo task = new() { Id = Guid.NewGuid(), Title = "fix", State = SwarmTaskState.Done, PeerName = "there", Branch = "swarm/x" };
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "here", Fingerprint = "AAAA-BBBB" }, Peers = [new SwarmPeer { Id = "peer", Name = "there", Fingerprint = "CCCC-DDDD", Mode = SwarmMode.Direct }], Tasks = [task] });
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
-        connection.Setup(x => x.GetSwarmTask(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmTaskDetail { Task = task, Instructions = "do it", Report = "done it" });
-
-        (string[] switches, bool revoke, string[] actions, bool report) = await fixture.Run(() =>
-        {
-            using EnvironmentViewModel environment = new(connection.Object);
-            SwarmViewModel model = environment.Swarm;
-            model.Load().GetAwaiter().GetResult();
-            Window window = new() { Width = width, Height = 4800, Content = new EnvironmentView { DataContext = environment } };
-            window.Show();
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            environment.Tabs.Selected = "Swarm";
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            Expand(window);
-            window.UpdateLayout();
-            SwarmView shown = window.GetVisualDescendants().OfType<SwarmView>().Single();
-            string[] switches = [.. shown.GetVisualDescendants().OfType<CheckBox>().Where(toggle => toggle.IsEffectivelyVisible).Select(toggle => toggle.Content?.ToString() ?? string.Empty)];
-            bool revoke = window.GetVisualDescendants().OfType<Button>().Any(button => button.IsEffectivelyVisible && Equals(button.Content, "Revoke Server"));
-            model.OpenTaskCommand.Execute(model.Tasks[0]);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            string[] actions = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => button.Content?.ToString() ?? string.Empty).Where(content => content.EndsWith("Task", StringComparison.Ordinal) || content.StartsWith("Bring Into", StringComparison.Ordinal))];
-            bool report = window.GetVisualDescendants().OfType<SelectableTextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "done it");
-            window.Close();
-            return (switches, revoke, actions, report);
-        });
-
-        Assert.Equal(["Accept delegated work", "Send work to this server", "Accept work from this server", "Sandbox", "Use the web", "Generate images"], switches);
-        Assert.True(revoke);
-        Assert.Equal(["Bring Into Main", "Discard Task"], actions);
-        Assert.True(report);
-    }
-
-    [Fact]
-    public async Task HomeView_DisablesTheMessageBoxAndTheSettingsOfADelegatedWorkspaceAndSaysWhatStoppingItDoes()
-    {
-        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/data/task", Service = AiService.Local };
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace], Delegations = [new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" }] });
-        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [], Working = true });
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Local });
-
-        (bool box, string? stopTip, bool stopNote, bool lockedNote, int switches, int enabledSwitches) = await fixture.Run(() =>
-        {
-            HomeViewModel model = new(connection.Object);
-            model.Start(workspace.Id).GetAwaiter().GetResult();
-            HomeView view = new() { DataContext = model };
-            Window window = new() { Width = 900, Height = 1600, Content = view };
-            window.Show();
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            bool box = window.GetVisualDescendants().OfType<TextBox>().Single(item => item.Name == "ChatInput").IsEffectivelyEnabled;
-            string? stopTip = window.GetVisualDescendants().OfType<Button>().Select(button => ToolTip.GetTip(button) as string).FirstOrDefault(tip => tip is "Cancel the delegated task" or "Stop the work and keep what it did");
-            model.BeginStopCommand.Execute(null);
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            bool stopNote = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "This cancels the task delegated by laptop, which is told.");
-            model.CancelEditCommand.Execute(null);
-            model.Active!.ToggleSettingsCommand.Execute(null);
-            Expand(window);
-            window.UpdateLayout();
-            bool lockedNote = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "This workspace runs a task delegated by another server, so its settings cannot be changed.");
-            List<CheckBox> found = [.. window.GetVisualDescendants().OfType<CheckBox>().Where(item => item.IsEffectivelyVisible)];
-            window.Close();
-            return (box, stopTip, stopNote, lockedNote, found.Count, found.Count(item => item.IsEffectivelyEnabled));
-        });
-
-        Assert.False(box);
-        Assert.Equal("Cancel the delegated task", stopTip);
-        Assert.True(stopNote);
-        Assert.True(lockedNote);
-        Assert.Equal((4, 0), (switches, enabledSwitches));
     }
 
     private void Expand(Window window)
@@ -679,6 +595,29 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(warned, shown);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EnvironmentView_WarnsThatASandboxIsPartialOnlyWhereItIs(bool partial)
+    {
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { NewWorkspaces = new WorkspaceDefaults { IsSandboxed = true } });
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [], IsSandboxPartial = partial });
+
+        bool shown = await fixture.Run(() =>
+        {
+            EnvironmentViewModel model = new(connection.Object);
+            model.Load().GetAwaiter().GetResult();
+            Window window = new() { Width = 700, Height = 1400, Content = new EnvironmentView { DataContext = model } };
+            window.Show();
+            Expand(window);
+            bool shown = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Name == "SandboxWarning" && block.IsEffectivelyVisible);
+            window.Close();
+            return shown;
+        });
+
+        Assert.Equal(partial, shown);
+    }
+
     [Fact]
     public async Task HomeView_SwitchingWorkspacesWithSettingsOpenChangesNeithersSettings()
     {
@@ -738,7 +677,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Capability = AiCapability.Strong, Effort = AiEffort.Low, IsSandboxed = true, Instructions = "be brief", Descriptors = new Dictionary<string, string> { ["Model"] = "GPT 5.6" } });
 
-        (int choiceBoxes, int toggles, bool delegationShown, int numbers, bool providerShown, bool instructionsShown, bool detailShown, string capability) = await fixture.Run(() =>
+        (int choiceBoxes, int toggles, int numbers, bool providerShown, bool instructionsShown, bool detailShown, string capability) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object);
             model.Start().GetAwaiter().GetResult();
@@ -763,14 +702,12 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool instructionsShown = window.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.Text == "be brief");
             bool detailShown = texts.Any(block => block.Text == "GPT 5.6");
             string capability = model.Active.Settings.SelectedCapability.Name;
-            bool delegationShown = window.GetVisualDescendants().OfType<CheckBox>().Any(item => item.IsEffectivelyVisible && Equals(item.Content, "Let the AI delegate work"));
             window.Close();
-            return (choiceBoxes, toggles, delegationShown, numbers, providerShown, instructionsShown, detailShown, capability);
+            return (choiceBoxes, toggles, numbers, providerShown, instructionsShown, detailShown, capability);
         });
 
         Assert.Equal(3, choiceBoxes);
-        Assert.Equal(4, toggles);
-        Assert.True(delegationShown);
+        Assert.Equal(3, toggles);
         Assert.Equal(1, numbers);
         Assert.True(providerShown);
         Assert.True(instructionsShown);
@@ -1471,7 +1408,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             int refreshWithLocal = Refresh();
             int rowBoxes = window.GetVisualDescendants().OfType<ComboBox>().Count(box => box.IsEditable && box.IsEffectivelyVisible);
             int clearBoxes = window.GetVisualDescendants().OfType<CheckBox>().Count(box => box.IsEffectivelyVisible && Equals(box.Content, "A key is set, remove it"));
-            int switchesAndDefaults = window.GetVisualDescendants().OfType<CheckBox>().Count(item => item.IsEffectivelyVisible && !Equals(item.Content, "A key is set, remove it") && !item.GetVisualAncestors().OfType<SwarmView>().Any());
+            int switchesAndDefaults = window.GetVisualDescendants().OfType<CheckBox>().Count(item => item.IsEffectivelyVisible && !Equals(item.Content, "A key is set, remove it"));
             bool defaultsShown = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == "New workspaces") && window.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.PlaceholderText == "Standing instructions for the AI...");
             window.Close();
             return (refreshButtons, refreshWithLocal, rowBoxes, clearBoxes, switchesAndDefaults, defaultsShown);
@@ -1479,7 +1416,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.Equal(1, refreshButtons);
         Assert.Equal(2, refreshWithLocal);
-        Assert.Equal(5, switchesAndDefaults);
+        Assert.Equal(4, switchesAndDefaults);
         Assert.True(defaultsShown);
         Assert.Equal(8, rowBoxes);
         Assert.Equal(1, clearBoxes);
@@ -3184,28 +3121,23 @@ public sealed class ViewTests(HeadlessFixture fixture)
     public async Task SendOptions_ABoxWithLinesStartsANewOneOnShiftEnterAndOnAPhoneOnEnterToo(int width, bool computer)
     {
         WorkspaceInfo workspace = Repository();
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "here" }, Peers = [new SwarmPeer { Id = "p", Name = "box", Fingerprint = "f", Mode = SwarmMode.Direct, SendWork = true }] });
-        List<SwarmTaskRequest> delegated = [];
-        connection.Setup(x => x.DelegateTask(workspace.Id, It.IsAny<SwarmTaskRequest>(), It.IsAny<CancellationToken>())).Callback((Guid _, SwarmTaskRequest request, CancellationToken _) => delegated.Add(request)).ReturnsAsync(new SwarmStatus { Server = new SwarmServer(), Peers = [] });
+        SavedInput input = Kept("port it");
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([input]);
+        List<InputOptions> saved = [];
+        connection.Setup(x => x.SaveInput(workspace.Id, It.IsAny<InputOptions>(), input.Id, It.IsAny<CancellationToken>())).Callback((Guid _, InputOptions options, Guid? _, CancellationToken _) => saved.Add(options)).ReturnsAsync([]);
 
         (string typed, bool open) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, computer ? ClientLayout.Panels : ClientLayout.Tabs);
-            screen.Model.Active!.Chat.Input = "port it";
-            screen.Settle();
-            screen.Model.Active.OpenSendOptionsCommand.Execute(null);
+            screen.Model.Active!.OpenStoredCommand.Execute(input);
             screen.Settle();
             SendOptionsViewModel panel = screen.Model.Active.SendOptions;
             // The panel takes the keyboard once it shows, which must not happen after the box was chosen.
             Border card = screen.Named<Border>("SendOptionsCard");
             Wait(() => card.IsFocused, 10000);
-            panel.IsFork = true;
-            Wait(() => panel.Targets.Count > 1, 10000);
-            panel.Target = panel.Targets[1];
-            panel.Name = "docs";
-            screen.Settle();
-            TextBox expected = card.GetVisualDescendants().OfType<TextBox>().Single(found => found.PlaceholderText == "Expected result and how to check it");
+            TextBox expected = Within<TextBox>(screen, "SendOptionsPanel", "SendOptionsPromptText");
             expected.Focus();
+            expected.SelectAll();
             screen.Window.KeyTextInput("one");
             screen.Window.KeyPress(Avalonia.Input.Key.Enter, computer ? Avalonia.Input.RawInputModifiers.Shift : Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Enter, null);
             screen.Window.KeyTextInput("two");
@@ -3222,7 +3154,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.Equal(("one\ntwo", !computer), (typed, open));
-        Assert.Equal(computer ? ["one\ntwo"] : [], delegated.Select(request => request.ExpectedResult!.Replace("\r\n", "\n")));
+        Assert.Equal(computer ? ["one\ntwo"] : [], saved.Select(options => options.Text.Replace("\r\n", "\n")));
     }
 
     [Theory]
@@ -4205,7 +4137,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
             List<Button> buttons = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible)];
             Button gear = buttons.Single(button => ToolTip.GetTip(button)?.ToString() == "AI environment settings");
             Avalonia.Point gearAt = Avalonia.VisualExtensions.TranslatePoint(gear, new Avalonia.Point(0, 0), window)!.Value;
-            Assert.DoesNotContain(buttons, button => button.Content?.ToString() == "Swarm");
             bool gearAtTop = gearAt.Y < 60 && gearAt.X > 200 && gearAt.X < 340;
             bool gearPlain = gear.Classes.Contains("flat") && !gear.Classes.Contains("primary");
             Button[] bottom = [.. new[] { "New Workspace", "New Group", "Edit Server", "Add Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
@@ -5443,9 +5374,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
     {
         WorkspaceInfo workspace = Repository();
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "here" }, Peers = [new SwarmPeer { Id = "p", Name = "a-server-with-a-rather-long-name", Fingerprint = "f", Mode = SwarmMode.Direct, SendWork = true }] });
 
-        (string[] confirms, string[] choices, string[] targets, string[] problems) = await fixture.Run(() =>
+        (string[] confirms, string[] choices, string[] problems) = await fixture.Run(() =>
         {
             using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
             screen.Model.Active!.Chat.Input = "do it";
@@ -5458,7 +5388,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             List<string> choices = [];
             List<string> problems = [];
 
-            foreach (Action choose in new Action[] { () => options.IsSend = true, () => options.IsQueue = true, () => { options.IsSend = true; options.IsRepeat = true; }, () => options.IsFork = true, () => options.Target = options.Targets[1], () => options.IsDraft = true })
+            foreach (Action choose in new Action[] { () => options.IsSend = true, () => options.IsQueue = true, () => { options.IsSend = true; options.IsRepeat = true; }, () => options.IsFork = true, () => options.IsDraft = true })
             {
                 choose();
                 screen.Settle();
@@ -5467,12 +5397,11 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 problems.AddRange(screen.Misplaced(card));
             }
 
-            return (confirms.ToArray(), choices.ToArray(), options.Targets.Select(found => found.Name).ToArray(), problems.ToArray());
+            return (confirms.ToArray(), choices.ToArray(), problems.ToArray());
         });
 
-        Assert.Equal(["Send", "Queue", "Start Loop", "Start Session", "Delegate Task", "Save Draft"], confirms);
-        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Commit Each Round,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Bring Into Main*,Keep Separate", "Commit,Commit Each Round,Don't Commit*"], choices);
-        Assert.Equal(["This Server", "a-server-with-a-rather-long-name", "Any Server"], targets);
+        Assert.Equal(["Send", "Queue", "Start Loop", "Start Session", "Save Draft"], confirms);
+        Assert.Equal(["Commit,Don't Commit*", "Commit*,Don't Commit", "Commit,Commit Each Round,Don't Commit*", "Current Commit,Current Files*,Bring Into Main*,Keep Separate", "Commit,Commit Each Round,Don't Commit*"], choices);
         Assert.Empty(problems);
     }
 
@@ -5707,42 +5636,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Empty(problems);
     }
 
-    [Theory]
-    [InlineData(360)]
-    [InlineData(1280)]
-    public async Task Sessions_ListDelegatedTasksWhoseDetailShowsWithItsActionsWithoutClipping(int width)
-    {
-        WorkspaceInfo workspace = Repository();
-        SwarmTaskInfo task = new() { Id = Guid.NewGuid(), WorkspaceId = workspace.Id, Title = "Port the parser to the new interface everywhere", State = SwarmTaskState.Done, PeerName = "a-server-with-a-rather-long-name", Branch = "swarm/x", BringIn = true };
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer { Name = "here" }, Tasks = [task] });
-        connection.Setup(x => x.GetSwarmTask(task.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmTaskDetail { Task = task, Instructions = "do it", Report = "done it", Messages = [new ChatMessage { Role = MessageRole.Assistant, Text = "working on it" }] });
-
-        (string row, string[] texts, string[] actions, string[] problems, bool closed) = await fixture.Run(() =>
-        {
-            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
-            screen.Model.Sessions.ToggleCommand.Execute(null);
-            screen.Settle();
-            ItemsControl list = screen.Named<ItemsControl>("DelegatedTaskList");
-            string row = list.GetVisualDescendants().OfType<TextBlock>().Single().Text!;
-            List<string> problems = [.. screen.Misplaced(screen.Named<Border>("SessionCard"))];
-            screen.Model.Sessions.OpenTaskCommand.Execute(screen.Model.Sessions.Tasks[0]);
-            screen.Settle();
-            Border detail = screen.Named<Border>("TaskDetailOverlay");
-            string[] texts = [.. detail.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && !string.IsNullOrEmpty(block.Text)).Select(block => block.Text!)];
-            string[] actions = [.. screen.Named<WrapPanel>("TaskActions").Children.OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => $"{button.Content}")];
-            problems.AddRange(screen.Misplaced(detail));
-            screen.Window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
-            screen.Settle();
-            return (row, texts, actions, problems.ToArray(), !detail.IsEffectivelyVisible);
-        });
-
-        Assert.Equal("Port the parser to the new interface everywhere · a-server-with-a-rather-long-name · Done", row);
-        Assert.All(new[] { "do it", "done it", "working on it" }, text => Assert.Contains(text, texts));
-        Assert.Equal(["Bring Into Main", "Continue Here", "When Done: Bring Into Main", "Discard Task"], actions);
-        Assert.Empty(problems);
-        Assert.True(closed);
-    }
-
     [Fact]
     public async Task NotifyButton_ShowsBesideTheTitleOfAWorkingWorkspaceAndFillsItsBellOnceOn()
     {
@@ -5908,17 +5801,17 @@ public sealed class ViewTests(HeadlessFixture fixture)
             resources &= !model.Resources.IsExpanded;
             window.Close();
 
-            using EnvironmentViewModel environment = new(connection.Object);
+            EnvironmentViewModel environment = new(connection.Object);
             environment.Load().GetAwaiter().GetResult();
             Window global = new() { Width = width, Height = 2400, Content = new EnvironmentView { DataContext = environment } };
             global.Show();
-            List<string> ofServer = Visit(global, environment.Tabs, "General", "Prompts", "Providers", "Swarm", "System");
+            List<string> ofServer = Visit(global, environment.Tabs, "General", "Prompts", "Providers", "System");
             global.Close();
             return (ofWorkspace, ofServer, problems, resources);
         });
 
         Assert.Equal(["GeneralSettings", "AccessSettings", "PromptsSettings", "GuestsSettings", "StatusSettings"], ofWorkspace);
-        Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SwarmSettings", "SystemSettings"], ofServer);
+        Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SystemSettings"], ofServer);
         Assert.Empty(problems);
         Assert.True(resources);
     }

@@ -18,9 +18,8 @@ The client opens the WebSocket connection and sends one JSON line (at most 1024 
 
 | Direction | Property | Type | Meaning |
 | --- | --- | --- | --- |
-| Client to server | `accessKey` | string | The access key the client was configured with; empty for a paired server. |
+| Client to server | `accessKey` | string | The access key the client was configured with. |
 | Client to server | `guestKey` | string, optional | A guest key, sent with an empty `accessKey` to connect as a guest; see Guest keys. |
-| Client to server | `peer` | bool, optional | `true` for a paired server of the swarm. |
 | Client to server | `publicWorkspace`, `name`, `visitor` | GUID, strings, optional | Sent with an empty `accessKey` to enter a public workspace without a key: the workspace, the typed name (1 to 40 characters) and a secret (16 to 200 characters) that the client keeps, which tells visitors of the same name apart. |
 | Server to client | `accepted` | bool | `true` if the key was correct. |
 | Server to client | `guest` | object, optional | Sent with the acceptance of a guest key or a visitor: `workspaceId`, `workspaceName`, `label` (the guest's name), `level` and `isPublic`. |
@@ -32,13 +31,11 @@ The client opens the WebSocket connection and sends one JSON line (at most 1024 
 {"accepted": true, "version": "1.2.3"}
 ```
 
-A paired server of the swarm connects to the same port with `peer: true` and an empty `accessKey`; the server answers `accepted: true` without a version. Such a connection gets no events and takes no requests: what follows are the swarm's own frames, in which a peer pairs with a one-time code or, after a signed hello, exchanges sealed packages.
-
 ## Guest keys
 
 A guest key (`ar1.<id>.<secret>`) opens exactly one workspace. The owner creates it with `CreateGuestKey`, which answers the key in `guestKey` once; the server keeps only its SHA-256 hash, with the name and email, expiry, use count, last use and the live connections, and lists them with `ListGuestKeys` for auditing. A key that is revoked or expired is rejected like a wrong key, each accepted handshake counts as one use, and `RevokeGuestKey` closes the connections that opened with the key. An invitation is the text `arguest://host:port/key` that clients take in place of address and key, and a guest link is `https://host:port/#key`, which opens the served web client with the key and is accepted wherever an invitation is. A public link, `https://host:port/#public=<workspace id>`, carries no key: the web client asks for a name and enters as a visitor. The answer to `CreateGuestKey` has `publicAddress` (`host:port`) when the server's config names one, which clients then use in both instead of the address they connected to. Deleting the workspace removes its keys.
 
-Every connection has a role, owner or guest, and a guest has a level: `Reporter`, `Developer`, `Manager` or `Admin` (a visitor is a `Reporter`), each of which may send whatever the one before it may. The server checks them on every request before the command runs. A permission table puts each `RemoteCommand` in exactly one set: reporting (`ListChanges`, `GetChange`, `CreateChange`, `CommentChange`, `EditPreparedPrompt`), which is all a `Reporter` may use; scoped to the guest's workspace and its sessions from `Developer` up (prompting, stopping, pausing and resuming, the queue and saved inputs, files, every git command, side sessions and pending changes, the rest of the tracker, loops, scripts, errors and activity); administering (`GetWorkspaceSettings` and `SetWorkspaceSettings`, for an `Admin` of a simple workspace, which keeps tracking, sandboxing and the rest that reaches beyond the workspace as they are); inviting (the guest key commands, for a `Manager` or `Admin` of a simple workspace, only for keys and levels below its own); allowed without a workspace (`ListWorkspaces`, answered with only the guest's workspace, `GetUsage`, `RenderDiagram`); or refused (the other workspace configuration, creating, renaming, moving or deleting workspaces and groups, the swarm, the AI environment, updates, the server's resources and `SetPublicAccess`). A test fails when a command has no entry or has two. A request for another workspace is refused, and events of other workspaces are not sent to a guest; that the list of workspaces changed is, since it names none. A `Reporter` gets only `TrackerChanged` and `PreparedPromptEdited`. Creating a key above `Reporter` for a workspace that is not isolated is refused unless the `guestKeysWithoutIsolation` setting allows it, and then needs `force`: the server answers an error that says guests can run commands on the whole machine and use the server's AI account until the client sends the request again with `force`.
+Every connection has a role, owner or guest, and a guest has a level: `Reporter`, `Developer`, `Manager` or `Admin` (a visitor is a `Reporter`), each of which may send whatever the one before it may. The server checks them on every request before the command runs. A permission table puts each `RemoteCommand` in exactly one set: reporting (`ListChanges`, `GetChange`, `CreateChange`, `CommentChange`, `EditPreparedPrompt`), which is all a `Reporter` may use; scoped to the guest's workspace and its sessions from `Developer` up (prompting, stopping, pausing and resuming, the queue and saved inputs, files, every git command, side sessions and pending changes, the rest of the tracker, loops, scripts, errors and activity); administering (`GetWorkspaceSettings` and `SetWorkspaceSettings`, for an `Admin` of a simple workspace, which keeps tracking, sandboxing and the rest that reaches beyond the workspace as they are); inviting (the guest key commands, for a `Manager` or `Admin` of a simple workspace, only for keys and levels below its own); allowed without a workspace (`ListWorkspaces`, answered with only the guest's workspace, `GetUsage`, `RenderDiagram`); or refused (the other workspace configuration, creating, renaming, moving or deleting workspaces and groups, the AI environment, updates, the server's resources and `SetPublicAccess`). A test fails when a command has no entry or has two. A request for another workspace is refused, and events of other workspaces are not sent to a guest; that the list of workspaces changed is, since it names none. A `Reporter` gets only `TrackerChanged` and `PreparedPromptEdited`. Creating a key above `Reporter` for a workspace that is not isolated is refused unless the `guestKeysWithoutIsolation` setting allows it, and then needs `force`: the server answers an error that says guests can run commands on the whole machine and use the server's AI account until the client sends the request again with `force`.
 
 ## Message formats
 
@@ -77,7 +74,7 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `path` | string | per command | A folder or file path; for `CloneWorkspace` the existing folder to clone into; for the script commands the `.cs` or `.task` file. |
 | `environment` | object, optional | `RunScript` | The client's `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` and `XDG_SESSION_TYPE`, when it has them. |
 | `url` | string | `CloneWorkspace`, `GitSetRemote`, `ListLocalModels`, `ListImageModels` | A git repository URL; for the two list commands the optional address of the model server or image server to ask, the one of the environment when omitted. |
-| `enabled` | bool | `SetIntegrateWhenFinished`, `SetSwarmTaskBringIn`, `SetBringInCommit`, `SetAutoCommit`, `SetChangeComplete`, `SetCommentsLocked`, `SetPromptAccess`, `SetPublicAccess` | What the command switches on or off (required for each). |
+| `enabled` | bool | `SetIntegrateWhenFinished`, `SetBringInCommit`, `SetAutoCommit`, `SetChangeComplete`, `SetCommentsLocked`, `SetPromptAccess`, `SetPublicAccess` | What the command switches on or off (required for each). |
 | `changeId`, `promptId` | GUID | tracker commands | The change and the prepared prompt meant; `SetPromptAccess` without `promptId` means every prompt of the change. |
 | `revision`, `splice`, `editId` | number, object, string | `EditPreparedPrompt`, `SendPreparedPrompt` (`revision`) | The revision of the prompt the client has; the replaced stretch (`start`, `length` in UTF-16 code units, `text`); and the client's own name for the edit, told back with it. |
 | `collaboratorId` | string | `SetPromptAccess` | A collaborator of the change. |
@@ -93,12 +90,6 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `showWork` | bool | `SetShowWork` | Whether the chat of the workspace shows the AI's work (required for that command). |
 | `ignoreLimit` | bool | no | `Prompt` only: the user confirmed that the work starts although a usage window is at or past the maximum; the workspace then ignores the maximum until the work is done. |
 | `keep` | bool | no | `CancelQueuedWork`: keep the text of the removed prompt as a saved input. |
-| `swarmServer` | swarm server | `SetSwarm` | The swarm settings of the server. |
-| `swarmPeer` | swarm peer | `SetSwarmPeer` | The settings for a paired server. |
-| `peerId` | string | `RevokeSwarmPeer`, `ConfirmDrivePairing` | A server of the swarm. |
-| `address`, `code` | string | `PairWithCode` | The `host:port` of the server that made the code, and the code. |
-| `task` | swarm task request | `DelegateTask` | The task to delegate. |
-| `taskId` | GUID | the swarm task commands | The delegated task. |
 | `knownVersion` | string | no | `ReadFile`: the `version` of the image the client has of the file, whose bytes are then left out of the answer while they are the same. |
 | `showHidden` | bool | no | `ListFiles` and `SearchFiles`; includes the entries a `.filehide` file hides. |
 | `searchContent` | bool | no | `SearchFiles` only; searches the contents of the files instead of their names. |
@@ -118,7 +109,7 @@ Exactly one payload property is set on success (commands whose response column b
 | `id` | number | Always; the request's `id`. |
 | `error` | string | Failure only. |
 | `catalog` | catalog | `ListWorkspaces` |
-| `workspace` | workspace | `CreateWorkspace`, `CloneWorkspace`, `RenameWorkspace`, `MoveWorkspace`, `MoveWorkspaceToFolder`, `SetShowWork`, `CreateSideSession`, `RenameSideSession`, `ContinueSwarmTask` |
+| `workspace` | workspace | `CreateWorkspace`, `CloneWorkspace`, `RenameWorkspace`, `MoveWorkspace`, `MoveWorkspaceToFolder`, `SetShowWork`, `CreateSideSession`, `RenameSideSession` |
 | `group` | group | `CreateGroup`, `RenameGroup`, `MoveGroup` |
 | `listing` | listing | `ListFolders`, `CreateFolder` |
 | `history` | history | `GetHistory` |
@@ -150,17 +141,13 @@ Exactly one payload property is set on success (commands whose response column b
 | `overLimit` | limit pause | `Prompt`, together with `error`: the window that made the server refuse the prompt. |
 | `scripts` | script runs | `GetScripts` |
 | `queue` | queued work, optional | `GetQueuedWork`, `CancelQueuedWork` (what was removed), and a `Prompt` that had to wait; omitted when nothing waits. |
-| `swarm` | swarm status | Every swarm command except `GetSwarmTask` and `ContinueSwarmTask`. |
-| `swarmTask` | swarm task detail | `GetSwarmTask` |
 | `event` | event | Pushed by the server, with `id` zero (see Events). |
 
 ### Commands
 
-While a workspace runs a delegated task, `Prompt`, `QueueInput`, `PauseWorkspace`, `ResumeAutomation`, `ContinueLimitPause`, `SetBringInCommit`, `SetAutoCommit`, `MoveQueuedInput`, `UploadAttachment`, `StartLoop`, `UpdateLoop`, `RenameWorkspace`, `MoveWorkspaceToFolder`, `SetWorkspaceSettings`, `GenerateCommitMessage`, `RunScript`, `DelegateTask`, `CreateSideSession`, `Speculate` and every git command except `GetGitStatus` (which answers that it is not a repository) and `GitCancel` are refused, and `StopWorkspace` and `CancelWorkspace` cancel the task.
-
 A missing required property fails with a message that starts `The request needs` and names it (usually `a <field>.`; `workspaceId` reports `a workspace` and `groupId` reports `a group`).
 
-A side session is a workspace to every command that takes a `workspaceId`, with these exceptions. Until it is `Ready` it refuses everything but `CancelIntegration` while `Integrating` and `DeleteSideSession` while `Creating`. It refuses renaming, moving and deleting it as a workspace, side sessions of its own, and `GitCheckout`, `GitCreateBranch`, `GitCreateTag`, `GitSetRemote`, `GitDeleteBranch`, `GitDeleteTag`, `GitSquash`, `GitRebase`, `GitMerge` and `GitFetch`. `GitSync` succeeds without doing anything, `GitCommit` does not push, and `GetGitStatus` gives the session's name as its branch. The git actions of any workspace refuse the branches of side sessions. `RetrySwarmTask` and `ApplySwarmTask`, which name only a task, are refused for a task of a side session that is not `Ready`, and the server itself sends such a session no prompt.
+A side session is a workspace to every command that takes a `workspaceId`, with these exceptions. Until it is `Ready` it refuses everything but `CancelIntegration` while `Integrating` and `DeleteSideSession` while `Creating`. It refuses renaming, moving and deleting it as a workspace, side sessions of its own, and `GitCheckout`, `GitCreateBranch`, `GitCreateTag`, `GitSetRemote`, `GitDeleteBranch`, `GitDeleteTag`, `GitSquash`, `GitRebase`, `GitMerge` and `GitFetch`. `GitSync` succeeds without doing anything, `GitCommit` does not push, and `GetGitStatus` gives the session's name as its branch. The git actions of any workspace refuse the branches of side sessions. The server itself sends a session that is not `Ready` no prompt.
 
 | Command | Request properties | Response property | Notes |
 | --- | --- | --- | --- |
@@ -174,7 +161,7 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `MoveGroup` | `groupId`, optional `parentId` | `group` | Omitting `parentId` moves it to the top level. Refused into itself or anything inside it, and when the name is taken in the new place. It goes to the end of its new parent. |
 | `ShiftGroup` | `groupId`, `offset` | none | Moves the group among the groups with the same parent; it stops at the first or last place. |
 | `DeleteGroup` | `groupId` | none | Its workspaces and groups are kept and move into its parent. |
-| `DeleteWorkspace` | `workspaceId`, optional `deleteFolder` | none | Also removes the workspace's waiting work, ends its delegated tasks and permanently deletes its side sessions and their branches and its AI conversations, even when the folder is kept. Refused unless the workspace is Ready. |
+| `DeleteWorkspace` | `workspaceId`, optional `deleteFolder` | none | Also removes the workspace's waiting work and permanently deletes its side sessions and their branches and its AI conversations, even when the folder is kept. Refused unless the workspace is Ready. |
 | `CreateSideSession` | `workspaceId` (the main workspace), `name`, `start`, optional `text`, optional `bringIn` | `workspace` | Makes a side session, answering while it is still `Creating`; it turns `Ready` once its files are set up, and then `text` is sent to it as unattended work. Needs the workspace to be the top folder of a git repository with a commit, and the side session storage to be outside every workspace. Names are unique among the workspace's sessions ignoring case, at most 60 characters, and not `Main`. |
 | `SetTracking` | `workspaceId`, `tracking` (`None`, `Full` or `Simple`) | `workspace` | Sets how the workspace is tracked; Simple prepares the repository first. Refused for side sessions. The mode is also in `WorkspaceSettings` and the new workspace defaults. |
 | `StartChange` | `workspaceId`, `text` | `workspace` | Simple mode: titles the request, makes the session of a pending change with it as first task and returns the session. |
@@ -191,10 +178,10 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `SetPromptAccess` | `workspaceId`, `changeId`, optional `promptId`, `collaboratorId`, `enabled` | `change` | Gives or takes a collaborator's right to edit; someone from public access can only be limited on the first prompt. |
 | `DeleteChange` | `workspaceId`, `changeId` | none | Removes the change and, when it is not merged, its session. |
 | `SetPublicAccess` | `workspaceId`, `enabled` | `board` | Owner only. Opens a simple workspace to the public or closes it. |
-| `Speculate` | `workspaceId` (the main workspace), `start`, `text` (the question, with capability, effort and attached file lines as for a prompt) | none | Asks the question in a hidden side session named Speculation (`isSpeculation`; names are not unique among these, and the name rules and `bringIn` do not apply). It answers once the session is made, before it is set up. When its AI ends well, the chat of `workspaceId` gets a message with `isResponse` holding its last reply and the question, and the session is deleted; any other end deletes it with a note (`isNotice`) in the chat instead. Same requirements as `CreateSideSession`, and refused for a side session, in Simple mode and for a delegated workspace. Every command but `DeleteSideSession` is refused on the session it makes. |
+| `Speculate` | `workspaceId` (the main workspace), `start`, `text` (the question, with capability, effort and attached file lines as for a prompt) | none | Asks the question in a hidden side session named Speculation (`isSpeculation`; names are not unique among these, and the name rules and `bringIn` do not apply). It answers once the session is made, before it is set up. When its AI ends well, the chat of `workspaceId` gets a message with `isResponse` holding its last reply and the question, and the session is deleted; any other end deletes it with a note (`isNotice`) in the chat instead. Same requirements as `CreateSideSession`, and refused for a side session and in Simple mode. Every command but `DeleteSideSession` is refused on the session it makes. |
 | `RenameSideSession` | `workspaceId` (the side session, as for the next six, which answer that it no longer exists for any other), `name` | `workspace` | Changes the label only, under the name rules of `CreateSideSession`. |
 | `DeleteSideSession` | `workspaceId` | none | Permanently discards the session. Refused while it is integrating. |
-| `IntegrateSideSession` | `workspaceId` | none | Starts bringing the session into its main workspace, whose AI does it in a turn of its own and confirms it, which removes the session. Refused while the session has AI work, a loop, queued work, a running script, queued inputs, work to be done again, a commit still to come, a delegated task under way or whose end its AI has yet to be told, or is paused at the usage limit. |
+| `IntegrateSideSession` | `workspaceId` | none | Starts bringing the session into its main workspace, whose AI does it in a turn of its own and confirms it, which removes the session. Refused while the session has AI work, a loop, queued work, a running script, queued inputs, work to be done again, a commit still to come, or is paused at the usage limit. |
 | `CancelIntegration` | `workspaceId` | none | Gives the session back; nothing main's AI already changed is undone. |
 | `SetIntegrateWhenFinished` | `workspaceId`, `enabled` | none | Whether the session is brought into main by itself once its work ends well and nothing of it is left to run. |
 | `GetSessionChanges` | `workspaceId` | `gitChanges` | The files that differ from what the session started with, committed or not. |
@@ -209,9 +196,9 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `CancelLoop` | `workspaceId`, optional `loopStartedAt` | none | Cancels the loop at once without stopping the run in progress, which finishes, and removes a run that waits for the local AI unless a message of the user joined it. A loop other than the one `loopStartedAt` names is left running. A `LoopChanged` event tells what runs afterwards also when nothing was cancelled. |
 | `GetLoop` | `workspaceId` | `loop` | The loop that runs in the workspace, or none. |
 | `GetWorkspaceSettings` | `workspaceId` | `settings` | How the workspace's AI session is run, as the session stores it (the server keeps none of its own): the provider, capability, effort, whether it is sandboxed and whether the web and image generation are on, the instructions, the workspace's own saved prompts, the global ones and which of those it has turned off, and descriptors, which are lines the session writes about how it runs (the model it chose and so on). Also the workspace's `commitName` and `commitEmail`, and the environment's as `globalCommitName` and `globalCommitEmail` (read only). Makes the session when the workspace has none yet. |
-| `SetWorkspaceSettings` | `workspaceId`, `settings` | `settings` | Gives the session every value in `settings` (the provider, the descriptors and the global prompts in it are ignored) from its next prompt on; the session stores them. The saved prompts and those turned off, the status interval, whether the AI may delegate, `commitName` and `commitEmail` (both or neither, else refused) and what new side sessions get (`sessionFiles`, `sessionSetupScript`, ignored on a side session) are stored with the workspace instead, and an omitted or blank one of these but the delegation clears it (an identifier in `disabledPrompts` that no global prompt has is dropped). Refused for a saved prompt list that breaks its rules, a capability or effort the AI does not know, instructions the session refuses and combinations the provider cannot do; nothing is changed then. |
+| `SetWorkspaceSettings` | `workspaceId`, `settings` | `settings` | Gives the session every value in `settings` (the provider, the descriptors and the global prompts in it are ignored) from its next prompt on; the session stores them. The saved prompts and those turned off, the status interval, `commitName` and `commitEmail` (both or neither, else refused) and what new side sessions get (`sessionFiles`, `sessionSetupScript`, ignored on a side session) are stored with the workspace instead, and an omitted or blank one of these clears it (an identifier in `disabledPrompts` that no global prompt has is dropped). Refused for a saved prompt list that breaks its rules, a capability or effort the AI does not know, instructions the session refuses and combinations the provider cannot do; nothing is changed then. |
 | `GetAiEnvironment` | none | `aiEnvironment` | The environment of the server's AI. API keys are never sent, only whether one is set. |
-| `SetAiEnvironment` | `aiEnvironment` | `aiEnvironment` | Replaces the environment and applies it to every workspace from the next session on. A key left out stays as it is and an empty one is removed. A request that leaves `savedPrompts` out keeps the list there is; an empty list removes them all. Refused for an empty command, an address that is not http or https, local models for some capabilities but not all, OpenAI image generation without a key, local image generation without a checkpoint for every capability, an unknown `localWorkMode` and a `delegatedTaskLimit` outside 1 to 16. A change of the mode or the limit applies to waiting work at once. |
+| `SetAiEnvironment` | `aiEnvironment` | `aiEnvironment` | Replaces the environment and applies it to every workspace from the next session on. A key left out stays as it is and an empty one is removed. A request that leaves `savedPrompts` out keeps the list there is; an empty list removes them all. Refused for an empty command, an address that is not http or https, local models for some capabilities but not all, OpenAI image generation without a key, local image generation without a checkpoint for every capability and an unknown `localWorkMode`. A change of the mode applies to waiting work at once. |
 | `ListLocalModels` | optional `url` | `names` | The models the local model server offers (Ollama by default). Refused when the server cannot be reached. |
 | `ListImageModels` | optional `url` | `names` | The checkpoints the Stable Diffusion server offers. Refused when the server cannot be reached. |
 | `Prompt` | `workspaceId`, `text` (`ignoreLimit`, `autoCommit` optional) | none, or `queue` | In a workspace on a local model the prompt may have to wait for the local AI: the answer then carries `queue`, its `MessageAdded` arrives once it starts, and further prompts join the waiting one. Otherwise answers as soon as the server has the text, also while the AI is working, when it is steered into the work in progress and, if the AI may have missed it, asked again as a turn of its own afterwards. The message and the AI's replies arrive as events. Refused unless the workspace is Ready or Working (so while a git action runs). Also refused, with `overLimit` in the response, while a usage window of the workspace's provider is at or past the maximum (or the workspace is in an automatic pause), unless `ignoreLimit` is true or the text is the pause prompt (`pause current work`). |
@@ -239,7 +226,7 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `GetIsolationSetup` | none | `isolationSetup` | Owner only. Checks the server's computer for isolated workspaces: `isSupported`, `isReady`, the distribution `family` and the `checks`, each met or not with a `detail`. |
 | `ConfigureIsolation` | none | `isolationSetup` | Owner only. Runs the setup script with administrator rights when the server may get them without a password and answers the state afterwards with the script's `output`; otherwise runs nothing and gives the `manualCommand` for a terminal. When the setup gave the server's user a group the running server lacks and a restart can apply it, it pauses the AI work and restarts the server like `UpdateServer` does, and answers with `willRestart`. |
 | `GetIsolationInstructions` | none | `isolationSetup` | Owner only. The setup script as `output` and the `manualCommand` that runs it, without running anything. |
-| `MakeIsolated` | `workspaceId` | `workspace` | Owner only. Moves the workspace into its own virtual machine; refused with the notice when Incus is unusable, while work runs, for a workspace with side sessions and for one that does not run on Claude Code or OpenAI Codex. An isolated workspace is refused `RenameWorkspace`, `MoveWorkspaceToFolder`, `DelegateTask` and side sessions. |
+| `MakeIsolated` | `workspaceId` | `workspace` | Owner only. Moves the workspace into its own virtual machine; refused with the notice when Incus is unusable, while work runs, for a workspace with side sessions and for one that does not run on Claude Code or OpenAI Codex. An isolated workspace is refused `RenameWorkspace`, `MoveWorkspaceToFolder` and side sessions. |
 | `CreateSnapshot`, `ResetToSnapshot`, `DeleteSnapshot` | `workspaceId`, `name` | `isolation` | Owner only, isolated workspaces only. |
 | `SetGitCredential` | `workspaceId`, `url` (host), `name` (user), `text` (token) | none | Owner only, isolated workspaces only. Stores the git login inside the workspace's machine. |
 | `ListGuestKeys` | `workspaceId` | `guestKeys` | Owner, or a guest from `Manager` up. The keys of the workspace with their use, `level` and `createdBy`; a guest sees those below its level. |
@@ -278,27 +265,10 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `StopWorkspace` | `workspaceId` | none | Ends the work of the AI or the git action at once and answers when the workspace is Ready again, keeping what the work did (a git action is undone). When the chat has anything that runs by itself, it is paused (`isPaused`) until `ResumeAutomation`, which goes on with that and never resumes the work that was cut off. With nothing under way, it gives up on work that waits to be done again instead. Otherwise refused when nothing runs or the workspace is already Stopping or Canceling. |
 | `CancelWorkspace` | `workspaceId` | none | Ends the AI's work and reverts what it did, answering when the workspace is Ready again. None of the clients sends it. Only for the AI's work: refused for a git action (stop it), when nothing runs, when it is already Stopping or Canceling, in a workspace that is not a git repository, and once the work under way finished integrating a side session, which reverting would lose. |
 | `GetQueuedWork` | `workspaceId` | `queue` | The work of the workspace that waits for the local AI. |
-| `CancelQueuedWork` | `workspaceId`, optional `keep` | `queue` | Removes what waits, never touching what runs, and answers what was removed. When anything waited, its commit goes off and a chat with anything that runs by itself is stopped; with `keep` its text becomes a saved input. For a delegated workspace it cancels the task. |
-| `GetSwarm` | none | `swarm` | The swarm settings, paired servers, pairings waiting on the drive and delegated tasks. |
-| `SetSwarm` | `swarmServer` | `swarm` | Changes the settings; `fingerprint` is ignored. Refused for a blank name, folders that are not full paths or a task limit outside 1 to 100. |
-| `SetSwarmPeer` | `swarmPeer` | `swarm` | Changes whether work is sent and accepted, the mode, the address and the permissions; the read only properties are ignored. A worker uses a sender's git remote only while its own mode for that sender is `GitRemote`. |
-| `RevokeSwarmPeer` | `peerId` | `swarm` | Forgets the server; tasks given to it fail and tasks it gave are cancelled. |
-| `CreatePairingCode` | none | `swarm` | A code another server can pair with once within 15 minutes (`pairingCode`). |
-| `PairWithCode` | `address`, `code` | `swarm` | Pairs with the server that made the code; everything starts turned off. |
-| `WriteDriveInvitation` | none | `swarm` | Writes an invitation into the drive folder. |
-| `ConfirmDrivePairing` | `peerId` | `swarm` | Pairs with the server of a pairing on the drive, writing the acceptance of an invitation. |
-| `SyncDrive` | none | `swarm` | Reads from and writes to the drive; `report` says what happened. |
-| `DelegateTask` | `workspaceId`, `task` | `swarm` | Delegates a task by hand. Refused for a delegated workspace, a workspace that is not a git repository with a commit, or no suitable worker. |
-| `GetSwarmTask` | `taskId` | `swarmTask` | Everything about a task, with the newest part of its conversation. |
-| `CancelSwarmTask` | `taskId` | `swarm` | Cancels an outgoing or incoming task. |
-| `RetrySwarmTask` | `taskId` | `swarm` | Delegates a failed, cancelled or lost task again. |
-| `BringInSwarmTask` | `taskId` | `swarm` | Has the AI of the task's chat bring the finished task's result into it in a turn of its own; the task is removed once the AI confirms it. `report` says what happened. |
-| `SetSwarmTaskBringIn` | `taskId`, `enabled` | `swarm` | Whether the result is brought in by itself once the task is done; turning it off also cancels a bring-in that has not started. |
-| `ContinueSwarmTask` | `taskId`, optional `name` | `workspace` | Makes a side session that starts from the finished task's result, to go on with by hand, and removes the task. |
-| `DiscardSwarmTask` | `taskId` | `swarm` | Removes an ended task with its result branch. |
+| `CancelQueuedWork` | `workspaceId`, optional `keep` | `queue` | Removes what waits, never touching what runs, and answers what was removed. When anything waited, its commit goes off and a chat with anything that runs by itself is stopped; with `keep` its text becomes a saved input. |
 | `GetWorkspaceState` | `workspaceId` | `state` | Reads the state, which a client does when it opens a workspace and then follows with `StateChanged` events. |
 | `GetScripts` | `workspaceId` | `scripts` | The runs the server holds for the workspace, with their output. |
-| `RunScript` | `workspaceId`, `path` (a `.cs` or `.task` file) | none | Starts the run and answers once it started; progress arrives as events. Accepted in every state of the workspace, since scripts run beside any work (except in a workspace that runs a delegated task); refused for a file that is already running (or that a running task lists), for a path outside the workspace folder or that is missing, and for a task that lists anything but existing `.cs` files. A kept run of the same file is replaced. The `environment` is added to the environment of the scripts only when the connection comes from the server's own machine (a loopback address, or the address the server is listening on), and only the four display variables are taken from it. |
+| `RunScript` | `workspaceId`, `path` (a `.cs` or `.task` file) | none | Starts the run and answers once it started; progress arrives as events. Accepted in every state of the workspace, since scripts run beside any work; refused for a file that is already running (or that a running task lists), for a path outside the workspace folder or that is missing, and for a task that lists anything but existing `.cs` files. A kept run of the same file is replaced. The `environment` is added to the environment of the scripts only when the connection comes from the server's own machine (a loopback address, or the address the server is listening on), and only the four display variables are taken from it. |
 | `StopScript` | `workspaceId`, `path` | none | Kills the script, or every script of the task, and the task stops. Does nothing when the run is not in progress. |
 | `SendScriptInput` | `workspaceId`, `path`, `text` | none | Writes the line to the standard input of the running script and adds it, with a newline, to the output. Refused when the script is not running. |
 | `RemoveScript` | `workspaceId`, `path` | none | Forgets a finished run, and the runs of a task's scripts. Refused while it is in progress. |
@@ -319,7 +289,6 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `service` | string | The provider the workspace's prompts run on, chosen when the workspace is created and never changed; `ClaudeCode`, `Codex` or `Local`. |
 | `showWork` | bool | Whether the chat of the workspace shows the AI's work (see `SetShowWork`). |
 | `isSandboxed` | bool | Whether its AI is sandboxed; omitted when it is not. |
-| `allowDelegation` | bool | Whether its AI may delegate tasks to other servers. |
 | `statusMinutes` | number, optional | The status interval the workspace has of its own; omitted when it uses the environment's. |
 | `sessionFiles`, `sessionSetupScript` | string, optional | What is copied into new side sessions of the workspace (one relative path per line) and the script run in them. |
 | `side` | side session, optional | What makes the workspace a side session of another; omitted for a workspace of its own. Clients show such a one as `parentName / name`. |
@@ -348,7 +317,6 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `busy` | array of GUID | The workspaces in any state but `Ready` right now; `StateChanged` events keep it current. |
 | `looping` | array of GUID | The workspaces a loop of the AI runs in right now; `LoopChanged` events keep it current. |
 | `queued` | array of GUID | The workspaces with work waiting for the local AI; `QueueChanged` events keep it current. |
-| `delegations` | array of delegation | The workspaces that run a task another server delegated: `workspaceId`, `from` (the sender's name) and `title`. |
 | `isSandboxPartial` | bool | The server runs on a system (Windows) where a sandbox is not complete; clients warn of it wherever a sandbox is on. |
 | `finished` | array of finished workspace | The workspaces whose AI finished working and that no client has opened since (`MarkOpened`), the one that finished last first: `workspaceId` (never a side session, whose work counts for its workspace) and `at` (ISO 8601 UTC). `FinishedChanged` events keep it current. |
 
@@ -440,7 +408,6 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `isSandboxed` | bool | Whether the AI is sandboxed: no shell, and file tools limited to the workspace folder and what the server shares with it. Off by default. |
 | `isWebAllowed` | bool | Whether the AI may use the web. |
 | `isImageGenerationAllowed` | bool | Whether the AI may generate images; needs an image service in the environment. |
-| `isDelegationAllowed` | bool | Whether the AI may delegate tasks to paired servers. It belongs to the workspace, not the session. |
 | `instructions` | string, optional | Standing instructions for the AI. |
 | `commitName`, `commitEmail` | string, optional | The owner's name and email for commits of this workspace; omitted means what git is set to. They belong to the workspace, not the session. |
 | `savedPrompts` | array of saved prompt | The saved prompts of the workspace's own. They belong to the workspace, not to the session. |
@@ -468,12 +435,11 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `localImageServer` | string | Address of the Stable Diffusion server. |
 | `localImageModels` | capability names | The checkpoint for each capability; all four when `imageGeneration` is `Local`. |
 | `localWorkMode` | string | `Yield` (default: one local AI session at a time) or `Simultaneous`. |
-| `delegatedTaskLimit` | number | Delegated tasks at once under `Simultaneous`, 1 to 16 (default 1). |
 | `statusMinutes` | number | How often, in minutes (1 to 1440, default 5), the AI is told to report its status in every workspace that has no interval of its own. |
 | `claudeMaxWindowPercent`, `codexMaxWindowPercent` | number | The share of a usage window of Claude Code and of OpenAI Codex, the providers that report usage windows, from 1 to 100 (default 95, fractions allowed, one number for each provider), at which the server tells the AI of a workspace that uses it to pause. There is no single maximum, and the local models, which report none, have no such setting; omitted by an older server and then 95. |
 | `commitName`, `commitEmail` | string, optional | The owner's name and email for commits of workspaces that set none, both or neither; omitted means what git is set to. |
 | `savedPrompts` | array of saved prompt | The saved prompts every workspace offers unless it turns one off. A new server has two, `Review` (`review workspace and fix any problems or inconsistencies`) and `Expand` (`expand upon content in workspace in areas that make sense`); an empty list stays empty. |
-| `newWorkspaces` | workspace defaults | What the AI session of a new workspace starts with: `capability`, `effort`, `isSandboxed`, `isWebAllowed`, `isDelegationAllowed`, `isImageGenerationAllowed` (which only takes effect while `imageGeneration` is set) and `instructions`, a string where empty means none (the wire leaves out what is null, so none is not null). It starts balanced and high, not sandboxed, with the web allowed, image generation not allowed, and no instructions. `showWork` says whether the chat of a new workspace shows the AI's work (tool calls and results, dimmed), off by default. A workspace keeps the values it was created with whatever this says later. |
+| `newWorkspaces` | workspace defaults | What the AI session of a new workspace starts with: `capability`, `effort`, `isSandboxed`, `isWebAllowed`, `isImageGenerationAllowed` (which only takes effect while `imageGeneration` is set) and `instructions`, a string where empty means none (the wire leaves out what is null, so none is not null). It starts balanced and high, not sandboxed, with the web allowed, image generation not allowed, and no instructions. `showWork` says whether the chat of a new workspace shows the AI's work (tool calls and results, dimmed), off by default. A workspace keeps the values it was created with whatever this says later. |
 
 **resources** (`GetResources`)
 
@@ -717,53 +683,6 @@ A list that is set is trimmed, a line break in a name becomes a space and an ent
 | `position` | number | Its place in the queue, 1 being next. |
 | `text` | string | The waiting prompt, with its attachment and capability and effort lines at the end; empty for other waiting work such as a commit message. |
 | `running` | array of string | The names of the workspaces whose local AI work runs. |
-| `delegated` | bool | Whether it is a delegated task. |
-
-**swarm status** (`swarm`)
-
-| Property | Type | Meaning |
-| --- | --- | --- |
-| `server` | swarm server | `name`, `fingerprint` (read only), `acceptDelegatedWork`, `delegatedFolder` (empty: inside the data folder), `maxTasksPerJob` and `driveFolder`. |
-| `peers` | array of swarm peer | The paired servers. |
-| `drivePairings` | array | Pairings on the drive to confirm: `id`, `name`, `fingerprint` and `kind` (`Invitation` or `Acceptance`). |
-| `pairingCode` | object, optional | The working pairing code: `code` and `expiresAt`. |
-| `tasks` | array of swarm task | Outgoing and incoming tasks, newest first. |
-| `report` | string, optional | What the command did, to show. |
-
-**swarm peer**
-
-| Property | Type | Meaning |
-| --- | --- | --- |
-| `id`, `name`, `fingerprint` | string | The server; the identifier and fingerprint come from its keys. |
-| `sendWork`, `acceptWork` | bool | Whether tasks are delegated to it and its tasks accepted. |
-| `mode` | string | `GitRemote`, `Direct` or `AirGapped`. |
-| `address` | string | The `host:port` this server connects to; empty to wait for it. |
-| `permissions` | object | `isSandboxed`, `isWebAllowed`, `isImageGenerationAllowed` for its tasks. |
-| `capabilities` | array | From its last profile: `capability` and `model`. Read only, as are the rest. |
-| `acceptsOurWork`, `freeSlots` | bool, number | What its profile says about this server's tasks. |
-| `profileAt`, `lastSeen` | timestamp, optional | When its profile was made and anything last arrived. |
-| `isConnected` | bool | Whether a connection is open. |
-| `problem` | string, optional | Why the last connection or delivery failed. |
-
-**swarm task** (items of `tasks`)
-
-| Property | Type | Meaning |
-| --- | --- | --- |
-| `id`, `jobId` | GUID | The task and its job. |
-| `isIncoming` | bool | Whether another server delegated it here. |
-| `title`, `peerName` | string | The title and the other server. |
-| `workspaceId`, `workspaceName` | GUID (optional), string | The workspace delegating it, or for an incoming one the workspace running it, which it only has while it has one. |
-| `capability` | string | The capability it needs. |
-| `state` | string | `Waiting`, `Pending`, `InTransit`, `Queued`, `Running`, `Done`, `Failed`, `Cancelled` or `Lost`. |
-| `error`, `summary`, `branch` | string, optional | Why it did not succeed, the start of the report and the result branch. |
-| `isManual` | bool | Whether the user delegated it. |
-| `bringIn` | bool | Whether its result is brought in by itself once it is done; `false` for tasks stored by an older release. |
-| `isBringingIn` | bool | Whether bringing it in waits for its turn or is under way. A task that could not be brought in stays `Done` with `error` saying it needs attention. |
-| `createdAt`, `updatedAt` | timestamp | When it was made and last changed. |
-
-**swarm task detail** (`swarmTask`): `task` (as above), `instructions`, `expectedResult`, optional `report` and `messages` (the newest part of the worker's conversation).
-
-**swarm task request** (`task` of `DelegateTask`): `title`, `instructions`, optional `expectedResult`, optional `capability` and `effort` (omitted: what the delegating workspace is set to; lines at the end of `instructions` that choose them win and are removed), optional `peerId` (omitted: any networked worker), `dependsOn` (identifiers of earlier tasks of the workspace) and `bringIn` (`true` when omitted).
 
 ## Events
 
@@ -783,7 +702,7 @@ The server pushes events to every authenticated connection, as responses with `i
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `kind` | string | `Resume` (work paused for a server update), `Commit`, `Retry`, `BringIn`, `DelegatedResults`, `Loop`, `Queued` or `LocalAi`. |
+| `kind` | string | `Resume` (work paused for a server update), `Commit`, `Retry`, `BringIn`, `Loop`, `Queued` or `LocalAi`. |
 | `id` | GUID, optional | The queued saved input, the one that is the next run of a `Loop`, or what a `BringIn` brings in. |
 | `title` | string | A short line. |
 | `waiting` | string, optional | Why it does not run yet. |
@@ -798,7 +717,7 @@ The server pushes events to every authenticated connection, as responses with `i
 | --- | --- | --- |
 | `id` | GUID | The entry. |
 | `startedAt`, `endedAt` | string | When the work started and ended; `endedAt` is omitted while it has not. |
-| `source` | string | `Send`, `Queue`, `Loop`, `BringIn` or `DelegatedResults`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, `UserPause` or `UserResume` for the user's own pause or resume, and `Git`, `Stop` or `Action` for what someone did beside giving the AI work, all said in `title`. |
+| `source` | string | `Send`, `Queue`, `Loop` or `BringIn`; `Pause` or `Resume` for an entry that is no work but says what was paused or went on automatically, `UserPause` or `UserResume` for the user's own pause or resume, and `Git`, `Stop` or `Action` for what someone did beside giving the AI work, all said in `title`. |
 | `title`, `text` | string | A short line naming the work, and what the AI was asked, cut when long. |
 | `sender` | string, optional | In a workspace with a guest key, whose work, pause or resume it is, the owner included; omitted for what happened by itself and in every other workspace. |
 | `outcome` | string | `Running`, `Waiting`, `Done`, `Unfinished`, `Failed` or `Stopped`. |
@@ -814,8 +733,8 @@ The server pushes events to every authenticated connection, as responses with `i
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `kind` | string | `MessageAdded`, `WorkingChanged`, `FilesChanged`, `GitChanged`, `Failed`, `ScriptChanged`, `ScriptOutput`, `ScriptRemoved`, `StateChanged`, `WorkspacesChanged`, `LoopChanged`, `SavedInputsChanged`, `ErrorsChanged`, `ShowWorkChanged`, `LimitPauseChanged`, `MessageDelta`, `QueueChanged`, `SwarmChanged`, `SwarmTaskChanged`, `AutoCommitChanged`, `AgendaChanged`, `ActivityChanged`, `FinishedChanged`, `TrackerChanged` or `PreparedPromptEdited`. |
-| `workspaceId` | GUID | The workspace concerned; the empty GUID for `WorkspacesChanged`, which is about all of them, and for `SwarmChanged` and `SwarmTaskChanged`. |
+| `kind` | string | `MessageAdded`, `WorkingChanged`, `FilesChanged`, `GitChanged`, `Failed`, `ScriptChanged`, `ScriptOutput`, `ScriptRemoved`, `StateChanged`, `WorkspacesChanged`, `LoopChanged`, `SavedInputsChanged`, `ErrorsChanged`, `ShowWorkChanged`, `LimitPauseChanged`, `MessageDelta`, `QueueChanged`, `AutoCommitChanged`, `AgendaChanged`, `ActivityChanged`, `FinishedChanged`, `TrackerChanged` or `PreparedPromptEdited`. |
+| `workspaceId` | GUID | The workspace concerned; the empty GUID for `WorkspacesChanged`, which is about all of them. |
 | `message` | message | `MessageAdded`: the message, from the user or the AI. |
 | `working` | bool | `WorkingChanged`: whether the AI is working now. |
 | `limitPause` | limit pause | `LimitPauseChanged`: the automatic pause the workspace is in now, sent when it starts and each time the server reads the windows again and they are still past the maximum; omitted when the pause ended. |
@@ -834,7 +753,6 @@ The server pushes events to every authenticated connection, as responses with `i
 | `error` | string | `Failed`: what went wrong, usually why the AI could not do its work. |
 | `isNotice` | bool, optional | `Failed`: `true` when what went wrong is beside the work of the workspace, which goes on: an integration that could not start, or files of a removed side session left on disk. A loop does not end for it. |
 | `queue` | queued work, optional | `QueueChanged`: what of the workspace waits now, omitted once nothing does; sent for every waiting workspace whenever the queue changes, since positions move. |
-| `taskId` | GUID | `SwarmTaskChanged`: the delegated task whose state or conversation changed. |
 | `changeId` | GUID, optional | `TrackerChanged` (omitted when more than one change may differ) and `PreparedPromptEdited`: the change. |
 | `promptId`, `revision`, `splice`, `editId` | GUID, number, object, string | `PreparedPromptEdited`: the prompt, its new revision, the edit as applied and the name its author gave it. |
 | `editor`, `editorTag` | string | `PreparedPromptEdited`: who made the edit; `editorTag` is set for a name from public access. |
@@ -851,8 +769,6 @@ The server pushes events to every authenticated connection, as responses with `i
 `WorkspacesChanged` says the workspaces or groups changed on the server (one was created, deleted, renamed, moved, reordered or configured, by any client); it carries no details, so a client lists the workspaces again with `ListWorkspaces`, which it also does after reconnecting. A new AI session being attached to a workspace is not announced. The client keeps what it has open: the focused workspace stays open untouched unless it was deleted (the view clears and the drawer opens) or its folder or AI settings changed (it is reopened). A side session on screen that is removed or starts to be integrated gives way to its main session.
 
 `FinishedChanged` says a workspace (`workspaceId`, never a side session) came to count as finished, or no longer does because a client opened it or its AI took up work again. A workspace finishes once its AI worked in any of its sessions and every one of them is `Ready`, none is paused at the usage limit, and none has anything pending in its agenda or, unless stopped, a running loop. Git work alone does not count, since clients start some of it by themselves.
-
-`SwarmChanged` says the swarm's settings, paired servers or tasks changed, and `SwarmTaskChanged` that one task did; both have the empty workspace GUID and carry no details, so a client that shows them reads them again.
 
 `GitChanged` says a git action started or finished in the workspace (the automatic fetch and pull only say it when they changed something), so a client reads the git state again; the server also sends it when the head, the index or the refs of the repository change outside Auto Remote, and a client does the same when a `FilesChanged` event arrives, when a `WorkingChanged` event says the AI stopped, and after its own git actions.
 

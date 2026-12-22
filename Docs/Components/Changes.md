@@ -8,7 +8,7 @@ The server answers git status with "not a repository" and refuses every git comm
 
 ## Simple
 
-Switching to Simple prepares the folder: it becomes a repository when it is none (never inside a larger one), gets a repository-local identity when git knows none, gets a first commit when it has none, and must have a branch checked out. The main session is the workspace itself and stays on the head of its branch with no changes, so it always shows the current stable state. It takes no prompts, loops, delegated tasks or side sessions (changes take their place); git commands that change anything are refused, the list of uncommitted changes is always empty, and the version section, uncommitted changes, refs, remotes and session controls are not shown.
+Switching to Simple prepares the folder: it becomes a repository when it is none (never inside a larger one), gets a repository-local identity when git knows none, gets a first commit when it has none, and must have a branch checked out. The main session is the workspace itself and stays on the head of its branch with no changes, so it always shows the current stable state. It takes no prompts, loops or side sessions (changes take their place); git commands that change anything are refused, the list of uncommitted changes is always empty, and the version section, uncommitted changes, refs, remotes and session controls are not shown.
 
 ### Pending changes
 

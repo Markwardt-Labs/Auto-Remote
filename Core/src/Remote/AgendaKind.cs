@@ -22,14 +22,9 @@ public enum AgendaKind
     Retry,
 
     /// <summary>
-    /// The AI brings the results of other sessions or delegated tasks into the workspace.
+    /// The AI brings the results of other sessions into the workspace.
     /// </summary>
     BringIn,
-
-    /// <summary>
-    /// The workspace waits for tasks its AI delegated.
-    /// </summary>
-    DelegatedResults,
 
     /// <summary>
     /// The loop makes its next run.

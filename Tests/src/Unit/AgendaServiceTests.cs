@@ -38,7 +38,7 @@ public sealed class AgendaServiceTests
 
     private readonly AgendaService agenda;
 
-    private FollowState state = new(false, false, false, false, null, null, null, null, null, null);
+    private FollowState state = new(false, false, false, null, null, null, null, null, null);
 
     private IReadOnlyList<SavedInput> inputs = [];
 
@@ -83,17 +83,17 @@ public sealed class AgendaServiceTests
     [Fact]
     public async Task Items_ComeInTheOrderTheyRun()
     {
-        state = state with { IsCommitDue = true, Retry = new WorkStep { Source = ActivitySource.Queue, Text = "again" }, RetryAt = DateTimeOffset.UtcNow.AddMinutes(4), RetryReason = "usage limit reached", IsAwaited = true };
+        state = state with { IsCommitDue = true, Retry = new WorkStep { Source = ActivitySource.Queue, Text = "again" }, RetryAt = DateTimeOffset.UtcNow.AddMinutes(4), RetryReason = "usage limit reached" };
         bringIns = [new BringInItem(Guid.NewGuid(), "Bring in docs", true)];
         inputs = [Queued("first\nmore"), Queued("second"), new SavedInput { Id = Guid.NewGuid(), Text = "a draft", Time = DateTimeOffset.UtcNow }];
         loop = Loop();
 
         Agenda current = await Get();
 
-        Assert.Equal([AgendaKind.Commit, AgendaKind.Retry, AgendaKind.BringIn, AgendaKind.DelegatedResults, AgendaKind.Loop, AgendaKind.Queued, AgendaKind.Queued], current.Items.Select(item => item.Kind).ToList());
-        Assert.Equal("first", current.Items[5].Title);
+        Assert.Equal([AgendaKind.Commit, AgendaKind.Retry, AgendaKind.BringIn, AgendaKind.Loop, AgendaKind.Queued, AgendaKind.Queued], current.Items.Select(item => item.Kind).ToList());
+        Assert.Equal("first", current.Items[4].Title);
         Assert.True(current.IsPending);
-        Assert.Equal("Waiting for delegated tasks · 4 up next", current.Status);
+        Assert.Equal("4 up next", current.Status);
     }
 
     [Fact]
@@ -155,12 +155,10 @@ public sealed class AgendaServiceTests
     }
 
     [Theory]
-    [InlineData(true, true, "Waiting for delegated tasks · 1 up next")]
-    [InlineData(true, false, null)]
-    [InlineData(false, true, "1 up next")]
-    public async Task TheStatus_SaysWhatTheQueueWaitsFor(bool awaited, bool queuedInput, string? expected)
+    [InlineData(false, null)]
+    [InlineData(true, "1 up next")]
+    public async Task TheStatus_SaysWhatTheQueueWaitsFor(bool queuedInput, string? expected)
     {
-        state = state with { IsAwaited = awaited };
         inputs = queuedInput ? [Queued("next")] : [];
 
         Assert.Equal(expected, (await Get()).Status);

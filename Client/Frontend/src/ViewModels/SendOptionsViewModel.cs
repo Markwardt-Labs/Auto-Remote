@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The Send Options panel of a workspace: what is submitted (what is in the message box, a saved prompt or a combination of prompts, or a stored input, as what it is opened from says, with parts that can then be added and removed), what is done with it (sent, queued, kept as a draft, or forked into a new session on this server or a paired one), whether it is repeated and what happens once it is done.
+/// The Send Options panel of a workspace: what is submitted (what is in the message box, a saved prompt or a combination of prompts, or a stored input, as what it is opened from says, with parts that can then be added and removed), what is done with it (sent, queued, kept as a draft, or forked into a new session), whether it is repeated and what happens once it is done.
 /// </summary>
 internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 {
@@ -25,8 +25,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         this.editor = editor;
         noChange = startsChange;
         Loop = new LoopViewModel(connection, workspace);
-        Targets.Add(local);
-        target = local;
         selectedCapability = Capabilities[0];
         selectedEffort = Efforts[0];
         ConfirmCommand = new AsyncCommand(_ => Confirm(), CanConfirm);
@@ -86,8 +84,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private readonly Func<bool>? noChange;
 
-    private readonly RunTarget local = new() { Name = "This Server", IsLocal = true };
-
     // Counts the times the panel was opened, so what a slow request ends with is not taken for the one on screen by then.
     private int turn;
 
@@ -126,13 +122,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private string name = string.Empty;
 
-    private string expectedResult = string.Empty;
-
     private Choice<AiCapability?> selectedCapability;
 
     private Choice<AiEffort?> selectedEffort;
-
-    private RunTarget target;
 
     private bool useCurrentFiles;
 
@@ -142,11 +134,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// Occurs when a side session was made, with what was submitted as its first task.
     /// </summary>
     public event Action<WorkspaceInfo>? SessionMade;
-
-    /// <summary>
-    /// Occurs when a task was delegated to a paired server, with the identifiers of what was added.
-    /// </summary>
-    public event Action<IReadOnlyList<Guid>>? Delegated;
 
     /// <summary>
     /// Gets the settings of the loop that repeating it starts.
@@ -318,8 +305,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public string UnavailableNote => startsChange ? string.Empty : string.Join('\n', new[]
     {
         chat.BlockReason is { Length: > 0 } reason ? $"This chat cannot take it now: {char.ToLowerInvariant(reason[0])}{reason[1..]}." : null,
-        isLooping() && stored?.IsLoop != true ? "A loop already runs, so a new one can only be queued." : null,
-        HasFiles && IsRemote ? "Attached files cannot be sent to another server." : null
+        isLooping() && stored?.IsLoop != true ? "A loop already runs, so a new one can only be queued." : null
     }.OfType<string>());
 
     /// <summary>
@@ -351,16 +337,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// Gets a value indicating whether the settings of a new session or of a hidden session that answers show.
     /// </summary>
     public bool ShowSessionPanel => mode is SubmitMode.Fork or SubmitMode.Speculate;
-
-    /// <summary>
-    /// Gets a value indicating whether the new session goes to a paired server.
-    /// </summary>
-    public bool IsRemote => ShowSession && !target.IsLocal;
-
-    /// <summary>
-    /// Gets a value indicating whether it can be chosen what the files of the new session start from, which only a session on this server offers, and a hidden session that answers always does.
-    /// </summary>
-    public bool ShowStartingFiles => ShowSession && target.IsLocal || IsSpeculate;
 
     /// <summary>
     /// Gets a value indicating whether the text of a stored input is edited in the panel, which it is while it is the user's own as a whole.
@@ -438,7 +414,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
-    /// Gets or sets the name of the new session, which is the title of a delegated task.
+    /// Gets or sets the name of the new session.
     /// </summary>
     public string Name
     {
@@ -447,46 +423,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
-    /// Gets what the name is called.
-    /// </summary>
-    public string NameLabel => IsRemote ? "Title" : "Name";
-
-    /// <summary>
-    /// Gets the places the new session can run in: this server, each paired one that receives work, and any of them when there is one.
-    /// </summary>
-    public ObservableCollection<RunTarget> Targets { get; } = [];
-
-    /// <summary>
-    /// Gets or sets where the new session runs.
-    /// </summary>
-    public RunTarget Target
-    {
-        get => target;
-        set
-        {
-            if (value is not null && Set(ref target, value))
-            {
-                RaiseModes();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets what the result of a delegated task is expected to be, which may be left empty.
-    /// </summary>
-    public string ExpectedResult
-    {
-        get => expectedResult;
-        set => Set(ref expectedResult, value ?? string.Empty);
-    }
-
-    /// <summary>
-    /// Gets the capabilities a delegated task can need.
+    /// Gets the capabilities that can be chosen, the first leaving it to the workspace's settings.
     /// </summary>
     public IReadOnlyList<Choice<AiCapability?>> Capabilities { get; } = [new(null, "Default"), .. Enum.GetValues<AiCapability>().Select(value => new Choice<AiCapability?>(value, value.ToString()))];
 
     /// <summary>
-    /// Gets or sets the capability a delegated task needs.
+    /// Gets or sets the capability what is submitted is worked on with.
     /// </summary>
     public Choice<AiCapability?> SelectedCapability
     {
@@ -531,7 +473,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public bool ShowRunNote => JoinsWork;
 
     /// <summary>
-    /// Gets or sets a value indicating whether a new session on this server starts from the files as they are, uncommitted changes included.
+    /// Gets or sets a value indicating whether a new session starts from the files as they are, uncommitted changes included.
     /// </summary>
     public bool UseCurrentFiles
     {
@@ -546,7 +488,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
-    /// Gets or sets a value indicating whether a new session on this server starts from the current commit.
+    /// Gets or sets a value indicating whether a new session starts from the current commit.
     /// </summary>
     public bool UseCurrentCommit
     {
@@ -585,16 +527,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
-    /// Gets what the choice of bringing the new session in says: a delegated task comes back to the chat it is delegated from, a session of this server always to the main one.
-    /// </summary>
-    public string BringInText => IsRemote && workspace.Side is { } side ? $"Bring Into {side.Name}" : "Bring Into Main";
-
-    /// <summary>
     /// Gets what the button that goes ahead says, which is what happens.
     /// </summary>
     public string ConfirmText => mode switch
     {
-        SubmitMode.Fork => IsRemote ? "Delegate Task" : "Start Session",
+        SubmitMode.Fork => "Start Session",
         SubmitMode.Queue => "Queue",
         SubmitMode.Speculate => "Speculate",
         SubmitMode.Draft => "Save Draft",
@@ -709,13 +646,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         commitsRuns = LoopCommit.Never;
         bringInChoice = null;
         Name = string.Empty;
-        ExpectedResult = string.Empty;
         SelectedCapability = Capabilities[0];
         SelectedEffort = Efforts[0];
-        ShowTargets([]);
     }
 
-    private async Task Show(Task loop)
+    private Task Show(Task loop)
     {
         // Decided as the panel opens and left alone after that: unfinished work of a busy AI is best left behind.
         UseCurrentFiles = !(workspace.Side is null ? chat.IsAiWorking : IsMainWorking?.Invoke(MainId) == true);
@@ -723,47 +658,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         ShowLabels();
         RaiseModes();
         IsOpen = true;
-        await Task.WhenAll(loop, ReadTargets(turn));
-    }
-
-    private async Task ReadTargets(int mine)
-    {
-        try
-        {
-            SwarmStatus? status = await connection.GetSwarm(CancellationToken.None);
-
-            if (status is not null && mine == turn)
-            {
-                ShowTargets(status.Peers);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
-        {
-        }
-    }
-
-    private void ShowTargets(IReadOnlyList<SwarmPeer> peers)
-    {
-        List<RunTarget> receiving = [.. peers.Where(peer => peer.SendWork).Select(peer => new RunTarget { Name = peer.Name, PeerId = peer.Id })];
-
-        if (receiving.Count > 0)
-        {
-            receiving.Add(new RunTarget { Name = "Any Server" });
-        }
-
-        // The first stays, so the list is never without what is chosen.
-        while (Targets.Count > 1)
-        {
-            Targets.RemoveAt(Targets.Count - 1);
-        }
-
-        foreach (RunTarget found in receiving)
-        {
-            Targets.Add(found);
-        }
-
-        Target = local;
-        Raise(nameof(Target));
+        return loop;
     }
 
     private void Choose(SubmitMode wanted, bool selected)
@@ -835,7 +730,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         [
             nameof(IsSend), nameof(IsQueue), nameof(IsSpeculate), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowSpeculate), nameof(ShowSessionPanel), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(CommitsEachRound), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
-            nameof(IsRemote), nameof(ShowStartingFiles), nameof(NameLabel), nameof(BringInText), nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(CanChooseRun), nameof(ShowRunNote)
+            nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(CanChooseRun), nameof(ShowRunNote)
         ])
         {
             Raise(property);
@@ -881,8 +776,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
         return mode switch
         {
-            SubmitMode.Fork => !(HasFiles && IsRemote),
-            SubmitMode.Draft => true,
+            SubmitMode.Fork or SubmitMode.Draft => true,
             SubmitMode.Queue => !boxed || chat.QueueCommand.CanExecute(null),
             _ => IsRepeating || startsChange || !boxed ? CanSend : chat.SendCommand.CanExecute(null)
         };
@@ -898,7 +792,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         Error = null;
 
         // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
-        if (!startsChange && !IsRemote && (mode is SubmitMode.Fork or SubmitMode.Speculate || IsRepeating || !UsesBox) && !await Upload())
+        if (!startsChange && (mode is SubmitMode.Fork or SubmitMode.Speculate || IsRepeating || !UsesBox) && !await Upload())
         {
             return;
         }
@@ -1189,39 +1083,16 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         Action? sent = Taken();
         string typed = chat.Input;
         List<ChatAttachment> sending = fromBox ? [.. chat.Attachments] : [];
-        // Only a session on this server takes files, which it is given copies of.
+        // The session is given copies of the files.
         string task = Written(SubmittedText);
 
         if (given.Length == 0)
         {
-            Error = IsRemote ? "Enter a title." : "Enter a name.";
+            Error = "Enter a name.";
             return;
         }
 
         bool bringIn = BringsIn;
-
-        if (IsRemote)
-        {
-            SwarmTaskRequest request = new() { Title = given, Instructions = task, ExpectedResult = expectedResult.Trim(), PeerId = target.PeerId, BringIn = bringIn };
-            List<Guid> added = [];
-            await Request(async () =>
-            {
-                SwarmStatus before = await connection.GetSwarm(CancellationToken.None);
-                SwarmStatus after = await connection.DelegateTask(workspace.Id, request, CancellationToken.None);
-                added.AddRange(after.Tasks.Where(made => !made.IsIncoming && before.Tasks.All(old => old.Id != made.Id)).Select(made => made.Id));
-            }, () =>
-            {
-                if (fromBox)
-                {
-                    Take(typed);
-                }
-
-                sent?.Invoke();
-                chat.Notice = "The task was delegated.";
-                Delegated?.Invoke(added);
-            });
-            return;
-        }
 
         SideSessionStart start = useCurrentFiles ? SideSessionStart.Files : SideSessionStart.Commit;
         Guid main = MainId;

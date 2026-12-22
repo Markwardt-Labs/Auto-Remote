@@ -27,8 +27,8 @@ public sealed class DataRetentionTests : IDisposable
         Mock<ISessionRecords> sessions = new();
         DataRetention retention = new(workspaces.Object, store.Object, journal.Object, sessions.Object, Mock.Of<ILog>());
 
-        string[] kept = [Make($"inputs/{id:N}.json", 100), Make($"chats/{Guid.NewGuid():N}.jsonl"), Make("models/ggml-small.en.bin"), Make("swarm/outbox/ab/new"), Make("swarm/repos/new.git/HEAD"), Make("drafts.json", 100), Make("chats/notes.txt", 100)];
-        string[] removed = [Make($"chats/{Guid.NewGuid():N}.jsonl", 100), Make($"inputs/{id:N}.json.tmp", 2), Make($"history/{Guid.NewGuid():N}.jsonl"), Make("native/0.0.1/a.so"), Make("models/ggml-tiny.bin"), Make("swarm/outbox/ab/old", 100)];
+        string[] kept = [Make($"inputs/{id:N}.json", 100), Make($"chats/{Guid.NewGuid():N}.jsonl"), Make("models/ggml-small.en.bin"), Make("drafts.json", 100), Make("chats/notes.txt", 100)];
+        string[] removed = [Make($"chats/{Guid.NewGuid():N}.jsonl", 100), Make($"inputs/{id:N}.json.tmp", 2), Make($"history/{Guid.NewGuid():N}.jsonl"), Make("native/0.0.1/a.so"), Make("models/ggml-tiny.bin")];
 
         await retention.Purge(new ServerConfig { Key = "k", DataFolder = temp.Path }, CancellationToken.None);
 

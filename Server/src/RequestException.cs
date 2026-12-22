@@ -10,9 +10,4 @@ internal sealed class RequestException(string message) : Exception(message)
     /// Gets a value indicating whether the request failed because the user stopped or cancelled the work while it was starting.
     /// </summary>
     public bool IsHalted { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether the failure may pass by itself, as when a command of git fails because the network or a lock is in the way.
-    /// </summary>
-    public bool IsTemporary { get; init; }
 }

@@ -163,18 +163,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .topbar .title .notify.on { background: #ffffff30; }
 .topbar .title .notify.on path { fill: currentColor; }
 .selectable { user-select: text; }
-.swarm-code { font-family: monospace; font-size: 16px; overflow-wrap: anywhere; }
-.swarm-pairing { border: 1px solid var(--accent); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
-.swarm-tasks button { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 10px 6px; color: inherit; cursor: pointer; }
-.swarm-tasks button:hover { background: var(--hover, rgba(128, 128, 128, 0.15)); }
-.swarm-detail-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.swarm-detail-view[hidden] { display: none; }
-.swarm-detail-view header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.swarm-detail { display: flex; flex-direction: column; gap: 8px; }
-details.section.swarm-peer > summary { font-size: 14px; padding: 8px 4px; }
-.swarm-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-.swarm-work { opacity: 0.6; font-size: 12px; }
-.swarm-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
 .status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 14px; font-size: 12px; background: var(--elevated); border-bottom: 1px solid var(--accent); flex: none; }
 .status-line.warn { border-bottom-color: var(--warning); }
 .status-line button { font-size: 12px; padding: 3px 10px; }
@@ -521,11 +509,6 @@ button.refbtn .ref { margin: 0; }
 .voice-screen .voice-actions { display: flex; flex-direction: column; gap: 10px; }
 .git-working span { flex: 1; color: var(--muted); }
 .settings { overflow-y: auto; }
-details.section > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; padding: 12px 4px; border-bottom: 1px solid var(--border); font-size: 16px; font-weight: 600; list-style: none; }
-details.section > summary::-webkit-details-marker { display: none; }
-details.section > summary::after { content: ""; width: 7px; height: 7px; margin-right: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
-details.section[open] > summary::after { transform: rotate(-135deg); }
-details.section > .stack { padding: 4px 0 12px; }
 .settings .inner { max-width: 680px; width: 100%; margin: 0 auto; padding: 12px 20px 20px; }
 .tabs.settings-tabs { width: 100%; max-width: 640px; margin: 0 auto; }
 .tabs.settings-tabs button { padding: 7px 4px; }
@@ -625,16 +608,6 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .activity-entry .detail h4 { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .activity-entry .detail .plain { white-space: pre-wrap; }
 .activity-entry .detail ul { margin: 0; padding-left: 18px; }
-.task-wrap { position: absolute; inset: 0; z-index: 15; background: var(--scrim); display: flex; justify-content: center; padding: 12px; }
-.task-wrap[hidden] { display: none; }
-.task-card { width: 100%; max-width: 720px; min-height: 0; display: flex; flex-direction: column; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 14px; }
-.task-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.task-card header > div { min-width: 0; overflow-wrap: anywhere; }
-.task-card h2 { font-size: 18px; }
-.task-card .swarm-detail { flex: 1; min-height: 0; overflow-y: auto; }
-.task-card .swarm-actions button.when-done.toggled { background: var(--selection); border-color: var(--accent); }
-.sessions-card .tasks-head { font-size: 11px; margin: 8px 8px 2px; }
-.session-row.task button.pick { font-size: 12px; overflow-wrap: anywhere; }
 .dialog h3 { font-size: 20px; }
 
 .newws { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px; max-width: 820px; width: 100%; margin: 0 auto; }
@@ -2341,14 +2314,11 @@ class Connection {
   getAgenda(workspaceId) { return this.request("GetAgenda", { workspaceId }).then(r => r.agenda); }
   getActivity(workspaceId, before, limit) { return this.request("GetActivity", { workspaceId, before: before ?? undefined, limit }).then(r => r.activity); }
   setBringInCommit(workspaceId, inputId, enabled) { return this.request("SetBringInCommit", { workspaceId, inputId, enabled }); }
-  continueSwarmTask(taskId, name) { return this.request("ContinueSwarmTask", { taskId, name: name || undefined }).then(r => r.workspace); }
   promptOverLimit(workspaceId, text) { return this.request("Prompt", { workspaceId, text, ignoreLimit: true }); }
   // The changes are committed once the work is done; a prompt that joins work under way has that work committed.
   promptWithCommit(workspaceId, text, ignoreLimit) { return this.request("Prompt", { workspaceId, text, ignoreLimit: ignoreLimit || undefined, autoCommit: true }); }
   cancelLimitPause(workspaceId) { return this.request("CancelLimitPause", { workspaceId }); }
   continueLimitPause(workspaceId) { return this.request("ContinueLimitPause", { workspaceId }); }
-  swarm(command, fields = {}) { return this.request(command, fields).then(r => r.swarm); }
-  getSwarmTask(taskId) { return this.request("GetSwarmTask", { taskId }).then(r => r.swarmTask); }
   getQueuedWork(workspaceId) { return this.request("GetQueuedWork", { workspaceId }).then(r => r.queue ?? null); }
   cancelQueuedWork(workspaceId, keep) { return this.request("CancelQueuedWork", { workspaceId, keep }).then(r => r.queue ?? null); }
   transcribeSavedInput(workspaceId, data) { return this.request("TranscribeSavedInput", { workspaceId, data }).then(r => r.savedInputs); }
@@ -2637,17 +2607,6 @@ function splitAttachments(text) {
   }
 
   return { body: lines.join("\n").trimEnd(), files, run };
-}
-
-const activeTaskStates = ["Waiting", "Pending", "InTransit", "Queued", "Running"];
-
-function taskStateText(task) {
-  const names = { InTransit: "In transit", Pending: "Waiting for a worker", Waiting: "Waiting for other tasks", Queued: `Waiting on ${task.isIncoming ? "this server" : task.peerName || "a server"}` };
-  return task.state === "Done" && task.isBringingIn ? "Done, bringing in" : names[task.state] ?? task.state;
-}
-
-function taskLine(task) {
-  return [taskStateText(task), task.peerName ? `${task.isIncoming ? "from" : "on"} ${task.peerName}` : null, !task.isIncoming && task.workspaceName ? task.workspaceName : null].filter(part => part).join(" - ");
 }
 
 function bytesText(bytes) {
@@ -3275,7 +3234,6 @@ class PromptListEditor {
     this.changed = changed;
     this.rows = [];
     this.shown = false;
-    this.locked = false;
     this.list = h("div", { class: "stack tight" });
     // Nothing is added before the list was read, since what was added would replace it.
     this.addButton = h("button", { class: "block", disabled: true, onclick: () => this.add() }, "Add Prompt");
@@ -3300,12 +3258,6 @@ class PromptListEditor {
       .filter(prompt => prompt.name || prompt.prompt);
   }
 
-  // The rows are left where they are, since taking one out would take the cursor out of it, and this is done with every change of the workspace's state.
-  setLocked(locked) {
-    this.locked = locked;
-    this.enable();
-  }
-
   add() {
     const row = this.row({ id: emptyId, name: "", prompt: "" });
     row.open(true);
@@ -3321,15 +3273,7 @@ class PromptListEditor {
 
   arrange() {
     this.list.replaceChildren(...this.rows.map(row => row.element));
-    this.enable();
-  }
-
-  enable() {
-    this.addButton.disabled = this.locked || !this.shown;
-
-    for (const control of this.list.querySelectorAll("input, textarea, button")) {
-      control.disabled = this.locked;
-    }
+    this.addButton.disabled = !this.shown;
   }
 
   row(prompt) {
@@ -4042,16 +3986,13 @@ class WorkspaceView {
       switchRow("isSandboxed", "Sandbox", sandboxTip),
       sandboxWarning(this.home),
       switchRow("isWebAllowed", "Use the web"),
-      switchRow("isImageGenerationAllowed", "Generate images"),
-      switchRow("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of this workspace, to the paired servers that receive work, and decides what to delegate without asking about each task."));
+      switchRow("isImageGenerationAllowed", "Generate images"));
     const promptFields = h("div", { class: "stack tight" },
       settingsGroup("Instructions", this.instructionsBox),
       settingsGroup("Saved prompts",
         this.promptSwitchBox,
         this.ownPromptsLabel,
         this.ownPrompts.element));
-    this.lockedControls = [aiFields, sessionFields, accessFields, promptFields].flatMap(item => [...item.querySelectorAll("input, select, textarea, button")]);
-    this.lockedNote = h("div", { class: "muted", hidden: true }, "This workspace runs a task delegated by another server, so its settings cannot be changed.");
     this.renameButton = h("button", { onclick: () => this.home.beginRename() }, "Rename Workspace");
     this.relocateButton = h("button", { onclick: () => this.home.beginRelocate() }, "Move Workspace to Folder");
     const workspaceSection = settingsGroup("Workspace",
@@ -4070,7 +4011,6 @@ class WorkspaceView {
       this.settingsTabs.bar,
       h("div", { class: "settings", style: "flex:1;min-height:0" },
         h("div", { class: "inner stack tight" },
-          this.lockedNote,
           this.settingsError.element,
           this.settingsTabs.panel("General", aiFields, sessionFields, workspaceSection),
           this.settingsTabs.panel("Access", accessFields, this.isolation.section),
@@ -4214,7 +4154,7 @@ class WorkspaceView {
   // Every global prompt, which the workspace offers unless it is turned off.
   showPromptSwitches(prompts, disabled) {
     this.promptSwitches = prompts.map(prompt => {
-      const box = h("input", { type: "checkbox", checked: !disabled.includes(prompt.id), disabled: !!this.delegation(), onchange: () => { this.settingsEdits++; } });
+      const box = h("input", { type: "checkbox", checked: !disabled.includes(prompt.id), onchange: () => { this.settingsEdits++; } });
       return { id: prompt.id, box, element: h("div", { class: "prompt-switch" }, h("label", { class: "check" }, box, h("span", {}, prompt.name)), h("span", { class: "prompt-summary muted" }, prompt.prompt.replace(/\s*\n\s*/g, " "))) };
     });
     this.promptSwitchList.replaceChildren(...this.promptSwitches.map(item => item.element));
@@ -4258,7 +4198,7 @@ class WorkspaceView {
       || edited.autoMerge !== (this.current.autoMerge ?? "Off")
       || (edited.commitName ?? "") !== (this.current.commitName ?? "")
       || (edited.commitEmail ?? "") !== (this.current.commitEmail ?? "")
-      || ["isSandboxed", "isWebAllowed", "isImageGenerationAllowed", "isDelegationAllowed"].some(key => !!edited[key] !== !!this.current[key])
+      || ["isSandboxed", "isWebAllowed", "isImageGenerationAllowed"].some(key => !!edited[key] !== !!this.current[key])
       || edited.instructions !== (this.current.instructions ?? "").trim()
       || (edited.statusMinutes ?? null) !== (this.current.statusMinutes ?? null)
       || !samePrompts(edited.savedPrompts, this.current.savedPrompts ?? [])
@@ -4268,7 +4208,7 @@ class WorkspaceView {
   }
 
   async applySettings() {
-    if (this.delegation() || !this.hasPendingSettings()) {
+    if (!this.hasPendingSettings()) {
       return true;
     }
 
@@ -4430,7 +4370,7 @@ class WorkspaceView {
 
     if (result.ok) {
       this.clearSent(typed);
-      this.home.awaitSession(result.value, true);
+      this.home.awaitSession(result.value);
     }
   }
 
@@ -4658,7 +4598,7 @@ class WorkspaceView {
   }
 
   async pause() {
-    if (this.input.value.trim() || this.attachments.length > 0 || this.delegation()) {
+    if (this.input.value.trim() || this.attachments.length > 0) {
       return;
     }
 
@@ -4670,7 +4610,7 @@ class WorkspaceView {
   updatePauseNotes() {
     const notes = [...this.list.querySelectorAll(".msg.pause")];
     notes.forEach((note, index) => {
-      note.querySelector(".resume-note").hidden = !(this.agenda.isPaused && index === notes.length - 1 && !this.delegation());
+      note.querySelector(".resume-note").hidden = !(this.agenda.isPaused && index === notes.length - 1);
     });
   }
 
@@ -4707,11 +4647,7 @@ class WorkspaceView {
 
   // Work that does not start leaves the wait as it was before, which goes on only while something is still to come and was not announced meanwhile.
   settleNotify(waited) {
-    this.notifyWhenReady &&= waited && (this.state() !== "Ready" || this.hasWorkToCome() || this.home.held.has(this.info.id));
-  }
-
-  hasTasksUnderWay() {
-    return this.home.swarmTasks.some(task => task.workspaceId === this.info.id && this.home.isAwaited(task) && this.home.isUnderWay(task));
+    this.notifyWhenReady &&= waited && (this.state() !== "Ready" || this.hasWorkToCome());
   }
 
   refuseWork() {
@@ -4868,7 +4804,7 @@ class WorkspaceView {
 
   // The choices of how something is sent and what happens afterwards, also for a stored input, whose choices they start from.
   async openSendOptions({ parts = null, sent = null, edited = null, entry = null } = {}) {
-    if (this.openingOptions || this.delegation() || this.isNoChange() && !entry) {
+    if (this.openingOptions || this.isNoChange() && !entry) {
       return;
     }
 
@@ -4885,10 +4821,9 @@ class WorkspaceView {
       };
 
       const usage = await read(() => this.connection.getUsage(this.info.service));
-      const swarm = await read(() => this.connection.swarm("GetSwarm"));
 
       if (this.home.active === this) {
-        this.showSendOptions({ parts, sent, edited, entry, windows: (usage?.windows ?? []).map(window => window.name), peers: (swarm?.peers ?? []).filter(peer => peer.sendWork) });
+        this.showSendOptions({ parts, sent, edited, entry, windows: (usage?.windows ?? []).map(window => window.name) });
       }
     } finally {
       this.openingOptions = false;
@@ -4896,7 +4831,7 @@ class WorkspaceView {
   }
 
   // Shows what is submitted (the parts of a saved or combined prompt or of a stored input, or what is in the message box) and how it goes.
-  showSendOptions({ parts: given, sent, edited, entry, windows, peers }) {
+  showSendOptions({ parts: given, sent, edited, entry, windows }) {
     const home = this.home;
     const main = home.workspaces.find(workspace => workspace.id === home.mainOf(this.info.id));
 
@@ -4933,8 +4868,7 @@ class WorkspaceView {
     const note = text => h("div", { class: "note" }, text);
     const canSendNow = () => this.takesAiInput();
     // A loop waits by itself for a commit to be over.
-    const canLoopNow = () => this.loop === null && !this.delegation() && (canSendNow() || this.autoCommitState === "Committing");
-    // Attached files only go to this chat.
+    const canLoopNow = () => this.loop === null && (canSendNow() || this.autoCommitState === "Committing");
     const hasFiles = () => attached().length > 0;
     let update = () => {};
 
@@ -4999,15 +4933,12 @@ class WorkspaceView {
 
     const settings = loopFields(field, windows, entry?.repeat ?? null);
 
-    const nameLabel = h("div", { class: "muted" });
     // A stored input starts out with a name of its own for the session it could become.
-    const name = h("input", { type: "text", value: entry ? sessionName(entry.text, home.sideSessions.filter(session => session.side.parentId === main.id).map(session => session.side.name)) : "" });
-    const runOn = h("select", { onchange: () => update() }, h("option", { value: "" }, "This Server"), ...peers.map(peer => h("option", { value: `peer:${peer.id}` }, peer.name)), peers.length > 0 ? h("option", { value: "any" }, "Any Server") : null);
+    const name = h("input", { type: "text", placeholder: "Name", value: entry ? sessionName(entry.text, home.sideSessions.filter(session => session.side.parentId === main.id).map(session => session.side.name)) : "" });
     // Decided as the dialog opens and left alone after that: unfinished work of a busy AI is best left behind.
     const working = home.busy.has(main.id) || !!home.opened.get(main.id)?.working;
     const starting = segments([["Commit", "Current Commit"], ["Files", "Current Files"]], working ? "Commit" : "Files");
     const startingField = field("Starting files", starting.element);
-    const expected = h("textarea", { rows: 2, placeholder: "Expected result and how to check it" });
     const stored = entry ? splitAttachments(entry.text).run : {};
     const chooser = (values, value) => {
       const select = h("select", {}, h("option", { value: "" }, "Default"), ...values.map(name => h("option", { value: name }, name)));
@@ -5023,11 +4954,7 @@ class WorkspaceView {
     const chosenRun = () => joinsWork() ? {} : { capability: capability.value || undefined, effort: effort.value || undefined };
     let chosenAfterwards = null;
     const afterwards = segments([["Bring", "Bring Into Main"], ["Keep", "Keep Separate"]], "Keep", value => { chosenAfterwards = value; });
-    const remoteFields = h("div", { class: "stack tight" }, field("Expected Result (optional)", expected));
-    const sessionFields = h("div", { class: "stack tight" },
-      h("div", { class: "stack tight" }, nameLabel, name),
-      field("Run On", runOn),
-      remoteFields);
+    const sessionFields = field("Name", name);
     const afterwardsField = field("When Done", afterwards.element);
     const newBox = h("div", { class: "stack tight" }, sessionFields, startingField, afterwardsField);
 
@@ -5050,8 +4977,7 @@ class WorkspaceView {
       const reason = this.blockReason();
       unavailable.textContent = startsChange ? "" : [
         reason ? `This chat cannot take it now: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : null,
-        this.loop !== null && !entry?.isLoop ? "A loop already runs, so a new one can only be queued." : null,
-        filed && forking && runOn.value !== "" ? "Attached files cannot be sent to another server." : null
+        this.loop !== null && !entry?.isLoop ? "A loop already runs, so a new one can only be queued." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
       repeatField.hidden = forking || speculating || startsChange;
@@ -5065,12 +4991,6 @@ class WorkspaceView {
       newBox.hidden = !forking && !speculating;
       sessionFields.hidden = speculating;
       afterwardsField.hidden = speculating;
-      const remote = forking && runOn.value !== "";
-      nameLabel.textContent = remote ? "Title" : "Name";
-      name.placeholder = remote ? "Title" : "Name";
-      startingField.hidden = remote;
-      remoteFields.hidden = !remote;
-      afterwards.element.firstChild.textContent = remote ? home.bringInLabel(this.info.id) : "Bring Into Main";
       // A new session is brought in when it is done, unless the user says otherwise.
       afterwards.set(chosenAfterwards ?? "Bring");
       confirm.textContent = {
@@ -5078,7 +4998,7 @@ class WorkspaceView {
         Queue: "Queue",
         Speculate: "Speculate",
         Draft: "Save Draft",
-        Fork: remote ? "Delegate Task" : "Start Session"
+        Fork: "Start Session"
       }[mode.value];
       const own = isOwnText();
       text.hidden = !own;
@@ -5089,7 +5009,7 @@ class WorkspaceView {
       }
 
       const nothing = !filed && !submitted();
-      confirm.disabled = running || nothing || mode.value === "Send" && !sendable() || forking && remote && filed;
+      confirm.disabled = running || nothing || mode.value === "Send" && !sendable();
     };
     const fail = message => {
       if (home.dialogHost.firstChild === element) {
@@ -5178,7 +5098,7 @@ class WorkspaceView {
       const session = await this.connection.startChange(this.info.id, this.written(submitted(), [], chosenRun()));
       close();
       used();
-      home.awaitSession(session, true);
+      home.awaitSession(session);
     };
 
     const startSession = async () => {
@@ -5214,7 +5134,7 @@ class WorkspaceView {
 
       used();
       close();
-      home.awaitSession(session, true);
+      home.awaitSession(session);
     };
 
     const ask = async () => {
@@ -5241,40 +5161,13 @@ class WorkspaceView {
       close();
     };
 
-    const delegate = async () => {
-      const title = name.value.trim();
-      const box = this.input.value;
-      const fromBox = usesBox();
-      const used = taken();
-      const instructions = this.written(submitted(), [], chosenRun());
-
-      if (!title) {
-        return fail("Enter a title.");
-      }
-
-      requestNotifications();
-      const task = { title, instructions, expectedResult: expected.value.trim(), peerId: runOn.value.startsWith("peer:") ? runOn.value.slice(5) : undefined, dependsOn: [], bringIn: afterwards.value === "Bring" };
-      const before = new Set(home.swarmTasks.map(item => item.id));
-      const status = await this.connection.swarm("DelegateTask", { workspaceId: this.info.id, task });
-
-      if (fromBox) {
-        this.clearSent(box);
-      }
-
-      used();
-      close();
-      this.chatNotice.textContent = "The task was delegated.";
-      this.chatNotice.hidden = false;
-      home.follow((status?.tasks ?? []).filter(item => !before.has(item.id) && !item.isIncoming).map(item => item.id));
-    };
-
     confirm.addEventListener("click", async () => {
       const chosen = mode.value;
       const repeating = repeats();
       home.dialogError.set(null);
 
       // The message box uploads its own files as it sends or stores them; everything else needs their names on the server first.
-      if (!startsChange && !(chosen === "Fork" && runOn.value) && (chosen === "Fork" || chosen === "Speculate" || repeating || !usesBox())) {
+      if (!startsChange && (chosen === "Fork" || chosen === "Speculate" || repeating || !usesBox())) {
         running = true;
         confirm.disabled = true;
 
@@ -5338,7 +5231,7 @@ class WorkspaceView {
         } else if (chosen === "Speculate") {
           await ask();
         } else if (chosen === "Fork") {
-          await (runOn.value ? delegate() : startSession());
+          await startSession();
         } else {
           await (startsChange ? startChange() : startLoop(loop));
         }
@@ -5681,15 +5574,7 @@ class WorkspaceView {
       return;
     }
 
-    // While the AI waits for delegated tasks its work is not over, so the user is told once it has dealt with them.
-    if (this.hasTasksUnderWay()) {
-      this.home.held.add(this.info.id);
-      return;
-    }
-
-    this.home.held.delete(this.info.id);
-
-    // Nor is it while more is to come by itself or work waits for the local AI, or while a loop runs, between whose runs the workspace is ready. A stopped one has nothing to come.
+    // The work is not over while more is to come by itself or work waits for the local AI, or while a loop runs, between whose runs the workspace is ready. A stopped one has nothing to come.
     if (this.hasWorkToCome()) {
       return;
     }
@@ -5719,36 +5604,10 @@ class WorkspaceView {
     }
 
     this.gitBar.hidden = state !== "Managing";
-    const delegated = this.delegation();
     this.input.placeholder = this.blockReason() ?? "Enter query...";
-    this.showDelegation(delegated);
     this.renderStoredButton();
     this.updateSend();
     this.home.updateWorking(this);
-  }
-
-  showDelegation(delegation) {
-    const delegated = delegation !== null;
-
-    for (const control of [this.input, this.attachButton, this.storedButton, this.renameButton, this.relocateButton, ...this.lockedControls]) {
-      control.disabled = delegated;
-    }
-
-    this.lockedNote.hidden = !delegated;
-    this.ownPrompts.setLocked(delegated);
-    this.promptSwitches.forEach(item => { item.box.disabled = delegated; });
-
-    if (delegated !== this.treeDelegated) {
-      this.treeDelegated = delegated;
-      this.renderTree();
-
-      if (delegated) {
-        this.closePanel();
-      }
-    }
-
-    this.stopButton.title = delegated ? "Cancel the delegated task" : "Stop the work and keep what it did";
-    this.home.updateHaltNote(this);
   }
 
   dispose() {
@@ -6515,19 +6374,18 @@ class WorkspaceView {
   }
 
   commitToggle(on, title, action) {
-    return h("button", { class: `flat icon saved-commit${on ? " toggled" : ""}`, title, disabled: !!this.delegation(), onclick: action }, icon("autoCommit"));
+    return h("button", { class: `flat icon saved-commit${on ? " toggled" : ""}`, title, onclick: action }, icon("autoCommit"));
   }
 
   // A queued input or a draft, which opens its Send Options. A queued one also says why it waits.
   storedCard(entry, waits = "", place = null) {
-    const delegated = !!this.delegation();
     const when = h("div", { title: new Date(entry.time).toLocaleString([], { dateStyle: "full", timeStyle: "medium" }) }, messageStamp(entry.time));
     const ready = !entry.isConverting && !entry.error;
     let content;
 
     if (ready) {
       const parts = splitAttachments(entry.text);
-      content = h("button", { class: "load", disabled: delegated, onclick: () => this.openStored(entry) },
+      content = h("button", { class: "load", onclick: () => this.openStored(entry) },
         parts.body ? h("div", { class: "stored-text" }, parts.body) : null,
         parts.files.length > 0 ? h("div", { class: "stored-files" }, icon("attach"), h("span", {}, parts.files.map(file => file.name).join(", "))) : null,
         runLabel(parts.run) ? h("div", { class: "stored-run" }, runLabel(parts.run)) : null,
@@ -6543,9 +6401,9 @@ class WorkspaceView {
       h("div", { class: "stored-foot" },
         h("div", { class: "stored-meta" }, when, entry.sender ? h("div", { class: "sender" }, entry.sender.name) : null, waits ? h("div", { class: "stored-detail waits" }, waits) : null),
         h("div", { class: "stored-actions" },
-          place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: delegated || !place.up, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
-          place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: delegated || !place.down, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
-          h("button", { class: "flat icon delete", title: "Delete", disabled: delegated, onclick: () => this.askDelete(entry) }, icon("trash")))));
+          place ? h("button", { class: "flat icon move-up", title: "Move Up", disabled: !place.up, onclick: () => this.moveQueued(entry, -1) }, icon("up")) : null,
+          place ? h("button", { class: "flat icon move-down", title: "Move Down", disabled: !place.down, onclick: () => this.moveQueued(entry, 1) }, icon("down")) : null,
+          h("button", { class: "flat icon delete", title: "Delete", onclick: () => this.askDelete(entry) }, icon("trash")))));
   }
 
   // The list is left to what the server tells, since it may send a queued input meanwhile.
@@ -6620,7 +6478,7 @@ class WorkspaceView {
       h("div", { class: "head" }, h("h3", { class: "serif" }, "Stored Inputs"), h("button", { class: "flat", onclick: () => this.closePanel() }, "Close")),
       h("div", { class: "list" },
         queue.length > 0 ? this.storedHeading("Queued", this.queuedInputs().length, "queued") : null,
-        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, this.agenda.error ? "Paused after an error" : "Stopped"), h("button", { class: "primary", disabled: !!this.delegation(), onclick: () => this.resumeAutomation() }, "Resume")) : null,
+        this.agenda.isStopped && queue.length > 0 ? h("div", { class: "stored-stopped" }, h("span", {}, this.agenda.error ? "Paused after an error" : "Stopped"), h("button", { class: "primary", onclick: () => this.resumeAutomation() }, "Resume")) : null,
         h("div", { class: "stored-queue" }, ...queue),
         drafts.length > 0 ? this.storedHeading("Drafts", drafts.length, "drafts") : null,
         h("div", { class: "stored-drafts" }, ...drafts.map(entry => this.storedCard(entry)))),
@@ -6683,7 +6541,7 @@ class WorkspaceView {
     const parts = compose?.(text) ?? [{ text }];
     const written = joinParts(parts);
 
-    if (this.delegation() || this.isNoChange() || (written.length === 0 && this.attachments.length === 0)) {
+    if (this.isNoChange() || (written.length === 0 && this.attachments.length === 0)) {
       return;
     }
 
@@ -6748,26 +6606,12 @@ class WorkspaceView {
     this.saveDraft();
   }
 
-  delegation() {
-    return this.home.delegations.get(this.info.id) ?? null;
-  }
-
   // Why the chat takes nothing at once, or null while it does.
   blockReason() {
-    const delegated = this.delegation();
-
-    if (delegated) {
-      return `This workspace runs a task delegated by ${delegated.from}`;
-    }
-
     return { Managing: this.autoCommitState === "Committing" ? "Committing the changes, queue what comes next" : "Git is working, wait for it to finish", Stopping: "Stopping, wait for it to finish", Canceling: "Cancelling and reverting, wait for it to finish" }[this.state()] ?? null;
   }
 
   takesAiInput() {
-    if (this.delegation()) {
-      return false;
-    }
-
     const state = this.state();
     return state === "Ready" || state === "Working";
   }
@@ -6776,22 +6620,20 @@ class WorkspaceView {
     const state = this.state();
     const empty = this.input.value.trim().length === 0 && this.attachments.length === 0;
     const halt = (state === "Working" && empty) || state === "Managing" || state === "Canceling";
-    this.sendButton.hidden = empty || !!this.delegation();
+    this.sendButton.hidden = empty;
     // It shows whatever the workspace does, since a prompt that cannot be sent at once opens Send Options.
-    this.promptsButton.hidden = !empty || !!this.delegation();
+    this.promptsButton.hidden = !empty;
 
     if (this.promptsButton.hidden) {
       this.closePromptMenu();
     }
 
-    this.pauseButton.disabled = !!this.delegation();
     this.pauseButton.hidden = !(empty && !this.agenda.isPaused && !this.agenda.isStopped && (state === "Working" || state === "Ready" && this.agenda.items.length > 0));
-    this.resumeButton.disabled = !!this.delegation();
     this.resumeButton.hidden = !(empty && this.agenda.isPaused);
     this.cancelLoopButton.hidden = this.loop === null;
     this.renderStoredButton();
 
-    this.autoCommitButton.hidden = !!this.delegation() || !this.showsVersion() || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
+    this.autoCommitButton.hidden = !this.showsVersion() || state === "Stopping" || state === "Canceling" || !(state === "Working" || this.autoCommitState === "On");
     const committing = this.autoCommitState === "On";
     this.autoCommitButton.classList.toggle("toggled", committing);
     this.autoCommitText.textContent = committing ? "When Done: Commit" : "When Done: Don't Commit";
@@ -6814,14 +6656,14 @@ class WorkspaceView {
   // What the send button and Shift+Enter do: send at once, or where the chat cannot take it now, offer the other ways.
   submit() {
     if (this.isNoChange()) {
-      return this.hasContent() && !this.delegation() ? this.startChange() : undefined;
+      return this.hasContent() ? this.startChange() : undefined;
     }
 
     if (this.takesAiInput()) {
       return this.send();
     }
 
-    if (!this.delegation() && this.hasContent()) {
+    if (this.hasContent()) {
       return this.openSendOptions();
     }
   }
@@ -7133,10 +6975,6 @@ class WorkspaceView {
 
   // What asking the saved prompts button for its options opens: any number of prompts are chosen and combined, for which Send Options then opens.
   openCombinePrompts() {
-    if (this.delegation()) {
-      return;
-    }
-
     this.closePromptMenu();
     const home = this.home;
     const listing = this.promptListing({
@@ -7178,7 +7016,7 @@ class WorkspaceView {
   async choosePrompt(saved) {
     this.closePromptMenu();
 
-    if (this.input.value.trim() || this.attachments.length > 0 || this.delegation()) {
+    if (this.input.value.trim() || this.attachments.length > 0) {
       return;
     }
 
@@ -7429,12 +7267,6 @@ class WorkspaceView {
 
     this.setQueue(null);
 
-    if (waiting.delegated) {
-      this.chatNotice.textContent = "The delegated task was cancelled.";
-      this.chatNotice.hidden = false;
-      return;
-    }
-
     const removed = result.value;
 
     if (!removed?.text) {
@@ -7562,25 +7394,24 @@ class WorkspaceView {
     const open = phone ? null : this.openPath();
     const active = new Set(this.scriptList().filter(entry => this.scriptActive(entry)).map(entry => entry.path));
     const script = node => !node.entry.isFolder && /\.(cs|task)$/i.test(node.entry.name);
-    const runnable = node => !this.delegation() && script(node);
     const touch = () => matchMedia("(pointer: coarse)").matches;
     const rows = (nodes, depth) => nodes.flatMap(node => [
       h("div", {
         class: `row${this.statusClass(this.statusOf(node.entry.path, node.entry.isFolder))}${!node.entry.isFolder && node.entry.path === open ? " on" : ""}${script(node) && active.has(node.entry.path) ? " running" : ""}`,
         style: `padding-left:${8 + depth * 16}px`,
         onclick: () => this.choose(node),
-        ondblclick: () => runnable(node) && !touch() && this.runScript(node.entry.path),
+        ondblclick: () => script(node) && !touch() && this.runScript(node.entry.path),
         oncontextmenu: event => {
           event.preventDefault();
 
-          if (runnable(node) && touch()) {
+          if (script(node) && touch()) {
             this.runScript(node.entry.path);
             return;
           }
 
           popupMenu(event, [{ label: "Copy Name", action: () => navigator.clipboard?.writeText(node.entry.name) }, { label: "Copy Relative Path", action: () => this.copyPath(node, false) }, { label: "Copy Absolute Path", action: () => this.copyPath(node, true) }]);
         } },
-        h("span", { class: "slot" }, icon(node.entry.isFolder ? "folder" : runnable(node) ? (/\.task$/i.test(node.entry.name) ? "task" : "script") : "file")),
+        h("span", { class: "slot" }, icon(node.entry.isFolder ? "folder" : script(node) ? (/\.task$/i.test(node.entry.name) ? "task" : "script") : "file")),
         h("div", { class: "name" }, node.entry.name)),
       ...(node.entry.isFolder && node.expanded ? rows(node.children, depth + 1) : []),
     ]);
@@ -9105,21 +8936,10 @@ class Home {
     this.arranging = false;
     this.looping = new Set();
     this.queued = new Set();
-    this.delegations = new Map();
-    this.swarmTasks = [];
-    this.followed = new Set();
-    this.held = new Set();
     this.attended = new Set();
     this.catalogListener = event => {
       if (event.kind === "WorkspacesChanged") {
         this.refreshCatalog();
-      } else if (event.kind === "SwarmChanged") {
-        this.refreshSwarm();
-        this.taskView.read();
-      } else if (event.kind === "SwarmTaskChanged") {
-        if (event.taskId === this.taskView.taskId) {
-          this.taskView.read();
-        }
       } else if (event.kind === "ActivityChanged") {
         this.callAttention(event.workspaceId, event.activityEntry);
       } else if (event.kind === "QueueChanged") {
@@ -9198,7 +9018,6 @@ class Home {
       this.sessionsHeading = h("h3", { class: "serif" }, "Sessions"),
       this.sessionRows,
       this.sessionError.element);
-    this.taskView = new TaskView(this);
     this.sessionsWrap = h("div", { class: "sessions-wrap", hidden: true, onclick: event => event.target === this.sessionsWrap && this.toggleSessions(false) }, this.sessionsCard);
     this.usage = null;
     this.usageService = null;
@@ -9232,7 +9051,7 @@ class Home {
     new MutationObserver(() => this.closeOver()).observe(this.dialogHost, { childList: true });
     this.dialogKeyListener = event => this.dialogKey(event);
     document.addEventListener("keydown", this.dialogKeyListener);
-    this.element = h("div", { class: "home" }, this.topbar, this.content, this.usageWrap, this.sessionsWrap, this.taskView.element, this.scrim, this.drawer, this.dialogHost, this.overHost);
+    this.element = h("div", { class: "home" }, this.topbar, this.content, this.usageWrap, this.sessionsWrap, this.scrim, this.drawer, this.dialogHost, this.overHost);
     this.drawerOpen = false;
   }
 
@@ -9289,7 +9108,6 @@ class Home {
   // Work that is thrown away does not end in a notification that it is ready.
   disarm(id) {
     this.tasked.delete(id);
-    this.held.delete(id);
     const view = this.opened.get(id);
 
     if (view) {
@@ -9403,7 +9221,6 @@ class Home {
     this.topbar.classList.toggle("switching", simple);
     this.gearButton.hidden = this.tracked ? !this.tracked.mayEditSettings : !!this.connection.guest;
     this.activeId = this.tracked ? null : info?.id ?? null;
-    this.taskView.close();
     this.loopIndicator.hidden = true;
     this.limitIndicator.hidden = true;
     this.notifyButton.hidden = true;
@@ -9524,24 +9341,7 @@ class Home {
           h("button", { onclick: () => this.showChangesOf(session.id) }, "Changes Since Session Start"),
           h("button", { onclick: () => this.beginRenameSession(session) }, "Rename")] : []),
         h("button", { class: "danger", onclick: () => this.beginDeleteSession(session) }, "Delete")));
-    }), ...this.taskRows());
-  }
-
-  taskRows() {
-    const tasks = this.chatTasks();
-    return tasks.length === 0 ? [] : [h("div", { class: "muted tasks-head" }, "Delegated Tasks"), ...tasks.map(task => h("div", { class: "session-row task", "data-task": task.id },
-      h("button", { class: `pick${this.taskView.taskId === task.id ? " on" : ""}`, onclick: () => { this.toggleSessions(false); this.taskView.open(task.id); } }, [task.title, task.peerName || "Any Server", taskStateText(task)].join(" · "))))];
-  }
-
-  // The tasks delegated from the workspace on screen or one of its sessions.
-  chatTasks() {
-    return this.selected ? this.swarmTasks.filter(task => this.mainOf(task.workspaceId) === this.selected.id).sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt)) : [];
-  }
-
-  // What brings something into a workspace is named after where it goes.
-  bringInLabel(workspaceId) {
-    const side = this.sideSessions.find(session => session.id === workspaceId)?.side;
-    return side ? `Bring Into ${side.name}` : "Bring Into Main";
+    }));
   }
 
   showChangesOf(id) {
@@ -9634,10 +9434,8 @@ class Home {
   }
 
   // A new session is switched to as soon as it is set up, unless the user went somewhere else in the meantime.
-  awaitSession(made, hasTask) {
-    if (hasTask) {
-      this.tasked.add(made.id);
-    }
+  awaitSession(made) {
+    this.tasked.add(made.id);
 
     if (this.selected && made.side?.parentId === this.selected.id) {
       this.awaited = made.id;
@@ -9695,87 +9493,6 @@ class Home {
     }
   }
 
-  // The AI is told about a job whose remaining tasks wait on a lost one, so nothing of it is under way any more.
-  isUnderWay(task) {
-    return activeTaskStates.includes(task.state) && !(task.state === "Waiting" && this.swarmTasks.some(other => other.jobId === task.jobId && other.state === "Lost"));
-  }
-
-  // A task delegated by hand that is to stay separate leads to no work of the workspace.
-  isAwaited(task) {
-    return !task.isManual || task.bringIn === true;
-  }
-
-  // A wait for delegated tasks can end without anything happening in the workspace itself.
-  recheck(id) {
-    const awaited = this.swarmTasks.filter(task => task.workspaceId === id && this.isAwaited(task));
-    const view = this.opened.get(id);
-
-    if (awaited.length === 0) {
-      this.held.delete(id);
-
-      // Tasks that were all discarded lead to nothing, so nothing more would end the wait; ones that were brought in end it with the work that brought them in.
-      if (view && view.state() === "Ready" && !view.hasWorkToCome()) {
-        view.notifyWhenReady = false;
-      }
-    } else if (awaited.every(task => task.isManual && ["Failed", "Cancelled", "Lost"].includes(task.state)) && view && view.state() === "Ready" && view.notifyWhenReady) {
-      // A task of the user that did not end well brings nothing in.
-      view.conclude();
-    }
-  }
-
-  async refreshSwarm() {
-    if (this.connection.guest) {
-      return;
-    }
-
-    if (this.refreshingSwarm) {
-      this.refreshSwarmAgain = true;
-      return;
-    }
-
-    this.refreshingSwarm = true;
-
-    try {
-      do {
-        this.refreshSwarmAgain = false;
-        let status;
-
-        try {
-          status = await this.connection.swarm("GetSwarm");
-        } catch (exception) {
-          return;
-        }
-
-        for (const task of status.tasks ?? []) {
-          if (!activeTaskStates.includes(task.state) && this.followed.delete(task.id)) {
-            this.announce(task.workspaceId, `Delegated task "${task.title}": ${task.state}`);
-          }
-        }
-
-        this.swarmTasks = (status.tasks ?? []).filter(task => !task.isIncoming);
-
-        for (const id of [...this.held]) {
-          this.recheck(id);
-        }
-
-        this.buildEntries();
-        this.renderDrawer();
-        this.updateNotify(this.active);
-      } while (this.refreshSwarmAgain);
-    } finally {
-      this.refreshingSwarm = false;
-    }
-  }
-
-  follow(taskIds) {
-    taskIds.forEach(id => this.followed.add(id));
-    this.refreshSwarm();
-  }
-
-  announce(workspaceId, message) {
-    notify(this, workspaceId, message);
-  }
-
   // Told once for each piece of work that ended needing the user.
   callAttention(workspaceId, entry) {
     if (!entry?.needsAttention || !entry.endedAt || this.attended.has(entry.id)) {
@@ -9787,14 +9504,6 @@ class Home {
 
     if (info) {
       notify(this, workspaceId, `${workspaceName(info)} needs attention`, `attention-${entry.id}`);
-    }
-  }
-
-  setDelegations(delegations) {
-    this.delegations = new Map((delegations ?? []).map(delegation => [delegation.workspaceId, delegation]));
-
-    for (const view of this.opened.values()) {
-      view.applyState();
     }
   }
 
@@ -9813,7 +9522,6 @@ class Home {
     this.setBusy(catalog.busy);
     this.setFinished(catalog.finished);
     this.setLooping(catalog);
-    this.setDelegations(catalog.delegations);
 
     for (const id of [...this.expanded]) {
       if (!this.groups.some(group => group.id === id)) {
@@ -9894,8 +9602,6 @@ class Home {
     connection.listeners.add(this.catalogListener);
     this.setOffline(false);
     this.refreshCatalog();
-    this.refreshSwarm();
-    this.taskView.read();
 
     for (const tracker of this.trackers.values()) {
       tracker.setWho(connection.guest);
@@ -10189,7 +9895,7 @@ class Home {
   updateNotify(view) {
     if (view && view === this.active) {
       const on = view.notifyWhenReady && !this.notificationsBlocked();
-      this.notifyButton.hidden = !("Notification" in window) || !(view.notifyWhenReady || view.state() !== "Ready" || view.hasWorkToCome() || view.hasTasksUnderWay());
+      this.notifyButton.hidden = !("Notification" in window) || !(view.notifyWhenReady || view.state() !== "Ready" || view.hasWorkToCome());
       this.notifyButton.classList.toggle("on", on);
       this.notifyButton.title = on ? "You will be notified when this workspace is ready. Press to turn the notification off." : "Notify me when this workspace is ready";
     }
@@ -10207,7 +9913,6 @@ class Home {
     }
 
     if (view.notifyWhenReady && !this.notificationsBlocked()) {
-      this.held.delete(view.info.id);
       view.notifyWhenReady = false;
       return;
     }
@@ -10219,11 +9924,6 @@ class Home {
 
     const asked = requestNotifications();
     view.notifyWhenReady = true;
-
-    // One that is ready while tasks it delegated are under way waits for them as if it had been waited for all along.
-    if (view.state() === "Ready" && view.hasTasksUnderWay()) {
-      this.held.add(view.info.id);
-    }
 
     await asked;
     this.updateNotify(view);
@@ -10323,8 +10023,6 @@ class Home {
     this.setBusy(result.value.busy);
     this.setFinished(result.value.finished);
     this.setLooping(result.value);
-    this.setDelegations(result.value.delegations);
-    this.refreshSwarm();
 
     for (const id of [...this.expanded]) {
       if (!this.groups.some(group => group.id === id)) {
@@ -10386,23 +10084,6 @@ class Home {
     }
 
     this.lookAtFocused();
-  }
-
-  // The task opens over the workspace it is listed under, whose session list holds it too.
-  openDelegated(task) {
-    const main = this.mainOf(task.workspaceId);
-
-    if (this.selected?.id !== main) {
-      const workspace = this.workspaces.find(item => item.id === main);
-
-      if (workspace) {
-        this.select(workspace);
-      }
-    }
-
-    this.setDrawer(false);
-    this.toggleSessions(false);
-    this.taskView.open(task.id);
   }
 
   select(workspace) {
@@ -10503,8 +10184,7 @@ class Home {
   }
 
   workspaceRow(workspace, style, done) {
-    const delegatedBy = this.delegations.get(workspace.id)?.from;
-    const detail = [done ? "Completed" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, delegatedBy ? `Delegated by ${delegatedBy}` : null, workspace.folder].filter(part => part).join(" - ");
+    const detail = [done ? "Completed" : null, this.anySession(workspace.id, this.queued) ? "Waiting for Local AI" : null, workspace.folder].filter(part => part).join(" - ");
     const taken = this.resources.brief(workspace.id, this.anySession(workspace.id, this.busy));
     const row = h("div", { class: `row${this.anySession(workspace.id, this.busy) ? " working" : done ? " finished" : ""}${workspace.id === this.selected?.id ? " on" : ""}`, style, onclick: () => this.select(workspace) },
       h("div", { class: "name" }, ...(done ? [h("span", { class: "ws-done" }, icon("finished"))] : []), folderName(workspace.folder), ...(this.anySession(workspace.id, this.looping) ? [h("span", { class: "ws-loop", title: "A loop is running" }, icon("loop"))] : []), h("small", {}, detail), ...(workspace.isIsolated ? [h("small", {}, "Isolated")] : []), h("small", { "data-resources": workspace.id, hidden: taken === "" }, taken)));
@@ -10522,10 +10202,10 @@ class Home {
   }
 
   entryMenu(at, { workspace, group }) {
-    // Only a workspace whose own session is at rest can be renamed or deleted, and one another server delegated a task to keeps its name.
+    // Only a workspace whose own session is at rest can be renamed or deleted.
     const busy = workspace !== undefined && this.busy.has(workspace.id);
     const items = [
-      workspace?.isIsolated ? null : { label: "Rename", disabled: busy || this.delegations.has(workspace?.id), action: () => group ? this.beginRenameGroup(group) : this.beginRename(workspace) },
+      workspace?.isIsolated ? null : { label: "Rename", disabled: busy, action: () => group ? this.beginRenameGroup(group) : this.beginRename(workspace) },
       ...(group ? [
         { label: "Move Up", action: () => this.shift(() => this.connection.shiftGroup(group.id, -1)) },
         { label: "Move Down", action: () => this.shift(() => this.connection.shiftGroup(group.id, 1)) }
@@ -10564,10 +10244,6 @@ class Home {
 
     for (const workspace of this.ordered(this.workspaces.filter(item => this.parentOf(item.groupId) === parent && (!this.filtering || showAll || this.matchesWorkspace(item))))) {
       this.entries.push({ workspace, depth });
-
-      for (const task of this.swarmTasks.filter(item => this.mainOf(item.workspaceId) === workspace.id && (activeTaskStates.includes(item.state) || item.state === "Lost")).sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt))) {
-        this.entries.push({ task, depth: depth + 1 });
-      }
     }
   }
 
@@ -10582,11 +10258,6 @@ class Home {
         const group = entry.group;
         return this.offerEntryActions(h("div", { class: `row group${this.holdsBusy(group.id) ? " working" : ""}`, style: indent, onclick: () => this.toggleGroup(group.id) },
           h("div", { class: "name" }, `${entry.collapsed ? "▸" : "▾"} ${group.name}`)), { group });
-      }
-
-      if (entry.task) {
-        return h("div", { class: "row", style: indent, onclick: () => this.openDelegated(entry.task) },
-          h("div", { class: "name" }, `\u21B3 ${entry.task.title}`, h("small", {}, taskLine(entry.task))));
       }
 
       return this.workspaceRow(entry.workspace, indent);
@@ -10612,25 +10283,13 @@ class Home {
       this.closeDialog();
       view.halt(() => view.connection.stopWorkspace(view.info.id));
     };
-    this.haltView = view;
-    this.haltNote = h("div", { class: "muted" });
-    this.updateHaltNote(view);
     this.haltDialog = h("div", { class: "dialog", "data-view": view.info.id },
       h("h3", { class: "serif" }, "Stop the work?"),
-      this.haltNote,
       h("button", { class: "primary block", onclick: go }, "Stop"),
       this.dialogError.element,
       h("button", { class: "block", onclick: () => this.closeDialog() }, "Keep Working"));
     this.dialogHost.replaceChildren(this.haltDialog);
     this.dialogHost.hidden = false;
-  }
-
-  updateHaltNote(view) {
-    if (view === this.haltView) {
-      const delegation = view.delegation();
-      this.haltNote.textContent = delegation ? `This cancels the task delegated by ${delegation.from}, which is told.` : "";
-      this.haltNote.hidden = !delegation;
-    }
   }
 
   closeHaltDialogUnlessRunning(state) {
@@ -10643,12 +10302,6 @@ class Home {
     if (event.key === "Escape" && this.dialogHost.hidden && !this.sessionsWrap.hidden && !event.defaultPrevented) {
       event.preventDefault();
       this.toggleSessions(false);
-      return;
-    }
-
-    if (event.key === "Escape" && this.dialogHost.hidden && this.taskView.taskId && !event.defaultPrevented) {
-      event.preventDefault();
-      this.taskView.close();
       return;
     }
 
@@ -10761,7 +10414,6 @@ class Home {
       this.groups = result.value.groups;
       this.setBusy(result.value.busy);
       this.setLooping(result.value);
-      this.setDelegations(result.value.delegations);
       this.buildEntries();
       this.renderDrawer();
     }
@@ -10903,197 +10555,6 @@ class Home {
     }
 
     this.trackers.clear();
-  }
-}
-
-function taskDetailNodes(detail) {
-  const heading = text => h("h3", { class: "serif" }, text);
-  const block = text => h("div", { class: "swarm-text selectable" }, text);
-  const messages = detail.messages ?? [];
-  return [
-    ...(detail.task.error ? [h("div", { class: "error" }, detail.task.error)] : []),
-    heading("Instructions"), block(detail.instructions),
-    ...(detail.expectedResult ? [heading("Expected result"), block(detail.expectedResult)] : []),
-    ...(detail.report ? [heading("Report"), block(detail.report)] : []),
-    ...(messages.length > 0 ? [heading("Conversation"), ...messages.map(message => message.isWork
-      ? h("div", { class: "swarm-text swarm-work selectable" }, message.text)
-      : h("div", {}, h("div", { class: "muted small" }, message.role), block(message.text)))] : [])];
-}
-
-// A task delegated from the workspace on screen, read-only and followed as it goes.
-class TaskView {
-  constructor(home) {
-    this.home = home;
-    this.taskId = null;
-    this.detail = null;
-    this.reading = false;
-    this.readAgain = false;
-    this.running = false;
-    this.heading = h("h2", { class: "serif" });
-    this.status = h("div", { class: "muted small" });
-    this.body = h("div", { class: "swarm-detail" });
-    this.error = new ErrorLine();
-    this.outcome = h("div", { class: "muted small", hidden: true });
-    this.actions = h("div", { class: "swarm-actions" });
-    this.element = h("div", { class: "task-wrap", hidden: true, onclick: event => event.target === this.element && this.close() },
-      h("div", { class: "task-card" },
-        h("header", {}, h("div", {}, this.heading, this.status), h("button", { class: "flat", onclick: () => this.close() }, "Close")),
-        this.body,
-        this.error.element,
-        this.outcome,
-        this.actions));
-  }
-
-  open(taskId) {
-    this.taskId = taskId;
-    this.detail = null;
-    this.heading.textContent = "Delegated task";
-    this.status.textContent = "";
-    this.body.replaceChildren(h("div", { class: "muted" }, "Loading..."));
-    this.actions.replaceChildren();
-    this.error.set(null);
-    this.say(null);
-    this.element.hidden = false;
-    this.read();
-  }
-
-  close() {
-    this.taskId = null;
-    this.detail = null;
-    this.element.hidden = true;
-  }
-
-  say(text) {
-    this.outcome.textContent = text ?? "";
-    this.outcome.hidden = !text;
-  }
-
-  // A task that can no longer be read was removed, such as once it was brought in.
-  async read() {
-    if (this.reading) {
-      this.readAgain = true;
-      return;
-    }
-
-    this.reading = true;
-
-    try {
-      do {
-        this.readAgain = false;
-        const taskId = this.taskId;
-
-        if (!taskId) {
-          break;
-        }
-
-        try {
-          const detail = await this.home.connection.getSwarmTask(taskId);
-
-          if (this.taskId === taskId) {
-            this.render(detail);
-          }
-        } catch (exception) {
-          if (this.taskId === taskId) {
-            if (exception instanceof RemoteError) {
-              this.close();
-            } else {
-              this.error.set(exception.message);
-            }
-          }
-        }
-      } while (this.readAgain);
-    } finally {
-      this.reading = false;
-    }
-  }
-
-  render(detail) {
-    const first = this.detail === null;
-    const stays = !first && this.body.scrollTop + this.body.clientHeight >= this.body.scrollHeight - 2 && this.body.scrollTop > 0;
-    const scroll = first ? 0 : this.body.scrollTop;
-    this.detail = detail;
-    const task = detail.task;
-    this.heading.textContent = task.title;
-    this.status.textContent = [taskLine(task), task.capability].filter(part => part).join(" - ");
-    this.body.replaceChildren(...taskDetailNodes(detail));
-    this.body.scrollTop = stays ? this.body.scrollHeight : scroll;
-    this.renderActions();
-  }
-
-  renderActions() {
-    const task = this.detail?.task;
-
-    if (!task) {
-      return;
-    }
-
-    const active = activeTaskStates.includes(task.state);
-    const done = task.state === "Done" && !!task.branch;
-    const button = (label, classes, action) => h("button", { class: classes, disabled: this.running, onclick: action }, label);
-    const bringIn = this.home.bringInLabel(task.workspaceId);
-    // Turning it off also cancels bringing it in that is under way.
-    const brings = task.bringIn === true || task.isBringingIn === true;
-    this.actions.replaceChildren(...[
-      done && !task.isBringingIn ? button(bringIn, "primary", () => this.command("BringInSwarmTask")) : null,
-      done && !task.isBringingIn ? button("Continue Here", "", () => this.continueHere()) : null,
-      active || task.state === "Done" ? button(brings ? `When Done: ${bringIn}` : "When Done: Keep Separate", `when-done${brings ? " toggled" : ""}`, () => this.command("SetSwarmTaskBringIn", { enabled: !brings })) : null,
-      ["Failed", "Cancelled", "Lost"].includes(task.state) ? button("Retry Task", "", () => this.command("RetrySwarmTask")) : null,
-      active || task.state === "Lost" ? button("Cancel Task", "danger", () => this.command("CancelSwarmTask")) : null,
-      !active ? button("Discard Task", "", () => this.command("DiscardSwarmTask")) : null
-    ].filter(node => node !== null));
-  }
-
-  async act(request, done) {
-    const taskId = this.taskId;
-
-    if (this.running || !taskId) {
-      return;
-    }
-
-    this.running = true;
-    this.error.set(null);
-    this.say(null);
-    this.renderActions();
-    let result;
-
-    try {
-      result = { value: await request(taskId), ok: true };
-    } catch (exception) {
-      result = { ok: false, message: exception.message };
-    }
-
-    this.running = false;
-    this.home.refreshSwarm();
-
-    if (this.taskId !== taskId) {
-      return;
-    }
-
-    if (result.ok) {
-      done(result.value);
-    } else {
-      this.error.set(result.message);
-    }
-
-    this.renderActions();
-    await this.read();
-  }
-
-  command(command, fields = {}) {
-    return this.act(taskId => this.home.connection.swarm(command, { taskId, ...fields }), status => {
-      if (command === "DiscardSwarmTask") {
-        this.close();
-      } else {
-        this.say(status?.report);
-      }
-    });
-  }
-
-  continueHere() {
-    return this.act(taskId => this.home.connection.continueSwarmTask(taskId), made => {
-      this.close();
-      this.home.awaitSession(made, false);
-    });
   }
 }
 
@@ -11536,21 +10997,12 @@ class AiEnvironmentScreen {
     this.imageNames = h("datalist", { id: "image-model-names" });
     this.resourcesBox = h("div", { class: "stack tight" });
     this.resourcesSection = settingsGroup("Resources", this.resourcesBox);
-    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "Swarm", "System"], () => this.resources.sync());
+    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "System"], () => this.resources.sync());
     this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.tabs.selected === "System", () => this.resources.render(this.resourcesBox, null));
     this.resources.render(this.resourcesBox, null);
     this.isolationSetup = new IsolationSetupPanel(connection);
-    this.swarm = new SwarmSettings(connection, home, shown => {
-      this.header.hidden = shown;
-      this.tabs.bar.hidden = shown;
-      this.sections.hidden = shown;
-    });
     this.build();
     this.load();
-  }
-
-  dispose() {
-    this.swarm.dispose();
   }
 
   text(placeholder = "", password = false) {
@@ -11580,7 +11032,6 @@ class AiEnvironmentScreen {
   reconnected(connection) {
     this.connection = connection;
     this.isolationSetup.connection = connection;
-    this.swarm.reconnected(connection);
 
     if (this.baseline === null) {
       this.load();
@@ -11615,8 +11066,7 @@ class AiEnvironmentScreen {
     this.localCommand = this.text();
     this.localServer = this.text();
     this.ollamaCommand = this.text();
-    this.workMode = h("select", { title: "Yield runs one local AI session at a time: other work waits for its turn, your own before delegated work. Simultaneous runs work side by side.", onchange: () => this.syncWorkMode() }, h("option", { value: "Yield" }, "Yield: one at a time, mine first"), h("option", { value: "Simultaneous" }, "Simultaneous: side by side"));
-    this.delegatedLimit = h("input", { type: "number", min: "1", max: "16", step: "1" });
+    this.workMode = h("select", { title: "Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side." }, h("option", { value: "Yield" }, "Yield: one at a time"), h("option", { value: "Simultaneous" }, "Simultaneous: side by side"));
     this.localNote = h("div", { class: "muted small", hidden: true });
     this.localRows = this.rows("local-model-names");
     this.imageSelect = h("select", { onchange: () => this.syncImage() }, Object.entries(imageKinds).map(([key, label]) => h("option", { value: key }, label)));
@@ -11634,12 +11084,10 @@ class AiEnvironmentScreen {
       sandboxWarning(this.home),
       newSwitch("isWebAllowed", "Use the web"),
       newSwitch("isImageGenerationAllowed", "Generate images"),
-      newSwitch("isDelegationAllowed", "Let the AI delegate work", "The AI may send tasks, with the code of the workspace, to the paired servers that receive work."),
       newSwitch("showWork", "Show the work of the AI in the chat")));
     const instructions = this.field("Instructions", this.newInstructions);
     access.classList.add("top");
     instructions.classList.add("top");
-    this.delegatedBox = this.field("Delegated tasks at once", this.delegatedLimit);
     const providerTool = (name, command, folder, key, max) => settingsGroup(name,
       this.field("Command", command),
       this.field("Configuration folder (optional)", folder),
@@ -11666,7 +11114,6 @@ class AiEnvironmentScreen {
           providerTool("OpenAI Codex", this.codexCommand, this.codexFolder, this.codexKey, this.codexMax),
           settingsGroup("Local models",
             this.field("When busy", this.workMode),
-            this.delegatedBox,
             this.field("OpenCode command", this.localCommand),
             this.field("Model server address", this.localServer),
             this.field("Ollama command", this.ollamaCommand),
@@ -11679,7 +11126,6 @@ class AiEnvironmentScreen {
             this.imageBox,
             this.localNames,
             this.imageNames)),
-        this.tabs.panel("Swarm", this.swarm.element),
         this.tabs.panel("System",
           this.resourcesSection,
           this.isolationSetup.section)));
@@ -11687,18 +11133,12 @@ class AiEnvironmentScreen {
       this.header,
       this.tabs.bar,
       this.sections,
-      this.swarm.detailView,
-      h("div", { class: "foot" }, this.error.element, this.notice, this.swarm.error.element, this.swarm.outcome),
-      this.swarm.revokeDialog);
+      h("div", { class: "foot" }, this.error.element, this.notice));
   }
 
   showLocalNote(environment) {
     this.localNote.textContent = environment.localServerNote ?? "";
     this.localNote.hidden = !environment.localServerNote;
-  }
-
-  syncWorkMode() {
-    this.delegatedBox.hidden = this.workMode.value !== "Simultaneous";
   }
 
   syncImage() {
@@ -11716,8 +11156,6 @@ class AiEnvironmentScreen {
     this.localServer.value = environment.localServer ?? "";
     this.ollamaCommand.value = environment.ollamaCommand ?? "ollama";
     this.workMode.value = environment.localWorkMode ?? "Yield";
-    this.delegatedLimit.value = environment.delegatedTaskLimit ?? 1;
-    this.syncWorkMode();
     this.showLocalNote(environment);
     this.imageSelect.value = environment.imageGeneration ?? "None";
     this.imageServer.value = environment.localImageServer ?? "";
@@ -11777,7 +11215,6 @@ class AiEnvironmentScreen {
       localServer: this.localServer.value.trim(),
       ollamaCommand: this.ollamaCommand.value.trim(),
       localWorkMode: this.workMode.value,
-      delegatedTaskLimit: this.delegatedLimit.value.trim() === "" ? 1 : Math.min(16, Math.max(1, Math.round(Number(this.delegatedLimit.value)))),
       localModels: this.names(this.localRows),
       imageGeneration: this.imageSelect.value,
       openAiApiKey: this.keyUpdate(this.openAiKey),
@@ -11808,12 +11245,8 @@ class AiEnvironmentScreen {
     }
   }
 
-  // The settings stay open while the server refuses either part.
+  // The settings stay open while the server refuses them.
   async apply() {
-    return await this.applyEnvironment() && await this.swarm.apply();
-  }
-
-  async applyEnvironment() {
     this.notice.hidden = true;
 
     if (this.baseline === null || JSON.stringify(this.collect()) === this.baseline) {
@@ -11856,526 +11289,6 @@ class AiEnvironmentScreen {
       this.fill(this.imageNames, result.value);
       this.say(result.value.length === 0 ? "The server offers no checkpoints." : `Found ${result.value.length} checkpoint${result.value.length === 1 ? "" : "s"}.`);
     }
-  }
-}
-
-// Only an element that is new or out of order is inserted, since inserting one again takes the focus from what is in it.
-function arrange(container, elements) {
-  for (const child of [...container.children].filter(item => !elements.includes(item))) {
-    child.remove();
-  }
-
-  elements.forEach((element, index) => {
-    if (container.children[index] !== element) {
-      container.insertBefore(element, container.children[index] ?? null);
-    }
-  });
-}
-
-// The swarm section of the global settings. An opened task shows in place of the settings, which onDetail hides and brings back.
-class SwarmSettings {
-  constructor(connection, home, onDetail) {
-    this.connection = connection;
-    this.home = home;
-    this.onDetail = onDetail;
-    this.error = new ErrorLine();
-    this.outcome = h("div", { class: "muted small", hidden: true });
-    this.status = null;
-    this.missed = false;
-    this.peerCards = new Map();
-    this.pairingCards = new Map();
-    this.detail = null;
-    this.reading = false;
-    this.readAgain = false;
-    this.refreshing = false;
-    this.refreshAgain = false;
-    this.build();
-    this.listener = event => this.receive(event);
-    this.connection.listeners.add(this.listener);
-    this.load();
-  }
-
-  input(placeholder = "", type = "text") {
-    return h("input", { type, placeholder, autocomplete: "off", autocapitalize: "off", spellcheck: false });
-  }
-
-  field(label, control) {
-    return settingsField(label, control);
-  }
-
-  toggle(label, onchange, title = "") {
-    const box = h("input", { type: "checkbox", onchange });
-    return { box, element: h("label", { class: "check", title }, box, label) };
-  }
-
-  // The button stays disabled while its request runs, so a second click cannot send it again.
-  actionButton(label, classes, action, ready = () => true) {
-    const button = h("button", {
-      class: classes,
-      onclick: async () => {
-        if (button.running) {
-          return;
-        }
-
-        button.running = true;
-        button.disabled = true;
-
-        try {
-          await action();
-        } finally {
-          button.running = false;
-          button.disabled = !ready();
-        }
-      }
-    }, label);
-    return button;
-  }
-
-  heading(text) {
-    return h("h3", { class: "serif group" }, text);
-  }
-
-  build() {
-    this.serverName = this.input();
-    this.fingerprint = h("div", { class: "muted small selectable" });
-    this.accept = this.toggle("Accept delegated work", () => this.setAccept(this.accept.box.checked));
-    this.delegatedFolder = this.input("Data folder");
-    this.maxTasks = h("input", { type: "number", min: "1", max: "100", step: "1" });
-    this.driveFolder = this.input("/media/you/drive");
-    this.codeText = h("div", { class: "swarm-code selectable" });
-    this.codeHint = h("div", { class: "muted small" });
-    this.codeBox = h("div", { class: "stack tight", hidden: true }, this.codeText, this.codeHint);
-    this.pairAddress = this.input("Address of the other server (host:port)");
-    this.pairCode = this.input("Its pairing code");
-    this.pairAddress.addEventListener("input", () => this.syncPair());
-    this.pairCode.addEventListener("input", () => this.syncPair());
-    this.pairButton = this.actionButton("Pair Server", "primary block", () => this.pair(), () => this.pairReady());
-    this.pairButton.disabled = true;
-    this.pairings = h("div", { class: "stack tight" });
-    this.peers = h("div", { class: "stack tight" });
-    this.tasks = h("div", { class: "swarm-tasks" });
-    this.element = h("div", { class: "stack tight" },
-      this.heading("This server"),
-      this.field("Server name", this.serverName),
-      this.fingerprint,
-      this.accept.element,
-      this.field("Folder for delegated workspaces", this.delegatedFolder),
-      this.field("Maximum tasks per delegated job", this.maxTasks),
-      this.heading("Pair a server"),
-      this.actionButton("Create Pairing Code", "block", () => this.act(() => this.connection.swarm("CreatePairingCode"))),
-      this.codeBox,
-      h("h3", { class: "serif group" }, "Pair with Code"),
-      this.pairAddress,
-      this.pairCode,
-      this.pairButton,
-      this.actionButton("Write Drive Invitation", "block", () => this.act(() => this.connection.swarm("WriteDriveInvitation"))),
-      this.pairings,
-      (this.peersHeading = this.heading("Paired servers")),
-      this.peers,
-      this.heading("Drive"),
-      this.field("Folder on the server", this.driveFolder),
-      this.actionButton("Sync Drive", "primary block", () => this.act(() => this.connection.swarm("SyncDrive"))),
-      (this.tasksHeading = this.heading("Delegated tasks")),
-      this.tasks);
-    this.detailTitle = h("h2", { class: "serif" });
-    this.detailStatus = h("div", { class: "muted small" });
-    this.detailBody = h("div", { class: "settings swarm-detail", style: "flex:1;min-height:0;overflow-y:auto" });
-    this.detailActions = h("div", { class: "swarm-actions" });
-    this.bringInButton = this.actionButton("Bring Into Main", "primary", () => this.onTask("BringInSwarmTask"));
-    this.retryButton = this.actionButton("Retry Task", "", () => this.onTask("RetrySwarmTask"));
-    this.cancelTaskButton = this.actionButton("Cancel Task", "danger", () => this.onTask("CancelSwarmTask"));
-    this.discardButton = this.actionButton("Discard Task", "", () => this.onTask("DiscardSwarmTask", () => this.showDetail(null)));
-    this.detailView = h("div", { class: "swarm-detail-view", hidden: true },
-      h("header", {}, h("div", {}, this.detailTitle, this.detailStatus), h("button", { class: "flat", onclick: () => this.showDetail(null) }, "Back to Settings")),
-      this.detailBody,
-      this.detailActions);
-    this.revokeText = h("div", { class: "muted" });
-    this.revokeDialog = h("div", { class: "dialog-wrap", hidden: true },
-      h("div", { class: "dialog" },
-        h("h3", { class: "serif" }, "Revoke this server?"),
-        this.revokeText,
-        this.actionButton("Revoke Server", "danger block", () => this.confirmRevoke()),
-        h("button", { class: "block", onclick: () => { this.revokeDialog.hidden = true; } }, "Cancel")));
-  }
-
-  server() {
-    return {
-      ...this.status.server,
-      name: this.serverName.value.trim(),
-      delegatedFolder: this.delegatedFolder.value.trim(),
-      driveFolder: this.driveFolder.value.trim(),
-      maxTasksPerJob: this.maxTasks.value.trim() === "" ? 10 : Math.min(100, Math.max(1, Math.round(Number(this.maxTasks.value))))
-    };
-  }
-
-  serverEdited() {
-    const wanted = this.server();
-    return ["name", "delegatedFolder", "driveFolder", "maxTasksPerJob"].some(key => (wanted[key] ?? "") !== (this.status.server[key] ?? ""));
-  }
-
-  // Compared as typed with what was shown, so a refresh does not take away a space the user has just typed.
-  serverTyped() {
-    const shown = this.status.server;
-    return this.serverName.value !== (shown.name ?? "")
-      || this.delegatedFolder.value !== (shown.delegatedFolder ?? "")
-      || this.driveFolder.value !== (shown.driveFolder ?? "")
-      || this.maxTasks.value !== String(shown.maxTasksPerJob ?? 10);
-  }
-
-  async load() {
-    const result = await attempt(() => this.connection.swarm("GetSwarm"), this.error);
-
-    if (!result.ok) {
-      return;
-    }
-
-    this.show(result.value, true);
-
-    if (this.missed) {
-      this.missed = false;
-      this.refresh();
-    }
-  }
-
-  async apply() {
-    if (!this.status) {
-      return true;
-    }
-
-    if (this.serverEdited() && !(await this.send(() => this.connection.swarm("SetSwarm", { swarmServer: this.server() }), true))) {
-      return false;
-    }
-
-    for (const card of this.peerCards.values()) {
-      if (card.address.value.trim() !== (card.peer.address ?? "")) {
-        if (!(await this.send(() => this.connection.swarm("SetSwarmPeer", { swarmPeer: { ...card.peer, address: card.address.value.trim() } }), false))) {
-          return false;
-        }
-      }
-    }
-
-    return true;
-  }
-
-  // Edits waiting to be sent go first, so an action such as syncing uses the folder that is typed.
-  async act(action) {
-    this.outcome.hidden = true;
-    return await this.apply() && await this.send(action, false);
-  }
-
-  // The wanted value is taken first, since sending typed edits shows the old one again. A failure reads the swarm again, which puts the real one back.
-  async setAccept(wanted) {
-    await this.act(() => this.connection.swarm("SetSwarm", { swarmServer: { ...this.server(), acceptDelegatedWork: wanted } }));
-  }
-
-  async send(action, serverSent) {
-    const result = await attempt(action, this.error);
-
-    if (!result.ok) {
-      await this.refresh();
-      return false;
-    }
-
-    this.say(result.value.report);
-    this.show(result.value, serverSent);
-    return true;
-  }
-
-  say(text) {
-    this.outcome.textContent = text ?? "";
-    this.outcome.hidden = !text;
-  }
-
-  async pair() {
-    if (await this.act(() => this.connection.swarm("PairWithCode", { address: this.pairAddress.value.trim(), code: this.pairCode.value.trim() }))) {
-      this.pairAddress.value = "";
-      this.pairCode.value = "";
-      this.syncPair();
-    }
-  }
-
-  pairReady() {
-    return !!this.pairAddress.value.trim() && !!this.pairCode.value.trim();
-  }
-
-  syncPair() {
-    this.pairButton.disabled = !!this.pairButton.running || !this.pairReady();
-  }
-
-  show(status, takeServer) {
-    const editing = !takeServer && this.status !== null && this.serverTyped();
-    this.status = status;
-    const server = status.server;
-
-    if (!editing) {
-      this.serverName.value = server.name ?? "";
-      this.delegatedFolder.value = server.delegatedFolder ?? "";
-      this.driveFolder.value = server.driveFolder ?? "";
-      this.maxTasks.value = server.maxTasksPerJob ?? 10;
-    }
-
-    this.fingerprint.textContent = `Fingerprint ${server.fingerprint}`;
-    this.accept.box.checked = server.acceptDelegatedWork === true;
-    const code = status.pairingCode;
-    this.codeBox.hidden = !code;
-    this.codeText.textContent = code?.code ?? "";
-    this.codeHint.textContent = code ? `Expires ${new Date(code.expiresAt).toLocaleTimeString([], { timeStyle: "short" })}` : "";
-    this.pairingCards = new Map((status.drivePairings ?? []).map(pairing => {
-      const key = JSON.stringify(pairing);
-      return [key, this.pairingCards.get(key) ?? this.pairingCard(pairing)];
-    }));
-    arrange(this.pairings, [...this.pairingCards.values()]);
-    const peers = status.peers ?? [];
-
-    for (const [id, card] of [...this.peerCards]) {
-      if (!peers.some(peer => peer.id === id)) {
-        card.element.remove();
-        this.peerCards.delete(id);
-      }
-    }
-
-    for (const peer of peers) {
-      let card = this.peerCards.get(peer.id);
-
-      if (!card) {
-        card = this.peerCard(peer);
-        this.peerCards.set(peer.id, card);
-      }
-
-      card.update(peer);
-    }
-
-    arrange(this.peers, peers.map(peer => this.peerCards.get(peer.id).element));
-    this.peersHeading.hidden = peers.length === 0;
-    const tasks = status.tasks ?? [];
-    this.tasksHeading.hidden = tasks.length === 0;
-    this.tasks.replaceChildren(...tasks.map(task => h("button", { onclick: () => this.openTask(task.id) },
-      h("div", {}, `${task.isIncoming ? "\u2190" : "\u2192"} ${task.title}`),
-      h("div", { class: "muted small" }, taskLine(task)))));
-  }
-
-  pairingCard(pairing) {
-    return h("div", { class: "swarm-pairing" },
-      h("div", {}, pairing.kind === "Invitation" ? `${pairing.name} invites this server to pair` : `${pairing.name} accepted your invitation`),
-      h("div", { class: "muted small selectable" }, `Fingerprint ${pairing.fingerprint}`),
-      this.actionButton("Pair Server", "primary block", () => this.act(() => this.connection.swarm("ConfirmDrivePairing", { peerId: pairing.id }))));
-  }
-
-  peerCard(peer) {
-    const card = { peer };
-    const change = settings => {
-      const next = { ...card.peer, ...settings, address: card.address.value.trim() };
-      card.peer = { ...card.peer, ...settings };
-      this.send(() => this.connection.swarm("SetSwarmPeer", { swarmPeer: next }), false);
-    };
-    const permission = key => change({ permissions: { ...card.peer.permissions, [key]: card[key].box.checked } });
-    card.name = h("summary", { class: "serif" });
-    card.state = h("div", { class: "muted small" });
-    card.problem = h("div", { class: "error", hidden: true });
-    card.models = h("div", { class: "muted small" });
-    card.print = h("div", { class: "muted small selectable" });
-    card.send = this.toggle("Send work to this server", () => change({ sendWork: card.send.box.checked }));
-    card.accept = this.toggle("Accept work from this server", () => change({ acceptWork: card.accept.box.checked }));
-    card.mode = h("select", { onchange: () => change({ mode: card.mode.value }) }, h("option", { value: "GitRemote" }, "Git remote"), h("option", { value: "Direct" }, "Direct"), h("option", { value: "AirGapped" }, "Air gapped"));
-    card.address = this.input("host:port");
-    card.address.value = peer.address ?? "";
-    card.addressBox = this.field("Address to connect to", card.address);
-    card.isSandboxed = this.toggle("Sandbox", () => permission("isSandboxed"), sandboxTip);
-    card.isWebAllowed = this.toggle("Use the web", () => permission("isWebAllowed"));
-    card.isImageGenerationAllowed = this.toggle("Generate images", () => permission("isImageGenerationAllowed"));
-    card.element = h("details", { class: "section swarm-peer", open: true }, card.name, h("div", { class: "stack tight" },
-      card.state, card.problem, card.models, card.print, card.send.element, card.accept.element,
-      this.field("Delivery mode", card.mode), card.addressBox,
-      h("h3", { class: "serif group" }, "Permissions"),
-      card.isSandboxed.element, sandboxWarning(this.home), card.isWebAllowed.element, card.isImageGenerationAllowed.element,
-      h("button", { class: "danger block", onclick: () => this.askRevoke(card.peer) }, "Revoke Server")));
-    card.element.open = true;
-    card.update = next => {
-      const editing = card.address.value !== (card.peer.address ?? "");
-      card.peer = next;
-      card.name.textContent = next.name;
-      const parts = [next.isConnected ? "Connected" : next.lastSeen ? `Last heard from ${messageStamp(next.lastSeen)}` : "Never heard from"];
-
-      if (next.profileAt) {
-        parts.push(next.acceptsOurWork ? `accepts your work, ${next.freeSlots ?? 0} free` : "does not accept your work");
-
-        if (next.mode === "AirGapped") {
-          parts.push(`as of ${messageStamp(next.profileAt)}`);
-        }
-      }
-
-      card.state.textContent = parts.join(" - ");
-      card.problem.textContent = next.problem ?? "";
-      card.problem.hidden = !next.problem;
-      card.models.textContent = (next.capabilities ?? []).map(item => `${item.capability}: ${item.model}`).join(", ");
-      card.models.hidden = !card.models.textContent;
-      card.print.textContent = `Fingerprint ${next.fingerprint}`;
-      card.send.box.checked = next.sendWork === true;
-      card.accept.box.checked = next.acceptWork === true;
-      card.mode.value = next.mode;
-      card.mode.title = { GitRemote: "Code travels through the project's origin remote, which both must reach; tasks and results go over the connection.", Direct: "Code, tasks and results go over the connection.", AirGapped: "Everything is carried on a drive with Sync Drive; nothing goes over a network." }[next.mode];
-      card.addressBox.hidden = next.mode === "AirGapped";
-
-      if (!editing) {
-        card.address.value = next.address ?? "";
-      }
-
-      for (const key of ["isSandboxed", "isWebAllowed", "isImageGenerationAllowed"]) {
-        card[key].box.checked = next.permissions?.[key] === true;
-      }
-    };
-    return card;
-  }
-
-  askRevoke(peer) {
-    this.revoking = peer;
-    this.revokeText.textContent = `Revoke ${peer.name}? Nothing can then be sent between the two until they pair again, and the tasks between them end.`;
-    this.revokeDialog.hidden = false;
-  }
-
-  async confirmRevoke() {
-    this.revokeDialog.hidden = true;
-    await this.act(() => this.connection.swarm("RevokeSwarmPeer", { peerId: this.revoking.id }));
-  }
-
-  async openTask(taskId) {
-    const result = await attempt(() => this.connection.getSwarmTask(taskId), this.error);
-
-    if (result.ok) {
-      this.showDetail(result.value);
-    }
-  }
-
-  showDetail(detail) {
-    const scroll = this.detail?.task.id === detail?.task.id ? this.detailBody.scrollTop : 0;
-    this.detail = detail;
-    this.detailView.hidden = !detail;
-    this.onDetail(!!detail);
-
-    if (!detail) {
-      return;
-    }
-
-    const task = detail.task;
-    this.detailTitle.textContent = task.title;
-    this.detailStatus.textContent = [taskLine(task), task.capability, task.branch].filter(part => part).join(" - ");
-    this.detailBody.replaceChildren(...taskDetailNodes(detail));
-    this.detailBody.scrollTop = scroll;
-    this.bringInButton.textContent = this.home.bringInLabel(task.workspaceId);
-    const active = activeTaskStates.includes(task.state);
-    this.detailActions.replaceChildren(...[
-      !task.isIncoming && task.state === "Done" && task.branch && !task.isBringingIn ? this.bringInButton : null,
-      !task.isIncoming && ["Failed", "Cancelled", "Lost"].includes(task.state) ? this.retryButton : null,
-      active || task.state === "Lost" ? this.cancelTaskButton : null,
-      !active ? this.discardButton : null
-    ].filter(item => item));
-  }
-
-  async onTask(command, afterwards) {
-    const taskId = this.detail?.task.id;
-
-    if (!taskId || !(await this.act(() => this.connection.swarm(command, { taskId })))) {
-      return;
-    }
-
-    if (afterwards) {
-      afterwards();
-    } else {
-      await this.readDetail();
-    }
-  }
-
-  // A task that can no longer be read was removed, so the list shows again.
-  async readDetail() {
-    if (this.reading) {
-      this.readAgain = true;
-      return;
-    }
-
-    this.reading = true;
-
-    try {
-      do {
-        this.readAgain = false;
-        // Another task may have been opened while the last one was read.
-        const taskId = this.detail?.task.id;
-
-        if (!taskId) {
-          break;
-        }
-
-        try {
-          const detail = await this.connection.getSwarmTask(taskId);
-
-          if (this.detail?.task.id === taskId) {
-            this.showDetail(detail);
-          }
-        } catch (exception) {
-          if (this.detail?.task.id === taskId && exception instanceof RemoteError) {
-            this.showDetail(null);
-          }
-        }
-      } while (this.readAgain);
-    } finally {
-      this.reading = false;
-    }
-  }
-
-  async refresh() {
-    if (this.refreshing) {
-      this.refreshAgain = true;
-      return;
-    }
-
-    this.refreshing = true;
-
-    try {
-      do {
-        this.refreshAgain = false;
-
-        try {
-          this.show(await this.connection.swarm("GetSwarm"), false);
-        } catch (exception) {
-        }
-      } while (this.refreshAgain);
-    } finally {
-      this.refreshing = false;
-    }
-  }
-
-  receive(event) {
-    if (!this.status) {
-      this.missed ||= event.kind === "SwarmChanged";
-      return;
-    }
-
-    if (event.kind === "SwarmChanged") {
-      this.refresh();
-    } else if (event.kind === "SwarmTaskChanged" && this.detail?.task.id === event.taskId) {
-      this.readDetail();
-    }
-  }
-
-  // What changed while the connection was gone was not told, and settings that could not be read get another try.
-  reconnected(connection) {
-    this.dispose();
-    this.connection = connection;
-    connection.listeners.add(this.listener);
-
-    if (!this.status) {
-      this.load();
-      return;
-    }
-
-    this.refresh();
-
-    if (this.detail) {
-      this.readDetail();
-    }
-  }
-
-  dispose() {
-    this.connection.listeners.delete(this.listener);
   }
 }
 

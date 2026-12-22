@@ -26,9 +26,6 @@ internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStor
 {
     private readonly TimeSpan every = TimeSpan.FromHours(6);
 
-    // No delegated task is kept longer than this, so nothing of the swarm that is older is still wanted.
-    private readonly TimeSpan swarmKept = TimeSpan.FromDays(90);
-
     private readonly TimeProvider time = time ?? TimeProvider.System;
 
     /// <inheritdoc />
@@ -60,7 +57,6 @@ internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStor
         await journal.Purge(cutoff, cancellation);
         await sessions.Prune(TimeSpan.FromDays(1), now - cutoff, cancellation);
         RemoveLeftovers(config);
-        RemoveSwarm(config, now);
     }
 
     private async Task Run(ServerConfig config, CancellationToken cancellation)
@@ -118,25 +114,6 @@ internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStor
             {
                 Try(file.Delete);
             }
-        }
-    }
-
-    private void RemoveSwarm(ServerConfig config, DateTimeOffset now)
-    {
-        DateTime cutoff = (now - swarmKept).UtcDateTime;
-        string swarm = Path.Combine(config.DataFolder, "swarm");
-
-        foreach (DirectoryInfo cache in Folders(Path.Combine(swarm, "repos")))
-        {
-            if (cache.LastWriteTimeUtc < cutoff && cache.EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).All(entry => entry.LastWriteTimeUtc < cutoff))
-            {
-                Remove(cache.FullName);
-            }
-        }
-
-        foreach (FileInfo package in Folders(Path.Combine(swarm, "outbox")).SelectMany(peer => peer.GetFiles()).Where(file => file.LastWriteTimeUtc < cutoff))
-        {
-            Try(package.Delete);
         }
     }
 

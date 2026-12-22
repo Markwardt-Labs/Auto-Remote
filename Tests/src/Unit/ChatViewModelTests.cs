@@ -1421,10 +1421,6 @@ public sealed class ChatViewModelTests
         Assert.Contains(nameof(ChatViewModel.CanContinueLimitPause), changed);
         Assert.Contains(nameof(ChatViewModel.LimitPauseNote), changed);
         Assert.Contains(nameof(ChatViewModel.HasLimitPauseNote), changed);
-
-        chat.IsDelegated = true;
-
-        Assert.False(chat.ContinueLimitPauseCommand.CanExecute(null));
     }
 
     [Fact]

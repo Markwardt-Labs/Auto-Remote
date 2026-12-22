@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The sessions of the workspace on screen: the list that opens from its title, with the tasks delegated from it, and what the user is asked before a session is renamed, brought in or deleted.
+/// The sessions of the workspace on screen: the list that opens from its title, and what the user is asked before a session is renamed, brought in or deleted.
 /// </summary>
 internal sealed class SessionsViewModel : ViewModelBase
 {
@@ -52,7 +52,6 @@ internal sealed class SessionsViewModel : ViewModelBase
 
             return Task.CompletedTask;
         });
-        OpenTaskCommand = new AsyncCommand(parameter => parameter is SwarmTaskViewModel row ? Open(row.Task) : Task.CompletedTask, null, false);
         RenameCommand = new AsyncCommand(entry => Begin(SessionDialog.Rename, entry as SessionEntry));
         DeleteCommand = new AsyncCommand(entry => Begin(SessionDialog.Delete, entry as SessionEntry));
         MergeCommand = new AsyncCommand(entry => entry is SessionEntry { CanMerge: true } row ? Attempt(() => connection.MergeChange(row.Id, CancellationToken.None)) : Task.CompletedTask);
@@ -96,8 +95,6 @@ internal sealed class SessionsViewModel : ViewModelBase
 
     private string name = string.Empty;
 
-    private RemoteTaskViewModel? remoteTask;
-
     /// <summary>
     /// Occurs when the user picked a session to switch to.
     /// </summary>
@@ -107,11 +104,6 @@ internal sealed class SessionsViewModel : ViewModelBase
     /// Occurs when the user wants to see what a session changed since it started.
     /// </summary>
     public event Action<Guid>? ChangesRequested;
-
-    /// <summary>
-    /// Occurs when a side session was made to go on with a delegated task.
-    /// </summary>
-    public event Action<WorkspaceInfo>? Made;
 
     /// <summary>
     /// Occurs when a request of a dialog that is no longer on screen failed.
@@ -127,36 +119,6 @@ internal sealed class SessionsViewModel : ViewModelBase
     /// Gets the rows of the list, the main session first.
     /// </summary>
     public ObservableCollection<SessionEntry> Entries { get; } = [];
-
-    /// <summary>
-    /// Gets the tasks delegated from the workspace on screen, its sessions included, the oldest first.
-    /// </summary>
-    public ObservableCollection<SwarmTaskViewModel> Tasks { get; } = [];
-
-    /// <summary>
-    /// Gets a value indicating whether any task was delegated from the workspace.
-    /// </summary>
-    public bool HasTasks => Tasks.Count > 0;
-
-    /// <summary>
-    /// Gets the delegated task that is opened, or <see langword="null" />.
-    /// </summary>
-    public RemoteTaskViewModel? OpenedTask
-    {
-        get => remoteTask;
-        private set
-        {
-            if (Set(ref remoteTask, value))
-            {
-                Raise(nameof(HasTask));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether a delegated task is opened.
-    /// </summary>
-    public bool HasTask => remoteTask is not null;
 
     /// <summary>
     /// Gets or sets a value indicating whether the list is shown.
@@ -359,11 +321,6 @@ internal sealed class SessionsViewModel : ViewModelBase
     public AsyncCommand WhenFinishedCommand { get; }
 
     /// <summary>
-    /// Gets the command that opens the delegated task given as its parameter, a <see cref="SwarmTaskViewModel" />.
-    /// </summary>
-    public AsyncCommand OpenTaskCommand { get; }
-
-    /// <summary>
     /// Gets the command that goes ahead with the dialog.
     /// </summary>
     public AsyncCommand ConfirmCommand { get; }
@@ -378,18 +335,14 @@ internal sealed class SessionsViewModel : ViewModelBase
     /// </summary>
     /// <param name="workspace">The main workspace, or <see langword="null" /> when none is selected.</param>
     /// <param name="sessions">The rows, the main session first.</param>
-    /// <param name="delegated">The tasks delegated from the workspace and its sessions, the oldest first, or <see langword="null" /> for none.</param>
-    public void Show(WorkspaceInfo? workspace, IReadOnlyList<SessionEntry> sessions, IReadOnlyList<SwarmTaskInfo>? delegated = null)
+    public void Show(WorkspaceInfo? workspace, IReadOnlyList<SessionEntry> sessions)
     {
         if (workspace?.Id != main?.Id)
         {
             expanded = null;
             Dialog = SessionDialog.None;
             IsOpen = false;
-            CloseTask();
         }
-
-        ShowTasks(delegated ?? []);
 
         main = workspace;
         rows.Clear();
@@ -408,38 +361,6 @@ internal sealed class SessionsViewModel : ViewModelBase
         {
             Dialog = SessionDialog.None;
         }
-    }
-
-    /// <summary>
-    /// Closes the delegated task that is opened, if any.
-    /// </summary>
-    public void CloseTask()
-    {
-        remoteTask?.Dispose();
-        OpenedTask = null;
-    }
-
-    /// <summary>
-    /// Opens a task delegated from the workspace on screen, in place of one that is open.
-    /// </summary>
-    /// <param name="chosen">The task.</param>
-    /// <returns>A task that completes once everything about it is read.</returns>
-    public async Task Open(SwarmTaskInfo chosen)
-    {
-        CloseTask();
-        IsOpen = false;
-        string? destination = rows.FirstOrDefault(row => row.Id == chosen.WorkspaceId && row.IsSide)?.Name;
-        RemoteTaskViewModel opening = new(connection, chosen, destination);
-        opening.Closed += () =>
-        {
-            if (OpenedTask == opening)
-            {
-                OpenedTask = null;
-            }
-        };
-        opening.Continued += made => Made?.Invoke(made);
-        OpenedTask = opening;
-        await opening.Load();
     }
 
     private void Build()
@@ -461,28 +382,6 @@ internal sealed class SessionsViewModel : ViewModelBase
             {
                 Entries[index] = wanted[index];
             }
-        }
-    }
-
-    private void ShowTasks(IReadOnlyList<SwarmTaskInfo> delegated)
-    {
-        List<SwarmTaskViewModel> wanted = [.. delegated.Select(found => new SwarmTaskViewModel(found))];
-
-        if (!wanted.SequenceEqual(Tasks))
-        {
-            Tasks.Clear();
-
-            foreach (SwarmTaskViewModel row in wanted)
-            {
-                Tasks.Add(row);
-            }
-
-            Raise(nameof(HasTasks));
-        }
-
-        if (remoteTask is not null && delegated.FirstOrDefault(found => found.Id == remoteTask.Id) is { } current)
-        {
-            remoteTask.Take(current);
         }
     }
 

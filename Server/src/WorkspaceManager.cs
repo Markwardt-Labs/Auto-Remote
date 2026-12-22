@@ -251,16 +251,6 @@ internal interface IWorkspaceManager
     Task<WorkspaceInfo> SetSandbox(Guid id, bool sandboxed, CancellationToken cancellation);
 
     /// <summary>
-    /// Sets whether the AI of a workspace may delegate tasks to paired servers, and keeps it; does nothing when it already is so.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="allowed">Whether it may.</param>
-    /// <param name="cancellation">Cancels the change.</param>
-    /// <returns>The workspace as it now is.</returns>
-    /// <exception cref="RequestException">No such workspace exists.</exception>
-    Task<WorkspaceInfo> SetDelegation(Guid id, bool allowed, CancellationToken cancellation);
-
-    /// <summary>
     /// Moves a workspace into a group, or out of any group; it goes to the end of that group.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -435,11 +425,11 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 if (stored.Side is { } side)
                 {
                     sides[stored.Id] = side;
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
                 }
                 else if (stored.SessionId is { } sessionId && sessions.TryGetValue(sessionId, out PromptSessionInfo? info) && info.WorkspacePath is { } folder)
                 {
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, AllowDelegation = stored.AllowDelegation, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
 
                     if (stored.Isolation is { } isolated)
                     {
@@ -539,7 +529,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             }
 
             string sessionId = await host.CreateSession(full, service, apiKey, cancellation);
-            WorkspaceInfo created = new() { Id = Guid.NewGuid(), Folder = full, Service = service, SessionId = sessionId, GroupId = groupId, LastUpdated = await Loaded(sessionId, cancellation), ShowWork = host.Get().NewWorkspaces.ShowWork, AllowDelegation = host.Get().NewWorkspaces.IsDelegationAllowed, IsSandboxed = host.Get().NewWorkspaces.IsSandboxed, Tracking = host.Get().NewWorkspaces.Tracking };
+            WorkspaceInfo created = new() { Id = Guid.NewGuid(), Folder = full, Service = service, SessionId = sessionId, GroupId = groupId, LastUpdated = await Loaded(sessionId, cancellation), ShowWork = host.Get().NewWorkspaces.ShowWork, IsSandboxed = host.Get().NewWorkspaces.IsSandboxed, Tracking = host.Get().NewWorkspaces.Tracking };
             workspaces.Add(created);
 
             try
@@ -792,16 +782,6 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetDelegation(Guid id, bool allowed, CancellationToken cancellation)
-    {
-        using (await Lock(cancellation))
-        {
-            WorkspaceInfo workspace = Find(id);
-            return workspace.AllowDelegation == allowed ? Present(workspace) : await Replace(workspace with { AllowDelegation = allowed }, cancellation, false);
-        }
-    }
-
-    /// <inheritdoc />
     public async Task<WorkspaceInfo> SetOverrides(Guid id, IReadOnlyList<SavedPrompt> savedPrompts, IReadOnlyList<Guid> disabledPrompts, int? statusMinutes, CancellationToken cancellation)
     {
         using (await Lock(cancellation))
@@ -837,7 +817,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 throw new RequestException("A side session cannot have side sessions of its own.");
             }
 
-            WorkspaceInfo created = new() { Id = id, Folder = side.Folder, Service = side.Service, LastUpdated = DateTimeOffset.UtcNow, ShowWork = parent.ShowWork, IsSandboxed = parent.IsSandboxed, IsIsolated = parent.IsIsolated, Tracking = parent.Tracking, AllowDelegation = parent.AllowDelegation, SavedPrompts = parent.SavedPrompts, DisabledPrompts = parent.DisabledPrompts, StatusMinutes = parent.StatusMinutes };
+            WorkspaceInfo created = new() { Id = id, Folder = side.Folder, Service = side.Service, LastUpdated = DateTimeOffset.UtcNow, ShowWork = parent.ShowWork, IsSandboxed = parent.IsSandboxed, IsIsolated = parent.IsIsolated, Tracking = parent.Tracking, SavedPrompts = parent.SavedPrompts, DisabledPrompts = parent.DisabledPrompts, StatusMinutes = parent.StatusMinutes };
             sides[id] = side;
             workspaces.Add(created);
             Order();
@@ -1173,7 +1153,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
         ReadOwners();
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, AllowDelegation = workspace.AllowDelegation, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

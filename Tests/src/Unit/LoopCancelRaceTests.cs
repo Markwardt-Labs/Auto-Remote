@@ -35,7 +35,7 @@ public sealed class LoopCancelRaceTests
         });
         queue.Setup(x => x.CancelLoop(workspace.Id)).Returns(Task.CompletedTask);
         following.Setup(x => x.TryExpect(workspace.Id, It.IsAny<WorkStep>(), It.IsAny<Action<WorkEnd>?>(), It.IsAny<Func<string?>?>())).Returns(true);
-        following.Setup(x => x.Describe(workspace.Id)).Returns(new FollowState(false, false, false, false, null, null, null, null, null, null));
+        following.Setup(x => x.Describe(workspace.Id)).Returns(new FollowState(false, false, false, null, null, null, null, null, null));
         events.Subscribe(remoteEvent =>
         {
             if (remoteEvent.Kind == RemoteEventKind.LoopChanged)

@@ -9,13 +9,12 @@ internal sealed class PromptCombinerViewModel : ViewModelBase
     /// Initializes a new instance of the <see cref="PromptCombinerViewModel" /> class.
     /// </summary>
     /// <param name="picker">Reads the prompts the workspace offers.</param>
-    /// <param name="isOffered">Tells whether prompts can be combined in the workspace.</param>
     /// <param name="options">Opens Send Options for the parts of a combined prompt, for a listing that combines prompts.</param>
-    public PromptCombinerViewModel(PromptPickerViewModel picker, Func<bool> isOffered, Func<IReadOnlyList<PromptPart>, Task>? options = null)
+    public PromptCombinerViewModel(PromptPickerViewModel picker, Func<IReadOnlyList<PromptPart>, Task>? options = null)
     {
         Picker = picker;
         this.options = options;
-        OpenCommand = new AsyncCommand(_ => Open(), isOffered, false);
+        OpenCommand = new AsyncCommand(_ => Open(), null, false);
         ConfirmCommand = new AsyncCommand(_ => Confirm(), () => Combine() is not null, false);
         CancelCommand = new AsyncCommand(_ =>
         {

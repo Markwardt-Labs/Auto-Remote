@@ -1,9 +1,9 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The environment settings of the server's AI: the default provider for new workspaces, where the tools are and the keys they sign in with, the models the local provider runs for each capability, the image generation service and the swarm. The server keeps them and applies them to every workspace; API keys are only ever written, the server says whether one is set.
+/// The environment settings of the server's AI: the default provider for new workspaces, where the tools are and the keys they sign in with, the models the local provider runs for each capability and the image generation service. The server keeps them and applies them to every workspace; API keys are only ever written, the server says whether one is set.
 /// </summary>
-internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
+internal sealed class EnvironmentViewModel : ViewModelBase
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="EnvironmentViewModel" /> class.
@@ -15,7 +15,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         this.connection = connection;
         Update = update;
         Resources = new ResourcesViewModel(connection) { IsOnScreen = false };
-        Swarm = new SwarmViewModel(connection);
         IsolationSetup = new IsolationSetupViewModel(connection);
         Tabs.PropertyChanged += (_, _) => Resources.IsExpanded = Tabs.Selected == "System";
         selectedDefault = Services[0];
@@ -82,8 +81,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
 
     private Choice<LocalWorkMode> selectedWorkMode;
 
-    private decimal? delegatedTaskLimit = 1;
-
     private decimal? claudeMaxWindowPercent = 95;
 
     private decimal? codexMaxWindowPercent = 95;
@@ -114,11 +111,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     public SettingsTabsViewModel Tabs { get; } = new("General");
 
     /// <summary>
-    /// Gets the swarm section: this server in the swarm, the paired servers and the delegated tasks.
-    /// </summary>
-    public SwarmViewModel Swarm { get; }
-
-    /// <summary>
     /// Gets the isolation section: what the server's computer needs for isolated workspaces and the button that configures it.
     /// </summary>
     public IsolationSetupViewModel IsolationSetup { get; }
@@ -143,7 +135,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     /// </summary>
     public IReadOnlyList<Choice<LocalWorkMode>> WorkModes { get; } =
     [
-        new(LocalWorkMode.Yield, "Yield: one at a time, mine first"),
+        new(LocalWorkMode.Yield, "Yield: one at a time"),
         new(LocalWorkMode.Simultaneous, "Simultaneous: side by side")
     ];
 
@@ -155,25 +147,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         get => selectedWorkMode;
         set
         {
-            if (value is not null && Set(ref selectedWorkMode, value))
+            if (value is not null)
             {
-                Raise(nameof(RunsSimultaneously));
+                Set(ref selectedWorkMode, value);
             }
         }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether local AI work runs side by side, which is when the number of delegated tasks at once can be set.
-    /// </summary>
-    public bool RunsSimultaneously => selectedWorkMode.Value == LocalWorkMode.Simultaneous;
-
-    /// <summary>
-    /// Gets or sets how many delegated tasks run at once when work runs side by side; empty restores 1.
-    /// </summary>
-    public decimal? DelegatedTaskLimit
-    {
-        get => delegatedTaskLimit;
-        set => Set(ref delegatedTaskLimit, value);
     }
 
     /// <summary>
@@ -345,19 +323,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         {
             defaults = defaults with { IsImageGenerationAllowed = value };
             Raise(nameof(NewIsImageGenerationAllowed));
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets whether the AI of new workspaces may delegate tasks to paired servers.
-    /// </summary>
-    public bool NewIsDelegationAllowed
-    {
-        get => defaults.IsDelegationAllowed;
-        set
-        {
-            defaults = defaults with { IsDelegationAllowed = value };
-            Raise(nameof(NewIsDelegationAllowed));
         }
     }
 
@@ -625,26 +590,34 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Reads the environment and the swarm from the server, and starts following the swarm.
+    /// Gets a value indicating whether the server cannot fully sandbox an AI.
     /// </summary>
-    /// <returns>A task that completes once both reads have finished.</returns>
-    public Task Load() => Task.WhenAll(Read(), Swarm.Load(), IsolationSetup.Load());
+    public bool IsSandboxPartial { get; private set; }
+
+    /// <summary>
+    /// Reads the environment from the server.
+    /// </summary>
+    /// <returns>A task that completes once the read has finished.</returns>
+    public Task Load() => Task.WhenAll(Read(), IsolationSetup.Load());
 
     /// <summary>
     /// Sends the edits still pending, as is done before the screen gives way to another.
     /// </summary>
     /// <returns><see langword="true" /> if there were none or the server took them; <see langword="false" /> when the screen should stay to show why not.</returns>
-    public async Task<bool> Leave() => await Apply() && await Swarm.Leave();
-
-    /// <inheritdoc />
-    public void Dispose() => Swarm.Dispose();
+    public Task<bool> Leave() => Apply();
 
     private async Task Read()
     {
         AiEnvironment? read = null;
+        WorkspaceCatalog? catalog = null;
 
-        if (await Attempt(async () => read = await connection.GetAiEnvironment(CancellationToken.None)) && read is not null)
+        if (await Attempt(async () =>
         {
+            read = await connection.GetAiEnvironment(CancellationToken.None);
+            catalog = await connection.ListWorkspaces(CancellationToken.None);
+        }) && read is not null)
+        {
+            IsSandboxPartial = catalog?.IsSandboxPartial == true;
             Show(read);
         }
     }
@@ -679,7 +652,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
             NewWorkspaces = defaults with { Instructions = defaults.Instructions.Trim() },
             StatusMinutes = statusMinutes is { } minutes ? (int)Math.Clamp(Math.Round(minutes), 1, 1440) : 5,
             LocalWorkMode = selectedWorkMode.Value,
-            DelegatedTaskLimit = delegatedTaskLimit is { } tasks ? (int)Math.Clamp(Math.Round(tasks), 1, 16) : 1,
             ClaudeMaxWindowPercent = Percent(claudeMaxWindowPercent),
             CodexMaxWindowPercent = Percent(codexMaxWindowPercent),
             SavedPrompts = SavedPrompts.Build(),
@@ -714,7 +686,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase, IDisposable
         commitName = environment.CommitName ?? string.Empty;
         commitEmail = environment.CommitEmail ?? string.Empty;
         selectedWorkMode = WorkModes.First(choice => choice.Value == environment.LocalWorkMode);
-        delegatedTaskLimit = environment.DelegatedTaskLimit;
         claudeMaxWindowPercent = (decimal)environment.ClaudeMaxWindowPercent;
         codexMaxWindowPercent = (decimal)environment.CodexMaxWindowPercent;
         SavedPrompts.Show(environment.SavedPrompts);

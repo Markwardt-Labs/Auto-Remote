@@ -42,11 +42,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             Chat.ShowEntry(entry);
         };
         PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, OpenSaved);
-        PromptEditor = new PromptCombinerViewModel(PromptPicker, () => delegation is null);
-        PromptCombiner = new PromptCombinerViewModel(PromptPicker, () => delegation is null, OpenCombined);
+        PromptEditor = new PromptCombinerViewModel(PromptPicker);
+        PromptCombiner = new PromptCombinerViewModel(PromptPicker, OpenCombined);
         SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping, PromptEditor, () => IsNoChange);
         LoopEditor = new LoopEditorViewModel(connection, workspace, Git, () => ActiveLoop, () => LoopNext, PromptEditor);
-        EditLoopCommand = new AsyncCommand(_ => LoopEditor.Open(), () => delegation is null, false);
+        EditLoopCommand = new AsyncCommand(_ => LoopEditor.Open(), null, false);
         // The editor says what the loop does, which moves on with it and with the time.
         PropertyChanged += (_, args) =>
         {
@@ -60,9 +60,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             }
         };
         SendOptions.SessionMade += made => SessionMade?.Invoke(made);
-        SendOptions.Delegated += tasks => Delegated?.Invoke(tasks);
-        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), () => delegation is null && !IsNoChange, false);
-        SubmitCommand = new AsyncCommand(_ => Submit(), () => delegation is null && Chat.HasContent && (IsNoChange || Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
+        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), () => !IsNoChange, false);
+        SubmitCommand = new AsyncCommand(_ => Submit(), () => Chat.HasContent && (IsNoChange || Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
         ToggleCompleteCommand = new AsyncCommand(async _ =>
@@ -70,7 +69,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             bool done = await Attempt(() => connection.SetChangeComplete(Workspace.Id, !IsChangeComplete, CancellationToken.None));
             Chat.Show(done ? null : Error);
         }, () => CanToggleComplete, false);
-        OpenStoredCommand = new AsyncCommand(OpenStored, () => delegation is null, false);
+        OpenStoredCommand = new AsyncCommand(OpenStored, null, false);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.HasContent))
@@ -238,8 +237,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private bool wasNotifying;
 
-    private WorkspaceDelegation? delegation;
-
     private SideSession? side;
 
     private bool chatStarted;
@@ -273,11 +270,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Occurs when a side session was made from what this workspace holds, with a first task.
     /// </summary>
     public event Action<WorkspaceInfo>? SessionMade;
-
-    /// <summary>
-    /// Occurs when a task was delegated from this workspace by hand, with the identifiers of what was added.
-    /// </summary>
-    public event Action<IReadOnlyList<Guid>>? Delegated;
 
     /// <summary>
     /// Gets or sets how the names the sessions of the main workspace have are told, so one made after an input gets a name of its own.
@@ -317,26 +309,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether setting the side session up went wrong.
     /// </summary>
     public bool HasSideError => SideError is not null;
-
-    /// <summary>
-    /// Gets or sets the task another server delegated that the workspace runs, which keeps the user from giving it other work, or <see langword="null" />.
-    /// </summary>
-    public WorkspaceDelegation? Delegation
-    {
-        get => delegation;
-        set
-        {
-            if (Set(ref delegation, value))
-            {
-                UpdateState();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets what the stop button does, which in a delegated workspace is to cancel its task.
-    /// </summary>
-    public string StopTip => delegation is null ? "Stop the work and keep what it did" : "Cancel the delegated task";
 
     /// <summary>
     /// Gets or sets a value indicating whether the user should be told once the work of the workspace is over, which giving it work from this client turns on and the user can also turn on or off.
@@ -405,7 +377,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the button that turns committing the current work on and off shows: the workspace is a git repository, and the AI works, runs of a loop included, or auto commit is still on while the work goes on by other means, such as waiting to be resumed.
     /// </summary>
-    public bool ShowAutoCommitButton => delegation is null && Git.ShowVersion && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
+    public bool ShowAutoCommitButton => Git.ShowVersion && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
 
     /// <summary>
     /// Gets a value indicating whether more work is to come by itself: the agenda holds work that is not stopped, or a loop runs that is not.
@@ -521,14 +493,14 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public bool ShowCancelLoopButton => activeLoop is not null;
 
     /// <summary>
-    /// Gets a value indicating whether the message box shows the send button: something is typed or attached, whatever the workspace does. A delegated workspace takes nothing.
+    /// Gets a value indicating whether the message box shows the send button: something is typed or attached, whatever the workspace does.
     /// </summary>
-    public bool ShowSendButton => delegation is null && Chat.HasContent;
+    public bool ShowSendButton => Chat.HasContent;
 
     /// <summary>
-    /// Gets a value indicating whether the message box shows the saved prompts button in place of the send button: nothing is typed or attached. It shows whatever the workspace does, since a prompt that cannot be sent at once opens Send Options. A delegated workspace takes nothing.
+    /// Gets a value indicating whether the message box shows the saved prompts button in place of the send button: nothing is typed or attached. It shows whatever the workspace does, since a prompt that cannot be sent at once opens Send Options.
     /// </summary>
-    public bool ShowPromptsButton => delegation is null && !Chat.HasContent;
+    public bool ShowPromptsButton => !Chat.HasContent;
 
     /// <summary>
     /// Gets a value indicating whether the workspace is in any state but <see cref="WorkspaceState.Ready" />, which turns the header blue.
@@ -878,31 +850,12 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     private void UpdateState()
     {
         WorkspaceState state = State;
-        Chat.IsDelegated = delegation is not null;
-        Files.RunsScripts = delegation is null;
-        Settings.IsLocked = delegation is not null;
-        OpenSendOptionsCommand.Refresh();
-        PromptCombiner.OpenCommand.Refresh();
-        EditLoopCommand.Refresh();
-        SubmitCommand.Refresh();
-        OpenStoredCommand.Refresh();
-
-        if (delegation is not null)
-        {
-            SendOptions.IsOpen = false;
-            PromptCombiner.IsOpen = false;
-            PromptEditor.IsOpen = false;
-        }
-
-        Raise(nameof(StopTip));
         Chat.BlockReason = BlockReason(state);
         SubmitCommand.Refresh();
         Git.IsLocked = Chat.IsCommitting || state is WorkspaceState.Working or WorkspaceState.Stopping or WorkspaceState.Canceling;
         Raise(nameof(State));
         Raise(nameof(CanHalt));
         Raise(nameof(ShowHaltButtons));
-        Raise(nameof(ShowSendButton));
-        Raise(nameof(ShowPromptsButton));
         Raise(nameof(ShowPauseButton));
         Raise(nameof(ShowResumeButton));
         RaiseFollowUps();
@@ -916,10 +869,10 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(ShowAutoCommitButton));
     }
 
-    private Task OpenStored(object? parameter) => parameter is SavedInput { IsReady: true } input && delegation is null ? SendOptions.OpenStored(input) : Task.CompletedTask;
+    private Task OpenStored(object? parameter) => parameter is SavedInput { IsReady: true } input ? SendOptions.OpenStored(input) : Task.CompletedTask;
 
     // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
-    private Task SubmitSaved(SavedPrompt prompt) => delegation is not null ? Task.CompletedTask : Chat.BlockReason is not null ? OpenSaved(prompt) : Chat.SendPrompt(prompt.Prompt, false);
+    private Task SubmitSaved(SavedPrompt prompt) => Chat.BlockReason is not null ? OpenSaved(prompt) : Chat.SendPrompt(prompt.Prompt, false);
 
     private Task OpenSaved(SavedPrompt prompt) => SendOptions.Open([PromptPart.From(prompt)]);
 
@@ -941,7 +894,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         return Task.CompletedTask;
     }
 
-    private string? BlockReason(WorkspaceState state) => delegation is { } task ? $"This workspace runs a task delegated by {task.From}" : state switch
+    private string? BlockReason(WorkspaceState state) => state switch
     {
         WorkspaceState.Managing => Chat.IsCommitting ? "Committing the changes, queue what comes next" : "Git is working, wait for it to finish",
         WorkspaceState.Stopping => "Stopping, wait for it to finish",

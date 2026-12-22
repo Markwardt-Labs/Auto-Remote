@@ -43,10 +43,6 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
             {
                 outcome = HandshakeOutcome.Invalid;
             }
-            else if (supplied.Peer == true)
-            {
-                outcome = HandshakeOutcome.Peer;
-            }
             else if (supplied.PublicWorkspace is { } published)
             {
                 try
@@ -110,7 +106,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
             granted?.Invoke(grant!);
         }
 
-        await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new HandshakeResponse { Accepted = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Peer or HandshakeOutcome.Guest or HandshakeOutcome.Public, Version = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest or HandshakeOutcome.Public ? info.Version : null, Guest = identity, Reason = reason }, options) + "\n"), cancellation);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new HandshakeResponse { Accepted = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest or HandshakeOutcome.Public, Version = outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest or HandshakeOutcome.Public ? info.Version : null, Guest = identity, Reason = reason }, options) + "\n"), cancellation);
         await stream.FlushAsync(cancellation);
         return outcome;
     }

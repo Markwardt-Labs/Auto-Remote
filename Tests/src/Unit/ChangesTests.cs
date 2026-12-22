@@ -5,7 +5,7 @@ public sealed class ChangesTests
     public ChangesTests()
     {
         events.Setup(x => x.Subscribe(It.IsAny<Action<RemoteEvent>>())).Callback<Action<RemoteEvent>>(handler => heard = handler).Returns(Mock.Of<IDisposable>());
-        changes = new Changes(workspaces.Object, sideSessions.Object, repository.Object, git.Object, versioning.Object, activity.Object, events.Object, _ => Task.CompletedTask);
+        changes = new Changes(workspaces.Object, sideSessions.Object, repository.Object, git.Object, versioning.Object, activity.Object, events.Object);
     }
 
     private readonly Mock<IWorkspaceManager> workspaces = new();

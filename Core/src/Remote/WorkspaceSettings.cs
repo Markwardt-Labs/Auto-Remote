@@ -66,11 +66,6 @@ public sealed record WorkspaceSettings
     public bool IsImageGenerationAllowed { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the AI may delegate tasks to paired servers, which sends them the code of the workspace.
-    /// </summary>
-    public bool IsDelegationAllowed { get; init; }
-
-    /// <summary>
     /// Gets custom instructions for the AI, or <see langword="null" /> for none.
     /// </summary>
     public string? Instructions { get; init; }

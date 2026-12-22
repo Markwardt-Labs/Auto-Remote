@@ -7,11 +7,11 @@ public sealed class GuestFullModeEndToEndTests : IAsyncLifetime
 
     private readonly GitService git = new();
 
-    private SwarmTestServer server = null!;
+    private TestServer server = null!;
 
     public async Task InitializeAsync()
     {
-        server = await SwarmTestServer.Start(temp.Path, "server", guestsNeedNoMachine: true);
+        server = await TestServer.Start(temp.Path, "server", guestsNeedNoMachine: true);
         server.Ai = (session, prompt) =>
         {
             string[] words = prompt.Text.Split("\n\n[Auto Remote]\n")[0].Split(' ', 3);
@@ -76,13 +76,13 @@ public sealed class GuestFullModeEndToEndTests : IAsyncLifetime
         await guest.GitDeleteBranch(workspace.Id, "feature", none);
 
         WorkspaceInfo side = await guest.CreateSideSession(workspace.Id, "fix", SideSessionStart.Commit, null, false, none);
-        await SwarmTestServer.Until(async () => (await guest.ListWorkspaces(none)).Sessions.FirstOrDefault(session => session.Id == side.Id) is { Side.State: SideSessionState.Ready });
-        await SwarmTestServer.Until(() => Task.FromResult(listChanges > 0));
+        await TestServer.Until(async () => (await guest.ListWorkspaces(none)).Sessions.FirstOrDefault(session => session.Id == side.Id) is { Side.State: SideSessionState.Ready });
+        await TestServer.Until(() => Task.FromResult(listChanges > 0));
         await guest.Prompt(side.Id, "write side.txt here", none);
-        await SwarmTestServer.Until(async () => (await guest.GetSessionChanges(side.Id, none)).Any(change => change.Path == "side.txt"));
-        await SwarmTestServer.Until(async () => await guest.GetWorkspaceState(side.Id, none) == WorkspaceState.Ready);
+        await TestServer.Until(async () => (await guest.GetSessionChanges(side.Id, none)).Any(change => change.Path == "side.txt"));
+        await TestServer.Until(async () => await guest.GetWorkspaceState(side.Id, none) == WorkspaceState.Ready);
         await guest.DeleteSideSession(side.Id, none);
-        await SwarmTestServer.Until(async () => (await guest.ListWorkspaces(none)).Sessions.Count == 0);
+        await TestServer.Until(async () => (await guest.ListWorkspaces(none)).Sessions.Count == 0);
 
         await guest.StartLoop(workspace.Id, new LoopSettings { Prompt = "again", IntervalSeconds = 3600 }, none);
         Assert.NotNull(await guest.GetLoop(workspace.Id, none));

@@ -10,7 +10,6 @@ public sealed class PromptPickerViewModelTests
         connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetSavedPrompts(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => offered);
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
-        connection.Setup(x => x.GetSwarm(It.IsAny<CancellationToken>())).ReturnsAsync(new SwarmStatus { Server = new SwarmServer(), Peers = [] });
         connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback<Guid, string, CancellationToken>((_, text, _) => sent.Add(text)).Returns(Task.CompletedTask);
     }
 
@@ -178,18 +177,5 @@ public sealed class PromptPickerViewModelTests
         await Until(() => view.Chat.Error is not null);
 
         Assert.Equal(("A script is running.", string.Empty), (view.Chat.Error, view.Chat.Input));
-    }
-
-    [Fact]
-    public async Task InADelegatedWorkspaceNothingIsOfferedOrSent()
-    {
-        WorkspaceViewModel view = await Started();
-
-        view.Delegation = new WorkspaceDelegation { WorkspaceId = workspace.Id, From = "laptop", Title = "t" };
-        view.PromptPicker.ChooseCommand.Execute(docs);
-        await Task.Delay(30);
-
-        Assert.False(view.ShowPromptsButton);
-        Assert.Empty(sent);
     }
 }

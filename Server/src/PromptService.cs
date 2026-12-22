@@ -888,11 +888,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 overridden = await workspaces.SetSandbox(id, settings.IsSandboxed, cancellation);
             }
 
-            if (overridden.AllowDelegation != settings.IsDelegationAllowed)
-            {
-                overridden = await workspaces.SetDelegation(id, settings.IsDelegationAllowed, cancellation);
-            }
-
             if (tools?.Invoke() is { } offered)
             {
                 await offered.Offer(overridden, session, cancellation);
@@ -1368,7 +1363,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             GlobalCommitEmail = host.Get().CommitEmail,
             IsWebAllowed = session.Configuration.IsWebAllowed,
             IsImageGenerationAllowed = session.Configuration.IsImageGenerationAllowed,
-            IsDelegationAllowed = workspace.AllowDelegation,
             Instructions = host.UserInstructions(session.Configuration.Instructions),
             StatusMinutes = workspace.StatusMinutes,
             GlobalStatusMinutes = environment.StatusMinutes,
@@ -1564,11 +1558,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     await loaded.DisposeAsync();
                 }
             }
-        }
-
-        if (workspace.SessionId is not null && tools?.Invoke()?.Keeps(workspace.Id) == true)
-        {
-            throw new RequestException("The AI session of the delegated task cannot be loaded, and a new one would not be limited to what the task may do.");
         }
 
         return await Replace(workspace, cancellation);

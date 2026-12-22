@@ -29,7 +29,32 @@ internal interface IAutomationStore
 /// <inheritdoc />
 internal sealed class AutomationStore(ILog? log = null) : IAutomationStore
 {
-    private readonly IStoredFile file = new StoredFile([], true);
+    // Work of a source an earlier release had would keep the whole file from being read.
+    private static void DropDelegatedResults(JsonObject content)
+    {
+        bool Delegated(JsonNode? step) => step?["source"]?.GetValue<string>() == "DelegatedResults";
+
+        foreach (JsonObject state in content["workspaces"]?.AsObject().Select(pair => pair.Value).OfType<JsonObject>() ?? [])
+        {
+            foreach (string name in new[] { "step", "retry" })
+            {
+                if (Delegated(state[name]))
+                {
+                    state.Remove(name);
+                }
+            }
+
+            if (state["backlog"] is JsonArray backlog)
+            {
+                foreach (JsonNode step in backlog.OfType<JsonNode>().Where(Delegated).ToList())
+                {
+                    backlog.Remove(step);
+                }
+            }
+        }
+    }
+
+    private readonly IStoredFile file = new StoredFile([DropDelegatedResults], true);
 
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 

@@ -62,11 +62,6 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
 
         items.AddRange(bringIns(id).Select(item => new AgendaItem { Kind = AgendaKind.BringIn, Id = item.Id, Title = item.Title, AutoCommit = item.Commit, Waiting = item.Waiting }));
 
-        if (state.IsAwaited)
-        {
-            items.Add(new AgendaItem { Kind = AgendaKind.DelegatedResults, Title = "Results of delegated tasks", Waiting = "The tasks are still under way" });
-        }
-
         IReadOnlyList<SavedInput> waiting = savedInputs.HasQueued(id) || loop is not null ? [.. (await savedInputs.List(id, cancellation)).Where(input => input.IsQueued)] : [];
         // A loop whose next run is not in the queue, which the one making its last run has none of, goes before all of it.
         bool holds = loop is not null && !waiting.Any(input => input.IsLoop);
@@ -139,11 +134,6 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
         if (state.HoldUntil is { } holdUntil && holdUntil > now && items.Any(item => item.Kind == AgendaKind.Queued))
         {
             return $"Queue tries again {In(holdUntil - now)}: {Title(state.HoldReason ?? "it could not be sent")}{more}";
-        }
-
-        if (state.IsAwaited && (next > 0 || loop is not null))
-        {
-            return $"Waiting for delegated tasks{more}";
         }
 
         if (next > 0)

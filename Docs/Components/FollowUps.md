@@ -1,14 +1,14 @@
 # Unattended Work
 
-The AI is trusted to develop unattended: users give inputs in different ways, the server decides when they run, and the AI does the work, delegating and combining it as it sees fit. The server never judges the work or waits for approval. It schedules, tells the AI what it has to know, carries out the commit settings and records what happened. It does all of this itself, so it happens whether or not any client is connected.
+The AI is trusted to develop unattended: users give inputs in different ways, the server decides when they run, and the AI does the work, splitting and combining it as it sees fit. The server never judges the work or waits for approval. It schedules, tells the AI what it has to know, carries out the commit settings and records what happened. It does all of this itself, so it happens whether or not any client is connected.
 
 ## Order of work
 
-A chat (a workspace or a side session) does one thing at a time. What runs by itself goes in this order: the commit of work that ended, failed or interrupted work that is done again, bringing in the work of side sessions and delegated tasks, and the queued inputs, among which the next run of a loop takes its turn. What a chat is going to do, and why each thing waits, is its agenda, which the server works out so that every client says the same (`GetAgenda`, `AgendaChanged`), including the one status line shown above the chat.
+A chat (a workspace or a side session) does one thing at a time. What runs by itself goes in this order: the commit of work that ended, failed or interrupted work that is done again, bringing in the work of side sessions, and the queued inputs, among which the next run of a loop takes its turn. What a chat is going to do, and why each thing waits, is its agenda, which the server works out so that every client says the same (`GetAgenda`, `AgendaChanged`), including the one status line shown above the chat.
 
 ## Outcomes
 
-Every piece of work (a sent message, a queued input, a loop run, a bring-in, delegated results) is followed as a step until it ends:
+Every piece of work (a sent message, a queued input, a loop run, a bring-in) is followed as a step until it ends:
 
 - **Done**: the AI replied and was neither stopped nor failed. It is committed if its commit is on.
 - **Unfinished**: the AI called `report_unfinished`, which every workspace's AI has. Nothing is committed for it. A bring-in that ends without confirming what it was given counts the same. A call made while the work is paused at the usage limit does not count, since it only says what the AI had to leave when told to pause: the work waits, flagged for nobody, and stays the same activity entry when it resumes.
@@ -24,9 +24,8 @@ An error says something is wrong that more work would only run into again, using
 - Queued inputs stay queued, in order and editable.
 - Failed work that was a queued input, work being done again or a sent message is kept, and done again on resume, with the AI told to check what was already done. A message sent while the chat is already held is not kept, since the user is trying something and sees the error. Skip Failed Work (`StopWorkspace` with nothing under way) gives the kept work up.
 - A run of a loop is done again like a queued input, since the loop may have ended or been cancelled by then; a loop that goes on waits for it, then makes its next run.
-- Bring-ins and delegated results are asked for again by whoever asks for them.
+- Bring-ins are asked for again by whoever asks for them.
 - A usage limit needs nobody: an error that names one is paused as the limit is, going on by itself, once the provider confirms it. A failure that passes while the work is already paused at the limit leaves it paused.
-- A delegated task's workspace is not paused, since its failure goes back to the sender.
 
 ## Pause and resume notes
 
@@ -36,7 +35,7 @@ What the server does to pause or go on is not input of the user, so it never sho
 
 `PauseWorkspace` holds the chat like a stop does (`isStopped`, so no queued input, loop run, retry or bring-in starts) and marks it as paused by the user (`isPaused` in the agenda, kept in `automation.json`). A working AI is told "pause current work", steered into its work; an idle workspace is only marked. Its work is then not over: like work paused at the usage limit it is not committed and its activity entry waits, and what the AI says it could not finish does not count. Sending a message or queuing an input does not resume it.
 
-`ResumeAutomation` on such a chat tells an AI that was told to pause "resume unfinished work" (the local AI's taking its turn in its queue), which continues the same activity entry, and then lets everything go on; the commit follows once the work ended. When the AI cannot be told, the chat stays paused. The chat's Resume buttons all call it, and on a chat that is only stopped or paused by an error it changes nothing but the hold. The pause and resume leave a Pause and a Resume note in the chat (the Pause note offers the Resume button while it is the latest pause and the chat is paused) and an entry in the activity, in place of the prompts sent to the AI. A delegated task's workspace cannot be paused.
+`ResumeAutomation` on such a chat tells an AI that was told to pause "resume unfinished work" (the local AI's taking its turn in its queue), which continues the same activity entry, and then lets everything go on; the commit follows once the work ended. When the AI cannot be told, the chat stays paused. The chat's Resume buttons all call it, and on a chat that is only stopped or paused by an error it changes nothing but the hold. The pause and resume leave a Pause and a Resume note in the chat (the Pause note offers the Resume button while it is the latest pause and the chat is paused) and an entry in the activity, in place of the prompts sent to the AI.
 
 ## What the AI is told
 
@@ -62,17 +61,14 @@ Nothing may start between work and its commit, so the workspace goes from `Worki
 
 Work paused at the usage limit or for a server update is not over: its commit waits until the work was resumed and ended, or until the automatic resume of the usage limit is cancelled.
 
-## Delegation
-
-The turn that delegates is committed when it ends, without waiting for the results, so that bringing in other work is not held up for the time a task takes (days, by drive). The chat's queued inputs and loop wait for the results. The results come back as a bring-in turn of their own.
 
 ## Stop and resume
 
-A stop holds work back as an error does. When a chat has anything that runs by itself (queued inputs, a loop, work to be done again, work to bring in, delegated results or automated work under way), stopping its work, cancelling it, cancelling work waiting for the local AI or cancelling an automatic resume leaves the chat paused as the user's pause does (`isStopped` and `isPaused`, with a Pause entry in the chat saying what was stopped), until the user resumes it (`ResumeAutomation`). The stop cuts the AI's work off for good, so unlike a pause it tells the AI nothing: resuming lets what runs by itself go on and never resumes the work that was cut off, also when the AI had been told to pause it (`isCutOff` in `automation.json` keeps this over a restart). Meanwhile no queued input, loop run, retry or bring-in starts, and a loop is paused rather than ended. Sending a message or queuing an input does not resume it. Nothing of the stopped work is committed or done again, and `StopWorkspace` on a chat with nothing under way gives up on the work that waits to be done again, which nothing else would end. A stop during a commit holds at whatever point it comes.
+A stop holds work back as an error does. When a chat has anything that runs by itself (queued inputs, a loop, work to be done again, work to bring in or automated work under way), stopping its work, cancelling it, cancelling work waiting for the local AI or cancelling an automatic resume leaves the chat paused as the user's pause does (`isStopped` and `isPaused`, with a Pause entry in the chat saying what was stopped), until the user resumes it (`ResumeAutomation`). The stop cuts the AI's work off for good, so unlike a pause it tells the AI nothing: resuming lets what runs by itself go on and never resumes the work that was cut off, also when the AI had been told to pause it (`isCutOff` in `automation.json` keeps this over a restart). Meanwhile no queued input, loop run, retry or bring-in starts, and a loop is paused rather than ended. Sending a message or queuing an input does not resume it. Nothing of the stopped work is committed or done again, and `StopWorkspace` on a chat with nothing under way gives up on the work that waits to be done again, which nothing else would end. A stop during a commit holds at whatever point it comes.
 
 ## Restarts
 
-What every chat does is kept in `automation.json` and loops in `loops.json`. After a restart, queued inputs are sent as before (a chat whose queue an older release had paused is stopped instead), loops go on, stopped and paused chats stay so, a commit that was still to come is made, and work that was under way is sent again with a note that the server restarted, so the AI checks what was already done, delegations included, before repeating anything. Work paused at the usage limit is taken up too, without counting the restart against it. Work paused for a server update is not sent again: it stays as it was and is told to resume. Work that was under way through three restarts is given up, since it may be what stops the server. Bring-ins are asked for again by whoever asks for them. Waiting work of a local model stays in the local queue, which keeps whether it is to be committed.
+What every chat does is kept in `automation.json` and loops in `loops.json`. After a restart, queued inputs are sent as before (a chat whose queue an older release had paused is stopped instead), loops go on, stopped and paused chats stay so, a commit that was still to come is made, and work that was under way is sent again with a note that the server restarted, so the AI checks what was already done before repeating anything. Work paused at the usage limit is taken up too, without counting the restart against it. Work paused for a server update is not sent again: it stays as it was and is told to resume. Work that was under way through three restarts is given up, since it may be what stops the server. Bring-ins are asked for again by whoever asks for them. Waiting work of a local model stays in the local queue, which keeps whether it is to be committed.
 
 ## Activity
 
@@ -84,6 +80,6 @@ A change of a workspace's state is published while the states are locked, and a 
 
 ## Queued inputs
 
-A queued input is a saved input marked `isQueued`. Queued inputs are listed first, in the order they will be sent (the order they are stored in: a new one goes last and the user can move one); the others are drafts. A queued input can be changed while it stays queued in its place; one that is being sent is waited for and then refused. A queued input is sent once the chat is ready and nothing goes before it: no commit, retry, bring-in, run under way or next run of a loop queued ahead of it, no work waiting for or on its way to the local AI, no pause at the usage limit, no delegated results outstanding and the usage limit allowing new work. It never joins other work. It leaves the list only once it was sent, and one that was sent is never sent again, also when the list could not be written. A queue holds at most 200 inputs, and queued ones are never dropped to make room.
+A queued input is a saved input marked `isQueued`. Queued inputs are listed first, in the order they will be sent (the order they are stored in: a new one goes last and the user can move one); the others are drafts. A queued input can be changed while it stays queued in its place; one that is being sent is waited for and then refused. A queued input is sent once the chat is ready and nothing goes before it: no commit, retry, bring-in, run under way or next run of a loop queued ahead of it, no work waiting for or on its way to the local AI, no pause at the usage limit and the usage limit allowing new work. It never joins other work. It leaves the list only once it was sent, and one that was sent is never sent again, also when the list could not be written. A queue holds at most 200 inputs, and queued ones are never dropped to make room.
 
 An input that repeats (`repeat`) starts its loop when its turn comes, from whoever queued it, and the loop's next run takes its place. What is queued behind it follows the whole loop unless it is moved ahead, so one-time inputs and loops can be mixed in the order wanted. The settings are checked when the input is queued; one whose end time passed while it waited cannot run as chosen and is set aside as a draft, with a note in the chat, so the queue goes on.

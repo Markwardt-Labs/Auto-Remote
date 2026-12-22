@@ -16,21 +16,6 @@ internal sealed record DrawerEntry
     public WorkspaceInfo? Workspace { get; init; }
 
     /// <summary>
-    /// Gets the delegated task when this row is one, shown under the workspace that delegated it while it has not ended.
-    /// </summary>
-    public SwarmTaskInfo? DelegatedTask { get; init; }
-
-    /// <summary>
-    /// Gets who delegated the task the workspace runs, when it runs one.
-    /// </summary>
-    public string? DelegatedBy { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether this row is a delegated task.
-    /// </summary>
-    public bool IsTask => DelegatedTask is not null;
-
-    /// <summary>
     /// Gets a value indicating whether a header's workspaces are hidden.
     /// </summary>
     public bool IsCollapsed { get; init; }
@@ -91,9 +76,9 @@ internal sealed record DrawerEntry
     public bool ShowRename => Workspace?.IsIsolated != true;
 
     /// <summary>
-    /// Gets a value indicating whether what the row shows can be renamed now: a group always, a workspace while it is not busy and runs no task another server delegated.
+    /// Gets a value indicating whether what the row shows can be renamed now: a group always, a workspace while it is not busy.
     /// </summary>
-    public bool CanRename => !IsBusy && DelegatedBy is null;
+    public bool CanRename => !IsBusy;
 
     /// <summary>
     /// Gets a value indicating whether what the row shows can be deleted now: a group always, a workspace while it is not busy.
@@ -103,12 +88,12 @@ internal sealed record DrawerEntry
     /// <summary>
     /// Gets the row's title: the workspace name, or the group name with a collapse marker.
     /// </summary>
-    public string Text => Group is { } group ? $"{(IsCollapsed ? "▸" : "▾")} {group.Name}" : DelegatedTask is { } task ? $"\u21B3 {task.Title}" : Workspace?.Name ?? string.Empty;
+    public string Text => Group is { } group ? $"{(IsCollapsed ? "▸" : "▾")} {group.Name}" : Workspace?.Name ?? string.Empty;
 
     /// <summary>
-    /// Gets the secondary line of a row: for a workspace its folder on the server, after notes that it completed, that its work waits for the local AI or that another server delegated it, and for a delegated task where it stands.
+    /// Gets the secondary line of a row: for a workspace its folder on the server, after notes that it completed or that its work waits for the local AI.
     /// </summary>
-    public string Detail => DelegatedTask is { } task ? new SwarmTaskViewModel(task).Detail : Workspace is null ? string.Empty : string.Join(" - ", new[] { IsFinished ? "Completed" : null, IsQueued ? "Waiting for Local AI" : null, DelegatedBy is { } from ? $"Delegated by {from}" : null, Workspace.Folder }.Where(part => part is not null));
+    public string Detail => Workspace is null ? string.Empty : string.Join(" - ", new[] { IsFinished ? "Completed" : null, IsQueued ? "Waiting for Local AI" : null, Workspace.Folder }.Where(part => part is not null));
 
     /// <summary>
     /// Gets the row's left margin.

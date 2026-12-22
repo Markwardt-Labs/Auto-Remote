@@ -82,7 +82,7 @@ internal interface ISideIntegrations
 }
 
 /// <inheritdoc />
-internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, ISwarmService? swarm = null, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, Func<Guid, string, Task<string?>>? remote = null, IFailureKinds? failures = null, ICommitCredits? credits = null, ISenderScope? senders = null) : ISideIntegrations
+internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, IFailureKinds? failures = null, ICommitCredits? credits = null, ISenderScope? senders = null) : ISideIntegrations
 {
     private readonly TimeSpan every = interval ?? TimeSpan.FromSeconds(5);
 
@@ -172,12 +172,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
                 throw new RequestException(reason);
             }
 
-            // Their results come back to this session, which would be gone by then.
-            if (swarm is not null && await swarm.IsDelegating(id))
-            {
-                throw new RequestException("Tasks the side session delegated are still under way, or their results have not reached its AI yet. Cancel or discard them, or let them finish first.");
-            }
-
             await workspaces.UpdateSide(id, current => current with { State = SideSessionState.Integrating, Integration = new StoredIntegration { Id = integrationId, Senders = senders?.Current ?? [] }, MarkedComplete = false, Error = null, UnsentTask = null });
 
             // A prompt takes the workspace before it looks at the state, so one of the two sees the other.
@@ -230,8 +224,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
 
         if (workspaces.Sides(mainId).FirstOrDefault(entry => entry.Side.Integration?.Id == id) is not { Side: not null } found)
         {
-            // It may name the result of a delegated task instead.
-            return remote is not null && await remote(mainId, id) is { } answer ? answer : nothing;
+            return nothing;
         }
 
         using (await sessions.Lock(found.Id))
@@ -245,11 +238,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             snapshots.Protect(mainId, "This work brought a side session in, which cancelling it would lose. Stop it instead.");
             Record(mainId, side.Name, integration);
             await Withdraw(found.Id, side, integration);
-
-            if (swarm is not null)
-            {
-                await swarm.Forget(found.Id);
-            }
 
             await sessions.Remove(found.Id);
             return $"The side session \"{side.Name}\" is brought in and was removed.";

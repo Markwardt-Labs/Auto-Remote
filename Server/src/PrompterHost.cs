@@ -345,9 +345,9 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
     private void Check(AiEnvironment environment)
     {
-        if (!Enum.IsDefined(environment.LocalWorkMode) || environment.DelegatedTaskLimit is < 1 or > 16)
+        if (!Enum.IsDefined(environment.LocalWorkMode))
         {
-            throw new RequestException("Choose how local AI work runs, with from 1 to 16 delegated tasks at once.");
+            throw new RequestException("Choose how local AI work runs.");
         }
 
         if (CommitIdentity.Problem(environment.CommitName, environment.CommitEmail) is { } problem)

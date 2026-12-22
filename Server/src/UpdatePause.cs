@@ -39,7 +39,7 @@ internal interface IUpdatePause
 }
 
 /// <inheritdoc />
-internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWindowGuard guard, Func<IFollowUps> following, IEventHub events, ILog log, Func<Guid, bool>? delegated = null) : IUpdatePause
+internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWindowGuard guard, Func<IFollowUps> following, IEventHub events, ILog log) : IUpdatePause
 {
     // Those told to pause by the update under way.
     private readonly ConcurrentDictionary<Guid, byte> told = new();
@@ -278,7 +278,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
             // Work of the local AI takes its turn like any other.
             if (workspace.Service == AiService.Local)
             {
-                await queue.SubmitWhenFree(id, resumePrompt, delegated?.Invoke(id) == true ? WorkSource.Delegated : WorkSource.Direct, () => { }, stopping);
+                await queue.SubmitWhenFree(id, resumePrompt, WorkSource.Direct, () => { }, stopping);
             }
             else
             {

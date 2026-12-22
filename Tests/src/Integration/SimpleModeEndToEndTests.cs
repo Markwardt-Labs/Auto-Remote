@@ -7,7 +7,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
 
     private readonly GitService git = new();
 
-    private SwarmTestServer server = null!;
+    private TestServer server = null!;
 
     private IServerConnection Connection => server.Connection;
 
@@ -19,7 +19,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        server = await SwarmTestServer.Start(temp.Path, "server");
+        server = await TestServer.Start(temp.Path, "server");
         server.Ai = Work;
     }
 
@@ -101,12 +101,12 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
 
     private async Task<WorkspaceInfo?> Change(Guid id) => (await Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == id);
 
-    private async Task Idle(Guid id) => await SwarmTestServer.Until(async () => await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready);
+    private async Task Idle(Guid id) => await TestServer.Until(async () => await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready);
 
     private async Task<WorkspaceInfo> Started(Guid main, string request)
     {
         WorkspaceInfo change = await Connection.StartChange(main, request, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(change.Id) is { Side.State: SideSessionState.Ready });
+        await TestServer.Until(async () => await Change(change.Id) is { Side.State: SideSessionState.Ready });
         await Idle(change.Id);
         return (await Change(change.Id))!;
     }
@@ -134,12 +134,12 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         Assert.True(complete.Side!.IsComplete);
 
         await Connection.Prompt(change.Id, "write more.txt again", CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(change.Id) is { Side.IsComplete: false });
+        await TestServer.Until(async () => await Change(change.Id) is { Side.IsComplete: false });
         await Idle(change.Id);
         await Connection.SetChangeComplete(change.Id, true, CancellationToken.None);
 
         await Connection.MergeChange(change.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(change.Id) is null, async () => (await Change(change.Id))?.Side?.Error ?? "still there");
+        await TestServer.Until(async () => await Change(change.Id) is null, async () => (await Change(change.Id))?.Side?.Error ?? "still there");
 
         Assert.Equal("hello\n", await File.ReadAllTextAsync(Path.Combine(folder, "feature.txt")));
         Assert.Equal("again\n", await File.ReadAllTextAsync(Path.Combine(folder, "more.txt")));
@@ -160,7 +160,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         WorkspaceInfo change = await Started(workspace.Id, "write auto.txt yes");
 
         await Connection.SetChangeComplete(change.Id, true, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(change.Id) is null);
+        await TestServer.Until(async () => await Change(change.Id) is null);
 
         Assert.True(File.Exists(Path.Combine(folder, "auto.txt")));
     }
@@ -176,7 +176,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
 
         await Connection.MergeChange(first.Id, CancellationToken.None);
         await Connection.MergeChange(second.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(first.Id) is null && await Change(second.Id) is null);
+        await TestServer.Until(async () => await Change(first.Id) is null && await Change(second.Id) is null);
 
         Assert.True(File.Exists(Path.Combine(folder, "first.txt")));
         Assert.True(File.Exists(Path.Combine(folder, "second.txt")));
@@ -203,7 +203,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         File.Delete(Path.Combine(folder, "dirty.txt"));
         await Git(folder, "clean", "-fdq");
         await Connection.MergeChange(change.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(change.Id) is null);
+        await TestServer.Until(async () => await Change(change.Id) is null);
         Assert.True(File.Exists(Path.Combine(folder, "feature.txt")));
     }
 
@@ -214,7 +214,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         await Connection.SetChangeComplete(first.Id, true, CancellationToken.None);
         await Connection.SetChangeComplete(second.Id, true, CancellationToken.None);
         await Connection.MergeChange(first.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(first.Id) is null);
+        await TestServer.Until(async () => await Change(first.Id) is null);
         return (first, second);
     }
 
@@ -234,7 +234,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         (_, WorkspaceInfo second) = await Conflicting(workspace.Id);
 
         await Connection.MergeChange(second.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(second.Id) is null, async () => (await Change(second.Id))?.Side?.Error ?? "still there");
+        await TestServer.Until(async () => await Change(second.Id) is null, async () => (await Change(second.Id))?.Side?.Error ?? "still there");
 
         Assert.Equal(1, conflicts);
         Assert.Equal("both\n", await File.ReadAllTextAsync(Path.Combine(folder, "shared.txt")));
@@ -251,7 +251,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         resolves = false;
 
         await Connection.MergeChange(second.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(second.Id) is { Side: { IsMerging: false, Error: not null } });
+        await TestServer.Until(async () => await Change(second.Id) is { Side: { IsMerging: false, Error: not null } });
 
         Assert.True((await Change(second.Id))!.Side!.IsComplete);
         Assert.Equal(head, await Git(folder, "rev-parse", "HEAD"));
@@ -262,7 +262,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         resolves = true;
 
         await Connection.MergeChange(second.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(second.Id) is null, async () => (await Change(second.Id))?.Side?.Error ?? "still there");
+        await TestServer.Until(async () => await Change(second.Id) is null, async () => (await Change(second.Id))?.Side?.Error ?? "still there");
 
         Assert.Equal("both\n", await File.ReadAllTextAsync(Path.Combine(folder, "shared.txt")));
         await NothingIsLeft(folder);
@@ -276,13 +276,13 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         release.Reset();
 
         await Connection.MergeChange(second.Id, CancellationToken.None);
-        await SwarmTestServer.Until(() => Task.FromResult(conflicts == 1));
+        await TestServer.Until(() => Task.FromResult(conflicts == 1));
 
         await Refused(() => Connection.GitReset(workspace.Id, CancellationToken.None), "being merged");
         await Refused(() => Connection.SetChangeComplete(second.Id, false, CancellationToken.None), "being merged");
 
         release.Set();
-        await SwarmTestServer.Until(async () => await Change(second.Id) is null);
+        await TestServer.Until(async () => await Change(second.Id) is null);
         await NothingIsLeft(folder);
     }
 
@@ -293,26 +293,25 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         (_, WorkspaceInfo second) = await Conflicting(workspace.Id);
         release.Reset();
         await Connection.MergeChange(second.Id, CancellationToken.None);
-        await SwarmTestServer.Until(() => Task.FromResult(conflicts == 1));
+        await TestServer.Until(() => Task.FromResult(conflicts == 1));
 
-        Task restarted = server.Restart("server");
+        Task restarted = server.Restart();
         await Task.Delay(500);
         release.Set();
         await restarted;
 
-        await SwarmTestServer.Until(async () => await Change(second.Id) is null, async () => (await Change(second.Id))?.Side?.Error ?? "still there");
+        await TestServer.Until(async () => await Change(second.Id) is null, async () => (await Change(second.Id))?.Side?.Error ?? "still there");
 
         Assert.Equal("both\n", await File.ReadAllTextAsync(Path.Combine(folder, "shared.txt")));
         await NothingIsLeft(folder);
     }
 
     [Fact]
-    public async Task LoopsDelegatedTasksAndSideSessionIntegrationAreRefused()
+    public async Task LoopsAndSideSessionIntegrationAreRefused()
     {
         (WorkspaceInfo workspace, _) = await Project();
 
         await Refused(() => Connection.StartLoop(workspace.Id, new LoopSettings { Prompt = "again" }, CancellationToken.None), "Start a change");
-        await Refused(() => Connection.DelegateTask(workspace.Id, new SwarmTaskRequest { Title = "t", Instructions = "do it" }, CancellationToken.None), "Start a change");
         WorkspaceInfo change = await Started(workspace.Id, "write c.txt c");
         await Refused(() => Connection.IntegrateSideSession(change.Id, CancellationToken.None), "Changes take the place");
     }
@@ -324,7 +323,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         await Connection.SetTracking(workspace.Id, TrackingMode.Full, CancellationToken.None);
         release.Reset();
         await Connection.Prompt(workspace.Id, "hold on", CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Working);
+        await TestServer.Until(async () => await Connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Working);
         WorkspaceSettings settings = await Connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
 
         await Assert.ThrowsAsync<RemoteException>(() => Connection.SetTracking(workspace.Id, TrackingMode.Simple, CancellationToken.None));
@@ -345,7 +344,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         await Assert.ThrowsAsync<RemoteException>(() => Connection.GitReset(workspace.Id, CancellationToken.None));
         await Assert.ThrowsAsync<RemoteException>(() => Connection.StartChange(workspace.Id, "write a.txt no", CancellationToken.None));
         await Connection.Prompt(workspace.Id, "write free.txt yes", CancellationToken.None);
-        await SwarmTestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "free.txt"))));
+        await TestServer.Until(() => Task.FromResult(File.Exists(Path.Combine(folder, "free.txt"))));
         Assert.True(Directory.Exists(Path.Combine(folder, ".git")));
     }
 
@@ -356,7 +355,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         WorkspaceInfo change = await Started(workspace.Id, "write gone.txt soon");
 
         await Connection.DeleteSideSession(change.Id, CancellationToken.None);
-        await SwarmTestServer.Until(async () => await Change(change.Id) is null);
+        await TestServer.Until(async () => await Change(change.Id) is null);
 
         Assert.False(File.Exists(Path.Combine(folder, "gone.txt")));
         await NothingIsLeft(folder);

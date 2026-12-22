@@ -8,8 +8,6 @@ To the server a side session is a hidden child workspace. It has its own identif
 
 A side session is a git worktree on a branch of its own, so the workspace must be the top folder of a git repository with at least one commit. Its folder is `<root>/<workspace id>/<session id>`, where the root is `sessions` in the data folder unless the config names another. It is outside the workspace on purpose: tools that walk the workspace (builds, searches, file watchers, the AI itself) never see the copies. Changing the root only affects sessions made afterwards, since each one records its own. The branch is named from the session's identifier, so renaming a session changes only its label. Renaming or moving the workspace repairs the links between the repository and its worktrees.
 
-A finished delegated task can also become a side session to go on with by hand (Continue Here): its files are the task's result, the changes since its start are what the task changed, its AI is forked from the chat the task came from as for any session, its chat shows the task's report, and it is not brought in by itself.
-
 Otherwise it starts from one of two things, captured when it is made:
 
 - **Current Commit**: the files of main's current commit.
@@ -43,13 +41,13 @@ A side session can read history and changes, commit and discard. The server refu
 
 A session is brought into main by main's AI rather than by git (the server calls this an integration). The AI can adapt the work to whatever main has become, handle conflicts as it goes, and use git or edit files as it sees fit. It runs unattended, so the AI decides conflicts itself, and nothing checks its result.
 
-1. It can start once the session has no AI work, loop, queued work, queued input, work to be done again, commit still to come, running script or delegated task under way (including results its AI has yet to be told), and is not paused at the usage limit. From then on nothing in the server can prompt it. The session is locked as `Integrating`; a client showing it switches to main.
+1. It can start once the session has no AI work, loop, queued work, queued input, work to be done again, commit still to come or running script, and is not paused at the usage limit. From then on nothing in the server can prompt it. The session is locked as `Integrating`; a client showing it switches to main.
 2. A fork of the side's AI writes a short handoff about the side's own work. The server writes it, the list of changed files and the diff against the starting snapshot into a folder beside the session's.
 3. Main's AI is given read-only access, for its file tools, to the session's folder and that folder. The access is given again whenever main's AI session is reopened.
-4. The request gets a turn of its own, once main is free (it never joins other work, so its changes get a commit of their own). Every session ready to come into the same chat is asked for in the same turn, and the AI decides how to combine them. The turn goes before main's queued inputs and loop, but does not wait for tasks main's AI delegated.
-5. Main's AI calls `finish_integration` for each session it brought in. From then on, the work main is doing can be stopped but not cancelled, because reverting it would throw away the only copy of the session's work. The server then removes the access and everything of the session: folder, branch, starting snapshot, chat, AI conversation, saved inputs, records of delegated tasks and integration files. The handoff and the changed files stay in main's activity. The turn's changes are committed when `commitBringIn` is on (the default), which the Queued section of the stored inputs can turn off.
+4. The request gets a turn of its own, once main is free (it never joins other work, so its changes get a commit of their own). Every session ready to come into the same chat is asked for in the same turn, and the AI decides how to combine them. The turn goes before main's queued inputs and loop.
+5. Main's AI calls `finish_integration` for each session it brought in. From then on, the work main is doing can be stopped but not cancelled, because reverting it would throw away the only copy of the session's work. The server then removes the access and everything of the session: folder, branch, starting snapshot, chat, AI conversation, saved inputs and integration files. The handoff and the changed files stay in main's activity. The turn's changes are committed when `commitBringIn` is on (the default), which the Queued section of the stored inputs can turn off.
 
-The finish tool is on every workspace's AI at all times, not only during a bring-in, because an AI only sees a change of its tools from its next prompt on. It also confirms delegated results, and does nothing for an identifier that is not under way. A delegated workspace is not offered it.
+The finish tool is on every workspace's AI at all times, not only during a bring-in, because an AI only sees a change of its tools from its next prompt on. It does nothing for an identifier that is not under way.
 
 While a session is being integrated, its workspace cannot be renamed or moved, since the request names its folder. A workspace with side sessions can only be moved to a folder holding the same repository.
 

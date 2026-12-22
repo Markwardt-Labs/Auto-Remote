@@ -13,7 +13,7 @@ public sealed class IsolationServerTests
 
         try
         {
-            await using SwarmTestServer server = await SwarmTestServer.Start(root, "server", incusCommand: "/nonexistent/incus");
+            await using TestServer server = await TestServer.Start(root, "server", incusCommand: "/nonexistent/incus");
             IsolationStatus status = await server.Connection.GetIsolation(null, CancellationToken.None);
             WorkspaceInfo workspace = await server.Connection.CreateWorkspace(folder, AiService.Local, null, null, CancellationToken.None);
 
@@ -41,7 +41,7 @@ public sealed class IsolationServerTests
         await File.WriteAllTextAsync(Path.Combine(folder, "seed.txt"), "seed");
         CommandRunner runner = new();
         string? instance = null;
-        SwarmTestServer server = await SwarmTestServer.Start(root, "server", incusCommand: command);
+        TestServer server = await TestServer.Start(root, "server", incusCommand: command);
 
         try
         {
@@ -57,7 +57,7 @@ public sealed class IsolationServerTests
             Assert.Equal("seed", (await server.Connection.ReadFile(workspace.Id, "seed.txt", none)).Text);
 
             await server.Connection.Prompt(workspace.Id, "hello", none);
-            await SwarmTestServer.Until(() => System.Threading.Tasks.Task.FromResult(server.Asked.Any(item => item.Text.Contains("hello", StringComparison.Ordinal))));
+            await TestServer.Until(() => System.Threading.Tasks.Task.FromResult(server.Asked.Any(item => item.Text.Contains("hello", StringComparison.Ordinal))));
             Assert.Equal(isolated.Folder, server.Asked.Last().Folder);
 
             await Assert.ThrowsAsync<RemoteException>(() => server.Connection.RenameWorkspace(workspace.Id, "other", none));
@@ -71,8 +71,8 @@ public sealed class IsolationServerTests
             Assert.Contains("ada:tok3n@example.com", credentials, StringComparison.Ordinal);
             Assert.False(File.Exists(Path.Combine(folder, ".git-credentials")));
 
-            await server.Restart("server");
-            await SwarmTestServer.Until(async () =>
+            await server.Restart();
+            await TestServer.Until(async () =>
             {
                 try
                 {
@@ -117,7 +117,7 @@ public sealed class IsolationServerTests
         Directory.CreateDirectory(root);
         CommandRunner runner = new();
         Guid? id = null;
-        SwarmTestServer server = await SwarmTestServer.Start(root, "server", incusCommand: command);
+        TestServer server = await TestServer.Start(root, "server", incusCommand: command);
 
         try
         {

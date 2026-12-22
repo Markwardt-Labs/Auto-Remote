@@ -68,7 +68,7 @@ internal interface IChanges
 /// <inheritdoc />
 internal sealed class Changes : IChanges
 {
-    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, Func<Guid, Task> forget, IIsolation? isolation = null, ICommitCredits? credits = null, Func<Guid, Task>? merged = null)
+    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, IIsolation? isolation = null, ICommitCredits? credits = null, Func<Guid, Task>? merged = null)
     {
         this.workspaces = workspaces;
         this.sideSessions = sideSessions;
@@ -76,7 +76,6 @@ internal sealed class Changes : IChanges
         this.git = git;
         this.versioning = versioning;
         this.activity = activity;
-        this.forget = forget;
         this.isolation = isolation;
         this.credits = credits;
         this.merged = merged;
@@ -94,8 +93,6 @@ internal sealed class Changes : IChanges
     private readonly IWorkspaceVersioning versioning;
 
     private readonly IWorkspaceActivity activity;
-
-    private readonly Func<Guid, Task> forget;
 
     private readonly IIsolation? isolation;
 
@@ -252,7 +249,6 @@ internal sealed class Changes : IChanges
                         await merged(next.Id);
                     }
 
-                    await forget(next.Id);
                     await sideSessions.Delete(next.Id);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
