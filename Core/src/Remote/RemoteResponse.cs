@@ -206,7 +206,7 @@ public sealed record RemoteResponse
     public string? LinkName { get; init; }
 
     /// <summary>
-    /// Gets the tracker, answering <see cref="RemoteCommand.ListChanges" /> and <see cref="RemoteCommand.SetPublicAccess" />.
+    /// Gets the tracker, answering <see cref="RemoteCommand.ListChanges" />.
     /// </summary>
     public TrackerBoard? Board { get; init; }
 
@@ -214,4 +214,14 @@ public sealed record RemoteResponse
     /// Gets the change, answering the commands of the tracker that are about one.
     /// </summary>
     public ChangeDetail? Change { get; init; }
+
+    /// <summary>
+    /// Gets the accounts, invite links and access settings of a workspace.
+    /// </summary>
+    public AccountDirectory? Accounts { get; init; }
+
+    /// <summary>
+    /// Gets the secret of a password reset link that was made.
+    /// </summary>
+    public string? ResetToken { get; init; }
 }

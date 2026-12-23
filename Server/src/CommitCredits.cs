@@ -145,13 +145,14 @@ internal interface ICommitCredits
 /// <inheritdoc />
 internal sealed class CommitCredits : ICommitCredits
 {
-    public CommitCredits(IWorkspaceManager workspaces, IGitService git, IEventHub events, ICommitScope scope, Func<GitPerson?>? serverOwner = null, IAgentCommits? agents = null)
+    public CommitCredits(IWorkspaceManager workspaces, IGitService git, IEventHub events, ICommitScope scope, Func<GitPerson?>? serverOwner = null, IAgentCommits? agents = null, IAccounts? accounts = null)
     {
         this.workspaces = workspaces;
         this.git = git;
         this.scope = scope;
         this.serverOwner = serverOwner;
         this.agents = agents;
+        this.accounts = accounts;
         events.Subscribe(Heard);
     }
 
@@ -164,6 +165,8 @@ internal sealed class CommitCredits : ICommitCredits
     private readonly Func<GitPerson?>? serverOwner;
 
     private readonly IAgentCommits? agents;
+
+    private readonly IAccounts? accounts;
 
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> resolving = new();
 
@@ -421,6 +424,8 @@ internal sealed class CommitCredits : ICommitCredits
     {
         string folder = (await workspaces.Get(id, cancellation)).Folder;
         List<GitPerson> authors = [];
+        contributors = [.. contributors.Where(IsCredited).Select(Current)];
+        committer = IsCredited(committer) ? Current(committer) : new();
 
         foreach (Contributor contributor in contributors.Count > 0 ? contributors : [committer])
         {
@@ -432,6 +437,12 @@ internal sealed class CommitCredits : ICommitCredits
 
         return new() { Author = authors.FirstOrDefault(), Committer = await Person(id, folder, committer, cancellation), CoAuthors = [.. authors.Skip(1)] };
     }
+
+    // An account is left out of commits until it is verified, which is looked at when the commit is made.
+    private bool IsCredited(Contributor contributor) => contributor.Guest?.Account is not { } account || accounts?.Get(account) is { IsVerified: true };
+
+    private Contributor Current(Contributor contributor)
+        => contributor.Guest?.Account is { } id && accounts?.Get(id) is { } account ? new() { Guest = new GitPerson(account.Name, account.Email) { Account = id } } : contributor;
 
     private async Task<GitPerson?> Person(Guid id, string folder, Contributor contributor, CancellationToken cancellation)
     {

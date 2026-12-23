@@ -119,5 +119,10 @@ public enum RemoteEventKind
     /// <summary>
     /// The prepared prompt <see cref="RemoteEvent.PromptId" /> was edited by <see cref="RemoteEvent.Splice" />, which made it <see cref="RemoteEvent.Revision" />.
     /// </summary>
-    PreparedPromptEdited
+    PreparedPromptEdited,
+
+    /// <summary>
+    /// The accounts, invite links or access settings of the workspace changed; told to those who manage them.
+    /// </summary>
+    MembersChanged
 }

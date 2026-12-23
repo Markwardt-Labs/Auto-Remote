@@ -104,11 +104,13 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .topbar .tools { display: flex; width: 144px; justify-content: flex-end; }
 .topbar .gear, .topbar .usage { width: 48px; font-size: 20px; padding: 8px 0; display: flex; align-items: center; justify-content: center; }
 /* At a workspace link it stands where the menu button does, as wide as the tools across from it. */
-.topbar .sign-out { width: 144px; text-align: left; white-space: nowrap; font-size: 14px; }
+.topbar .sign-out { width: 144px; display: flex; gap: 2px; text-align: left; white-space: nowrap; font-size: 14px; }
+.topbar .tools.account { gap: 2px; white-space: nowrap; font-size: 14px; }
 @media (max-width: 600px) {
   .topbar .menu { margin-right: 48px; }
   .topbar .tools { width: 96px; }
-  .topbar .sign-out { width: 96px; }
+  .topbar .sign-out { width: 96px; font-size: 12px; }
+  .topbar .tools.account { font-size: 12px; }
 }
 /* The usage icon stays white and its backing says the pace when it is over, in shades dark enough for white and apart from the blue of a working top bar. */
 .topbar .usage { position: relative; color: #FFFFFF; }
@@ -722,9 +724,11 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .comment { border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 8px; }
 .comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .person { overflow-wrap: anywhere; }
-.person.verified::before { content: "✓ "; color: var(--git-added); }
-.person.unverified { font-style: italic; color: var(--warning); border-bottom: 1px dashed var(--warning); }
-.person small { opacity: .8; }
+.person.verified::after { content: " ✓"; color: var(--git-added); }
+.person.anonymous { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
+.person.anonymous svg { flex: none; }
+.member-actions input[type=number] { width: 96px; }
+.unused { display: none; }
 .status { font-weight: 600; }
 .status.working, .status.merging { color: var(--accent-hover); }
 .status.paused { color: var(--warning); }
@@ -815,15 +819,16 @@ const lineOf = hash => Number(/^#L([1-9]\d*)$/.exec(hash)?.[1]) || null;
 // The workspace link this page was opened at, or null for the whole app.
 const linkedRoute = servingServer ? readRoute(location.pathname) : null;
 
-// A guest link carries its key after the #, which is taken out of the address bar at once. It only counts at a workspace link.
-function takeLinkedKey() {
-  if (!servingServer || !location.hash.startsWith("#ar1.")) {
+// A guest, invite or password link carries its secret after the #, which is taken out of the address bar at once. It only counts at a workspace link.
+function takeLinked() {
+  const match = /^#(?:(ar1\..+)|invite=(.+)|reset=(.+))$/.exec(location.hash);
+
+  if (!servingServer || !match) {
     return null;
   }
 
-  const key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
-  return linkedRoute ? key : null;
+  return linkedRoute ? { key: match[1], invite: match[2], reset: match[3] } : null;
 }
 
 const numberedKey = "autoRemote.numbered.";
@@ -2188,8 +2193,8 @@ class Connection {
       socket.onopen = () => {
         opened = true;
         log(`WebSocket and TLS established with ${url}`);
-        // With no key at all it asks only whether the workspace of the link is open to the public.
-        const hello = settings.guestKey ? { accessKey: "", guestKey: settings.guestKey, link: settings.link } : settings.accessKey ? { accessKey: settings.accessKey } : { accessKey: "", link: settings.link, ...settings.visitorName ? { name: settings.visitorName, visitor: visitorSecret() } : {} };
+        // At a workspace link with no key: what signs in once, the session it left, or nothing at all to ask what the link offers.
+        const hello = settings.guestKey ? { accessKey: "", guestKey: settings.guestKey, link: settings.link } : settings.accessKey ? { accessKey: settings.accessKey } : { accessKey: "", link: settings.link, ...settings.sign, ...settings.token ? { token: settings.token, visitor: visitorSecret() } : {}, ...settings.anonymous ? { visitor: visitorSecret() } : {} };
         socket.send(JSON.stringify(hello));
       };
       socket.onerror = () => finish(reject, new Error(`Could not connect to ${url}. If the server uses a self-signed certificate, open https://${url.slice(6)} once and accept it.`));
@@ -2205,15 +2210,18 @@ class Connection {
         if (reply && reply.accepted === true) {
           const connection = new Connection(socket);
           connection.guest = reply.guest ?? null;
+          connection.token = reply.token ?? null;
           connection.version = reply.version ?? null;
           connection.address = `${settings.host}:${settings.port}`;
           finish(resolve, connection);
         } else {
           socket.onclose = null;
           socket.close();
-          const refusal = new Error(reply?.reason ?? (settings.guestKey ? "The server refused the guest key." : settings.visitorName ? "The server refused public access." : "The server refused the access key."));
+          const refusal = new Error(reply?.reason ?? (reply?.isPending ? "Waiting for approval." : settings.guestKey ? "The server refused the guest key." : settings.accessKey ? "The server refused the access key." : "The server refused the sign-in."));
           refusal.refused = true;
-          refusal.isPublic = reply?.isPublic === true;
+          refusal.entry = reply?.entry ?? null;
+          refusal.token = reply?.token ?? null;
+          refusal.isPending = reply?.isPending === true;
           finish(reject, refusal);
         }
       };
@@ -2323,10 +2331,11 @@ class Connection {
   getIsolationInstructions() { return this.request("GetIsolationInstructions", {}).then(r => r.isolationSetup); }
   configureIsolation() { return this.request("ConfigureIsolation", {}).then(r => r.isolationSetup); }
   listGuestKeys(workspaceId) { return this.request("ListGuestKeys", { workspaceId }).then(r => r.guestKeys); }
-  createGuestKey(workspaceId, name, email, expiresAt, force, level) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, force, level }); }
-  setGuestKeyLevel(workspaceId, keyId, level, force) { return this.request("SetGuestKeyLevel", { workspaceId, keyId, level, force }).then(r => r.guestKeys); }
+  createGuestKey(workspaceId, name, email, expiresAt, force) { return this.request("CreateGuestKey", { workspaceId, name, email, expiresAt: expiresAt ?? undefined, force }); }
   updateGuestKey(workspaceId, keyId, name, email) { return this.request("UpdateGuestKey", { workspaceId, keyId, name, email }).then(r => r.guestKeys); }
-  revokeGuestKey(workspaceId, keyId, force) { return this.request("RevokeGuestKey", { workspaceId, keyId, force }).then(r => r.guestKeys); }
+  revokeGuestKey(workspaceId, keyId) { return this.request("RevokeGuestKey", { workspaceId, keyId }).then(r => r.guestKeys); }
+  // Every command about the accounts of a workspace answers with all of them.
+  members(command, workspaceId, fields = {}) { return this.request(command, { workspaceId, ...fields }); }
   listChanges(workspaceId) { return this.request("ListChanges", { workspaceId }).then(r => r.board); }
   getChange(workspaceId, changeId) { return this.request("GetChange", { workspaceId, changeId }).then(r => r.change); }
   createChange(workspaceId, name, text) { return this.request("CreateChange", { workspaceId, name, text }).then(r => r.change); }
@@ -2338,7 +2347,6 @@ class Connection {
   sendPreparedPrompt(workspaceId, changeId, promptId, revision) { return this.request("SendPreparedPrompt", { workspaceId, changeId, promptId, revision }).then(r => r.change); }
   setPromptAccess(workspaceId, changeId, promptId, collaboratorId, enabled) { return this.request("SetPromptAccess", { workspaceId, changeId, promptId: promptId ?? undefined, collaboratorId, enabled }).then(r => r.change); }
   deleteChange(workspaceId, changeId) { return this.request("DeleteChange", { workspaceId, changeId }); }
-  setPublicAccess(workspaceId, enabled) { return this.request("SetPublicAccess", { workspaceId, enabled }).then(r => r.board); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
   updateLoop(workspaceId, loop, loopStartedAt) { return this.request("UpdateLoop", { workspaceId, loop, loopStartedAt }); }
   cancelLoop(workspaceId, loopStartedAt) { return this.request("CancelLoop", { workspaceId, loopStartedAt }); }
@@ -4111,6 +4119,7 @@ class WorkspaceView {
     this.renameButton.hidden = !!this.info.isIsolated;
     this.relocateButton.hidden = !!this.info.isIsolated;
     this.guestKeys = new GuestKeysPanel(this.connection, this.info.id, () => this.resync());
+    this.members = this.connection.guest || this.sideInfo ? null : new MembersPanel(this.connection, this.info.id, null, (...question) => this.askMembers(...question), () => this.resync());
     this.isolation = new IsolationPanel(this.connection, this.info.id, this.home, () => this.guestKeys.load());
     this.settingsTabs.buttons.Guests.hidden = !!this.sideInfo;
     this.settingsPane = h("div", { class: "pane" },
@@ -4121,10 +4130,16 @@ class WorkspaceView {
           this.settingsTabs.panel("General", aiFields, sessionFields, workspaceSection),
           this.settingsTabs.panel("Access", accessFields, this.isolation.section),
           this.settingsTabs.panel("Prompts", promptFields),
-          this.settingsTabs.panel("Guests", this.guestKeys.section),
+          this.settingsTabs.panel("Guests", this.guestKeys.section, this.members?.element),
           this.settingsTabs.panel("Status", this.resourcesSection, this.detailsSection, this.errorsSection))));
 
     this.settingsPane.hidden = true;
+    this.arrangeGuests();
+
+    // Members are changed by their own controls, which are no edits of the other settings.
+    for (const name of ["input", "change"]) {
+      this.members?.element.addEventListener(name, event => event.stopPropagation());
+    }
 
     for (const name of ["input", "change"]) {
       this.settingsPane.addEventListener(name, () => { this.settingsEdits++; });
@@ -4355,7 +4370,7 @@ class WorkspaceView {
     if (this.settingsOpen) {
       this.loadErrors();
       this.isolation.load();
-      this.guestKeys.load();
+      this.loadGuests();
     }
 
     this.settingsPane.hidden = !this.settingsOpen;
@@ -4371,6 +4386,40 @@ class WorkspaceView {
 
   showResources() {
     this.home.resources.render(this.resourcesBox, this.home.mainOf(this.info.id));
+  }
+
+  // A workspace in managed mode takes accounts, any other one guest keys.
+  arrangeGuests() {
+    if (!this.settingsTabs) {
+      return;
+    }
+
+    const managed = this.isManaged();
+    this.settingsTabs.buttons.Guests.textContent = managed ? "Members" : "Guests";
+    this.guestKeys.section.classList.toggle("unused", managed);
+
+    if (this.members) {
+      this.members.element.hidden = !managed;
+    }
+  }
+
+  loadGuests() {
+    if (this.isManaged()) {
+      this.members?.load();
+    } else {
+      this.guestKeys.load();
+    }
+  }
+
+  askMembers(title, body, confirm, action, type = "primary") {
+    const host = this.home.dialogHost;
+    const close = () => this.home.closeDialog();
+    host.replaceChildren(h("div", { class: "dialog" },
+      h("h3", { class: "serif" }, title),
+      h("div", { class: "muted" }, body),
+      h("button", { class: `block ${type}`, onclick: () => { close(); action(); } }, confirm),
+      h("button", { class: "block", onclick: close }, "Cancel")));
+    host.hidden = false;
   }
 
   focus() {
@@ -4419,6 +4468,11 @@ class WorkspaceView {
     }
 
     this.trackingMode = mode;
+    this.arrangeGuests();
+
+    if (this.settingsOpen) {
+      this.loadGuests();
+    }
 
     if (this.isManaged()) {
       this.changesMode = false;
@@ -4545,6 +4599,7 @@ class WorkspaceView {
     this.connection.listeners.delete(this.listener);
     this.connection = connection;
     this.diagrams.connection = connection;
+    this.members?.reconnected(connection);
     connection.listeners.add(this.listener);
 
     // The server refuses what is read of a session that is being set up, brought in or removed; it is read once it is ready.
@@ -5719,6 +5774,7 @@ class WorkspaceView {
 
   dispose() {
     this.connection.listeners.delete(this.listener);
+    this.members?.dispose();
     document.removeEventListener("keydown", this.keyListener);
     document.removeEventListener("click", this.menuListener);
     this.promptListeners.forEach(([target, name, listener]) => target.removeEventListener(name, listener));
@@ -9240,7 +9296,9 @@ class Home {
 
   build() {
     this.menuButton = h("button", { class: "flat menu", title: "Workspaces", hidden: this.linked, onclick: () => this.setDrawer(!this.drawerOpen) }, "☰");
-    this.signOutButton = this.linked ? h("button", { class: "flat sign-out", onclick: () => this.app.manager.signOut() }, "Sign Out") : null;
+    this.signOutButton = this.linked ? h("div", { class: "sign-out" },
+      h("button", { class: "flat", onclick: () => this.app.manager.signOut() }, "Sign Out"),
+      this.connection.guest?.accountId ? h("button", { class: "flat", onclick: () => this.app.manager.account() }, "Account") : null) : null;
     this.titleText = h("span", { class: "name" }, "Auto Remote");
     this.sideMarker = h("span", { class: "side-marker", hidden: true, title: "A side session" }, icon("session"), "Side");
     this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker);
@@ -11977,10 +12035,7 @@ class IsolationSetupPanel {
 // The guest keys of one workspace, as its owner sees them in its settings. A new key shows once, as an invitation to copy, because the server keeps only a hash of it.
 class GuestKeysPanel {
   // Told once a key was created, changed or revoked, which changes who the chat, the activity and the queue name.
-  // The tracker manages the levels of keys, for the owner and for guests from Manager up; it names the level
-  // of whoever does so (none for the owner) and asks its questions in a popup.
-  constructor(connection, workspaceId, namingChanged = () => {}, tracker = null) {
-    this.tracker = tracker;
+  constructor(connection, workspaceId, namingChanged = () => {}) {
     this.namingChanged = namingChanged;
     this.connection = connection;
     this.workspaceId = workspaceId;
@@ -12001,12 +12056,10 @@ class GuestKeysPanel {
       h("button", { class: "block", onclick: () => navigator.clipboard?.writeText(this.link) }, "Copy Link"),
       h("button", { class: "block", onclick: () => { this.invitationBox.hidden = true; this.invitation.value = ""; } }, "Done"));
     this.blocked = h("div", { class: "muted", hidden: true }, "Guest keys need an isolated workspace.");
-    this.level = tracker ? this.levelSelect(this.grantable().includes("Developer") ? "Developer" : this.grantable()[0]) : null;
     this.newKey = h("div", { class: "stack tight" },
       h("h3", { class: "serif group" }, "New key"),
       this.label,
       this.email,
-      this.level,
       this.days,
       h("button", { class: "block", onclick: () => this.create(false) }, "Create Key"),
       this.warningBox,
@@ -12016,42 +12069,11 @@ class GuestKeysPanel {
       this.list,
       this.blocked,
       this.newKey);
-    this.section.hidden = !!connection.guest && !tracker;
-  }
-
-  // The levels whoever looks may give: all of them for the owner, those below their own for a guest.
-  grantable() {
-    return this.tracker?.level ? guestLevels.slice(0, rankOf(this.tracker.level)) : guestLevels;
-  }
-
-  levelSelect(chosen) {
-    const select = h("select", { title: "Reporter: reports and discusses changes. Developer: also runs AI work and merges. Manager: also manages the keys below Manager. Admin: also changes settings." }, this.grantable().map(name => h("option", { value: name }, name)));
-    select.value = chosen;
-    return select;
-  }
-
-  // Admin reaches the settings, which is asked about before it is given.
-  confirmLevel(level, action) {
-    if (level === "Admin") {
-      this.tracker.ask("Give the Admin level?", "An Admin can change the settings of the workspace, including the standing instructions and the setup script of new sessions.", "Give Admin", action, "danger");
-    } else {
-      action();
-    }
-  }
-
-  async setLevel(key, level, force = false) {
-    const result = await attempt(() => this.connection.setGuestKeyLevel(this.workspaceId, key.id, level, force), this.error);
-
-    if (result.ok) {
-      this.show(result.value);
-    } else if (!force && this.error.element.textContent.startsWith("Guests of this workspace can run commands")) {
-      this.tracker.ask("Raise this key?", this.error.element.textContent.replace("Confirm to create the key anyway.", ""), "Raise Level", () => this.setLevel(key, level, true), "danger");
-      this.error.set(null);
-    }
+    this.section.hidden = !!connection.guest;
   }
 
   async load() {
-    if (this.connection.guest && !this.tracker) {
+    if (this.connection.guest) {
       return;
     }
 
@@ -12061,17 +12083,12 @@ class GuestKeysPanel {
       this.show(result.value);
     }
 
-    if (this.connection.guest) {
-      return;
-    }
-
     const status = await attempt(() => this.connection.getIsolation(this.workspaceId), this.error);
 
     if (status.ok && status.value) {
-      // A Reporter runs nothing, so the tracker offers its keys without an isolated workspace.
       const blocked = !status.value.allowsGuestKeys;
       this.blocked.hidden = !blocked;
-      this.newKey.hidden = blocked && !this.tracker;
+      this.newKey.hidden = blocked;
     }
   }
 
@@ -12081,57 +12098,25 @@ class GuestKeysPanel {
       const parts = [key.isRevoked ? "Revoked" : expired ? "Expired" : "Active", `${key.uses} uses`];
 
       if (key.lastUsedAt) {
-        parts.push(`last used ${new Date(key.lastUsedAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`);
+        parts.push(`last used ${shortDate(key.lastUsedAt)}`);
       }
 
       if (key.expiresAt) {
-        parts.push(`expires ${new Date(key.expiresAt).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}`);
+        parts.push(`expires ${shortDate(key.expiresAt)}`);
       }
 
       if (key.connections > 0) {
         parts.push(`${key.connections} connected`);
       }
 
-      if (!this.tracker && key.level !== "Developer") {
-        parts.unshift(key.level);
-      }
-
       return h("div", { class: "guest-key" },
         h("div", {}, h("div", {}, key.label), h("div", { class: "muted small" }, key.email), h("div", { class: "muted small" }, parts.join(", "))),
         this.editing?.id === key.id ? this.editor(key) : h("div", { class: "actions" },
-          this.tracker ? this.levelControls(key) : null,
           h("button", { hidden: key.isRevoked, onclick: () => this.edit(key) }, "Edit"),
-          h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.askRevoke(key) }, "Revoke")));
+          h("button", { class: "danger", hidden: key.isRevoked, onclick: () => this.revoke(key) }, "Revoke")));
     });
     this.keys = keys;
     this.list.replaceChildren(...rows);
-  }
-
-  levelControls(key) {
-    if (key.isRevoked) {
-      return null;
-    }
-
-    const select = this.levelSelect(key.level);
-    select.addEventListener("change", () => {
-      const level = select.value;
-      select.value = key.level;
-      this.confirmLevel(level, () => this.setLevel(key, level));
-    });
-    return select;
-  }
-
-  askRevoke(key) {
-    const cameFrom = other => !!other && (other.createdBy === key.id || cameFrom(this.keys.find(maker => maker.id === other.createdBy)));
-    const made = !this.connection.guest && this.keys.some(other => !other.isRevoked && cameFrom(other));
-
-    if (made) {
-      this.tracker
-        ? this.tracker.ask("Revoke this key?", "It created other keys, which can be revoked with it.", "Revoke With Its Keys", () => this.revoke(key, true), "danger", ["Revoke Only This Key", () => this.revoke(key)])
-        : this.revoke(key);
-    } else {
-      this.revoke(key);
-    }
   }
 
   // What was typed is kept apart from the rows, which are drawn again when anything about the keys changes.
@@ -12165,14 +12150,7 @@ class GuestKeysPanel {
     this.warningBox.hidden = !message;
   }
 
-  async create(confirmed, admin = false) {
-    const level = this.level?.value;
-
-    if (level === "Admin" && !confirmed && !admin) {
-      this.confirmLevel(level, () => this.create(false, true));
-      return;
-    }
-
+  async create(confirmed) {
     const label = this.label.value.trim();
     const email = this.email.value.trim();
     let expiresAt = null;
@@ -12194,7 +12172,7 @@ class GuestKeysPanel {
       expiresAt = new Date(Date.now() + days * 86400000).toISOString();
     }
 
-    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, confirmed, level), this.error);
+    const result = await attempt(() => this.connection.createGuestKey(this.workspaceId, label, email, expiresAt, confirmed), this.error);
 
     if (result.ok) {
       const [host, port] = splitAddress(result.value.publicAddress ?? this.connection.address);
@@ -12213,13 +12191,287 @@ class GuestKeysPanel {
     }
   }
 
-  async revoke(key, withCreated = false) {
-    const result = await attempt(() => this.connection.revokeGuestKey(this.workspaceId, key.id, withCreated), this.error);
+  async revoke(key) {
+    const result = await attempt(() => this.connection.revokeGuestKey(this.workspaceId, key.id), this.error);
 
     if (result.ok) {
       this.show(result.value);
       this.namingChanged();
     }
+  }
+}
+
+const shortDate = time => new Date(time).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+const anonymousChoices = [["Disallowed", "Disallowed"], ["View", "View"], ["Create", "Create Changes"]];
+const approvalChoices = [["Default", "Default"], ["Required", "Required"], ["NotRequired", "Not Required"]];
+const options = choices => choices.map(([value, name]) => h("option", { value }, name));
+
+// The accounts of a workspace tracked in managed mode, its invite links and who else gets in, for Managers and up.
+class MembersPanel {
+  // Who looks is null for the owner; ask puts a question in a popup.
+  constructor(connection, workspaceId, who, ask, namingChanged = () => {}) {
+    this.connection = connection;
+    this.workspaceId = workspaceId;
+    this.ask = ask;
+    this.namingChanged = namingChanged;
+    this.who = who;
+    this.data = null;
+    this.editing = null;
+    this.editRow = null;
+    this.saving = 0;
+    this.error = new ErrorLine();
+    this.anonymous = h("select", { title: "What someone without an account may do. View: read the changes. Create Changes: also report and comment on them.", onchange: () => this.saveSettings() }, options(anonymousChoices));
+    const check = () => h("input", { type: "checkbox", onchange: () => this.saveSettings() });
+    this.signUp = check();
+    this.approveSignUps = check();
+    this.approveInvited = check();
+    const checkRow = (box, name) => h("label", { class: "check" }, box, h("span", {}, name));
+    this.settings = h("div", { class: "stack tight" },
+      settingsGroup("Access",
+        settingsField("Anonymous", this.anonymous),
+        checkRow(this.signUp, "Allow Sign-Up"),
+        checkRow(this.approveSignUps, "Approve Sign-Ups"),
+        checkRow(this.approveInvited, "Approve Invited")));
+    this.settings.hidden = !!who && who.level !== "Admin";
+    this.invites = h("div", { class: "stack tight" });
+    this.newInvite = this.inviteForm(null, "Create Invite", invite => this.run("CreateInvite", { invite }));
+    this.list = h("div", { class: "stack tight" });
+    this.reset = h("input", { type: "text", readOnly: true });
+    this.resetName = h("div", { class: "muted" });
+    this.resetBox = h("div", { class: "stack tight", hidden: true },
+      this.resetName,
+      this.reset,
+      h("button", { class: "block", onclick: () => navigator.clipboard?.writeText(this.reset.value) }, "Copy Link"),
+      h("button", { class: "block", onclick: () => { this.resetBox.hidden = true; this.reset.value = ""; } }, "Done"));
+    this.copyButton = h("button", { onclick: () => navigator.clipboard?.writeText(this.address("")) }, "Copy Link");
+    this.element = h("div", { class: "stack tight" },
+      this.error.element,
+      this.resetBox,
+      settingsGroup("Members", this.list),
+      settingsGroup("Invite links", this.invites, this.newInvite),
+      this.settings,
+      h("div", { class: "actions-row" }, this.copyButton));
+    this.copyButton.disabled = true;
+    this.listener = event => {
+      if (event.kind === "MembersChanged" && event.workspaceId === this.workspaceId && this.element.isConnected) {
+        this.load();
+      }
+    };
+    connection.listeners.add(this.listener);
+  }
+
+  get rank() {
+    return this.who ? rankOf(this.who.level) : guestLevels.length;
+  }
+
+  dispose() {
+    this.connection.listeners.delete(this.listener);
+  }
+
+  reconnected(connection) {
+    this.connection.listeners.delete(this.listener);
+    this.connection = connection;
+    connection.listeners.add(this.listener);
+
+    if (this.element.isConnected) {
+      this.load();
+    }
+  }
+
+  load() {
+    return this.run("ListMembers");
+  }
+
+  async run(command, fields = {}) {
+    const result = await attempt(() => this.connection.members(command, this.workspaceId, fields), this.error);
+
+    if (result.ok) {
+      this.show(result.value);
+    }
+
+    return result;
+  }
+
+  // A link into this workspace: its page, with a secret after the # where one is given.
+  address(secret) {
+    const [host, port] = splitAddress(this.data.publicAddress ?? this.connection.address);
+    return formatLink(host, port, `/${this.data.linkName}${secret ? `#${secret}` : ""}`);
+  }
+
+  show(response) {
+    this.data = response;
+    const { members, invites } = response.accounts;
+    this.copyButton.disabled = false;
+
+    // A list asked for before a change to the settings would otherwise put them back, and the next change would save that.
+    if (!this.saving) {
+      this.showSettings();
+    }
+
+    const focused = document.activeElement;
+    this.list.replaceChildren(...members.map(member => this.memberRow(member)));
+    this.invites.replaceChildren(...invites.map(invite => this.inviteRow(invite)));
+
+    if (this.invites.contains(focused)) {
+      focused.focus();
+    }
+  }
+
+  showSettings() {
+    const { settings } = this.data.accounts;
+    this.anonymous.value = settings.anonymous ?? "Disallowed";
+    this.signUp.checked = !!settings.signUp;
+    this.approveSignUps.checked = !!settings.approveSignUps;
+    this.approveInvited.checked = !!settings.approveInvited;
+  }
+
+  async saveSettings() {
+    this.saving++;
+    await this.run("SetAccountSettings", { accounts: { anonymous: this.anonymous.value, signUp: this.signUp.checked, approveSignUps: this.approveSignUps.checked, approveInvited: this.approveInvited.checked } });
+
+    if (--this.saving === 0 && this.data) {
+      this.showSettings();
+    }
+  }
+
+  memberRow(member) {
+    const parts = [member.level];
+
+    if (member.isPending) {
+      parts.push("Waiting for Approval");
+    } else if (member.isDeactivated) {
+      parts.push("Deactivated");
+    }
+
+    if (member.lastUsedAt) {
+      parts.push(`last used ${shortDate(member.lastUsedAt)}`);
+    }
+
+    const act = (command, fields = {}) => async () => {
+      if ((await this.run(command, { memberId: member.id, ...fields })).ok) {
+        this.namingChanged();
+      }
+    };
+    const button = (name, action, type = "") => h("button", { class: type, onclick: action }, name);
+    let actions = null;
+
+    if (member.canManage) {
+      const level = h("select", { title: "Reporter: reports and discusses changes. Developer: also runs AI work and merges. Manager: also manages members and invite links. Admin: also changes settings." }, guestLevels.slice(0, this.rank).map(name => h("option", { value: name }, name)));
+      level.value = member.level;
+      level.addEventListener("change", () => {
+        const chosen = level.value;
+        level.value = member.level;
+        this.setLevel(member, chosen);
+      });
+      actions = h("div", { class: "actions" },
+        member.isPending ? [
+          button("Approve", act("ApproveMember"), "primary"),
+          button("Approve and Verify", act("ApproveMember", { enabled: true }))
+        ] : [
+          level,
+          button(member.isVerified ? "Unverify" : "Verify", act("SetMemberVerified", { enabled: !member.isVerified })),
+          button(member.isDeactivated ? "Reactivate" : "Deactivate", act("SetMemberActive", { enabled: !!member.isDeactivated })),
+          member.isDeactivated ? null : button("Reset Password", () => this.resetPassword(member))
+        ],
+        button("Delete", () => this.ask("Delete this account?", "They are signed out, and their email can be used again.", "Delete Account", act("DeleteMember"), "danger"), "danger"));
+    }
+
+    return h("div", { class: "guest-key" },
+      h("div", {}, h("div", {}, personChip(member)), h("div", { class: "muted small" }, member.email), h("div", { class: "muted small" }, parts.join(", "))),
+      actions);
+  }
+
+  // Admin reaches the settings, which is asked about before it is given.
+  setLevel(member, level) {
+    const set = async force => {
+      const result = await this.run("SetMemberLevel", { memberId: member.id, level, force });
+
+      if (!result.ok && !force && this.error.element.textContent.startsWith("Guests of this workspace can run commands")) {
+        this.ask("Raise this account?", this.error.element.textContent.replace("Confirm to allow it anyway.", ""), "Raise Level", () => set(true), "danger");
+        this.error.set(null);
+      }
+    };
+
+    if (level === "Admin") {
+      this.ask("Give the Admin level?", "An Admin can change the settings of the workspace, including the standing instructions and the setup script of new sessions.", "Give Admin", () => set(false), "danger");
+    } else {
+      set(false);
+    }
+  }
+
+  async resetPassword(member) {
+    const result = await this.run("CreatePasswordReset", { memberId: member.id });
+
+    if (result.ok) {
+      this.reset.value = this.address(`reset=${result.value.resetToken}`);
+      this.resetName.textContent = `Password link for ${member.name}`;
+      this.resetBox.hidden = false;
+      this.resetBox.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  inviteForm(invite, name, save, cancel = null) {
+    const uses = h("input", { type: "number", min: "1", max: "1000", step: "1", value: invite ? invite.uses ?? "" : 1 });
+    const unlimited = h("input", { type: "checkbox", checked: !!invite && (invite.uses ?? null) === null, onchange: () => { uses.disabled = unlimited.checked; } });
+    uses.disabled = unlimited.checked;
+    const approval = h("select", {}, options(approvalChoices));
+    approval.value = invite?.approval ?? "Default";
+    const left = invite?.expiresAt ? Math.max(1, Math.ceil((new Date(invite.expiresAt) - Date.now()) / 86400000)) : "";
+    const days = h("input", { type: "number", min: "1", step: "1", value: left });
+    const submit = async () => {
+      this.error.set(null);
+      const count = Number(uses.value);
+      const lasts = days.value.trim() === "" ? null : Number(days.value);
+
+      if (!unlimited.checked && (!Number.isInteger(count) || count < 1)) {
+        this.error.set("The uses must be a whole number of at least 1.");
+      } else if (lasts !== null && (!Number.isInteger(lasts) || lasts < 1)) {
+        this.error.set("The days must be a whole number of at least 1.");
+      } else {
+        // An expiry left as it was stays to the second.
+        const expiresAt = lasts === null ? undefined : lasts === left ? invite.expiresAt : new Date(Date.now() + lasts * 86400000).toISOString();
+        await save({ uses: unlimited.checked ? undefined : count, approval: approval.value, expiresAt });
+      }
+    };
+
+    return h("div", { class: "stack tight member-actions" },
+      settingsField("Uses", h("div", { class: "actions-row" }, uses, h("label", { class: "check" }, unlimited, h("span", {}, "Unlimited")))),
+      settingsField("Approval", approval),
+      settingsField("Expires in (days)", days),
+      h("div", { class: "actions-row" }, h("button", { onclick: submit }, name), cancel ? h("button", { onclick: cancel }, "Cancel") : null));
+  }
+
+  inviteRow(invite) {
+    if (this.editing === invite.id) {
+      const close = () => {
+        this.editing = null;
+        this.show(this.data);
+      };
+      // Kept through reloads, which would otherwise lose what is being typed.
+      this.editRow ??= h("div", { class: "guest-key" }, this.inviteForm(invite, "Save", async changed => {
+        this.editing = null;
+        await this.run("UpdateInvite", { inviteId: invite.id, invite: changed });
+      }, close));
+      return this.editRow;
+    }
+
+    const uses = invite.uses ?? null;
+    const parts = [uses === null ? "Unlimited uses" : `${uses} ${uses === 1 ? "use" : "uses"} left`, `${invite.used ?? 0} used`];
+
+    if ((invite.approval ?? "Default") !== "Default") {
+      parts.push(invite.approval === "Required" ? "approval required" : "no approval");
+    }
+
+    if (invite.expiresAt) {
+      parts.push(`expires ${shortDate(invite.expiresAt)}`);
+    }
+
+    return h("div", { class: "guest-key" },
+      h("div", { class: "muted small" }, parts.join(", ")),
+      h("div", { class: "actions" },
+        h("button", { onclick: () => navigator.clipboard?.writeText(this.address(`invite=${invite.token}`)) }, "Copy Link"),
+        h("button", { onclick: () => { this.editing = invite.id; this.editRow = null; this.show(this.data); } }, "Edit"),
+        h("button", { class: "danger", onclick: () => this.run("RevokeInvite", { inviteId: invite.id }) }, "Revoke")));
   }
 }
 
@@ -12282,11 +12534,36 @@ function spliceAfter(splice, first) {
   return { start, length: Math.max(end, firstEnd) + shift - start, text: splice.start < first.start ? splice.text + first.text : first.text + splice.text };
 }
 
-// A name with a key behind it is told apart from one that was only typed in.
+// Those without an account are told apart by a symbol of their own: ten colors of twelve shapes.
+const lookColors = ["#4FC3F7", "#FFB74D", "#81C784", "#BA68C8", "#E57373", "#FFF176", "#4DB6AC", "#F06292", "#A1887F", "#9FA8DA"];
+const lookShapes = [
+  "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z",
+  "M4 4h16v16H4z",
+  "M12 3l10 18H2z",
+  "M12 2l10 10l-10 10L2 12z",
+  "M12 2l3 7h7l-6 5l2 8l-6-5l-6 5l2-8l-6-5h7z",
+  "M7 3h10l5 9l-5 9H7l-5-9z",
+  "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z",
+  "M12 21L3 11C1 6 8 1 12 7c4-6 11-1 9 4z",
+  "M12 2l10 8l-4 12H6L2 10z",
+  "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zm0 6a4 4 0 1 1 0 8a4 4 0 1 1 0-8z",
+  "M12 2c5 7 8 10 8 13a8 8 0 0 1-16 0c0-3 3-6 8-13z",
+  "M14 2L4 14h6l-2 8l12-13h-7z"
+];
+
+function lookSymbol(look) {
+  const template = document.createElement("template");
+  template.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path fill="${lookColors[look % lookColors.length]}" fill-rule="evenodd" d="${lookShapes[Math.floor(look / lookColors.length) % lookShapes.length]}"/></svg>`;
+  return template.content.firstChild;
+}
+
+// The owner and verified accounts show a checkmark; someone without an account shows their symbol.
 function personChip(person) {
-  return person.isVerified === false || person.tag
-    ? h("span", { class: "person unverified", title: "Came through public access, so anyone can use this name" }, person.name, h("small", {}, ` #${person.tag}`))
-    : h("span", { class: "person verified", title: "Signed in with a key" }, person.name);
+  if ((person.look ?? null) !== null) {
+    return h("span", { class: "person anonymous" }, lookSymbol(person.look), person.name);
+  }
+
+  return person.isVerified ? h("span", { class: "person verified", title: "Verified" }, person.name) : h("span", { class: "person" }, person.name);
 }
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -12338,7 +12615,7 @@ class PreparedEditor {
     this.area.readOnly = !prompt.canEdit;
     this.removeButton.hidden = !runs;
     this.sendButton.hidden = !runs;
-    const people = detail.collaborators.filter(someone => !someone.isPublic || someone.ownPromptId === prompt.id);
+    const people = detail.collaborators.filter(someone => !someone.isAnonymous || someone.ownPromptId === prompt.id);
     this.accessButton.hidden = !runs || people.length === 0;
 
     if (this.accessButton.hidden) {
@@ -12396,7 +12673,7 @@ class PreparedEditor {
 
     this.remote(event.splice);
     this.revision = event.revision;
-    this.typing.replaceChildren(personChip({ name: event.editor, tag: event.editorTag }), " is typing");
+    this.typing.replaceChildren(personChip({ name: event.editor, look: event.editorLook }), " is typing");
     clearTimeout(this.typingTimer);
     this.typingTimer = setTimeout(() => this.typing.replaceChildren(), 2500);
   }
@@ -12606,7 +12883,7 @@ class ChangePage {
     this.comments.replaceChildren(...detail.comments.map(comment => h("div", { class: "comment" },
       h("div", {}, personChip(comment.author), h("span", { class: "muted small" }, ` ${messageStamp(comment.time)}`)),
       h("div", { class: "comment-text selectable" }, comment.text))));
-    const barred = detail.isLocked && !this.runs;
+    const barred = detail.isLocked && !this.runs || this.view.who?.canWrite === false;
     this.lockedNote.hidden = !detail.isLocked;
     this.composer.hidden = barred;
     this.lockButton.hidden = !this.runs;
@@ -12624,7 +12901,7 @@ class ChangePage {
 
     return h("div", { class: "msg user" }, h("div", { class: `bubble${entry.isQueued ? " queued" : ""}` },
       h("div", { class: "entry-head" },
-        personChip({ name: entry.sender, isVerified: true }),
+        personChip({ name: entry.sender }),
         entry.isQueued ? h("span", { class: "muted small" }, "Queued") : null,
         h("span", { class: "spacer" }),
         entry.isQueued && this.runs ? h("button", { class: "small", onclick: () => this.run(async () => { await this.view.connection.discardSavedInput(this.detail.sessionId, entry.inputId); this.reload(); }) }, "Remove") : null),
@@ -12667,7 +12944,7 @@ class ChangePage {
       at++;
     }
 
-    const people = detail.collaborators.filter(someone => !someone.isPublic);
+    const people = detail.collaborators.filter(someone => !someone.isAnonymous);
     this.addButton.hidden = done || !this.runs;
     this.allButton.hidden = done || !this.runs || people.length === 0;
 
@@ -12802,52 +13079,18 @@ class ChangePage {
   }
 }
 
-// Who else may get into a workspace tracked in managed mode: the public, and the holders of guest keys.
-class PeoplePage {
+// Who else gets into a workspace tracked in managed mode: its accounts, its invite links and those without either.
+class MembersPage {
   constructor(view) {
-    this.view = view;
-    this.error = new ErrorLine();
-    this.isPublic = view.board?.isPublic === true;
-    this.publicButton = h("button", { onclick: () => this.togglePublic() });
-    this.linkButton = h("button", { onclick: () => this.copyLink() }, "Copy Public Link");
-    this.publicSection = h("div", { class: "stack tight", hidden: !view.isHost }, h("div", { class: "actions-row" }, this.publicButton, this.linkButton), this.error.element);
-    this.keys = new GuestKeysPanel(view.connection, view.workspaceId, () => {}, { level: view.isHost ? null : view.level, ask: (...question) => view.ask(...question) });
+    this.panel = new MembersPanel(view.connection, view.workspaceId, view.who, (...question) => view.ask(...question));
     this.element = h("div", { class: "change-page" },
-      h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "People"))),
-      h("div", { class: "change-scroll" }, h("div", { class: "change-inner" }, this.publicSection, this.keys.section)));
-    this.show();
-    this.keys.load();
+      h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "Members"))),
+      h("div", { class: "change-scroll" }, h("div", { class: "change-inner settings" }, this.panel.element)));
+    this.panel.load();
   }
 
-  show() {
-    this.publicButton.textContent = this.isPublic ? "Public Access: On" : "Public Access: Off";
-    this.linkButton.hidden = !this.isPublic;
-  }
-
-  togglePublic() {
-    const set = async enabled => {
-      const result = await attempt(() => this.view.connection.setPublicAccess(this.view.workspaceId, enabled), this.error);
-
-      if (result.ok) {
-        this.isPublic = result.value.isPublic;
-        this.show();
-      }
-    };
-
-    if (this.isPublic) {
-      set(false);
-    } else {
-      this.view.ask("Turn on public access?", "Anyone with the link can report changes and comment, without signing in.", "Turn On Public Access", () => set(true));
-    }
-  }
-
-  async copyLink() {
-    const result = await attempt(() => this.view.connection.request("ListChanges", { workspaceId: this.view.workspaceId }), this.error);
-
-    if (result.ok) {
-      const [host, port] = splitAddress(result.value.publicAddress ?? this.view.connection.address);
-      navigator.clipboard?.writeText(formatLink(host, port, routePath({ link: result.value.board.linkName })));
-    }
+  dispose() {
+    this.panel.dispose();
   }
 }
 
@@ -12978,12 +13221,13 @@ class TrackerView {
     this.openId = null;
     this.error = new ErrorLine();
     this.newButton = h("button", { class: "primary", onclick: () => this.turn(new NewChangePage(this)) }, "New Change");
-    this.peopleButton = h("button", { onclick: () => this.turn(new PeoplePage(this)) }, "People");
+    this.membersButton = h("button", { onclick: () => this.turn(new MembersPage(this)) }, "Members");
+    this.pendingNote = h("div", { class: "muted", hidden: true }, "Waiting for Approval");
     this.list = h("div", { class: "change-list" });
     this.main = h("div", { class: "tracker-main" });
     this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
     this.element = h("div", { class: "tracker" },
-      h("div", { class: "tracker-side" }, h("div", { class: "tracker-tools" }, this.newButton, this.peopleButton), this.error.element, this.list),
+      h("div", { class: "tracker-side" }, h("div", { class: "tracker-tools" }, this.newButton, this.membersButton), this.pendingNote, this.error.element, this.list),
       this.main,
       this.dialogHost);
     this.setWho(who);
@@ -12998,7 +13242,9 @@ class TrackerView {
     this.isHost = !who;
     this.level = who?.level ?? "Admin";
     this.rank = rankOf(this.level);
-    this.peopleButton.hidden = this.rank < rankOf("Manager");
+    this.membersButton.hidden = !this.isHost && (!who.accountId || this.rank < rankOf("Manager"));
+    this.newButton.hidden = who?.canWrite === false;
+    this.pendingNote.hidden = !who?.isPending;
   }
 
   get mayEditSettings() {
@@ -13056,6 +13302,10 @@ class TrackerView {
   }
 
   turn(page, id = null) {
+    if (this.page instanceof MembersPage && this.page !== page) {
+      this.page.dispose();
+    }
+
     this.page = page;
     this.openId = id;
     this.main.replaceChildren(...page ? [page.element] : []);
@@ -13121,7 +13371,7 @@ class TrackerView {
     this.connection = connection;
     connection.listeners.add(this.listener);
 
-    if (this.page instanceof PeoplePage || this.page instanceof TrackerSettingsPage) {
+    if (this.page instanceof MembersPage || this.page instanceof TrackerSettingsPage) {
       this.close();
     }
 
@@ -13135,13 +13385,17 @@ class TrackerView {
   dispose() {
     this.connection.listeners.delete(this.listener);
 
+    if (this.page instanceof MembersPage) {
+      this.page.dispose();
+    }
+
     for (const page of this.pages.values()) {
       page.dispose();
     }
   }
 }
 
-// The whole screen of those who only have the changes view: the public, and Reporters. It stands where Home stands, and only a workspace link leads to it.
+// The whole screen of those who only have the changes view: those without an account, and Reporters. It stands where Home stands, and only a workspace link leads to it.
 class TrackerHome {
   constructor(app, connection) {
     this.app = app;
@@ -13149,11 +13403,23 @@ class TrackerHome {
     this.opened = new Map();
     this.resources = { sync: () => {} };
     this.titleText = h("span", { class: "name" }, app.name);
-    this.signOutButton = h("button", { class: "flat sign-out", onclick: () => app.manager.signOut() }, "Sign Out");
-    this.signInButton = h("button", { hidden: !connection.guest?.isPublic, onclick: () => app.manager.signIn() }, "Sign In");
-    this.topbar = h("div", { class: "topbar switching" }, this.signOutButton, h("div", { class: "title serif" }, this.titleText), h("div", { class: "tools" }, this.signInButton));
+    this.signOutButton = h("button", { class: "flat", onclick: () => app.manager.signOut() }, "Sign Out");
+    this.signInButton = h("button", { class: "flat", onclick: () => app.manager.signIn() }, "Sign In");
+    this.signUpButton = h("button", { class: "flat", onclick: () => app.manager.signUp() }, "Sign Up");
+    this.accountButton = h("button", { class: "flat", onclick: () => app.manager.account() }, "Account");
+    this.topbar = h("div", { class: "topbar switching" }, h("div", { class: "sign-out" }, this.signOutButton), h("div", { class: "title serif" }, this.titleText), h("div", { class: "tools account" }, this.accountButton, this.signInButton, this.signUpButton));
+    this.renderIdentity();
     this.view = new TrackerView(connection, connection.guest.workspaceId, connection.guest, name => { this.titleText.textContent = name; app.manager.locate(); }, () => app.manager.locate());
     this.element = h("div", { class: "home" }, this.topbar, h("div", { class: "content" }, this.view.element));
+  }
+
+  renderIdentity() {
+    const who = this.connection.guest;
+    const unknown = !!who.isAnonymous && !who.isPending;
+    this.signOutButton.hidden = unknown;
+    this.signInButton.hidden = !unknown;
+    this.signUpButton.hidden = !unknown || !this.app.manager.offer?.signUp;
+    this.accountButton.hidden = !who.accountId;
   }
 
   setOffline(offline) {
@@ -13200,6 +13466,7 @@ class TrackerHome {
   reconnected(connection) {
     this.setOffline(false);
     this.connection = connection;
+    this.renderIdentity();
     this.view.setWho(connection.guest);
     this.view.reconnected(connection);
   }
@@ -13209,42 +13476,148 @@ class TrackerHome {
   }
 }
 
-// Asks whoever opens a public link for the name they are shown as.
-class PublicDialog {
-  constructor(manager) {
+// What a workspace link asks of whoever holds nothing that opens it: signing in, making an account, setting a password or waiting for approval.
+class LinkDialog {
+  constructor(manager, mode, value = "") {
     this.manager = manager;
+    this.mode = mode;
     this.error = new ErrorLine();
     this.progress = h("div", { class: "progress", hidden: true });
-    this.name = h("input", { type: "text", value: readLinks()[manager.link]?.visitorName ?? "", maxLength: 40, autocomplete: "nickname" });
-    this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Continue");
-    this.name.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
+    const field = (type, autocomplete, extra = {}) => h("input", { type, autocomplete, autocapitalize: "off", onkeydown: event => { if (event.key === "Enter") { this.submit(); } }, ...extra });
+    this.name = field("text", "nickname", { maxLength: 40 });
+    this.email = field("text", "username", { maxLength: 200, inputMode: "email" });
+    this.password = field("password", mode === "signin" ? "current-password" : "new-password", { maxLength: 200 });
+    this.key = field("password", "off", { value });
+    this.value = value;
+    const labelled = (name, input) => [h("div", { class: "muted" }, name), input];
+    const link = (name, to) => h("button", { class: "block", onclick: () => manager.prompt(to) }, name);
+    const [title, fields, action, others] = {
+      signin: ["Sign In", [labelled("Email", this.email), labelled("Password", this.password)], "Sign In", [manager.offer?.signUp ? link("Create Account", "signup") : null, link("Use a Key", "key")]],
+      key: ["Sign In", [labelled("Key", this.key)], "Connect", [link("Use a Password", "signin")]],
+      signup: ["Create Account", [labelled("Name", this.name), labelled("Email", this.email), labelled("Password", this.password)], "Create Account", [link("Sign In", "signin")]],
+      reset: ["Set Password", [labelled("New Password", this.password)], "Set Password", []],
+      waiting: ["Waiting for Approval", [], "Check Again", [h("button", { class: "block", onclick: () => manager.forget() }, "Sign Out")]]
+    }[mode];
+    this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.submit() }, action);
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
-        h("h1", { class: "serif" }, "Your Name"),
-        h("div", { class: "muted" }, "Display name"), this.name,
+        h("h1", { class: "serif" }, title),
+        fields.flat(),
         this.error.element,
         this.button,
-        h("button", { class: "block", onclick: () => manager.signIn() }, "Sign In"),
+        others,
+        manager.cancels && mode !== "waiting" ? h("button", { class: "block", onclick: () => manager.cancelSignIn() }, "Cancel") : null,
         this.progress));
   }
 
-  async connect() {
-    const name = this.name.value.trim();
+  // What the fields make of a sign-in, or null when one of them is left empty.
+  entry() {
+    const manager = this.manager;
 
-    if (!name) {
+    if (this.mode === "key") {
+      const key = this.key.value.trim();
+
+      if (!key) {
+        this.error.set("Enter the key.");
+        return null;
+      }
+
+      return manager.entry(key.startsWith("ar1.") ? { guestKey: key } : { id: newId(), accessKey: key });
+    }
+
+    const name = this.name.value.trim();
+    const email = this.email.value.trim();
+    const password = this.password.value;
+
+    if (this.mode === "signup" && !name) {
       this.error.set("Enter a name.");
+    } else if (this.mode !== "reset" && !email) {
+      this.error.set("Enter your email.");
+    } else if (!password) {
+      this.error.set("Enter a password.");
+    } else {
+      const sign = this.mode === "reset" ? { reset: this.value, password } : this.mode === "signup" ? { name, email, password, invite: manager.invite ?? undefined } : { email, password };
+      return manager.entry({ sign: { ...sign, visitor: visitorSecret() } });
+    }
+
+    return null;
+  }
+
+  async submit() {
+    if (this.button.disabled) {
       return;
     }
 
-    const saved = this.manager.entry({ visitorName: name });
+    if (this.mode === "waiting") {
+      await this.manager.enter();
+      return;
+    }
+
+    this.error.set(null);
+    const saved = this.entry();
+
+    if (!saved) {
+      return;
+    }
+
     this.progress.hidden = false;
     this.button.disabled = true;
-    const result = await attempt(() => Connection.open(saved), this.error);
+
+    try {
+      const connection = await Connection.open(saved);
+      await this.manager.signedIn(saved, connection);
+    } catch (exception) {
+      if (exception.isPending && exception.token) {
+        this.manager.waiting(exception.token);
+      } else {
+        this.error.set(exception.message);
+      }
+    }
+
     this.progress.hidden = true;
     this.button.disabled = false;
+  }
+}
+
+// What an account's holder may change of it.
+class AccountDialog {
+  constructor(manager, connection) {
+    this.manager = manager;
+    this.connection = connection;
+    const who = connection.guest;
+    this.error = new ErrorLine();
+    this.name = h("input", { type: "text", value: who.label, maxLength: 40, autocomplete: "nickname" });
+    this.email = h("input", { type: "text", value: who.email, maxLength: 200, autocomplete: "username", inputMode: "email" });
+    this.current = h("input", { type: "password", maxLength: 200, autocomplete: "current-password" });
+    this.password = h("input", { type: "password", maxLength: 200, autocomplete: "new-password" });
+    this.element = h("div", { class: "dialog-wrap" },
+      h("div", { class: "dialog" },
+        h("h3", { class: "serif" }, "Account"),
+        h("div", { class: "muted" }, "Name"), this.name,
+        h("div", { class: "muted" }, "Email"), this.email,
+        h("div", { class: "muted" }, "Current Password"), this.current,
+        h("div", { class: "muted" }, "New Password"), this.password,
+        who.isVerified ? h("div", { class: "muted small" }, "Changing the name or email removes the checkmark.") : null,
+        this.error.element,
+        h("button", { class: "primary block", onclick: () => this.save() }, "Save"),
+        h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel")));
+  }
+
+  async save() {
+    const who = this.connection.guest;
+    const name = this.name.value.trim();
+    const email = this.email.value.trim();
+    const password = this.password.value;
+    const result = await attempt(() => this.connection.members("UpdateProfile", who.workspaceId, { name, email, password: password || undefined, currentPassword: password ? this.current.value : undefined }), this.error);
 
     if (result.ok) {
-      await this.manager.admit(saved, result.value);
+      if (name !== who.label || email.toLowerCase() !== who.email.toLowerCase()) {
+        who.isVerified = false;
+      }
+
+      who.label = name;
+      who.email = email;
+      this.manager.closeDialog();
     }
   }
 }
@@ -13335,22 +13708,21 @@ class ServerDialog {
   }
 }
 
-// The sign-in of a page its server serves: the address is known, so a key is all it asks for. At a workspace link a guest key does too.
+// The sign-in of the whole app on a page its server serves: the address is known, so the access key is all it asks for.
 class SignInDialog {
-  constructor(manager, key = "") {
+  constructor(manager) {
     this.manager = manager;
     this.error = new ErrorLine();
     this.progress = h("div", { class: "progress", hidden: true });
-    this.key = h("input", { type: "password", value: key, autocomplete: "current-password" });
+    this.key = h("input", { type: "password", autocomplete: "current-password" });
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
     this.key.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
-    // The view of a workspace link is chosen in the top bar, so only the whole app asks for it.
-    this.view = manager.link ? null : segments(views, "changes");
+    this.view = segments(views, "changes");
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Sign In"),
         h("div", { class: "muted" }, "Key"), this.key,
-        this.view ? [h("div", { class: "muted" }, "View"), this.view.element] : null,
+        h("div", { class: "muted" }, "View"), this.view.element,
         this.error.element,
         this.button,
         manager.cancels ? h("button", { class: "block", onclick: () => manager.cancelSignIn() }, "Cancel") : null,
@@ -13365,9 +13737,7 @@ class SignInDialog {
       return;
     }
 
-    const saved = this.manager.link
-      ? this.manager.entry(key.startsWith("ar1.") ? { guestKey: key } : { id: newId(), accessKey: key })
-      : { id: newId(), name: servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: key, view: this.view.value };
+    const saved = { id: newId(), name: servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: key, view: this.view.value };
     this.progress.hidden = false;
     this.button.disabled = true;
     const result = await attempt(() => Connection.open(saved), this.error);
@@ -13674,7 +14044,7 @@ function readLinks() {
   }
 }
 
-// What this browser keeps of a workspace link: a guest key or a visitor's name, or nothing to forget it.
+// What this browser keeps of a workspace link: a guest key or the session of an account, or nothing to forget it.
 function writeLink(link, entry) {
   const links = readLinks();
 
@@ -13780,7 +14150,7 @@ class App {
 
   // An old guest link, which the whole app no longer takes, loses its key from the address bar.
   hashed() {
-    takeLinkedKey();
+    takeLinked();
   }
 
   // The address stays as it is in the whole app; only a workspace link follows what is open.
@@ -13820,7 +14190,7 @@ class App {
   }
 
   async start() {
-    takeLinkedKey();
+    takeLinked();
     const stored = this.load();
     this.servers = stored.servers.map(saved => new Server(this, saved));
     this.selected = this.servers.find(server => server.saved.id === stored.selected) ?? this.servers[0] ?? null;
@@ -13958,7 +14328,9 @@ class LinkApp extends App {
   constructor(root, link) {
     super(root);
     this.link = link;
-    this.isPublic = false;
+    // What the link offers someone with nothing, once asked, and the invite it was opened with.
+    this.offer = null;
+    this.invite = null;
     this.navigating = 0;
     this.locating = false;
     this.path = location.pathname;
@@ -13967,7 +14339,7 @@ class LinkApp extends App {
   }
 
   get cancels() {
-    return !!this.selected?.connection || this.isPublic;
+    return !!this.selected?.connection;
   }
 
   // A home screen icon opens the link it was added from.
@@ -13987,20 +14359,41 @@ class LinkApp extends App {
     return [
       owner ? this.entry({ id: owner.id, accessKey: owner.accessKey, view: owner.view }) : null,
       kept.guestKey ? this.entry({ guestKey: kept.guestKey }) : null,
-      kept.visitorName ? this.entry({ visitorName: kept.visitorName }) : null
+      kept.token ? this.entry({ token: kept.token }) : null
     ].filter(Boolean);
   }
 
   async start() {
     this.watchNotifications();
-    const key = takeLinkedKey();
 
-    if (key) {
-      this.tryKey(key);
-      return;
+    if (!this.follow(takeLinked())) {
+      await this.enter();
+    }
+  }
+
+  // Takes what stands after the # of a guest, invite or password link.
+  follow(linked) {
+    if (linked?.key) {
+      this.tryKey(linked.key);
+    } else if (linked?.reset) {
+      this.prompt("reset", linked.reset);
+    } else if (linked?.invite) {
+      this.invite = linked.invite;
+      this.invited();
+    } else {
+      return false;
     }
 
-    await this.enter();
+    return true;
+  }
+
+  // Someone already signed in needs no invite.
+  async invited() {
+    if (this.held().length > 0) {
+      await this.enter();
+    } else {
+      await this.ask();
+    }
   }
 
   // Opens the link with what is held, and asks who is there where none of it is taken.
@@ -14011,6 +14404,11 @@ class LinkApp extends App {
       try {
         connection = await Connection.open(saved);
       } catch (exception) {
+        if (exception.isPending) {
+          this.waiting(saved.token);
+          return;
+        }
+
         if (exception.refused) {
           this.forgetRefused(saved);
           continue;
@@ -14027,58 +14425,99 @@ class LinkApp extends App {
     await this.ask();
   }
 
-  // A guest key or name the server no longer takes is not tried again, which it would count as a wrong key.
+  // A guest key or session the server no longer takes is not tried again, which it would count as a wrong key.
   forgetRefused(saved) {
-    if (saved.guestKey || saved.visitorName) {
+    if (saved.guestKey || saved.token) {
       writeLink(this.link, null);
     }
   }
 
   tryKey(key) {
-    const dialog = new SignInDialog(this, key);
+    const dialog = new LinkDialog(this, "key", key);
     this.dialogHost.replaceChildren(dialog.element);
-    dialog.connect();
+    dialog.submit();
   }
 
   hashed() {
-    const key = takeLinkedKey();
-
-    if (key) {
-      this.tryKey(key);
-    } else if (lineOf(location.hash)) {
+    if (!this.follow(takeLinked()) && lineOf(location.hash)) {
       this.returned();
     }
   }
 
-  // Asks who is there. Only a public workspace says so: a private one and a wrong link name both lead to the same sign-in.
+  // Asks what the link offers. A closed workspace and a wrong link name answer the same, and both lead to the same sign-in.
   async ask() {
-    this.isPublic = false;
+    let offer = null;
 
     try {
-      (await Connection.open(this.entry({}))).close();
+      (await Connection.open(this.entry({ sign: { invite: this.invite ?? undefined } }))).close();
     } catch (exception) {
       if (!exception.refused) {
         this.put(this.entry({})).goOffline(exception.message);
         return;
       }
 
-      this.isPublic = exception.isPublic === true;
+      offer = exception.entry;
+    }
+
+    this.offer = offer ?? { anonymous: "Disallowed", signUp: false };
+
+    if (this.invite && !this.offer.isInviteSpent) {
+      this.discard();
+      this.prompt("signup");
+      return;
+    }
+
+    if (!this.invite && (this.offer.anonymous ?? "Disallowed") !== "Disallowed") {
+      try {
+        const saved = this.entry({ anonymous: true });
+        await this.admit(saved, await Connection.open(saved));
+        return;
+      } catch (exception) {
+      }
     }
 
     this.discard();
-    this.prompt();
+    const spent = !!this.invite;
+    this.invite = null;
+    const dialog = new LinkDialog(this, "signin");
+
+    if (spent) {
+      dialog.error.set("This invite link no longer works.");
+    }
+
+    this.dialogHost.replaceChildren(dialog.element);
   }
 
-  prompt() {
-    this.dialogHost.replaceChildren((this.isPublic ? new PublicDialog(this) : new SignInDialog(this)).element);
+  prompt(mode, value) {
+    this.dialogHost.replaceChildren(new LinkDialog(this, mode, value).element);
+  }
+
+  signIn() {
+    this.prompt("signin");
+  }
+
+  signUp() {
+    this.prompt("signup");
+  }
+
+  account() {
+    this.dialogHost.replaceChildren(new AccountDialog(this, this.selected.connection).element);
   }
 
   cancelSignIn() {
     if (this.selected?.connection) {
       this.closeDialog();
     } else {
-      this.prompt();
+      this.prompt("signin");
     }
+  }
+
+  // An account that waits for approval where nothing is shown without one.
+  waiting(token) {
+    writeLink(this.link, { token });
+    this.invite = null;
+    this.discard();
+    this.prompt("waiting");
   }
 
   discard() {
@@ -14107,6 +14546,13 @@ class LinkApp extends App {
   }
 
   async admit(saved, connection) {
+    // Only the session is kept of a password, which signs in again.
+    if (connection.token) {
+      saved = this.entry({ token: connection.token, view: saved.view });
+    }
+
+    delete saved.sign;
+    this.invite = null;
     saved.name = connection.guest?.workspaceName || saved.name;
     this.remember(saved);
     await this.put(saved).open(connection);
@@ -14115,7 +14561,11 @@ class LinkApp extends App {
   // The access key is kept for the whole app too, so signing in once does for both.
   remember(saved) {
     if (!saved.accessKey) {
-      writeLink(this.link, saved.guestKey ? { guestKey: saved.guestKey, view: saved.view } : { visitorName: saved.visitorName });
+      // Someone without an account keeps nothing for the link.
+      if (saved.guestKey || saved.token) {
+        writeLink(this.link, saved.guestKey ? { guestKey: saved.guestKey, view: saved.view } : { token: saved.token, view: saved.view });
+      }
+
       return;
     }
 
@@ -14153,30 +14603,32 @@ class LinkApp extends App {
     }
   }
 
-  // The server no longer takes what the connection was opened with: its key was revoked or the link name changed.
+  // The server no longer takes what the connection was opened with: it was revoked, the link name changed or the access did.
   refused(server) {
-    this.forgetRefused(server.saved);
     this.discard();
-
-    // A sign-in that carried nothing only asked, so there is nothing else to try.
-    if (server.saved.accessKey || server.saved.guestKey || server.saved.visitorName) {
-      this.enter();
-    } else {
-      this.ask();
-    }
+    this.enter();
   }
 
   signOut() {
-    const visitor = !!this.selected?.saved.visitorName;
+    const account = !this.selected?.saved.accessKey && !this.selected?.saved.guestKey;
     this.dialogHost.replaceChildren(h("div", { class: "dialog-wrap" },
       h("div", { class: "dialog" },
         h("h3", { class: "serif" }, "Sign Out"),
-        h("div", { class: "muted" }, visitor ? "This browser forgets your name." : "This browser forgets the key."),
+        h("div", { class: "muted" }, account ? "This browser forgets your sign-in." : "This browser forgets the key."),
         h("button", { class: "primary block", onclick: () => this.forget() }, "Sign Out"),
         h("button", { class: "block", onclick: () => this.closeDialog() }, "Cancel"))));
   }
 
-  forget() {
+  async forget() {
+    const connection = this.selected?.connection;
+
+    if (connection?.guest?.accountId) {
+      try {
+        await connection.members("SignOut", connection.guest.workspaceId);
+      } catch (exception) {
+      }
+    }
+
     writeLink(this.link, null);
 
     if (this.selected?.saved.accessKey) {

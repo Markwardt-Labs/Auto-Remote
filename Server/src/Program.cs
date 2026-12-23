@@ -37,11 +37,16 @@ internal static class Program
         IGuestKeys guestKeys = new GuestKeys(TimeProvider.System);
         IPrompterHost? environment = null;
         IGitService? folderGit = null;
+        // Accounts tell of their changes below the naming, which asks them.
+        IEventHub heard = new EventHub();
+        IAccounts accounts = new Accounts(new PasswordHasher(), heard, TimeProvider.System);
         ISenderNames names = new SenderNames(
-            id => guestKeys.IsShared(known!.GetSide(id)?.ParentId ?? id),
+            id => (known!.GetSide(id)?.ParentId ?? id) is var main && (guestKeys.IsShared(main) || accounts.IsShared(main)),
             id => known!.GetOwner(id) ?? environment!.Get().Owner,
-            async (id, cancel) => (await folderGit!.Run((await known!.Get(id, cancel)).Folder, ["config", "user.name"], cancel)).Output.Trim());
-        IEventHub events = new NamedEventHub(new EventHub(), names);
+            async (id, cancel) => (await folderGit!.Run((await known!.Get(id, cancel)).Folder, ["config", "user.name"], cancel)).Output.Trim(),
+            accounts,
+            id => accounts.IsShared(known!.GetSide(id)?.ParentId ?? id));
+        IEventHub events = new NamedEventHub(heard, names);
         IIsolation isolation = new Isolation(settings => new Incus(new CommandRunner(), settings.Isolation, settings.IncusCommand), new CommandRunner(), log);
         IPrompterHost host = new PrompterHost(null, null, null, null, isolation);
         IWorkspaceManager workspaces = new WorkspaceManager(store, folders, events, host);
@@ -52,7 +57,7 @@ internal static class Program
         folderGit = git;
         ISenderScope senders = new SenderScope();
         IAgentCommits agents = new AgentCommits(git, Environment.SetEnvironmentVariable);
-        ICommitCredits credits = new CommitCredits(workspaces, git, events, commitScope, () => host.Get().Owner, agents);
+        ICommitCredits credits = new CommitCredits(workspaces, git, events, commitScope, () => host.Get().Owner, agents, accounts);
         IWorkspaceActivity activity = new WorkspaceActivity(events);
         IWorkspaceSnapshots snapshots = new WorkspaceSnapshots(git);
         IUsageService usage = new UsageService(host);
@@ -89,9 +94,9 @@ internal static class Program
         agenda = new AgendaService(workspaces, followUps, savedInputs, loops, queue, guard, activity, events, integrations.Pending, null, updates.IsSuspended);
         IFinishedWork finishedWork = new FinishedWork(workspaces, agenda, activity, loops, guard, events, log);
         IGuestPermissions guestPermissions = new GuestPermissions(id => workspaces.GetSide(id)?.ParentId);
-        IChangeBoard board = new ChangeBoard(workspaces, prompts, savedInputs, activity, agenda, guestKeys, events, TimeProvider.System);
-        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, isolation, credits, board.Merged), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops), new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, log, updates.IsSuspended), new DataRetention(workspaces, store, journal, new SessionRecords(host, workspaces), log), new WorkspaceTraces(workspaces, git, agents, log), board);
-        IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces, new KeyThrottle(TimeProvider.System), board), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(info)), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), guestKeys, guestPermissions, board), Console.Out);
+        IChangeBoard board = new ChangeBoard(workspaces, prompts, savedInputs, activity, agenda, accounts, events, TimeProvider.System);
+        IRequestHandler requestHandler = new RequestHandler(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, updater, log, queue, sideSessions, integrations, sideRepository, resources, followUps, journal, agenda, finishedWork, updates, guestKeys, guestPermissions, isolation, isolationConfigurator, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, isolation, credits, board.Merged), credits, senders, agents, names, new RequestRecords(journal, workspaces, activity, loops), new AttachmentCleanup(workspaces, store, loops, queue, prompts, followUps, log, updates.IsSuspended), new DataRetention(workspaces, store, journal, new SessionRecords(host, workspaces), log), new WorkspaceTraces(workspaces, git, agents, log), board, accounts);
+        IApplication application = new Application(info, new ConfigLoader(), requestHandler, new ConnectionServer(new Handshake(info, guestKeys, workspaces, new KeyThrottle(TimeProvider.System), board, accounts), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(info)), new CertificateProvider(), requestHandler, events, log, new LocalListener(info, new LocalEndpoint(), new ILocalAccess.Factory(), log), guestKeys, guestPermissions, board, accounts), Console.Out);
         int code;
 
         try

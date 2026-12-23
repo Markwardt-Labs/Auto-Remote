@@ -71,4 +71,25 @@ public sealed class KeyThrottleTests
         throttle.Try(IPAddress.Parse("198.51.100.1"), () => false);
         Assert.True(throttle.Try(address, () => true));
     }
+
+    [Fact]
+    public void AReservedAttemptStaysCountedUnlessForgiven()
+    {
+        KeyThrottle throttle = new(time.Object);
+
+        for (int index = 0; index < 50; index++)
+        {
+            Assert.True(throttle.Reserve(address));
+            throttle.Forgive(address);
+        }
+
+        for (int index = 0; index < 10; index++)
+        {
+            Assert.True(throttle.Reserve(address));
+        }
+
+        Assert.False(throttle.Reserve(address));
+        throttle.Forgive(address);
+        Assert.True(throttle.Reserve(address));
+    }
 }

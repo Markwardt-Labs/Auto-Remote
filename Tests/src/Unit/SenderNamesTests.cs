@@ -90,4 +90,27 @@ public sealed class SenderNamesTests
         Assert.Equal(0, await later);
         Assert.Empty(scope.Current);
     }
+
+    [Theory]
+    [InlineData(true, "Ada Now \u2713, Boss \u2713", "Ada Now (a user)")]
+    [InlineData(false, "Ada Now, Boss \u2713", "an unverified user")]
+    public void Accounts_AreShownAsTheyAreNowWithACheckmarkAndOnlyVerifiedOnesAreNamedToTheAi(bool verified, string shown, string introduced)
+    {
+        Guid account = Guid.NewGuid();
+        Mock<IAccounts> accounts = new();
+        accounts.Setup(x => x.Get(account)).Returns(new Account(account, id, "Ada Now", "ada@example.com", GuestLevel.Developer, false, false, verified));
+        SenderNames names = new(_ => true, _ => owner, (_, _) => Task.FromResult<string?>(null), accounts.Object, _ => true);
+        Contributor member = new() { Guest = new("Ada", "ada@example.com") { Account = account } };
+
+        Assert.Equal(shown, Shown(names, new[] { member, owns }.Label));
+        Assert.Equal(introduced, names.Introduce(id, [member]));
+    }
+
+    [Fact]
+    public void ADeletedAccountKeepsTheNameItSentUnder()
+    {
+        Contributor member = new() { Guest = new("Ada", "ada@example.com") { Account = Guid.NewGuid() } };
+
+        Assert.Equal("Ada", Shown(Names(), new[] { member }.Label));
+    }
 }

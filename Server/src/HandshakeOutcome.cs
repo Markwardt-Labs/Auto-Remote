@@ -1,22 +1,22 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// How a <see cref="IHandshake" /> ended.
+/// How a handshake ended.
 /// </summary>
 internal enum HandshakeOutcome
 {
     /// <summary>
-    /// The client supplied the correct key.
+    /// The access key was right.
     /// </summary>
     Accepted,
 
     /// <summary>
-    /// The client supplied a different key.
+    /// The access key, guest key or session was wrong.
     /// </summary>
     WrongKey,
 
     /// <summary>
-    /// The client closed the connection, sent more than the allowed length or sent something that is not a handshake line.
+    /// The client sent something that is not a handshake.
     /// </summary>
     Invalid,
 
@@ -26,27 +26,37 @@ internal enum HandshakeOutcome
     Guest,
 
     /// <summary>
-    /// Someone was let into the tracker of a workspace through public access.
+    /// An account was signed in to.
     /// </summary>
-    Public,
+    Member,
 
     /// <summary>
-    /// Public access was asked for and not given, with the reason told to the client.
+    /// Someone was taken without an account.
     /// </summary>
-    NotPublic,
+    Anonymous,
 
     /// <summary>
-    /// The client asked whether a link name is open to the public, and was told, without being let in.
+    /// A workspace link was not opened, for the reason told.
+    /// </summary>
+    Refused,
+
+    /// <summary>
+    /// The account waits for approval and nothing is shown without one.
+    /// </summary>
+    Pending,
+
+    /// <summary>
+    /// The client was told what a workspace link offers.
     /// </summary>
     Asked,
 
     /// <summary>
-    /// No complete handshake line arrived in time.
+    /// No handshake line came in time.
     /// </summary>
     TimedOut,
 
     /// <summary>
-    /// The key was not tried, since the client's address presented too many wrong ones lately.
+    /// The address presented too many wrong keys.
     /// </summary>
     Throttled
 }

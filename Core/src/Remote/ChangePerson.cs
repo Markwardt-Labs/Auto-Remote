@@ -11,12 +11,12 @@ public sealed record ChangePerson
     public required string Name { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the server knows who they are, by a guest key or as the owner, rather than by the name they typed.
+    /// Gets a value indicating whether this is the owner or a verified account, which shows a checkmark.
     /// </summary>
     public bool IsVerified { get; init; }
 
     /// <summary>
-    /// Gets what tells apart two unverified people of one name, or <see langword="null" /> for a verified one.
+    /// Gets the symbol that tells someone without an account from others, or <see langword="null" /> for anyone else.
     /// </summary>
-    public string? Tag { get; init; }
+    public int? Look { get; init; }
 }

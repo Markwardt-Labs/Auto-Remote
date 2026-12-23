@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Names who messages, activity and queued inputs are from as they leave the server: in a workspace with a guest key everyone is named, the owner too, and only what happened by itself has no name; in any other workspace nothing is named. What is stored says who it was either way, so names appear and go as keys do.
+/// Names who messages, activity and queued inputs are from as they leave the server: in a workspace with a guest key or an account everyone is named, the owner too, and only what happened by itself has no name; in any other workspace nothing is named. What is stored says who it was either way, so names appear and go as keys and accounts do.
 /// </summary>
 internal interface ISenderNames
 {
@@ -47,13 +47,44 @@ internal static class SenderLabel
     /// </summary>
     public static char Separator { get; } = '\u001f';
 
+    /// <summary>
+    /// Gets what separates the name of a sender from their account.
+    /// </summary>
+    public static char AccountSeparator { get; } = '\u001e';
+
+    /// <summary>
+    /// Gets what follows the name of the owner and of a verified account. Names cannot hold it.
+    /// </summary>
+    public static char Checkmark { get; } = '\u2713';
+
     extension(IReadOnlyList<Contributor> senders)
     {
         /// <summary>
-        /// Gets the names to store, the owner's being empty since it is read when shown; <see langword="null" /> for nobody.
+        /// Gets the names to store, the owner's being empty since it is read when shown, each with the account it is of; <see langword="null" /> for nobody.
         /// </summary>
-        public string? Label => senders.Count == 0 ? null : string.Join(Separator, senders.Select(sender => sender.Guest?.Name ?? string.Empty).Distinct());
+        public string? Label => senders.Count == 0 ? null : string.Join(Separator, senders.Select(sender => sender.Guest is not { } guest ? string.Empty : guest.Account is { } account ? $"{guest.Name}{AccountSeparator}{account:N}" : guest.Name).Distinct());
     }
+
+    /// <summary>
+    /// Writes the names of a stored label as they are shown: an account by its name of now, with a checkmark while it is verified.
+    /// </summary>
+    /// <param name="label">What was stored.</param>
+    /// <param name="accounts">Finds an account.</param>
+    /// <param name="owner">The name of the owner.</param>
+    /// <param name="markOwner">Whether the owner gets a checkmark, as where there are accounts.</param>
+    /// <returns>The names.</returns>
+    public static string Show(string label, Func<Guid, Account?> accounts, string owner, bool markOwner) => string.Join(", ", label.Split(Separator).Select(part =>
+    {
+        string[] pieces = part.Split(AccountSeparator);
+
+        if (pieces.Length == 2 && Guid.TryParseExact(pieces[1], "N", out Guid id))
+        {
+            Account? account = accounts(id);
+            return account?.IsVerified == true ? $"{account.Name} {Checkmark}" : account?.Name ?? pieces[0];
+        }
+
+        return part.Length > 0 ? part : markOwner ? $"{owner} {Checkmark}" : owner;
+    }).Distinct());
 
     /// <summary>
     /// Writes the note that says someone added to work under way.
@@ -65,7 +96,7 @@ internal static class SenderLabel
 }
 
 /// <inheritdoc />
-internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerson?> owner, Func<Guid, CancellationToken, Task<string?>> gitName) : ISenderNames
+internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerson?> owner, Func<Guid, CancellationToken, Task<string?>> gitName, IAccounts? accounts = null, Func<Guid, bool>? hasAccounts = null) : ISenderNames
 {
     private readonly ConcurrentDictionary<Guid, string> fromGit = new();
 
@@ -84,7 +115,13 @@ internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerso
     }
 
     /// <inheritdoc />
-    public string? Introduce(Guid id, IReadOnlyList<Contributor> senders) => senders.Count == 0 || !isShared(id) ? null : string.Join(" and ", senders.Select(sender => sender.Guest is { } guest ? $"{guest.Name} (a guest)" : $"{Owner(id)} (the owner)").Distinct());
+    public string? Introduce(Guid id, IReadOnlyList<Contributor> senders) => senders.Count == 0 || !isShared(id) ? null : string.Join(" and ", senders.Select(sender => sender.Guest switch
+    {
+        null => $"{Owner(id)} (the owner)",
+        // The name of someone nobody has verified stays out of what the AI might write into a commit.
+        { Account: { } account } => accounts?.Get(account) is { IsVerified: true } known ? $"{known.Name} (a user)" : "an unverified user",
+        { } guest => $"{guest.Name} (a guest)"
+    }).Distinct());
 
     /// <inheritdoc />
     public RemoteEvent Name(RemoteEvent heard) => heard with
@@ -104,7 +141,7 @@ internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerso
 
     private string Owner(Guid id) => owner(id)?.Name ?? fromGit.GetValueOrDefault(id) ?? "Owner";
 
-    private string? Shown(Guid id, string? label) => label is null || !isShared(id) ? null : string.Join(", ", label.Split(SenderLabel.Separator).Select(name => name.Length > 0 ? name : Owner(id)).Distinct());
+    private string? Shown(Guid id, string? label) => label is null || !isShared(id) ? null : SenderLabel.Show(label, account => accounts?.Get(account), Owner(id), hasAccounts?.Invoke(id) == true);
 
     // Who did it shows beside a named pause or resume, so its text no longer says it was the reader.
     private string Impersonal(string text) => text switch
@@ -132,5 +169,5 @@ internal sealed class SenderNames(Func<Guid, bool> isShared, Func<Guid, GitPerso
     }
 
     // Only what is queued is someone's message; a draft is not sent yet. The email is left out, which naming does not need.
-    private SavedInput Named(Guid id, SavedInput input) => input with { Sender = input.IsQueued && isShared(id) ? new GitPerson(input.Sender?.Name ?? Owner(id), string.Empty) : null };
+    private SavedInput Named(Guid id, SavedInput input) => input with { Sender = input.IsQueued && Shown(id, new[] { new Contributor { Guest = input.Sender } }.Label) is { } name ? new GitPerson(name, string.Empty) : null };
 }

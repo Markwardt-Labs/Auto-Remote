@@ -16,7 +16,7 @@ public sealed record HandshakeResponse
     public string? Version { get; init; }
 
     /// <summary>
-    /// Gets who the server took the connection for when a guest key was accepted, or <see langword="null" /> for the owner.
+    /// Gets who the server took the connection for when the connection is not the owner's, or <see langword="null" />.
     /// </summary>
     public GuestIdentity? Guest { get; init; }
 
@@ -26,7 +26,17 @@ public sealed record HandshakeResponse
     public string? Reason { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the workspace asked about by its link name is open to the public; sent only when it is, to a client that asked without giving a name.
+    /// Gets the secret of the session made by signing in, signing up or resetting a password, which the client keeps to connect again.
     /// </summary>
-    public bool? IsPublic { get; init; }
+    public string? Token { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the account waits for approval.
+    /// </summary>
+    public bool? IsPending { get; init; }
+
+    /// <summary>
+    /// Gets what the link offers, sent to a client that only asked.
+    /// </summary>
+    public LinkEntry? Entry { get; init; }
 }

@@ -71,7 +71,7 @@ public sealed class RequestHandlerIsolationTests
     {
         RemoteResponse response = await Send(RemoteCommand.CreateGuestKey, name: "Ada", force: true);
 
-        Assert.Equal("Guest keys need an isolated workspace. Make the workspace isolated first.", response.Error);
+        Assert.Equal("Letting others run commands needs an isolated workspace. Make the workspace isolated first.", response.Error);
         guests.Verify(x => x.Create(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

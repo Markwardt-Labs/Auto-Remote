@@ -115,6 +115,20 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         return await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, none);
     }
 
+    private async Task<(TrackerClient Client, MemberInfo Member)> Developer(TrackerClient host, WorkspaceInfo workspace, GitPerson person, bool verified = true)
+    {
+        (TrackerClient client, MemberInfo member) = await TrackerClient.Member(server.Port, host, workspace, person.Name, person.Email, GuestLevel.Developer);
+
+        if (verified)
+        {
+            await host.Ok(RemoteCommand.SetMemberVerified, workspace.Id, request => request with { MemberId = member.Id, Enabled = true });
+        }
+
+        return (client, member);
+    }
+
+    private Task<TrackerClient> Host() => TrackerClient.Connect(server.Port, new HandshakeRequest { AccessKey = "secret" });
+
     private async Task Idle(Guid id) => await TestServer.Until(async () => await Connection.GetWorkspaceState(id, CancellationToken.None) == WorkspaceState.Ready);
 
     private async Task<WorkspaceInfo?> Change(Guid id) => (await Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == id);
@@ -133,45 +147,62 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
         Assert.Equal(coAuthors, commit.CoAuthors);
     }
 
-    [Fact]
-    public async Task AMergedChangeCreditsItsStarterEveryoneWhoAddedToItAndWhoAskedForTheMerge()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMergedChangeCreditsItsStarterAndEveryoneWhoAddedToItOnceVerified(bool adaVerified)
     {
         CancellationToken none = CancellationToken.None;
         (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Managed);
-        await using IServerConnection first = await Guest(workspace.Id, ada);
-        await using IServerConnection second = await Guest(workspace.Id, ben);
+        using TrackerClient host = await Host();
+        using TrackerClient first = (await Developer(host, workspace, ada, adaVerified)).Client;
+        using TrackerClient second = (await Developer(host, workspace, ben)).Client;
 
-        WorkspaceInfo change = await first.StartChange(workspace.Id, "write feature.txt hello", none);
+        WorkspaceInfo change = (await first.Ok(RemoteCommand.StartChange, workspace.Id, request => request with { Text = "write feature.txt hello" })).Workspace!;
         await TestServer.Until(async () => await Change(change.Id) is { Side.State: SideSessionState.Ready });
         await Idle(change.Id);
-        await second.Prompt(change.Id, "write more.txt again", none);
+        await second.Ok(RemoteCommand.Prompt, change.Id, request => request with { Text = "write more.txt again" });
         await TestServer.Until(async () => File.Exists(Path.Combine(change.Folder, "more.txt")));
         await Idle(change.Id);
-        await second.SetChangeComplete(change.Id, true, none);
+        await second.Ok(RemoteCommand.SetChangeComplete, change.Id, request => request with { Enabled = true });
         await Connection.MergeChange(change.Id, none);
         await TestServer.Until(async () => await Change(change.Id) is null, async () => (await Change(change.Id))?.Side?.Error ?? "still there");
 
-        Credited(await Newest(workspace.Id, "Add the feature"), ada, owner, ben);
-        Assert.Equal("Ada <ada@example.com>|Boss <boss@example.com>", await Git(folder, "log", "-1", "--format=%an <%ae>|%cn <%ce>"));
-        Assert.Equal("Co-authored-by: Ben <ben@example.com>", await Git(folder, "log", "-1", "--format=%b"));
+        GitCommit commit = await Newest(workspace.Id, "Add the feature");
+
+        // An account nobody verified is not named; those who are stand in for it.
+        if (adaVerified)
+        {
+            Credited(commit, ada, owner, ben);
+            Assert.Equal("Ada <ada@example.com>|Boss <boss@example.com>", await Git(folder, "log", "-1", "--format=%an <%ae>|%cn <%ce>"));
+            Assert.Equal("Co-authored-by: Ben <ben@example.com>", await Git(folder, "log", "-1", "--format=%b"));
+        }
+        else
+        {
+            Credited(commit, ben, owner);
+            Assert.DoesNotContain("ada@example.com", await Git(folder, "log", "--format=%an <%ae> %cn <%ce> %B"));
+        }
     }
 
-    [Fact]
-    public async Task WithAutoMergeOnAGuestWhoMarksAChangeCompleteGetsItMergedAndIsItsCommitter()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithAutoMergeOnAnAccountThatMarksAChangeCompleteIsItsCommitterOnceVerified(bool verified)
     {
         CancellationToken none = CancellationToken.None;
         (WorkspaceInfo workspace, _) = await Project(TrackingMode.Managed);
         WorkspaceSettings settings = await Connection.GetWorkspaceSettings(workspace.Id, none);
         await Connection.SetWorkspaceSettings(workspace.Id, settings with { AutoMerge = AutoMergeMode.On }, none);
-        await using IServerConnection guest = await Guest(workspace.Id, ada);
+        using TrackerClient host = await Host();
+        using TrackerClient developer = (await Developer(host, workspace, ada, verified)).Client;
         WorkspaceInfo change = await Connection.StartChange(workspace.Id, "write auto.txt yes", none);
         await TestServer.Until(async () => await Change(change.Id) is { Side.State: SideSessionState.Ready });
         await Idle(change.Id);
 
-        await guest.SetChangeComplete(change.Id, true, none);
+        await developer.Ok(RemoteCommand.SetChangeComplete, change.Id, request => request with { Enabled = true });
         await TestServer.Until(async () => await Change(change.Id) is null);
 
-        Credited(await Newest(workspace.Id, "Add the feature"), owner, ada);
+        Credited(await Newest(workspace.Id, "Add the feature"), owner, verified ? ada : owner);
     }
 
     [Fact]

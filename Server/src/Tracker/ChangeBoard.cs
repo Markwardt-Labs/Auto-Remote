@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// The trackers of the workspaces tracked in managed mode: the changes, their discussions, the prompts being written for them and who reaches them without a key.
+/// The trackers of the workspaces tracked in managed mode: the changes, their discussions, the prompts being written for them and who reaches them without an account.
 /// </summary>
 internal interface IChangeBoard
 {
@@ -20,18 +20,24 @@ internal interface IChangeBoard
     Task Flush();
 
     /// <summary>
-    /// Takes someone who comes through public access.
+    /// Takes someone who comes without an account.
     /// </summary>
     /// <param name="workspaceId">The workspace whose tracker they open.</param>
-    /// <param name="name">The name they typed.</param>
     /// <param name="visitor">The secret their client keeps, by which they are known again.</param>
     /// <param name="cancellation">Cancels the wait.</param>
     /// <returns>What their connection opens.</returns>
-    /// <exception cref="RequestException">The workspace is not open to the public, or the name or secret is not usable.</exception>
-    Task<GuestGrant> Welcome(Guid workspaceId, string? name, string? visitor, CancellationToken cancellation);
+    /// <exception cref="RequestException">The workspace shows nothing without an account, or the secret is not usable.</exception>
+    Task<GuestGrant> Welcome(Guid workspaceId, string? visitor, CancellationToken cancellation);
 
     /// <summary>
-    /// Counts a connection of public access, which is dropped when the access ends.
+    /// Gets the symbol that tells someone without an account from others.
+    /// </summary>
+    /// <param name="visitor">What tells them apart, as <see cref="GuestGrant.Visitor" /> has it.</param>
+    /// <returns>A number from which clients draw a color and a shape.</returns>
+    int Look(string visitor);
+
+    /// <summary>
+    /// Counts a connection without an account, which is dropped when such access changes.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
     /// <param name="address">Where it comes from.</param>
@@ -40,28 +46,10 @@ internal interface IChangeBoard
     IDisposable? Admit(Guid workspaceId, IPAddress? address, Action drop);
 
     /// <summary>
-    /// Lets anyone with the link open the tracker of a workspace, or no longer.
+    /// Drops the connections without an account, which connect again with what they may do now.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
-    /// <param name="enabled">Whether they may.</param>
-    /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>A task that completes once it holds.</returns>
-    Task SetPublic(Guid workspaceId, bool enabled, CancellationToken cancellation);
-
-    /// <summary>
-    /// Tells whether anyone who has the link may open the tracker of a workspace.
-    /// </summary>
-    /// <param name="workspaceId">The workspace.</param>
-    /// <returns><see langword="true" /> while public access is on.</returns>
-    bool IsPublic(Guid workspaceId);
-
-    /// <summary>
-    /// Ends the public access of a workspace that is no longer tracked in managed mode.
-    /// </summary>
-    /// <param name="workspaceId">The workspace.</param>
-    /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>A task that completes once it holds.</returns>
-    Task Reconsider(Guid workspaceId, CancellationToken cancellation);
+    void DropAnonymous(Guid workspaceId);
 
     /// <summary>
     /// Lists the changes of a workspace.
@@ -230,17 +218,17 @@ internal sealed class ChangeBoard : IChangeBoard
     /// <param name="savedInputs">The queues, where prompts wait.</param>
     /// <param name="activity">What each workspace is doing.</param>
     /// <param name="agenda">Why work waits.</param>
-    /// <param name="guests">The guest keys, by which people are known.</param>
+    /// <param name="accounts">The accounts, by which people are known.</param>
     /// <param name="events">Where changes are told.</param>
     /// <param name="time">The clock.</param>
-    public ChangeBoard(IWorkspaceManager workspaces, IPromptService prompts, ISavedInputs savedInputs, IWorkspaceActivity activity, IAgendaService agenda, IGuestKeys guests, IEventHub events, TimeProvider time)
+    public ChangeBoard(IWorkspaceManager workspaces, IPromptService prompts, ISavedInputs savedInputs, IWorkspaceActivity activity, IAgendaService agenda, IAccounts accounts, IEventHub events, TimeProvider time)
     {
         this.workspaces = workspaces;
         this.prompts = prompts;
         this.savedInputs = savedInputs;
         this.activity = activity;
         this.agenda = agenda;
-        this.guests = guests;
+        this.accounts = accounts;
         this.events = events;
         this.time = time;
         events.Subscribe(Heard);
@@ -256,7 +244,7 @@ internal sealed class ChangeBoard : IChangeBoard
 
     private readonly IAgendaService agenda;
 
-    private readonly IGuestKeys guests;
+    private readonly IAccounts accounts;
 
     private readonly IEventHub events;
 
@@ -289,7 +277,10 @@ internal sealed class ChangeBoard : IChangeBoard
 
     private readonly int maxReporterPrompt = 20_000;
 
-    private readonly int maxName = 40;
+    private readonly string anonymous = "Anonymous";
+
+    // How many symbols tell apart those without an account.
+    private readonly uint looks = 120;
 
     private readonly int maxChanges = 2000;
 
@@ -364,11 +355,12 @@ internal sealed class ChangeBoard : IChangeBoard
     }
 
     /// <inheritdoc />
-    public async Task<GuestGrant> Welcome(Guid workspaceId, string? name, string? visitor, CancellationToken cancellation)
+    public async Task<GuestGrant> Welcome(Guid workspaceId, string? visitor, CancellationToken cancellation)
     {
-        string refused = "This workspace is not open to the public.";
+        string refused = "This workspace needs an account.";
+        AnonymousAccess access = accounts.Settings(workspaceId).Anonymous;
 
-        if (!IsPublic(workspaceId))
+        if (access == AnonymousAccess.Disallowed || visitor is null || visitor.Length is < 16 or > 200)
         {
             throw new RequestException(refused);
         }
@@ -382,20 +374,13 @@ internal sealed class ChangeBoard : IChangeBoard
             throw new RequestException(refused);
         }
 
-        string trimmed = name?.Trim() ?? string.Empty;
-
-        if (trimmed.Length == 0 || trimmed.Length > maxName || trimmed.Any(letter => letter is '<' or '>' || char.IsControl(letter)))
-        {
-            throw new RequestException($"Enter a name of up to {maxName} characters.");
-        }
-
-        if (visitor is null || visitor.Length is < 16 or > 200)
-        {
-            throw new RequestException(refused);
-        }
-
-        return new GuestGrant(Guid.Empty, workspaceId, trimmed, string.Empty, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(visitor))));
+        // Told apart per workspace, so that nobody is followed from one to another.
+        string known = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{workspaceId:N} {visitor}")));
+        return new GuestGrant(Guid.Empty, workspaceId, anonymous, string.Empty, known) { CanWrite = access == AnonymousAccess.Create };
     }
+
+    /// <inheritdoc />
+    public int Look(string visitor) => (int)(Convert.ToUInt32(visitor[..Math.Min(visitor.Length, 6)], 16) % looks);
 
     /// <inheritdoc />
     public IDisposable? Admit(Guid workspaceId, IPAddress? address, Action drop)
@@ -404,7 +389,7 @@ internal sealed class ChangeBoard : IChangeBoard
 
         lock (gate)
         {
-            if (!boards.TryGetValue(workspaceId, out StoredBoard? board) || !board.IsPublic)
+            if (accounts.Settings(workspaceId).Anonymous == AnonymousAccess.Disallowed)
             {
                 return null;
             }
@@ -435,36 +420,19 @@ internal sealed class ChangeBoard : IChangeBoard
     }
 
     /// <inheritdoc />
-    public async Task SetPublic(Guid workspaceId, bool enabled, CancellationToken cancellation)
+    public void DropAnonymous(Guid workspaceId)
     {
-        if (enabled)
-        {
-            await Main(workspaceId, cancellation);
-        }
-
         List<Action> drops = [];
 
         lock (gate)
         {
-            Board(workspaceId).IsPublic = enabled;
-
-            if (!enabled && visitors.Remove(workspaceId, out List<(IPAddress? Address, Action Drop)>? connected))
+            if (visitors.Remove(workspaceId, out List<(IPAddress? Address, Action Drop)>? connected))
             {
                 drops.AddRange(connected.Select(entry => entry.Drop));
             }
         }
 
-        Changed(workspaceId, null);
         Drop(drops);
-    }
-
-    /// <inheritdoc />
-    public async Task Reconsider(Guid workspaceId, CancellationToken cancellation)
-    {
-        if (IsPublic(workspaceId) && (await workspaces.Get(workspaceId, cancellation)).Tracking != TrackingMode.Managed)
-        {
-            await SetPublic(workspaceId, false, cancellation);
-        }
     }
 
     /// <inheritdoc />
@@ -473,13 +441,10 @@ internal sealed class ChangeBoard : IChangeBoard
         WorkspaceInfo main = await Main(workspaceId, cancellation);
         Sync(workspaceId);
         List<StoredChange> changes;
-        bool isPublic;
 
         lock (gate)
         {
-            StoredBoard board = Board(workspaceId);
-            changes = [.. board.Changes.OrderByDescending(change => change.CreatedAt)];
-            isPublic = board.IsPublic;
+            changes = [.. Board(workspaceId).Changes.OrderByDescending(change => change.CreatedAt)];
         }
 
         List<ChangeSummary> summaries = [];
@@ -489,7 +454,7 @@ internal sealed class ChangeBoard : IChangeBoard
             summaries.Add(await Summarize(change, cancellation));
         }
 
-        return new TrackerBoard { Name = main.Name, LinkName = main.LinkName, Changes = summaries, IsPublic = isPublic };
+        return new TrackerBoard { Name = main.Name, LinkName = main.LinkName, Changes = summaries };
     }
 
     /// <inheritdoc />
@@ -521,7 +486,7 @@ internal sealed class ChangeBoard : IChangeBoard
                 Error = error,
                 IsLocked = change.IsLocked,
                 Comments = [.. change.Comments.Select(comment => new ChangeComment { Id = comment.Id, Author = Present(comment.Author), Text = comment.Text, Time = comment.Time })],
-                Work = work,
+                Work = [.. work.Select(entry => entry.Role == MessageRole.User ? entry with { Sender = Sender(workspaceId, entry.Sender) } : entry)],
                 Prompts = [.. change.Prompts.Where(prompt => !prompt.IsSending).Select(prompt => new PreparedPrompt
                 {
                     Id = prompt.Id,
@@ -678,9 +643,9 @@ internal sealed class ChangeBoard : IChangeBoard
                 throw new RequestException($"The prompt can be at most {most} characters.");
             }
 
-            if (actor.Visitor is not null)
+            if (actor.Level < GuestLevel.Developer)
             {
-                Count($"edit:{actor.Address}", editsPerAddress);
+                Count($"edit:{Source(actor)}", editsPerAddress);
             }
 
             prompt.Text = edited;
@@ -693,7 +658,8 @@ internal sealed class ChangeBoard : IChangeBoard
             }
 
             prompt.Contributors.Add(actor.Identity);
-            events.Publish(new RemoteEvent { Kind = RemoteEventKind.PreparedPromptEdited, WorkspaceId = workspaceId, ChangeId = changeId, PromptId = promptId, Revision = prompt.Revision, Splice = restated, EditId = editId, Editor = actor.Name, EditorTag = Present(new StoredPerson(actor.Identity, actor.Name)).Tag });
+            ChangePerson editor = Present(new StoredPerson(actor.Identity, actor.Name));
+            events.Publish(new RemoteEvent { Kind = RemoteEventKind.PreparedPromptEdited, WorkspaceId = workspaceId, ChangeId = changeId, PromptId = promptId, Revision = prompt.Revision, Splice = restated, EditId = editId, Editor = Marked(editor), EditorLook = editor.Look });
             return change;
         });
 
@@ -726,15 +692,15 @@ internal sealed class ChangeBoard : IChangeBoard
         Locked(workspaceId, changeId, change =>
         {
             RequireUnmerged(change);
-            ChangeCollaborator someone = Collaborators(change).FirstOrDefault(entry => entry.Id == collaborator) ?? throw new RequestException("Only the reporter and guest key holders who commented can be given access.");
+            ChangeCollaborator someone = Collaborators(change).FirstOrDefault(entry => entry.Id == collaborator) ?? throw new RequestException("Only the reporter and accounts that commented can be given access.");
             StoredPrompt? prompt = promptId is { } wanted ? Prompt(change, wanted) : null;
             bool reported = change.Reporter.Identity == collaborator;
 
-            if (someone.IsPublic)
+            if (someone.IsAnonymous)
             {
                 if (prompt is not { IsFirst: true })
                 {
-                    throw new RequestException("Someone who came through public access cannot be given more.");
+                    throw new RequestException("Someone without an account cannot be given more.");
                 }
 
                 change.IsReporterRevoked = !enabled;
@@ -919,17 +885,11 @@ internal sealed class ChangeBoard : IChangeBoard
     public void Forget(Guid workspaceId)
     {
         List<Guid> changes;
-        List<Action> drops = [];
 
         lock (gate)
         {
             changes = boards.Remove(workspaceId, out StoredBoard? board) ? [.. board.Changes.Select(change => change.Id)] : [];
             unwritten.Remove(workspaceId);
-
-            if (visitors.Remove(workspaceId, out List<(IPAddress? Address, Action Drop)>? connected))
-            {
-                drops.AddRange(connected.Select(entry => entry.Drop));
-            }
         }
 
         foreach (Guid change in changes)
@@ -942,16 +902,7 @@ internal sealed class ChangeBoard : IChangeBoard
             Delete(BoardFile(workspaceId));
         }
 
-        Drop(drops);
-    }
-
-    /// <inheritdoc />
-    public bool IsPublic(Guid workspaceId)
-    {
-        lock (gate)
-        {
-            return boards.TryGetValue(workspaceId, out StoredBoard? board) && board.IsPublic;
-        }
+        DropAnonymous(workspaceId);
     }
 
     private async Task<WorkspaceInfo> Main(Guid workspaceId, CancellationToken cancellation)
@@ -1034,8 +985,7 @@ internal sealed class ChangeBoard : IChangeBoard
             return new("owner", workspaces.GetOwner(workspaceId)?.Name ?? "Owner");
         }
 
-        GuestKeyInfo? key = guests.List(workspaceId).FirstOrDefault(entry => entry.Email == guest.Email);
-        return new($"k:{key?.Id ?? Guid.Empty:N}", guest.Name);
+        return new($"a:{guest.Account ?? Guid.Empty:N}", guest.Name);
     }
 
     private StoredSideSession? Side(StoredChange change) => change is { SessionId: { } session, MergedAt: null } ? workspaces.GetSide(session) : null;
@@ -1104,21 +1054,18 @@ internal sealed class ChangeBoard : IChangeBoard
 
         List<ChangeEntry> work = [.. messages
             .Where(message => !(message.IsWork || message.IsThought || message.IsCommit || message.IsNotice || message.IsPause || message.IsResume || message.IsAutoPause || message.IsAutoResume || message.IsResponse))
-            .Select(message => new ChangeEntry { Role = message.Role, Text = PromptPart.Split(message.Text).Body.Trim(), Time = message.Time, Sender = message.Role == MessageRole.User ? Named(message.Sender) : null })
+            .Select(message => new ChangeEntry { Role = message.Role, Text = PromptPart.Split(message.Text).Body.Trim(), Time = message.Time, Sender = message.Role == MessageRole.User ? message.Sender : null })
             .Where(entry => entry.Text.Length > 0)];
 
         if (withQueued)
         {
             work.AddRange((await savedInputs.List(sessionId, cancellation))
                 .Where(input => input is { IsQueued: true, IsLoop: false })
-                .Select(input => new ChangeEntry { Role = MessageRole.User, Text = PromptPart.Split(input.Text).Body.Trim(), Time = input.Time, Sender = Named(input.Sender?.Name), IsQueued = true, InputId = input.Id }));
+                .Select(input => new ChangeEntry { Role = MessageRole.User, Text = PromptPart.Split(input.Text).Body.Trim(), Time = input.Time, Sender = new[] { new Contributor { Guest = input.Sender } }.Label, IsQueued = true, InputId = input.Id }));
         }
 
         return work;
     }
-
-    // The owner sends without a name where git knows none.
-    private string Named(string? sender) => string.IsNullOrWhiteSpace(sender) ? "Owner" : sender;
 
     private async Task<IReadOnlyList<ChangeEntry>> Kept(Guid changeId, CancellationToken cancellation)
     {
@@ -1138,13 +1085,29 @@ internal sealed class ChangeBoard : IChangeBoard
     {
         if (person.Identity.StartsWith("v:", StringComparison.Ordinal))
         {
-            return new ChangePerson { Name = person.Name, Tag = person.Identity[2..Math.Min(person.Identity.Length, 6)].ToLowerInvariant() };
+            return new ChangePerson { Name = anonymous, Look = Look(person.Identity[2..]) };
         }
 
-        return new ChangePerson { Name = KeyOf(person.Identity) is { } key ? guests.Get(key)?.Label ?? person.Name : person.Name, IsVerified = true };
+        if (AccountOf(person.Identity) is { } id)
+        {
+            Account? account = accounts.Get(id);
+            return new ChangePerson { Name = account?.Name ?? person.Name, IsVerified = account?.IsVerified == true };
+        }
+
+        return new ChangePerson { Name = person.Name, IsVerified = person.Identity == "owner" };
     }
 
-    private Guid? KeyOf(string identity) => identity.StartsWith("k:", StringComparison.Ordinal) && Guid.TryParseExact(identity[2..], "N", out Guid key) ? key : null;
+    private string Marked(ChangePerson person) => person.IsVerified ? $"{person.Name} {SenderLabel.Checkmark}" : person.Name;
+
+    // Who sent the AI something, with a checkmark as it stands now.
+    private string Sender(Guid workspaceId, string? label)
+        // The owner sends without a name where git knows none.
+        => label is null ? Marked(new ChangePerson { Name = workspaces.GetOwner(workspaceId)?.Name ?? "Owner", IsVerified = true }) : SenderLabel.Show(label, accounts.Get, workspaces.GetOwner(workspaceId)?.Name ?? "Owner", true);
+
+    private Guid? AccountOf(string identity) => identity.StartsWith("a:", StringComparison.Ordinal) && Guid.TryParseExact(identity[2..], "N", out Guid id) ? id : null;
+
+    // Someone without an account is told apart by address when it comes to how much they write, and an account by itself.
+    private string Source(BoardActor actor) => actor.Address?.ToString() ?? actor.Identity;
 
     private Contributor? Credit(string identity)
     {
@@ -1153,7 +1116,8 @@ internal sealed class ChangeBoard : IChangeBoard
             return new Contributor();
         }
 
-        return KeyOf(identity) is { } key && guests.Person(key) is { } person ? new Contributor { Guest = person } : null;
+        // Whether the account is verified is looked at when a commit is made.
+        return AccountOf(identity) is { } id && accounts.Get(id) is { } account ? new Contributor { Guest = new GitPerson(account.Name, account.Email) { Account = id } } : null;
     }
 
     private bool CanEdit(StoredChange change, StoredPrompt prompt, BoardActor actor) => change.MergedAt is null && (actor.Level >= GuestLevel.Developer || Grants(change, prompt, actor.Identity));
@@ -1161,7 +1125,7 @@ internal sealed class ChangeBoard : IChangeBoard
     private bool Grants(StoredChange change, StoredPrompt prompt, string identity)
         => prompt.Editors.Contains(identity) || change.AllEditors.Contains(identity) || prompt.IsFirst && change.Reporter.Identity == identity && !change.IsReporterRevoked;
 
-    // Those below Developer who have a say in this change: its reporter, and holders of guest keys who commented.
+    // Those below Developer who have a say in this change: its reporter, and accounts that commented.
     private IReadOnlyList<ChangeCollaborator> Collaborators(StoredChange change)
     {
         List<ChangeCollaborator> found = [];
@@ -1169,9 +1133,9 @@ internal sealed class ChangeBoard : IChangeBoard
         foreach (StoredPerson person in change.Comments.Select(comment => comment.Author).Prepend(change.Reporter).DistinctBy(person => person.Identity))
         {
             bool reported = person.Identity == change.Reporter.Identity;
-            bool isPublic = person.Identity.StartsWith("v:", StringComparison.Ordinal);
+            bool isAnonymous = person.Identity.StartsWith("v:", StringComparison.Ordinal);
 
-            if (isPublic ? !reported : KeyOf(person.Identity) is not { } key || guests.Get(key) is not { Level: GuestLevel.Reporter })
+            if (isAnonymous ? !reported : AccountOf(person.Identity) is not { } id || accounts.Get(id) is not { Level: GuestLevel.Reporter, IsPending: false, IsDeactivated: false })
             {
                 continue;
             }
@@ -1181,7 +1145,7 @@ internal sealed class ChangeBoard : IChangeBoard
                 Id = person.Identity,
                 Person = Present(person),
                 HasAll = change.AllEditors.Contains(person.Identity),
-                IsPublic = isPublic,
+                IsAnonymous = isAnonymous,
                 OwnPromptId = reported ? change.Prompts.FirstOrDefault(prompt => prompt.IsFirst)?.Id : null
             });
         }
@@ -1210,15 +1174,16 @@ internal sealed class ChangeBoard : IChangeBoard
         Changed(workspaceId, changeId);
     }
 
+    // Anyone may make an account, so Reporters are held to the same pace as those without one.
     private void Throttle(Guid workspaceId, BoardActor actor)
     {
-        if (actor.Visitor is null)
+        if (actor.Level >= GuestLevel.Developer)
         {
             return;
         }
 
-        Count($"write:{actor.Address}", writesPerAddress);
-        Count($"public:{workspaceId:N}", writesPerWorkspace);
+        Count($"write:{Source(actor)}", writesPerAddress);
+        Count($"reporting:{workspaceId:N}", writesPerWorkspace);
     }
 
     private void Count(string bucket, int most)
@@ -1253,6 +1218,13 @@ internal sealed class ChangeBoard : IChangeBoard
 
     private void Heard(RemoteEvent heard)
     {
+        // Names and checkmarks show in the tracker.
+        if (heard.Kind == RemoteEventKind.MembersChanged)
+        {
+            events.Publish(new RemoteEvent { Kind = RemoteEventKind.TrackerChanged, WorkspaceId = heard.WorkspaceId });
+            return;
+        }
+
         if (heard.Kind == RemoteEventKind.WorkspacesChanged)
         {
             List<Guid> tracked;

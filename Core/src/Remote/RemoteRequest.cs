@@ -252,7 +252,37 @@ public sealed record RemoteRequest
     public string? CollaboratorId { get; init; }
 
     /// <summary>
-    /// Gets the level of <see cref="RemoteCommand.CreateGuestKey" />, which is <see cref="GuestLevel.Developer" /> when omitted, and of <see cref="RemoteCommand.SetGuestKeyLevel" />.
+    /// Gets the level of <see cref="RemoteCommand.SetMemberLevel" />.
     /// </summary>
     public GuestLevel? Level { get; init; }
+
+    /// <summary>
+    /// Gets the account acted on.
+    /// </summary>
+    public Guid? MemberId { get; init; }
+
+    /// <summary>
+    /// Gets the invite link acted on.
+    /// </summary>
+    public Guid? InviteId { get; init; }
+
+    /// <summary>
+    /// Gets what an invite link is to allow.
+    /// </summary>
+    public InviteSettings? Invite { get; init; }
+
+    /// <summary>
+    /// Gets who is to get in without being invited.
+    /// </summary>
+    public AccountSettings? Accounts { get; init; }
+
+    /// <summary>
+    /// Gets a new password.
+    /// </summary>
+    public string? Password { get; init; }
+
+    /// <summary>
+    /// Gets the password in use, which changing it takes.
+    /// </summary>
+    public string? CurrentPassword { get; init; }
 }

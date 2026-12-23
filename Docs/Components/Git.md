@@ -65,7 +65,7 @@ Commits say who did the work. The server keeps per session who gave it work (pro
 
 Giving work counts only if the files differ afterwards, so a question earns no credit: the content (the tree git would record) is read when the work is recorded and again when it ends or is committed. Starting a change counts either way.
 
-A guest is the name and email of its key, as they are now. The owner is the workspace's Commit Name and Commit Email, or else those of the server settings, or else what git is set to.
+A guest is the name and email of its key, as they are now, and an account its own, only while it is verified: an unverified account is left out, and another verified contributor or the owner takes its place. The owner is the workspace's Commit Name and Commit Email, or else those of the server settings, or else what git is set to.
 
 The names reach the server's own git commands as `GIT_AUTHOR_*` and `GIT_COMMITTER_*` (`CommitScope`). Commits the AI or a script makes with its own git get them from a configuration file per folder in the git directory (`auto-remote/credit`): AI and script processes inherit `GIT_CONFIG_*` variables naming an index in the data folder that includes it (in an isolated workspace, the machine's own git configuration includes it). It only exists while work may be under way or a script ran, so neither the repository's configuration nor git at the owner's own terminal changes. Git has no setting for co-authors, so with any, `core.hooksPath` points at hooks of Auto Remote that add the lines and then run the repository's own.
 

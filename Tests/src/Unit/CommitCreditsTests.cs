@@ -55,6 +55,35 @@ public sealed class CommitCreditsTests
         Credited(await credits.Automatic(id, CancellationToken.None), ada.Guest, owner, ben.Guest!);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Automatic_NamesNoUnverifiedAccountAndFallsBackToOthersElseTheOwner(bool firstVerified, bool secondVerified)
+    {
+        Mock<IAccounts> accounts = new();
+        Contributor Member(string name, bool verified)
+        {
+            Guid account = Guid.NewGuid();
+            accounts.Setup(x => x.Get(account)).Returns(new Account(account, id, name, $"{name}@example.com", GuestLevel.Developer, false, false, verified));
+            return new() { Guest = new(name, $"{name}@example.com") { Account = account } };
+        }
+
+        Contributor first = Member("Cyd", firstVerified);
+        Contributor second = Member("Dee", secondVerified);
+        CommitCredits strict = new(workspaces.Object, git.Object, Mock.Of<IEventHub>(), new CommitScope(_ => null), () => server, agents.Object, accounts.Object);
+        await strict.Record(id, first);
+        await strict.Record(id, second);
+        await strict.SetMerger(id, first);
+
+        CommitSignature signature = await strict.Automatic(id, CancellationToken.None);
+
+        GitPerson expected = firstVerified ? first.Guest! : secondVerified ? second.Guest! : owner!;
+        Assert.Equal((expected.Name, expected.Email), (signature.Author!.Name, signature.Author.Email));
+        Assert.Equal(firstVerified ? "Cyd" : "Boss", signature.Committer!.Name);
+        Assert.Empty(signature.CoAuthors);
+    }
+
     [Fact]
     public async Task Automatic_NamesWhoAskedForTheMergeAsCommitter()
     {

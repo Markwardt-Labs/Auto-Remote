@@ -494,7 +494,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
 
                 Resources.IsSectionShown = value?.ShowSettings ?? false;
 
-                if (value is { Settings.HasSessionSettings: false } && SettingsTabs.Selected == "Guests")
+                if (value is { Settings.HasGuests: false } && SettingsTabs.Selected == "Guests")
                 {
                     SettingsTabs.Selected = "General";
                 }

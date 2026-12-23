@@ -63,56 +63,16 @@ public sealed class GuestKeysTests : IDisposable
     }
 
     [Fact]
-    public async Task ALevelIsKeptAcrossRestartsAndARevokedKeyIsAReporterWithNoSay()
+    public async Task AKeyKeptFromWhenKeysHadLevelsIsRevokedIfItCouldOnlyReport()
     {
-        GuestKeys keys = await Opened();
-        (GuestKeyInfo info, _) = await keys.Create(workspace, "Ada", "guest@example.com", null, CancellationToken.None);
-
-        Assert.Equal(GuestLevel.Developer, info.Level);
-        Assert.True(await keys.SetLevel(workspace, info.Id, GuestLevel.Manager, CancellationToken.None));
-        Assert.False(await keys.SetLevel(Guid.NewGuid(), info.Id, GuestLevel.Reporter, CancellationToken.None));
-
-        GuestKeyInfo kept = (await Opened()).Get(info.Id)!;
-        Assert.Equal(GuestLevel.Manager, kept.Level);
-
-        await keys.Revoke(workspace, info.Id, CancellationToken.None);
-        Assert.Null(keys.Get(info.Id));
-        Assert.Equal(GuestLevel.Reporter, keys.Level(info.Id));
-        Assert.Equal(GuestLevel.Reporter, keys.Level(Guid.NewGuid()));
-    }
-
-    [Theory]
-    [InlineData("\"level\": \"Publisher\", \"canInvite\": true", GuestLevel.Manager)]
-    [InlineData("\"level\": \"Publisher\", \"canInvite\": false", GuestLevel.Developer)]
-    [InlineData("\"level\": \"Publisher\"", GuestLevel.Developer)]
-    [InlineData("\"level\": \"Developer\", \"canInvite\": true", GuestLevel.Developer)]
-    [InlineData("\"level\": \"Admin\", \"canInvite\": false", GuestLevel.Admin)]
-    [InlineData("\"canMerge\": true", GuestLevel.Developer)]
-    public async Task AKeyKeptFromBeforeManagersGetsTheLevelThatHasWhatItHad(string stored, GuestLevel level)
-    {
-        Guid id = Guid.NewGuid();
-        await File.WriteAllTextAsync(temp.Combine("guestkeys.json"), $$"""[{ "id": "{{id}}", "workspaceId": "{{workspace}}", "label": "Ada", {{stored}} }]""");
+        Guid reporter = Guid.NewGuid();
+        Guid developer = Guid.NewGuid();
+        await File.WriteAllTextAsync(temp.Combine("guestkeys.json"), $$"""[{ "id": "{{reporter}}", "workspaceId": "{{workspace}}", "label": "Rae", "level": "Reporter" }, { "id": "{{developer}}", "workspaceId": "{{workspace}}", "label": "Dev", "level": "Developer" }]""");
 
         GuestKeys opened = await Opened();
 
-        Assert.Equal(level, opened.Level(id));
-        await opened.Update(workspace, id, "Ada", "ada@example.com", CancellationToken.None);
-        Assert.Equal(level, (await Opened()).Level(id));
-    }
-
-    [Fact]
-    public async Task RevokingAKeyCanTakeTheKeysItMadeWithIt()
-    {
-        GuestKeys keys = await Opened();
-        (GuestKeyInfo lead, _) = await keys.Create(workspace, "Lead", "lead@example.com", null, CancellationToken.None, GuestLevel.Manager);
-        (GuestKeyInfo made, _) = await keys.Create(workspace, "Made", "made@example.com", null, CancellationToken.None, GuestLevel.Developer, lead.Id);
-        (GuestKeyInfo further, _) = await keys.Create(workspace, "Further", "further@example.com", null, CancellationToken.None, GuestLevel.Reporter, made.Id);
-        (GuestKeyInfo apart, _) = await keys.Create(workspace, "Apart", "apart@example.com", null, CancellationToken.None);
-
-        await keys.Revoke(workspace, lead.Id, CancellationToken.None, true);
-
-        Assert.Equal([apart.Id], keys.List(workspace).Where(key => !key.IsRevoked).Select(key => key.Id));
-        Assert.Equal(made.Id, keys.List(workspace).Single(key => key.Id == further.Id).CreatedBy);
+        Assert.Null(opened.Get(reporter));
+        Assert.NotNull(opened.Get(developer));
     }
 
     [Fact]

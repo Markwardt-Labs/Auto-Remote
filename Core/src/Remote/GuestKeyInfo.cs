@@ -54,14 +54,4 @@ public sealed record GuestKeyInfo
     /// Gets how many guests are connected with the key now.
     /// </summary>
     public int Connections { get; init; }
-
-    /// <summary>
-    /// Gets what the key allows in a workspace tracked in managed mode.
-    /// </summary>
-    public GuestLevel Level { get; init; } = GuestLevel.Developer;
-
-    /// <summary>
-    /// Gets the key whose holder made this one, or <see langword="null" /> for the owner's.
-    /// </summary>
-    public Guid? CreatedBy { get; init; }
 }

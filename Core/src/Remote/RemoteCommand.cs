@@ -617,17 +617,72 @@ public enum RemoteCommand
     DeleteChange,
 
     /// <summary>
-    /// Lets anyone with the link into the tracker of a workspace, or no longer, as <c>enabled</c> says; owner only.
-    /// </summary>
-    SetPublicAccess,
-
-    /// <summary>
-    /// Gives the guest key <c>keyId</c> the level <c>level</c>.
-    /// </summary>
-    SetGuestKeyLevel,
-
-    /// <summary>
     /// Changes the name a workspace is opened by in the addresses of the web client to <c>name</c>; owner only.
     /// </summary>
-    SetLinkName
+    SetLinkName,
+
+    /// <summary>
+    /// Lists the accounts, invite links and access settings of a workspace; Manager and up.
+    /// </summary>
+    ListMembers,
+
+    /// <summary>
+    /// Gives the account <c>memberId</c> the level <c>level</c>, which must be below one's own.
+    /// </summary>
+    SetMemberLevel,
+
+    /// <summary>
+    /// Marks the account <c>memberId</c> verified or not, as <c>enabled</c> says.
+    /// </summary>
+    SetMemberVerified,
+
+    /// <summary>
+    /// Lets the waiting account <c>memberId</c> be used, and marks it verified when <c>enabled</c> is set.
+    /// </summary>
+    ApproveMember,
+
+    /// <summary>
+    /// Deactivates the account <c>memberId</c> or lets it be used again, as <c>enabled</c> says.
+    /// </summary>
+    SetMemberActive,
+
+    /// <summary>
+    /// Deletes the account <c>memberId</c>.
+    /// </summary>
+    DeleteMember,
+
+    /// <summary>
+    /// Makes a link that sets a new password for the account <c>memberId</c>.
+    /// </summary>
+    CreatePasswordReset,
+
+    /// <summary>
+    /// Makes an invite link as <c>invite</c> says.
+    /// </summary>
+    CreateInvite,
+
+    /// <summary>
+    /// Changes the invite link <c>inviteId</c> as <c>invite</c> says.
+    /// </summary>
+    UpdateInvite,
+
+    /// <summary>
+    /// Ends the invite link <c>inviteId</c>.
+    /// </summary>
+    RevokeInvite,
+
+    /// <summary>
+    /// Changes who gets in without being invited, as <c>accounts</c> says; Admin and up.
+    /// </summary>
+    SetAccountSettings,
+
+    /// <summary>
+    /// Changes one's own name, email and, when <c>password</c> is given with <c>currentPassword</c>, password.
+    /// </summary>
+    UpdateProfile,
+
+    /// <summary>
+    /// Ends the session the connection signed in with.
+    /// </summary>
+    SignOut
 }

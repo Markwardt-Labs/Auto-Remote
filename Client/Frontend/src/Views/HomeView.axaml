@@ -1028,7 +1028,7 @@
               <local:TouchButton Content="General" Command="{Binding SelectCommand}" CommandParameter="General" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=General}" />
               <local:TouchButton Content="Access" Command="{Binding SelectCommand}" CommandParameter="Access" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Access}" />
               <local:TouchButton Content="Prompts" Command="{Binding SelectCommand}" CommandParameter="Prompts" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}" />
-              <local:TouchButton Content="Guests" Command="{Binding SelectCommand}" CommandParameter="Guests" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Guests}" IsVisible="{Binding #SettingsPanel.DataContext.Settings.HasSessionSettings, FallbackValue=False}" />
+              <local:TouchButton Content="Guests" Command="{Binding SelectCommand}" CommandParameter="Guests" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Guests}" IsVisible="{Binding #SettingsPanel.DataContext.Settings.HasGuests, FallbackValue=False}" />
               <local:TouchButton Content="Status" Command="{Binding SelectCommand}" CommandParameter="Status" Classes="tab" Classes.alert="{Binding #SettingsPanel.DataContext.Errors.IsShown, FallbackValue=False}" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Status}" />
             </UniformGrid>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -1195,7 +1195,7 @@
                   <local:SavedPromptListView DataContext="{Binding SavedPrompts}" />
                 </StackPanel>
               </StackPanel>
-              <Panel IsVisible="{Binding HasSessionSettings}">
+              <Panel IsVisible="{Binding HasGuests}">
                 <StackPanel Name="GuestsSettings" Spacing="8" IsVisible="{Binding $parent[UserControl].DataContext.SettingsTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Guests}">
                   <StackPanel Spacing="8" DataContext="{Binding $parent[ScrollViewer].DataContext.GuestKeys}">
                     <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />

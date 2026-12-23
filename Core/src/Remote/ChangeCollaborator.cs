@@ -21,9 +21,9 @@ public sealed record ChangeCollaborator
     public bool HasAll { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether they came through public access, so that nothing can be given to them beyond what reporting the change gave.
+    /// Gets a value indicating whether they reported without an account, so that nothing can be given to them beyond what reporting the change gave.
     /// </summary>
-    public bool IsPublic { get; init; }
+    public bool IsAnonymous { get; init; }
 
     /// <summary>
     /// Gets the identifier of the prepared prompt that reporting the change lets them edit, or <see langword="null" />.

@@ -16,8 +16,8 @@ The server reads one JSON file at startup (the path passed as the first argument
 | `dotnetCommand` | `dotnet` | .NET executable that runs scripts and tasks with `run --file`; only needed for scripts. |
 | `certificateFile` | none | PFX certificate presented to clients, sent with the other certificates of the file as its chain. |
 | `certificatePassword` | none | Password of the PFX certificate, if it has one. |
-| `publicAddress` | none | Address guests reach the server at (`host` or `host:port`), named in the invitations of new guest keys and in the web links the owner copies, in place of the address they connected with. Without a port it is `port`, or 443 when written as `https://host`. |
-| `guestKeysWithoutIsolation` | `false` | Opt-out of requiring isolation for guest keys: when on, keys may be created for a workspace that is not isolated (a guest then runs commands as the server's user) after the client confirms a warning. |
+| `publicAddress` | none | Address guests reach the server at (`host` or `host:port`), named in the invitations of new guest keys and in the web, invite and password links the owner copies, in place of the address they connected with. Without a port it is `port`, or 443 when written as `https://host`. |
+| `guestKeysWithoutIsolation` | `false` | Opt-out of requiring isolation for others who run commands: when on, guest keys may be created, and accounts raised above Reporter, for a workspace that is not isolated (they then run commands as the server's user) after the client confirms a warning. |
 | `incusCommand` | `incus` | Command that runs Incus for isolated workspaces. |
 | `isolation` | `images:ubuntu/24.04`, 4 CPUs, 8GiB memory, 40GiB disk, bridge `armbr0` (`10.77.0.1/24`) | How an isolated workspace's virtual machine is made: `image`, `cpus`, `memory`, `disk`, `bridge`, `bridgeAddress`. |
 | `localUsers` | not set | Accounts a desktop client on the same machine may get the port and key from, for its local connect button: not set allows every regular user account, `[]` turns it off, a list of account names allows exactly those. |

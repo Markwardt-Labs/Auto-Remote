@@ -4,7 +4,7 @@ public sealed class ChangeBoardTests
 {
     private readonly Mock<IWorkspaceManager> workspaces = new();
 
-    private readonly Mock<IGuestKeys> guests = new();
+    private readonly Mock<IAccounts> accounts = new();
 
     private readonly Mock<IPromptService> prompts = new();
 
@@ -14,9 +14,11 @@ public sealed class ChangeBoardTests
 
     private readonly Guid workspace = Guid.NewGuid();
 
-    private readonly Guid key = Guid.NewGuid();
+    private readonly Guid holder = Guid.NewGuid();
 
     private readonly BoardActor owner = new(GuestLevel.Admin, "Owner");
+
+    private AnonymousAccess anonymous = AnonymousAccess.Create;
 
     private readonly ChangeBoard board;
 
@@ -24,15 +26,18 @@ public sealed class ChangeBoardTests
     {
         workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Managed });
         workspaces.Setup(x => x.Sides(workspace)).Returns([]);
-        guests.Setup(x => x.Get(key)).Returns(new GuestKeyInfo { Id = key, WorkspaceId = workspace, Label = "Rae", CreatedAt = time.GetUtcNow(), Level = GuestLevel.Reporter });
+        accounts.Setup(x => x.Settings(workspace)).Returns(() => new AccountSettings { Anonymous = anonymous });
+        accounts.Setup(x => x.Get(holder)).Returns(() => Rae);
         Mock<IEventHub> hub = new();
         hub.Setup(x => x.Publish(It.IsAny<RemoteEvent>())).Callback<RemoteEvent>(events.Add);
-        board = new ChangeBoard(workspaces.Object, prompts.Object, Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), Mock.Of<IAgendaService>(), guests.Object, hub.Object, time);
+        board = new ChangeBoard(workspaces.Object, prompts.Object, Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), Mock.Of<IAgendaService>(), accounts.Object, hub.Object, time);
     }
 
-    private BoardActor Visitor(string name = "Sam", string address = "10.0.0.1") => new(GuestLevel.Reporter, name, null, $"{name}0123456789abcdef", IPAddress.Parse(address));
+    private Account Rae => new(holder, workspace, "Rae", "rae@example.com", GuestLevel.Reporter, false, false, true);
 
-    private BoardActor Holder() => new(GuestLevel.Reporter, "Rae", key);
+    private BoardActor Visitor(string secret = "abcdef", string address = "10.0.0.1") => new(GuestLevel.Reporter, "Anonymous", null, secret, IPAddress.Parse(address));
+
+    private BoardActor Holder() => new(GuestLevel.Reporter, "Rae", holder);
 
     private StoredSideSession Side(string title) => new() { ParentId = workspace, Name = "change", Service = AiService.ClaudeCode, State = SideSessionState.Ready, StartedFrom = SideSessionStart.Files, Root = "/sessions", Folder = "/sessions/change", Title = title };
 
@@ -43,27 +48,36 @@ public sealed class ChangeBoardTests
     private Task Edit(Guid change, Guid prompt, int revision, int start, int length, string text, BoardActor? actor = null)
         => board.Edit(workspace, change, prompt, revision, new TextSplice { Start = start, Length = length, Text = text }, "edit", actor ?? owner, CancellationToken.None);
 
-    [Fact]
-    public async Task Welcome_AdmitsTheNamedPublicOnlyWhileTheWorkspaceIsOpenToIt()
+    [Theory]
+    [InlineData(AnonymousAccess.View, false)]
+    [InlineData(AnonymousAccess.Create, true)]
+    public async Task Welcome_TakesSomeoneWithoutAnAccountAsAnonymousAndSaysWhetherTheyMayWrite(AnonymousAccess access, bool canWrite)
     {
-        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, "Sam", "0123456789abcdef", CancellationToken.None));
-        await board.SetPublic(workspace, true, CancellationToken.None);
+        anonymous = access;
 
-        GuestGrant grant = await board.Welcome(workspace, " Sam ", "0123456789abcdef", CancellationToken.None);
+        GuestGrant grant = await board.Welcome(workspace, "0123456789abcdef", CancellationToken.None);
 
-        Assert.Equal(("Sam", workspace, Guid.Empty), (grant.Label, grant.WorkspaceId, grant.KeyId));
+        Assert.Equal(("Anonymous", workspace, Guid.Empty, canWrite), (grant.Label, grant.WorkspaceId, grant.KeyId, grant.CanWrite));
         Assert.NotEqual("0123456789abcdef", grant.Visitor);
+        Assert.InRange(board.Look(grant.Visitor!), 0, 119);
+        Assert.Equal(grant.Visitor, (await board.Welcome(workspace, "0123456789abcdef", CancellationToken.None)).Visitor);
+        Assert.NotEqual(grant.Visitor, (await board.Welcome(workspace, "fedcba9876543210", CancellationToken.None)).Visitor);
+    }
 
-        foreach ((string? name, string? visitor) in ((string?, string?)[])[(null, "0123456789abcdef"), ("  ", "0123456789abcdef"), (new string('a', 41), "0123456789abcdef"), ("<b>", "0123456789abcdef"), ("Sam", null), ("Sam", "short")])
-        {
-            await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, name, visitor, CancellationToken.None));
-        }
+    [Theory]
+    [InlineData(AnonymousAccess.Disallowed, "0123456789abcdef")]
+    [InlineData(AnonymousAccess.Create, null)]
+    [InlineData(AnonymousAccess.Create, "short")]
+    public async Task Welcome_RefusesWhereAnAccountIsNeededOrTheSecretIsNoUse(AnonymousAccess access, string? secret)
+    {
+        anonymous = access;
+
+        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, secret, CancellationToken.None));
     }
 
     [Fact]
-    public async Task Admit_BoundsTheVisitorsOfOneAddressAndSetPublicDropsThem()
+    public void Admit_BoundsTheVisitorsOfOneAddressAndDropAnonymousDropsThem()
     {
-        await board.SetPublic(workspace, true, CancellationToken.None);
         int dropped = 0;
         IPAddress address = IPAddress.Parse("10.0.0.1");
         List<IDisposable?> admitted = [.. Enumerable.Range(0, 10).Select(_ => board.Admit(workspace, address, () => dropped++))];
@@ -73,24 +87,26 @@ public sealed class ChangeBoardTests
         admitted[0]!.Dispose();
         Assert.NotNull(board.Admit(workspace, address, () => dropped++));
 
-        await board.SetPublic(workspace, false, CancellationToken.None);
+        board.DropAnonymous(workspace);
+        anonymous = AnonymousAccess.Disallowed;
 
         Assert.Equal(10, dropped);
         Assert.Null(board.Admit(workspace, address, () => { }));
     }
 
     [Fact]
-    public async Task Create_ListsTheChangeWithItsFirstPreparedPromptAndTellsNamesApart()
+    public async Task Create_ListsTheChangeWithItsFirstPreparedPromptAndNamesNobodyWithoutAnAccount()
     {
         Guid mine = await Report(Visitor(), text: "one\r\ntwo");
 
         ChangeDetail detail = await Read(mine);
 
-        Assert.Equal((ChangeStatus.Open, "Fix it", "Sam", false), (detail.Summary.Status, detail.Summary.Title, detail.Summary.Reporter.Name, detail.Summary.Reporter.IsVerified));
-        Assert.Equal(4, detail.Summary.Reporter.Tag!.Length);
+        Assert.Equal((ChangeStatus.Open, "Fix it", "Anonymous", false), (detail.Summary.Status, detail.Summary.Title, detail.Summary.Reporter.Name, detail.Summary.Reporter.IsVerified));
+        Assert.NotNull(detail.Summary.Reporter.Look);
         Assert.Equal("one\ntwo", Assert.Single(detail.Prompts).Text);
         Assert.Contains(events, heard => heard.Kind == RemoteEventKind.TrackerChanged && heard.ChangeId == mine);
-        Assert.True((await Read(await Report(Holder()))).Summary.Reporter.IsVerified);
+        ChangePerson rae = (await Read(await Report(Holder()))).Summary.Reporter;
+        Assert.Equal(("Rae", true, null), (rae.Name, rae.IsVerified, rae.Look));
     }
 
     [Theory]
@@ -101,15 +117,17 @@ public sealed class ChangeBoardTests
         => await Assert.ThrowsAsync<RequestException>(() => Report(Holder(), title, text ?? new string('a', 20_001)));
 
     [Fact]
-    public async Task ThePublicIsSlowedDownWhileOthersAreNot()
+    public async Task VisitorsAndReportersAreSlowedDownWhileDevelopersAreNot()
     {
         for (int count = 0; count < 10; count++)
         {
             await Report(Visitor());
+            await Report(Holder());
         }
 
         await Assert.ThrowsAsync<RequestException>(() => Report(Visitor()));
-        await Report(Holder());
+        await Assert.ThrowsAsync<RequestException>(() => Report(Holder()));
+        await Report(Holder() with { Level = GuestLevel.Developer });
 
         time.Advance(TimeSpan.FromMinutes(1));
 
@@ -128,7 +146,8 @@ public sealed class ChangeBoardTests
         ChangeDetail detail = await Read(change);
         Assert.Equal(("Oh, hello world!", 2), (detail.Prompts[0].Text, detail.Prompts[0].Revision));
         RemoteEvent heard = events.Last(entry => entry.Kind == RemoteEventKind.PreparedPromptEdited);
-        Assert.Equal((2, 15, "Sam", "edit"), (heard.Revision, heard.Splice!.Start, heard.Editor, heard.EditId));
+        Assert.Equal((2, 15, "Anonymous", "edit"), (heard.Revision, heard.Splice!.Start, heard.Editor, heard.EditId));
+        Assert.NotNull(heard.EditorLook);
     }
 
     [Fact]
@@ -152,7 +171,7 @@ public sealed class ChangeBoardTests
         Assert.Equal([true, false], (await Read(change, Holder())).Prompts.Select(prompt => prompt.CanEdit));
 
         ChangeCollaborator someone = Assert.Single((await Read(change)).Collaborators);
-        Assert.Equal((false, false), (someone.IsPublic, someone.HasAll));
+        Assert.Equal((false, false), (someone.IsAnonymous, someone.HasAll));
         await board.SetAccess(workspace, change, null, someone.Id, true, CancellationToken.None);
         Assert.All((await Read(change, Holder())).Prompts, prompt => Assert.True(prompt.CanEdit));
 
@@ -161,14 +180,14 @@ public sealed class ChangeBoardTests
     }
 
     [Fact]
-    public async Task APublicReporterCanBeLimitedButNotGivenMore()
+    public async Task AReporterWithoutAnAccountCanBeLimitedButNotGivenMore()
     {
         Guid change = await Report(Visitor());
         await board.AddPrompt(workspace, change, CancellationToken.None);
         ChangeDetail detail = await Read(change);
         ChangeCollaborator someone = Assert.Single(detail.Collaborators);
 
-        Assert.True(someone.IsPublic);
+        Assert.True(someone.IsAnonymous);
         await Assert.ThrowsAsync<RequestException>(() => board.SetAccess(workspace, change, null, someone.Id, true, CancellationToken.None));
         await Assert.ThrowsAsync<RequestException>(() => board.SetAccess(workspace, change, detail.Prompts[1].Id, someone.Id, true, CancellationToken.None));
 
@@ -177,13 +196,48 @@ public sealed class ChangeBoardTests
     }
 
     [Fact]
-    public async Task ACommenterFromThePublicIsNotACollaborator()
+    public async Task ACommenterWithoutAnAccountIsNotACollaborator()
     {
         Guid change = await Report(owner);
         await board.Comment(workspace, change, "hi", Visitor(), CancellationToken.None);
 
         Assert.Empty((await Read(change)).Collaborators);
         await Assert.ThrowsAsync<RequestException>(() => board.SetAccess(workspace, change, null, Visitor().Identity, true, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(GuestLevel.Reporter, false, true)]
+    [InlineData(GuestLevel.Developer, false, false)]
+    [InlineData(GuestLevel.Reporter, true, false)]
+    public async Task ACommentingAccountIsACollaboratorWhileItIsAUsableReporter(GuestLevel level, bool pending, bool listed)
+    {
+        accounts.Setup(x => x.Get(holder)).Returns(Rae with { Level = level, IsPending = pending });
+        Guid change = await Report(owner);
+        await board.Comment(workspace, change, "hi", Holder(), CancellationToken.None);
+
+        Assert.Equal(listed, (await Read(change)).Collaborators.Count == 1);
+    }
+
+    [Fact]
+    public async Task PeopleAreShownAsTheirAccountsAreNow()
+    {
+        Guid change = await Report(Holder());
+        accounts.Setup(x => x.Get(holder)).Returns(Rae with { Name = "Rae Park", IsVerified = false });
+
+        ChangePerson reporter = (await Read(change)).Summary.Reporter;
+
+        Assert.Equal(("Rae Park", false), (reporter.Name, reporter.IsVerified));
+    }
+
+    [Fact]
+    public async Task Take_CreditsAnAccountAsItself()
+    {
+        Guid change = await Report(Holder());
+
+        PreparedSend send = await board.Take(workspace, change, (await Read(change)).Prompts[0].Id, 0, CancellationToken.None);
+
+        GitPerson credited = Assert.Single(send.Contributors).Guest!;
+        Assert.Equal(("Rae", "rae@example.com", holder), (credited.Name, credited.Email, credited.Account));
     }
 
     [Fact]
@@ -233,7 +287,7 @@ public sealed class ChangeBoardTests
         workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Full });
 
         await Assert.ThrowsAsync<RequestException>(() => board.List(workspace, CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => board.SetPublic(workspace, true, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, "0123456789abcdef", CancellationToken.None));
     }
 
     [Fact]

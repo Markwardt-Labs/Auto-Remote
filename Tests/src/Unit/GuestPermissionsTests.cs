@@ -11,7 +11,7 @@ public sealed class GuestPermissionsTests
     {
         foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>())
         {
-            int decisions = new[] { permissions.Reporting.Contains(command), permissions.Scoped.Contains(command), permissions.Administering.Contains(command), permissions.Inviting.Contains(command), permissions.Unscoped.Contains(command), permissions.Denied.Contains(command) }.Count(decided => decided);
+            int decisions = new[] { permissions.Reporting.Contains(command), permissions.Scoped.Contains(command), permissions.Administering.Contains(command), permissions.Managing.Contains(command), permissions.Profile.Contains(command), permissions.Unscoped.Contains(command), permissions.Denied.Contains(command) }.Count(decided => decided);
 
             Assert.True(decisions == 1, $"{command} has {decisions} decisions in the guest permission table; every command needs exactly one.");
         }
@@ -190,7 +190,7 @@ public sealed class GuestPermissionsTests
     [Fact]
     public void AReporterMayDoNothingButReport()
     {
-        foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>().Where(command => !permissions.Reporting.Contains(command)))
+        foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>().Where(command => !permissions.Reporting.Contains(command) && !permissions.Profile.Contains(command)))
         {
             Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(GuestLevel.Reporter, true)));
         }
@@ -199,7 +199,8 @@ public sealed class GuestPermissionsTests
     [Theory]
     [InlineData(RemoteCommand.GetWorkspaceSettings)]
     [InlineData(RemoteCommand.SetWorkspaceSettings)]
-    public void SettingsAreForAnAdminOfAManagedWorkspace(RemoteCommand command)
+    [InlineData(RemoteCommand.SetAccountSettings)]
+    public void SettingsAreForAnAdminAccount(RemoteCommand command)
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
 
@@ -210,12 +211,17 @@ public sealed class GuestPermissionsTests
     }
 
     [Theory]
-    [InlineData(RemoteCommand.CreateGuestKey)]
-    [InlineData(RemoteCommand.ListGuestKeys)]
-    [InlineData(RemoteCommand.RevokeGuestKey)]
-    [InlineData(RemoteCommand.UpdateGuestKey)]
-    [InlineData(RemoteCommand.SetGuestKeyLevel)]
-    public void KeysAreForAManagerOrAboveInAManagedWorkspace(RemoteCommand command)
+    [InlineData(RemoteCommand.ListMembers)]
+    [InlineData(RemoteCommand.SetMemberLevel)]
+    [InlineData(RemoteCommand.SetMemberVerified)]
+    [InlineData(RemoteCommand.ApproveMember)]
+    [InlineData(RemoteCommand.SetMemberActive)]
+    [InlineData(RemoteCommand.DeleteMember)]
+    [InlineData(RemoteCommand.CreatePasswordReset)]
+    [InlineData(RemoteCommand.CreateInvite)]
+    [InlineData(RemoteCommand.UpdateInvite)]
+    [InlineData(RemoteCommand.RevokeInvite)]
+    public void MembersAndInvitesAreForAnAccountFromManagerUp(RemoteCommand command)
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
 
@@ -225,6 +231,44 @@ public sealed class GuestPermissionsTests
         Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(GuestLevel.Manager)));
         Assert.NotNull(permissions.Refusal(request with { WorkspaceId = Guid.NewGuid() }, workspaceId, new GuestAccess(GuestLevel.Manager, true)));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SomeoneWithoutAnAccountReadsTheChangesAndWritesOnlyWhereAllowed(bool canWrite)
+    {
+        GuestAccess anonymous = new(GuestLevel.Reporter, false, true, canWrite);
+
+        foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>())
+        {
+            bool expected = (canWrite ? permissions.Reporting : permissions.Viewing).Contains(command);
+
+            Assert.Equal(expected, permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, anonymous) is null);
+            Assert.NotNull(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = Guid.NewGuid() }, workspaceId, anonymous));
+        }
+    }
+
+    [Theory]
+    [InlineData(RemoteCommand.UpdateProfile)]
+    [InlineData(RemoteCommand.SignOut)]
+    public void EveryAccountMayChangeItsOwnProfileAndSignOut(RemoteCommand command)
+    {
+        RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
+
+        foreach (GuestLevel level in Enum.GetValues<GuestLevel>())
+        {
+            Assert.Null(permissions.Refusal(request, workspaceId, new GuestAccess(level, true)));
+            Assert.NotNull(permissions.Refusal(request, workspaceId, new GuestAccess(level)));
+            Assert.NotNull(permissions.Refusal(request with { WorkspaceId = Guid.NewGuid() }, workspaceId, new GuestAccess(level, true)));
+        }
+    }
+
+    [Theory]
+    [InlineData(GuestLevel.Reporter, false)]
+    [InlineData(GuestLevel.Developer, false)]
+    [InlineData(GuestLevel.Manager, true)]
+    [InlineData(GuestLevel.Admin, true)]
+    public void ChangesOfTheMembersAreToldFromManagerUp(GuestLevel level, bool seen) => Assert.Equal(seen, permissions.Sees(new RemoteEvent { Kind = RemoteEventKind.MembersChanged, WorkspaceId = workspaceId }, workspaceId, level));
 
     [Theory]
     [InlineData(RemoteEventKind.MessageAdded, false)]

@@ -86,14 +86,15 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
 
     private Task<TrackerClient> Owner() => Join(new HandshakeRequest { AccessKey = "secret" });
 
-    private Task<TrackerClient> Visitor(WorkspaceInfo workspace, string name = "Sam") => Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Name = name, Visitor = $"{name}-0123456789abcdef" });
+    private Task<TrackerClient> Visitor(WorkspaceInfo workspace, string name = "Sam") => Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Visitor = $"{name}-0123456789abcdef" });
 
-    private async Task<(TrackerClient Client, GuestKeyInfo Key)> Holder(TrackerClient owner, Guid workspace, string name, GuestLevel level)
+    private Task AllowAnonymous(TrackerClient owner, Guid workspace) => owner.Ok(RemoteCommand.SetAccountSettings, workspace, request => request with { Accounts = new AccountSettings { Anonymous = AnonymousAccess.Create } });
+
+    private async Task<(TrackerClient Client, MemberInfo Member)> Member(TrackerClient owner, WorkspaceInfo workspace, string name, GuestLevel level)
     {
-        RemoteResponse made = await owner.Ok(RemoteCommand.CreateGuestKey, workspace, request => request with { Name = name, Email = $"{name}@example.com", Level = level, Force = true });
-        Assert.NotNull(made.LinkName);
-        GuestKeyInfo key = made.GuestKeys!.Single(entry => entry.Label == name);
-        return (await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = made.GuestKey }), key);
+        (TrackerClient client, MemberInfo member) = await TrackerClient.Member(server.Port, owner, workspace, name, $"{name}@example.com", level);
+        clients.Add(client);
+        return (client, member);
     }
 
     private async Task<ChangeDetail> Until(TrackerClient client, Guid workspace, Guid change, Func<ChangeDetail, bool> ready)
@@ -118,23 +119,24 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, string folder) = await Project();
         TrackerClient owner = await Owner();
         await Assert.ThrowsAsync<InvalidOperationException>(() => Visitor(workspace));
-        Assert.True((await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true })).Board!.IsPublic);
+        await AllowAnonymous(owner, workspace.Id);
         TrackerClient visitor = await Visitor(workspace);
-        Assert.True(visitor.Identity!.IsPublic);
+        Assert.True(visitor.Identity!.IsAnonymous);
+        Assert.NotNull(visitor.Identity.Look);
         Assert.Equal(GuestLevel.Reporter, visitor.Identity.Level);
 
         ChangeDetail reported = (await visitor.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Say hello", Text = "add a greeting" })).Change!;
 
         Assert.Equal(ChangeStatus.Open, reported.Summary.Status);
         Assert.False(reported.Summary.Reporter.IsVerified);
-        Assert.Equal(4, reported.Summary.Reporter.Tag!.Length);
+        Assert.Equal(("Anonymous", visitor.Identity.Look), (reported.Summary.Reporter.Name, reported.Summary.Reporter.Look));
         Assert.True(Assert.Single(reported.Prompts).CanEdit);
         Assert.Empty(reported.Collaborators);
-        await visitor.Refused(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = reported.Summary.Id, PromptId = reported.Prompts[0].Id, Revision = 0 }, "Reporter");
-        await visitor.Refused(RemoteCommand.ListWorkspaces, workspace.Id, request => request, "Reporter");
-        await visitor.Refused(RemoteCommand.GetHistory, workspace.Id, request => request, "Reporter");
+        await visitor.Refused(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = reported.Summary.Id, PromptId = reported.Prompts[0].Id, Revision = 0 }, "Sign in");
+        await visitor.Refused(RemoteCommand.ListWorkspaces, workspace.Id, request => request, "Sign in");
+        await visitor.Refused(RemoteCommand.GetHistory, workspace.Id, request => request, "Sign in");
 
-        (TrackerClient developer, _) = await Holder(owner, workspace.Id, "Dev", GuestLevel.Developer);
+        (TrackerClient developer, _) = await Member(owner, workspace, "Dev", GuestLevel.Developer);
         ChangeDetail seen = (await developer.Ok(RemoteCommand.GetChange, workspace.Id, request => request with { ChangeId = reported.Summary.Id })).Change!;
         ChangeDetail changed = await Write(visitor, workspace.Id, reported, 0, "add a greeting file");
         await developer.Refused(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = seen.Summary.Id, PromptId = seen.Prompts[0].Id, Revision = seen.Prompts[0].Revision }, "changed since");
@@ -158,6 +160,10 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         ChangeDetail done = await Until(developer, workspace.Id, reported.Summary.Id, change => change.Summary.Status == ChangeStatus.Done);
 
         Assert.True(File.Exists(Path.Combine(folder, "greeting.txt")));
+        // Neither someone without an account nor an unverified account is named in the history.
+        string log = (await git.Run(folder, ["log", "--format=%an <%ae> %cn <%ce> %B"], CancellationToken.None)).Output;
+        Assert.DoesNotContain("dev@example.com", log);
+        Assert.DoesNotContain("Anonymous", log);
         Assert.Null(done.SessionId);
         Assert.Null(done.Summary.SessionId);
         Assert.Equal("add a greeting file", done.Work[0].Text);
@@ -206,18 +212,19 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ReportersCommentUntilLockedAndAKeyHolderCanBeLetEditPrompts()
+    public async Task ReportersCommentUntilLockedAndAnAccountCanBeLetEditPrompts()
     {
         (WorkspaceInfo workspace, _) = await Project();
         TrackerClient owner = await Owner();
-        await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true });
+        await AllowAnonymous(owner, workspace.Id);
         TrackerClient visitor = await Visitor(workspace);
-        (TrackerClient reporter, GuestKeyInfo key) = await Holder(owner, workspace.Id, "Rae", GuestLevel.Reporter);
+        (TrackerClient reporter, MemberInfo member) = await Member(owner, workspace, "Rae", GuestLevel.Reporter);
+        await owner.Ok(RemoteCommand.SetMemberVerified, workspace.Id, request => request with { MemberId = member.Id, Enabled = true });
         ChangeDetail change = (await owner.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Discuss", Text = "plan" })).Change!;
         Func<RemoteRequest, RemoteRequest> about = request => request with { ChangeId = change.Summary.Id };
 
-        await reporter.Ok(RemoteCommand.CommentChange, workspace.Id, request => about(request) with { Text = "from a key" });
-        await visitor.Ok(RemoteCommand.CommentChange, workspace.Id, request => about(request) with { Text = "from the public" });
+        await reporter.Ok(RemoteCommand.CommentChange, workspace.Id, request => about(request) with { Text = "from an account" });
+        await visitor.Ok(RemoteCommand.CommentChange, workspace.Id, request => about(request) with { Text = "from nobody known" });
         ChangeDetail seen = (await owner.Ok(RemoteCommand.GetChange, workspace.Id, about)).Change!;
 
         Assert.Equal([true, false], seen.Comments.Select(comment => comment.Author.IsVerified));
@@ -239,36 +246,25 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LevelsBoundWhatKeyHoldersMayGiveAndPublicAccessEndsWithManagedTracking()
+    public async Task LevelsBoundWhatAccountsMayDoAndAccountsEndWithManagedTracking()
     {
         (WorkspaceInfo workspace, _) = await Project();
         TrackerClient owner = await Owner();
-        (_, GuestKeyInfo key) = await Holder(owner, workspace.Id, "Lead", GuestLevel.Manager);
-        RemoteResponse again = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Boss", Email = "boss@example.com", Level = GuestLevel.Admin, Force = true });
-        GuestKeyInfo admin = again.GuestKeys!.Single(entry => entry.Label == "Boss");
-        RemoteResponse led = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Second", Email = "second@example.com", Level = GuestLevel.Manager, Force = true });
-        TrackerClient inviter = await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = led.GuestKey });
-        Assert.Equal(GuestLevel.Manager, inviter.Identity!.Level);
+        (TrackerClient manager, _) = await Member(owner, workspace, "Lead", GuestLevel.Manager);
+        (TrackerClient boss, MemberInfo admin) = await Member(owner, workspace, "Boss", GuestLevel.Admin);
+        (TrackerClient plain, MemberInfo junior) = await Member(manager, workspace, "Junior", GuestLevel.Reporter);
+        Assert.Equal(GuestLevel.Manager, manager.Identity!.Level);
 
-        RemoteResponse invited = await inviter.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Junior", Email = "junior@example.com", Level = GuestLevel.Developer, Force = true });
+        await manager.Refused(RemoteCommand.SetMemberLevel, workspace.Id, request => request with { MemberId = junior.Id, Level = GuestLevel.Manager, Force = true }, "below your own");
+        await manager.Refused(RemoteCommand.DeleteMember, workspace.Id, request => request with { MemberId = admin.Id }, "below your own");
+        await manager.Refused(RemoteCommand.SetAccountSettings, workspace.Id, request => request with { Accounts = new AccountSettings() }, "may not");
+        await manager.Ok(RemoteCommand.SetMemberLevel, workspace.Id, request => request with { MemberId = junior.Id, Level = GuestLevel.Developer, Force = true });
+        await plain.Closed();
+        TrackerClient developer = await Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Token = plain.Token });
+        await developer.Refused(RemoteCommand.ListMembers, workspace.Id, request => request, "may not");
+        await developer.Refused(RemoteCommand.ListGuestKeys, workspace.Id, request => request, "may not");
 
-        GuestKeyInfo junior = Assert.Single(invited.GuestKeys!);
-        Assert.Equal("Junior", junior.Label);
-        await inviter.Refused(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Peer", Email = "peer@example.com", Level = GuestLevel.Manager, Force = true }, "below your own");
-        await inviter.Refused(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Manager }, "below your own");
-        await inviter.Refused(RemoteCommand.RevokeGuestKey, workspace.Id, request => request with { KeyId = admin.Id }, "below your own");
-        await inviter.Refused(RemoteCommand.RevokeGuestKey, workspace.Id, request => request with { KeyId = key.Id }, "below your own");
-        await inviter.Ok(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Reporter });
-        await inviter.Refused(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true }, "may not");
-
-        RemoteResponse hired = await owner.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Dev", Email = "dev@example.com", Level = GuestLevel.Developer, Force = true });
-        TrackerClient plain = await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = hired.GuestKey });
-        await plain.Refused(RemoteCommand.ListGuestKeys, workspace.Id, request => request, "may not");
-        await plain.Refused(RemoteCommand.SetGuestKeyLevel, workspace.Id, request => request with { KeyId = junior.Id, Level = GuestLevel.Developer }, "may not");
-
-        TrackerClient boss = await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = again.GuestKey });
-        await boss.Ok(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Hand", Email = "hand@example.com", Level = GuestLevel.Manager, Force = true });
-        await boss.Refused(RemoteCommand.CreateGuestKey, workspace.Id, request => request with { Name = "Twin", Email = "twin@example.com", Level = GuestLevel.Admin, Force = true }, "below your own");
+        await boss.Ok(RemoteCommand.SetAccountSettings, workspace.Id, request => request with { Accounts = new AccountSettings { Anonymous = AnonymousAccess.View } });
         WorkspaceSettings settings = (await boss.Ok(RemoteCommand.GetWorkspaceSettings, workspace.Id, request => request)).Settings!;
         Assert.Null(settings.GlobalCommitEmail);
         RemoteResponse saved = await boss.Ok(RemoteCommand.SetWorkspaceSettings, workspace.Id, request => request with { Settings = settings with { AutoMerge = AutoMergeMode.On, Tracking = TrackingMode.Full, IsSandboxed = !settings.IsSandboxed } });
@@ -276,94 +272,38 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         Assert.Equal(TrackingMode.Managed, saved.Settings.Tracking);
         Assert.Equal(settings.IsSandboxed, saved.Settings.IsSandboxed);
 
-        await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true });
         TrackerClient visitor = await Visitor(workspace);
+        await visitor.Ok(RemoteCommand.ListChanges, workspace.Id, request => request);
+        await visitor.Refused(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "No", Text = "no" }, "Sign in");
         await Connection.SetTracking(workspace.Id, TrackingMode.Full, CancellationToken.None);
         await visitor.Closed();
+        await developer.Closed();
         await Assert.ThrowsAsync<InvalidOperationException>(() => Visitor(workspace, "Kim"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Token = developer.Token }));
     }
 
-    private sealed class TrackerClient : IDisposable
+    [Fact]
+    public async Task ASignUpThatNeedsApprovalIsLetInOnceApprovedAndCanThenBeDeactivated()
     {
-        private readonly ClientWebSocket socket = new();
+        (WorkspaceInfo workspace, _) = await Project();
+        TrackerClient owner = await Owner();
+        await owner.Ok(RemoteCommand.SetAccountSettings, workspace.Id, request => request with { Accounts = new AccountSettings { SignUp = true, ApproveSignUps = true } });
+        HandshakeRequest signUp = new() { AccessKey = string.Empty, Link = workspace.LinkName, Name = "Sam", Email = "sam@example.com", Password = "password1" };
 
-        private readonly ConcurrentDictionary<int, TaskCompletionSource<RemoteResponse>> waiting = new();
+        InvalidOperationException waiting = await Assert.ThrowsAsync<InvalidOperationException>(() => Join(signUp));
+        MemberInfo member = Assert.Single((await owner.Ok(RemoteCommand.ListMembers, workspace.Id, request => request)).Accounts!.Members);
+        Assert.Equal((true, false, GuestLevel.Reporter), (member.IsPending, member.IsVerified, member.Level));
 
-        private readonly TaskCompletionSource ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await owner.Ok(RemoteCommand.ApproveMember, workspace.Id, request => request with { MemberId = member.Id, Enabled = true });
+        TrackerClient sam = await Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Token = (string)waiting.Data["token"]! });
+        Assert.True(sam.Identity!.IsVerified);
+        await sam.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Mine", Text = "please" });
+        await sam.Ok(RemoteCommand.UpdateProfile, workspace.Id, request => request with { Name = "Samuel", Email = "sam@example.com" });
+        ChangeSummary listed = Assert.Single((await owner.Ok(RemoteCommand.ListChanges, workspace.Id, request => request)).Board!.Changes);
+        Assert.Equal(("Samuel", false), (listed.Reporter.Name, listed.Reporter.IsVerified));
 
-        private IMessageChannel channel = null!;
-
-        private int next;
-
-        public GuestIdentity? Identity { get; private set; }
-
-        public ConcurrentQueue<RemoteEvent> Events { get; } = new();
-
-        public static async Task<TrackerClient> Connect(int port, HandshakeRequest handshake)
-        {
-            TrackerClient client = new();
-            client.socket.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
-            await client.socket.ConnectAsync(new Uri($"wss://127.0.0.1:{port}"), CancellationToken.None);
-            client.channel = new IMessageChannel.Factory().Create(new WebSocketLineStream(client.socket));
-            await client.channel.Send(handshake, CancellationToken.None);
-            HandshakeResponse? reply = await client.channel.Receive<HandshakeResponse>(CancellationToken.None);
-
-            if (reply is not { Accepted: true })
-            {
-                client.Dispose();
-                throw new InvalidOperationException(reply?.Reason ?? "Refused.");
-            }
-
-            client.Identity = reply.Guest;
-            _ = client.Read();
-            return client;
-        }
-
-        public async Task<RemoteResponse> Ask(RemoteCommand command, Guid workspace, Func<RemoteRequest, RemoteRequest> fill)
-        {
-            int id = Interlocked.Increment(ref next);
-            TaskCompletionSource<RemoteResponse> answer = waiting[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await channel.Send(fill(new RemoteRequest { Id = id, Command = command, WorkspaceId = workspace }), CancellationToken.None);
-            return await answer.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        }
-
-        public async Task<RemoteResponse> Ok(RemoteCommand command, Guid workspace, Func<RemoteRequest, RemoteRequest> fill)
-        {
-            RemoteResponse response = await Ask(command, workspace, fill);
-            Assert.True(response.Error is null, $"{command}: {response.Error}");
-            return response;
-        }
-
-        public async Task Refused(RemoteCommand command, Guid workspace, Func<RemoteRequest, RemoteRequest> fill, string reason)
-            => Assert.Contains(reason, (await Ask(command, workspace, fill)).Error ?? $"{command} was allowed.");
-
-        public Task Closed() => ended.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-        public void Dispose() => socket.Dispose();
-
-        private async Task Read()
-        {
-            try
-            {
-                while (await channel.Receive<RemoteResponse>(CancellationToken.None) is { } response)
-                {
-                    if (response.Event is { } heard)
-                    {
-                        Events.Enqueue(heard);
-                    }
-                    else if (waiting.TryRemove(response.Id, out TaskCompletionSource<RemoteResponse>? answer))
-                    {
-                        answer.SetResult(response);
-                    }
-                }
-            }
-            catch (Exception exception) when (exception is IOException or WebSocketException or ObjectDisposedException or InvalidOperationException)
-            {
-            }
-            finally
-            {
-                ended.TrySetResult();
-            }
-        }
+        await owner.Ok(RemoteCommand.SetMemberActive, workspace.Id, request => request with { MemberId = member.Id, Enabled = false });
+        await sam.Closed();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Email = "sam@example.com", Password = "password1" }));
     }
 }

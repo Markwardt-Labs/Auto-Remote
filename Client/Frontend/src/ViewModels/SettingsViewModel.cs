@@ -155,6 +155,11 @@ internal sealed class SettingsViewModel : ViewModelBase
     public bool IsManaged => pending.Tracking == TrackingMode.Managed;
 
     /// <summary>
+    /// Gets a value indicating whether the workspace takes guest keys: not a session of it, nor in managed mode, where the web client's accounts are used instead.
+    /// </summary>
+    public bool HasGuests => HasSessionSettings && !IsManaged;
+
+    /// <summary>
     /// Gets a value indicating whether the owner's commit name is set here: for a tracked workspace, not one of its sessions, which use the workspace's.
     /// </summary>
     public bool IsTracked => HasSessionSettings && pending.Tracking != TrackingMode.None;
@@ -375,6 +380,7 @@ internal sealed class SettingsViewModel : ViewModelBase
 
         Raise(nameof(HasPending));
         Raise(nameof(IsManaged));
+        Raise(nameof(HasGuests));
         Raise(nameof(IsTracked));
     }
 
@@ -446,6 +452,7 @@ internal sealed class SettingsViewModel : ViewModelBase
         Raise(nameof(SelectedEffort));
         Raise(nameof(SelectedTracking));
         Raise(nameof(IsManaged));
+        Raise(nameof(HasGuests));
         Raise(nameof(SelectedAutoMerge));
         Raise(nameof(IsTracked));
         Raise(nameof(CommitName));

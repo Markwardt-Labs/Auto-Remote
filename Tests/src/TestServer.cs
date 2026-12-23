@@ -149,11 +149,16 @@ internal sealed class TestServer : IAsyncDisposable
         WorkspaceManager? known = null;
         GuestKeys guestKeys = new(TimeProvider.System);
         GitService? folderGit = null;
+        IEventHub heard = new EventHub();
+        // Passwords are hashed lightly, which tests need no more of.
+        Accounts accounts = new(new PasswordHasher(1000), heard, TimeProvider.System);
         SenderNames names = new(
-            id => guestKeys.IsShared(known!.GetSide(id)?.ParentId ?? id),
+            id => (known!.GetSide(id)?.ParentId ?? id) is var main && (guestKeys.IsShared(main) || accounts.IsShared(main)),
             id => known!.GetOwner(id) ?? host.Get().Owner,
-            async (id, cancel) => (await folderGit!.Run((await known!.Get(id, cancel)).Folder, ["config", "user.name"], cancel)).Output.Trim());
-        IEventHub events = new NamedEventHub(new EventHub(), names);
+            async (id, cancel) => (await folderGit!.Run((await known!.Get(id, cancel)).Folder, ["config", "user.name"], cancel)).Output.Trim(),
+            accounts,
+            id => accounts.IsShared(known!.GetSide(id)?.ParentId ?? id));
+        IEventHub events = new NamedEventHub(heard, names);
         Mock<IOllamaService> ollama = new();
         CommandRunner runner = new();
         isolation = IncusCommand is null ? null : new Isolation(settings => new Incus(runner, new IsolationLimits { Cpus = 1, Memory = "2GiB", Disk = "10GiB" }, settings.IncusCommand), runner, Mock.Of<ILog>());
@@ -170,7 +175,7 @@ internal sealed class TestServer : IAsyncDisposable
         known = workspaces;
         SenderScope senders = new();
         Agents = new AgentCommits(git);
-        CommitCredits credits = new(workspaces, git, events, commitScope, () => host.Get().Owner, Agents);
+        CommitCredits credits = new(workspaces, git, events, commitScope, () => host.Get().Owner, Agents, accounts);
         UsageService usage = new(host);
         ISessionTools? tools = null;
         IFollowUps? followUps = null;
@@ -202,10 +207,10 @@ internal sealed class TestServer : IAsyncDisposable
             await finishedWork.Flush();
         };
         GuestPermissions guestPermissions = new(id => workspaces.GetSide(id)?.ParentId);
-        ChangeBoard board = new(workspaces, prompts, savedInputs, activity, agenda, guestKeys, events, TimeProvider.System);
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, isolation, credits, board.Merged), credits, senders, Agents, names, new RequestRecords(journal, workspaces, activity, loops), null, null, null, board);
+        ChangeBoard board = new(workspaces, prompts, savedInputs, activity, agenda, accounts, events, TimeProvider.System);
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, isolation, credits, board.Merged), credits, senders, Agents, names, new RequestRecords(journal, workspaces, activity, loops), null, null, null, board, accounts);
         await handler.Open(config, stopping.Token);
-        ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), guestKeys, workspaces, null, board), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"))), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, guestKeys, guestPermissions, board);
+        ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), guestKeys, workspaces, null, board, accounts), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"))), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, guestKeys, guestPermissions, board, accounts);
         TaskCompletionSource<int> listening = new();
         server.Listening += listening.SetResult;
         running = server.Run(config, stopping.Token);

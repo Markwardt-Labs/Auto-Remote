@@ -6,11 +6,6 @@ namespace Markwardt.AutoRemote.Server;
 internal sealed class StoredBoard
 {
     /// <summary>
-    /// Gets or sets a value indicating whether anyone with the link may open the tracker.
-    /// </summary>
-    public bool IsPublic { get; set; }
-
-    /// <summary>
     /// Gets the changes.
     /// </summary>
     public List<StoredChange> Changes { get; init; } = [];

@@ -108,47 +108,233 @@ public sealed class HandshakeTests
         Assert.Equal(HandshakeOutcome.WrongKey, outcome);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Perform_LetsThePublicInOnlyWhereTheBoardWelcomesIt(bool open)
+    [Fact]
+    public async Task Perform_RefusesAGuestKeyForAManagedWorkspaceAndSaysWhatToDo()
     {
         Guid workspaceId = Guid.NewGuid();
-        Mock<IChangeBoard> board = new();
-        board.Setup(x => x.Welcome(workspaceId, "Sam", "0123456789abcdef", It.IsAny<CancellationToken>()))
-            .Returns(open ? Task.FromResult(new GuestGrant(Guid.Empty, workspaceId, "Sam", string.Empty, "hash")) : Task.FromException<GuestGrant>(new RequestException("This workspace is not open to the public.")));
+        Mock<IGuestKeys> guests = new();
+        guests.Setup(x => x.Find("ar1.good")).Returns(new GuestGrant(Guid.NewGuid(), workspaceId, "Ada", "ada@example.com"));
         Mock<IWorkspaceManager> workspaces = new();
-        workspaces.Setup(x => x.FindLink("app", It.IsAny<CancellationToken>())).ReturnsAsync(workspaceId);
-        workspaces.Setup(x => x.Get(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspaceId, Folder = "/work/app" });
-        using DuplexStream stream = new(Encoding.UTF8.GetBytes("{\"accessKey\":\"\",\"link\":\"app\",\"name\":\"Sam\",\"visitor\":\"0123456789abcdef\"}\n"));
+        workspaces.Setup(x => x.Get(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspaceId, Folder = "/work/app", Tracking = TrackingMode.Managed });
+        using DuplexStream stream = new(Encoding.UTF8.GetBytes("{\"accessKey\":\"\",\"guestKey\":\"ar1.good\"}\n"));
         GuestGrant? granted = null;
 
-        HandshakeOutcome outcome = await new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), Mock.Of<IGuestKeys>(), workspaces.Object, board: board.Object).Perform(stream, "secret", CancellationToken.None, found => granted = found);
+        HandshakeOutcome outcome = await new Handshake(Mock.Of<IAppInfo>(), guests.Object, workspaces.Object).Perform(stream, "secret", CancellationToken.None, found => granted = found);
 
-        string reply = Encoding.UTF8.GetString(stream.Written.ToArray());
-        Assert.Equal(open ? HandshakeOutcome.Public : HandshakeOutcome.NotPublic, outcome);
-        Assert.Equal(open, granted is not null);
-        Assert.Contains(open ? "\"isPublic\":true" : "This workspace is not open to the public.", reply);
+        Assert.Equal(HandshakeOutcome.Refused, outcome);
+        Assert.Null(granted);
+        Assert.Contains("takes accounts now instead of guest keys", Encoding.UTF8.GetString(stream.Written.ToArray()));
+    }
+
+    private readonly Guid managedId = Guid.NewGuid();
+
+    private readonly Mock<IAccounts> accounts = new();
+
+    private readonly Mock<IChangeBoard> board = new();
+
+    private readonly Mock<IKeyThrottle> throttle = new();
+
+    private readonly IPAddress address = IPAddress.Parse("192.0.2.1");
+
+    private TrackingMode tracking = TrackingMode.Managed;
+
+    private Account Ada => new(Guid.Parse("11111111-1111-1111-1111-111111111111"), managedId, "Ada", "ada@example.com", GuestLevel.Manager, false, false, true);
+
+    private void Allow(AnonymousAccess anonymous = AnonymousAccess.Disallowed, bool signUp = false) => accounts.Setup(x => x.Settings(managedId)).Returns(new AccountSettings { Anonymous = anonymous, SignUp = signUp });
+
+    private async Task<(HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted)> RunLink(string fields, string link = "app")
+    {
+        Mock<IWorkspaceManager> workspaces = new();
+        workspaces.Setup(x => x.FindLink("app", It.IsAny<CancellationToken>())).ReturnsAsync(managedId);
+        workspaces.Setup(x => x.Get(managedId, It.IsAny<CancellationToken>())).ReturnsAsync(() => new WorkspaceInfo { Id = managedId, Folder = "/work/app", Tracking = tracking });
+        throttle.Setup(x => x.Try(It.IsAny<IPAddress>(), It.IsAny<Func<bool>>())).Returns((IPAddress _, Func<bool> matches) => matches());
+        using DuplexStream stream = new(Encoding.UTF8.GetBytes($"{{\"accessKey\":\"\",\"link\":\"{link}\"{fields}}}\n"));
+        GuestGrant? granted = null;
+
+        HandshakeOutcome outcome = await new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), Mock.Of<IGuestKeys>(), workspaces.Object, throttle.Object, board.Object, accounts.Object).Perform(stream, "secret", CancellationToken.None, found => granted = found, address);
+
+        string sent = Encoding.UTF8.GetString(stream.Written.ToArray());
+        return (outcome, sent.Length == 0 ? null : JsonSerializer.Deserialize<HandshakeResponse>(sent, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), granted);
     }
 
     [Theory]
-    [InlineData("app", true, "{\"accepted\":false,\"isPublic\":true}\n")]
-    [InlineData("app", false, "{\"accepted\":false}\n")]
-    [InlineData("missing", true, "{\"accepted\":false}\n")]
-    public async Task Perform_TellsWhetherALinkIsOpenToThePublicWithoutLettingAnyoneIn(string link, bool open, string expected)
+    [InlineData("app", AnonymousAccess.View, true, true)]
+    [InlineData("app", AnonymousAccess.Disallowed, false, false)]
+    [InlineData("missing", AnonymousAccess.Create, true, false)]
+    public async Task Perform_SaysWhatALinkOffersWithoutLettingAnyoneIn(string link, AnonymousAccess anonymous, bool signUp, bool offered)
     {
-        Guid workspaceId = Guid.NewGuid();
-        Mock<IChangeBoard> board = new();
-        board.Setup(x => x.IsPublic(workspaceId)).Returns(open);
-        Mock<IWorkspaceManager> workspaces = new();
-        workspaces.Setup(x => x.FindLink("app", It.IsAny<CancellationToken>())).ReturnsAsync(workspaceId);
-        using DuplexStream stream = new(Encoding.UTF8.GetBytes($"{{\"accessKey\":\"\",\"link\":\"{link}\"}}\n"));
-        GuestGrant? granted = null;
-
-        HandshakeOutcome outcome = await new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), Mock.Of<IGuestKeys>(), workspaces.Object, board: board.Object).Perform(stream, "secret", CancellationToken.None, found => granted = found);
+        Allow(anonymous, signUp);
+        (HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted) = await RunLink(string.Empty, link);
 
         Assert.Equal(HandshakeOutcome.Asked, outcome);
         Assert.Null(granted);
-        Assert.Equal(expected, Encoding.UTF8.GetString(stream.Written.ToArray()));
+        Assert.False(reply!.Accepted);
+        Assert.Equal(offered ? anonymous : AnonymousAccess.Disallowed, reply.Entry!.Anonymous);
+        Assert.Equal(offered && signUp, reply.Entry.SignUp);
+        Assert.False(reply.Entry.IsInviteSpent);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Perform_SaysWhetherAnInviteStillWorks(bool works)
+    {
+        Allow();
+        accounts.Setup(x => x.IsInvited(managedId, "secret-invite")).Returns(works);
+
+        (_, HandshakeResponse? reply, _) = await RunLink(",\"invite\":\"secret-invite\"");
+
+        Assert.Equal(works, reply!.Entry!.SignUp);
+        Assert.Equal(!works, reply.Entry.IsInviteSpent);
+    }
+
+    [Theory]
+    [InlineData(AnonymousAccess.View, TrackingMode.Managed, true)]
+    [InlineData(AnonymousAccess.Disallowed, TrackingMode.Managed, false)]
+    [InlineData(AnonymousAccess.Create, TrackingMode.Full, false)]
+    public async Task Perform_TakesSomeoneWithoutAnAccountOnlyWhereAllowed(AnonymousAccess anonymous, TrackingMode mode, bool accepted)
+    {
+        tracking = mode;
+        Allow(anonymous);
+        board.Setup(x => x.Welcome(managedId, "0123456789abcdef", It.IsAny<CancellationToken>())).ReturnsAsync(new GuestGrant(Guid.Empty, managedId, "Anonymous", string.Empty, "hash") { CanWrite = false });
+        board.Setup(x => x.Look("hash")).Returns(7);
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted) = await RunLink(",\"visitor\":\"0123456789abcdef\"");
+
+        Assert.Equal(accepted ? HandshakeOutcome.Anonymous : HandshakeOutcome.Refused, outcome);
+        Assert.Equal(accepted, reply!.Accepted);
+
+        if (accepted)
+        {
+            Assert.Equal(address, granted!.Address);
+            Assert.True(reply.Guest!.IsAnonymous);
+            Assert.False(reply.Guest.CanWrite);
+            Assert.Equal(7, reply.Guest.Look);
+            Assert.Equal(GuestLevel.Reporter, reply.Guest.Level);
+        }
+        else
+        {
+            Assert.Null(granted);
+            Assert.Equal("This workspace needs an account.", reply.Reason);
+        }
+    }
+
+    [Fact]
+    public async Task Perform_SignsInWithAPasswordAndGivesTheSessionToKeep()
+    {
+        Allow();
+        accounts.Setup(x => x.SignIn(managedId, "ada@example.com", "password1", It.IsAny<CancellationToken>())).ReturnsAsync("at1.new");
+        accounts.Setup(x => x.Resume(managedId, "at1.new")).Returns((Ada, "session"));
+        throttle.Setup(x => x.Reserve(address)).Returns(true);
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted) = await RunLink(",\"email\":\"ada@example.com\",\"password\":\"password1\"");
+
+        Assert.Equal(HandshakeOutcome.Member, outcome);
+        Assert.Equal("at1.new", reply!.Token);
+        Assert.Equal(Ada.Id, granted!.KeyId);
+        Assert.Equal("session", granted.Session);
+        Assert.True(granted.IsAccount);
+        Assert.Equal(GuestLevel.Manager, reply.Guest!.Level);
+        Assert.Equal(Ada.Id, reply.Guest.AccountId);
+        Assert.True(reply.Guest.IsVerified);
+        throttle.Verify(x => x.Forgive(address));
+    }
+
+    [Fact]
+    public async Task Perform_ResumesASessionWithoutGivingAnother()
+    {
+        Allow();
+        accounts.Setup(x => x.Resume(managedId, "at1.kept")).Returns((Ada, "session"));
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, _) = await RunLink(",\"token\":\"at1.kept\"");
+
+        Assert.Equal(HandshakeOutcome.Member, outcome);
+        Assert.Null(reply!.Token);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Perform_DeniesASessionThatEndedOrAnAccountThatWasDeactivated(bool deactivated)
+    {
+        Allow();
+
+        if (deactivated)
+        {
+            accounts.Setup(x => x.Resume(managedId, "at1.kept")).Returns((Ada with { IsDeactivated = true }, "session"));
+        }
+
+        (HandshakeOutcome outcome, _, GuestGrant? granted) = await RunLink(",\"token\":\"at1.kept\"");
+
+        Assert.Equal(HandshakeOutcome.WrongKey, outcome);
+        Assert.Null(granted);
+    }
+
+    [Theory]
+    [InlineData(",\"email\":\"ada@example.com\",\"password\":\"bad\"", "Wrong email or password.")]
+    [InlineData(",\"reset\":\"rt1.old\",\"password\":\"password1\"", "This password link no longer works.")]
+    public async Task Perform_SaysWhyASignInWasRefusedAndKeepsItCounted(string fields, string reason)
+    {
+        Allow();
+        throttle.Setup(x => x.Reserve(address)).Returns(true);
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, _) = await RunLink(fields);
+
+        Assert.Equal(HandshakeOutcome.Refused, outcome);
+        Assert.Equal(reason, reply!.Reason);
+        throttle.Verify(x => x.Forgive(It.IsAny<IPAddress>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("", "An account needs an invite link here.")]
+    [InlineData(",\"invite\":\"old\"", "This invite link no longer works.")]
+    public async Task Perform_MakesNoAccountOutsideAManagedWorkspace(string invite, string reason)
+    {
+        tracking = TrackingMode.Full;
+        throttle.Setup(x => x.Reserve(address)).Returns(true);
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, _) = await RunLink($",\"name\":\"Ada\",\"email\":\"ada@example.com\",\"password\":\"password1\"{invite}");
+
+        Assert.Equal(HandshakeOutcome.Refused, outcome);
+        Assert.Equal(reason, reply!.Reason);
+        accounts.Verify(x => x.Join(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IPAddress?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Perform_TriesNoPasswordForAnAddressThatGuessedTooOften()
+    {
+        Allow();
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, _) = await RunLink(",\"email\":\"ada@example.com\",\"password\":\"password1\"");
+
+        Assert.Equal(HandshakeOutcome.Throttled, outcome);
+        Assert.Null(reply);
+        accounts.Verify(x => x.SignIn(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(AnonymousAccess.Disallowed, false)]
+    [InlineData(AnonymousAccess.View, true)]
+    public async Task Perform_GivesAWaitingAccountNoMoreThanSomeoneWithoutOne(AnonymousAccess anonymous, bool entered)
+    {
+        Allow(anonymous);
+        Account waiting = Ada with { IsPending = true, IsVerified = false, Level = GuestLevel.Reporter };
+        accounts.Setup(x => x.Resume(managedId, "at1.kept")).Returns((waiting, "session"));
+        board.Setup(x => x.Welcome(managedId, "0123456789abcdef", It.IsAny<CancellationToken>())).ReturnsAsync(new GuestGrant(Guid.Empty, managedId, "Anonymous", string.Empty, "hash"));
+
+        (HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted) = await RunLink(",\"token\":\"at1.kept\",\"visitor\":\"0123456789abcdef\"");
+
+        Assert.Equal(entered ? HandshakeOutcome.Anonymous : HandshakeOutcome.Pending, outcome);
+        Assert.Equal(entered, reply!.Accepted);
+        Assert.True(reply.IsPending);
+
+        if (entered)
+        {
+            Assert.False(granted!.IsAccount);
+            Assert.Equal("session", granted.Session);
+            Assert.Equal(waiting.Id, granted.KeyId);
+            Assert.True(reply.Guest!.IsPending);
+            Assert.Null(reply.Guest.AccountId);
+        }
     }
 }

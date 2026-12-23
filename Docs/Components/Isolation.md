@@ -24,9 +24,9 @@ sshfs is run with `follow_symlinks`, so a symbolic link made in the machine reso
 
 Snapshots are named and listed with the workspace's isolation status; `ResetToSnapshot` restores one (stopping the work first) and remounts. `CloneWorkspace` with `isolated` creates the workspace folder empty, makes it isolated and runs `git clone` inside the machine, so the clone never touches the server's disk; it is removed again if the clone fails.
 
-## Guest keys
+## Others who run commands
 
-Guest keys need an isolated workspace unless the owner set `guestKeysWithoutIsolation`. Creating a key can make the workspace isolated first (`isolated` on the request), and with the opt-out on, a key for a non-isolated workspace still needs the confirmation.
+Guest keys, and accounts above Reporter, need an isolated workspace unless the owner set `guestKeysWithoutIsolation`. Creating a key can make the workspace isolated first (`isolated` on the request), and with the opt-out on, a non-isolated workspace still needs the confirmation.
 
 ## Configuring the computer
 

@@ -1242,7 +1242,7 @@ internal interface IServerConnection : IAsyncDisposable
 
                 if (!reply.Accepted)
                 {
-                    throw new UnauthorizedAccessException(settings.GuestKey is null ? "The server rejected the access key." : "The server rejected the guest key.");
+                    throw new UnauthorizedAccessException(reply.Reason ?? (settings.GuestKey is null ? "The server rejected the access key." : "The server rejected the guest key."));
                 }
 
                 log.Write($"Connected to {server}");

@@ -6,9 +6,19 @@ namespace Markwardt.AutoRemote.Server;
 internal interface IGuestPermissions
 {
     /// <summary>
-    /// Gets the commands of the tracker that every level may send about the workspace, which are all a Reporter may send.
+    /// Gets the commands of the tracker that every level may send about the workspace.
     /// </summary>
     IReadOnlySet<RemoteCommand> Reporting { get; }
+
+    /// <summary>
+    /// Gets the commands of the tracker that only read it, which are all someone without an account may send where they may not write.
+    /// </summary>
+    IReadOnlySet<RemoteCommand> Viewing { get; }
+
+    /// <summary>
+    /// Gets the commands every account may send about itself.
+    /// </summary>
+    IReadOnlySet<RemoteCommand> Profile { get; }
 
     /// <summary>
     /// Gets the commands a guest from Developer up may send about the one workspace its key opens.
@@ -16,14 +26,14 @@ internal interface IGuestPermissions
     IReadOnlySet<RemoteCommand> Scoped { get; }
 
     /// <summary>
-    /// Gets the commands an Admin of a workspace tracked in managed mode may also send.
+    /// Gets the commands an Admin account may also send.
     /// </summary>
     IReadOnlySet<RemoteCommand> Administering { get; }
 
     /// <summary>
-    /// Gets the commands a guest from Manager up may also send, about keys below its own level, in a workspace tracked in managed mode.
+    /// Gets the commands an account from Manager up may also send, about invite links and accounts below its own level.
     /// </summary>
-    IReadOnlySet<RemoteCommand> Inviting { get; }
+    IReadOnlySet<RemoteCommand> Managing { get; }
 
     /// <summary>
     /// Gets the commands a guest may send without naming a workspace; their answers hold nothing of other workspaces.
@@ -39,7 +49,7 @@ internal interface IGuestPermissions
     /// Tells why a guest may not send a request.
     /// </summary>
     /// <param name="request">The request.</param>
-    /// <param name="workspaceId">The workspace the guest's key opens.</param>
+    /// <param name="workspaceId">The workspace the connection reaches.</param>
     /// <param name="access">What the connection may do, a Developer's when omitted.</param>
     /// <returns>The reason, or <see langword="null" /> when the request is allowed.</returns>
     string? Refusal(RemoteRequest request, Guid workspaceId, GuestAccess? access = null);
@@ -69,10 +79,20 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
     public IReadOnlySet<RemoteCommand> Reporting { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange, RemoteCommand.CreateChange, RemoteCommand.CommentChange, RemoteCommand.EditPreparedPrompt };
 
     /// <inheritdoc />
-    public IReadOnlySet<RemoteCommand> Administering { get; } = new HashSet<RemoteCommand> { RemoteCommand.GetWorkspaceSettings, RemoteCommand.SetWorkspaceSettings };
+    public IReadOnlySet<RemoteCommand> Viewing { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange };
 
     /// <inheritdoc />
-    public IReadOnlySet<RemoteCommand> Inviting { get; } = new HashSet<RemoteCommand> { RemoteCommand.CreateGuestKey, RemoteCommand.ListGuestKeys, RemoteCommand.RevokeGuestKey, RemoteCommand.UpdateGuestKey, RemoteCommand.SetGuestKeyLevel };
+    public IReadOnlySet<RemoteCommand> Profile { get; } = new HashSet<RemoteCommand> { RemoteCommand.UpdateProfile, RemoteCommand.SignOut };
+
+    /// <inheritdoc />
+    public IReadOnlySet<RemoteCommand> Administering { get; } = new HashSet<RemoteCommand> { RemoteCommand.GetWorkspaceSettings, RemoteCommand.SetWorkspaceSettings, RemoteCommand.SetAccountSettings };
+
+    /// <inheritdoc />
+    public IReadOnlySet<RemoteCommand> Managing { get; } = new HashSet<RemoteCommand>
+    {
+        RemoteCommand.ListMembers, RemoteCommand.SetMemberLevel, RemoteCommand.SetMemberVerified, RemoteCommand.ApproveMember, RemoteCommand.SetMemberActive, RemoteCommand.DeleteMember, RemoteCommand.CreatePasswordReset,
+        RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite
+    };
 
     /// <inheritdoc />
     public IReadOnlySet<RemoteCommand> Scoped { get; } = new HashSet<RemoteCommand>
@@ -100,7 +120,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.CreateWorkspace, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.GetAiEnvironment, RemoteCommand.SetAiEnvironment, RemoteCommand.ListLocalModels, RemoteCommand.ListImageModels,
         RemoteCommand.MoveWorkspace, RemoteCommand.CreateGroup, RemoteCommand.MoveGroup, RemoteCommand.RenameGroup, RemoteCommand.DeleteGroup, RemoteCommand.ShiftGroup, RemoteCommand.DeleteWorkspace, RemoteCommand.ListFolders, RemoteCommand.CreateFolder,
         RemoteCommand.CloneWorkspace,
-        RemoteCommand.SetPublicAccess, RemoteCommand.SetLinkName, RemoteCommand.GitSetIdentity,
+        RemoteCommand.CreateGuestKey, RemoteCommand.ListGuestKeys, RemoteCommand.RevokeGuestKey, RemoteCommand.UpdateGuestKey, RemoteCommand.SetLinkName, RemoteCommand.GitSetIdentity,
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
         RemoteCommand.SetBringInCommit,
         RemoteCommand.SetTracking,
@@ -113,7 +133,21 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         access ??= new();
         string refused = "A guest may not do this.";
 
-        if (access.Level == GuestLevel.Reporter)
+        if (access.IsAnonymous)
+        {
+            if (!(access.CanWrite ? Reporting : Viewing).Contains(request.Command))
+            {
+                return "Sign in to do this.";
+            }
+        }
+        else if (Profile.Contains(request.Command))
+        {
+            if (!access.IsAccount)
+            {
+                return refused;
+            }
+        }
+        else if (access.Level == GuestLevel.Reporter)
         {
             if (!Reporting.Contains(request.Command))
             {
@@ -124,10 +158,10 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         {
             return null;
         }
-        else if (Administering.Contains(request.Command) || Inviting.Contains(request.Command))
+        else if (Administering.Contains(request.Command) || Managing.Contains(request.Command))
         {
-            bool allowed = access.IsManaged && access.Level >= (Administering.Contains(request.Command) ? GuestLevel.Admin : GuestLevel.Manager);
-            return !allowed ? refused : request.WorkspaceId == workspaceId ? null : "A guest key opens one workspace only.";
+            bool allowed = access.IsAccount && access.Level >= (Administering.Contains(request.Command) ? GuestLevel.Admin : GuestLevel.Manager);
+            return !allowed ? refused : request.WorkspaceId == workspaceId ? null : "You can only reach one workspace.";
         }
         else if (!Scoped.Contains(request.Command) && !Reporting.Contains(request.Command))
         {
@@ -137,7 +171,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         // A session of the workspace counts as the workspace itself.
         if (request.WorkspaceId != workspaceId && (request.WorkspaceId is not { } target || sessionOf?.Invoke(target) != workspaceId))
         {
-            return "A guest key opens one workspace only.";
+            return "You can only reach one workspace.";
         }
 
         return null;
@@ -146,6 +180,11 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
     /// <inheritdoc />
     public bool Sees(RemoteEvent remoteEvent, Guid workspaceId, GuestLevel level = GuestLevel.Developer)
     {
+        if (remoteEvent.Kind == RemoteEventKind.MembersChanged && level < GuestLevel.Manager)
+        {
+            return false;
+        }
+
         // The chat, files and output of the workspace are not a Reporter's to see.
         if (level == GuestLevel.Reporter)
         {

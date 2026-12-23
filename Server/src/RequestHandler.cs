@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null, IChangeBoard? board = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null, IChangeBoard? board = null, IAccounts? accounts = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -59,7 +59,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     ];
 
     // What only a workspace itself takes, which a side session is not.
-    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.SetLinkName];
+    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.SetLinkName,
+        RemoteCommand.ListMembers, RemoteCommand.SetMemberLevel, RemoteCommand.SetMemberVerified, RemoteCommand.ApproveMember, RemoteCommand.SetMemberActive, RemoteCommand.DeleteMember, RemoteCommand.CreatePasswordReset, RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite, RemoteCommand.SetAccountSettings, RemoteCommand.UpdateProfile, RemoteCommand.SignOut];
 
     // A side session shares the main repository, where these would change branches, tags or remotes of the main workspace, or push the session's branch.
     private readonly HashSet<RemoteCommand> refusedInSideSessions =
@@ -94,6 +95,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         if (guests is not null)
         {
             await guests.Open(config.DataFolder, cancellation);
+        }
+
+        if (accounts is not null)
+        {
+            await accounts.Open(config.DataFolder, cancellation);
         }
 
         await host.Configure(config, cancellation);
@@ -160,7 +166,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
             if (admitted.TryGetValue(owner, out GuestGrant? guest))
             {
-                access = await Access(guest, request.Command, cancellation);
+                access = Access(guest);
 
                 if (allowed.Refusal(request, guest.WorkspaceId, access) is { } refusal)
                 {
@@ -169,7 +175,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             }
 
             // What git itself commits while a guest works with it, such as a merge commit, is the guest's.
-            using IDisposable? signed = guest is not null && versioningCommands.Contains(request.Command) ? credits?.Use(new CommitSignature { Author = Person(guest), Committer = Person(guest) }) : null;
+            using IDisposable? signed = guest is not null && versioningCommands.Contains(request.Command) && IsCredited(guest) ? credits?.Use(new CommitSignature { Author = Person(guest), Committer = Person(guest) }) : null;
             // What this request gives the AI to do is shown as whoever sent it.
             using IDisposable? from = senders?.As([Requester(owner)]);
 
@@ -655,6 +661,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
                 board?.Forget(deleting.Id);
 
+                if (accounts is not null)
+                {
+                    await accounts.Forget(deleting.Id, cancellation);
+                }
+
                 journal.Delete(deleting.Id);
                 followUps.Forget(deleting.Id);
                 await prompts.Forget(deleting);
@@ -762,31 +773,65 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await guard.Continue(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CreateGuestKey:
-                return await CreateKey(request, owner, cancellation);
+                return await CreateKey(request, cancellation);
             case RemoteCommand.ListGuestKeys:
                 await workspaces.Get(RequireWorkspace(request), cancellation);
-                return Keys(request, owner);
+                return Keys(request);
             case RemoteCommand.RevokeGuestKey:
-                RequireBelow(request, owner);
-
-                if (!await Guests().Revoke(RequireWorkspace(request), RequireKey(request), cancellation, request.Force == true && !admitted.ContainsKey(owner)))
+                if (!await Guests().Revoke(RequireWorkspace(request), RequireKey(request), cancellation))
                 {
                     throw new RequestException("The guest key no longer exists.");
                 }
 
-                return Keys(request, owner);
-            case RemoteCommand.SetGuestKeyLevel:
-                await SetKeyLevel(request, owner, cancellation);
-                return Keys(request, owner);
+                return Keys(request);
             case RemoteCommand.UpdateGuestKey:
-                RequireBelow(request, owner);
-
                 if (!await Guests().Update(RequireWorkspace(request), RequireKey(request), Require(request.Name, "name"), Require(request.Email, "email"), cancellation))
                 {
                     throw new RequestException("The guest key no longer exists.");
                 }
 
-                return Keys(request, owner);
+                return Keys(request);
+            case RemoteCommand.ListMembers:
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.SetMemberLevel:
+                await SetMemberLevel(request, owner, cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.SetMemberVerified:
+                await Accounts().SetVerified(RequireWorkspace(request), RequireBelow(request, owner).Id, RequireEnabled(request), cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.ApproveMember:
+                await Accounts().Approve(RequireWorkspace(request), RequireBelow(request, owner).Id, request.Enabled == true, cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.SetMemberActive:
+                await Accounts().SetActive(RequireWorkspace(request), RequireBelow(request, owner).Id, RequireEnabled(request), cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.DeleteMember:
+                await Accounts().Delete(RequireWorkspace(request), RequireBelow(request, owner).Id, cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.CreatePasswordReset:
+                string reset = await Accounts().CreateReset(RequireWorkspace(request), RequireBelow(request, owner).Id, cancellation);
+                return await Members(request, owner, cancellation) with { ResetToken = reset };
+            case RemoteCommand.CreateInvite:
+                await RequireManaged(request, cancellation);
+                await Accounts().CreateInvite(RequireWorkspace(request), request.Invite ?? throw new RequestException("The request needs an invite."), cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.UpdateInvite:
+                await Accounts().UpdateInvite(RequireWorkspace(request), RequireInvite(request), request.Invite ?? throw new RequestException("The request needs an invite."), cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.RevokeInvite:
+                await Accounts().RevokeInvite(RequireWorkspace(request), RequireInvite(request), cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.SetAccountSettings:
+                await SetAccountSettings(request, cancellation);
+                return await Members(request, owner, cancellation);
+            case RemoteCommand.UpdateProfile:
+                GuestGrant editing = RequireAccount(owner);
+                await Accounts().Update(editing.WorkspaceId, editing.KeyId, Require(request.Name, "name"), Require(request.Email, "email"), request.Password, request.CurrentPassword, editing.Session, cancellation);
+                return new RemoteResponse { Id = 0 };
+            case RemoteCommand.SignOut:
+                GuestGrant leaving = RequireAccount(owner);
+                await Accounts().SignOut(leaving.KeyId, leaving.Session!, cancellation);
+                return new RemoteResponse { Id = 0 };
             case RemoteCommand.ListChanges:
                 return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), cancellation), PublicAddress = admitted.ContainsKey(owner) ? null : publicAddress };
             case RemoteCommand.GetChange:
@@ -818,9 +863,6 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.DeleteChange:
                 await DeleteChange(request, owner, cancellation);
                 return new RemoteResponse { Id = 0 };
-            case RemoteCommand.SetPublicAccess:
-                await Tracker().SetPublic(RequireWorkspace(request), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation);
-                return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.GetErrors:
                 return new RemoteResponse { Id = 0, Errors = await errors.List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.SetBringInCommit:
@@ -1162,8 +1204,13 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
     }
 
-    // The key is asked, since its name and email may have changed since the guest connected.
-    private GitPerson Person(GuestGrant guest) => guests?.Person(guest.KeyId) ?? new(guest.Label, guest.Email);
+    // The key or account is asked, since its name and email may have changed since it connected.
+    private GitPerson Person(GuestGrant guest) => guest.IsAccount
+        ? accounts?.Get(guest.KeyId) is { } account ? new(account.Name, account.Email) { Account = account.Id } : new(guest.Label, guest.Email) { Account = guest.KeyId }
+        : guests?.Person(guest.KeyId) ?? new(guest.Label, guest.Email);
+
+    // An account nobody verified is left out of commits.
+    private bool IsCredited(GuestGrant guest) => !guest.IsAccount || accounts?.Get(guest.KeyId) is { IsVerified: true };
 
     private Contributor Requester(object owner) => new() { Guest = admitted.TryGetValue(owner, out GuestGrant? guest) ? Person(guest) : null };
 
@@ -1455,7 +1502,15 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private IGuestKeys Guests() => guests ?? throw new RequestException("This server does not offer guest keys.");
 
+    private IAccounts Accounts() => accounts ?? throw new RequestException("This server does not offer accounts.");
+
     private IChangeBoard Tracker() => board ?? throw new RequestException("This server has no tracker.");
+
+    private bool RequireEnabled(RemoteRequest request) => request.Enabled ?? throw new RequestException("The request needs enabled.");
+
+    private Guid RequireInvite(RemoteRequest request) => request.InviteId ?? throw new RequestException("The request needs an invite link.");
+
+    private GuestGrant RequireAccount(object owner) => admitted.TryGetValue(owner, out GuestGrant? guest) && guest.IsAccount ? guest : throw new RequestException("Sign in to do this.");
 
     private Guid RequireKey(RemoteRequest request) => request.KeyId ?? throw new RequestException("The request needs a key.");
 
@@ -1465,27 +1520,26 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private int RequireRevision(RemoteRequest request) => request.Revision ?? throw new RequestException("The request needs a revision.");
 
-    private GuestLevel LevelOf(GuestGrant guest) => guest.Visitor is not null ? GuestLevel.Reporter : guests?.Level(guest.KeyId) ?? GuestLevel.Developer;
-
-    private async Task<GuestAccess> Access(GuestGrant guest, RemoteCommand command, CancellationToken cancellation)
+    private GuestLevel LevelOf(GuestGrant guest) => guest switch
     {
-        GuestLevel level = LevelOf(guest);
+        { Visitor: not null } => GuestLevel.Reporter,
+        { IsAccount: true } => accounts?.Get(guest.KeyId)?.Level ?? GuestLevel.Reporter,
+        _ => GuestLevel.Developer
+    };
 
-        // Only what Manager and Admin add depends on how the workspace is tracked.
-        if (level == GuestLevel.Reporter || !(allowed.Administering.Contains(command) || allowed.Inviting.Contains(command)))
-        {
-            return new(level);
-        }
+    private GuestAccess Access(GuestGrant guest) => new(LevelOf(guest), guest.IsAccount, guest.Visitor is not null, guest.CanWrite);
 
-        bool managed = (await workspaces.Get(guest.WorkspaceId, cancellation)).Tracking == TrackingMode.Managed;
-        return new(level, managed);
-    }
-
+    // Guest keys are for the other tracking modes, and accounts and the tracker for the managed one.
     private async Task Reconsider(Guid id, CancellationToken cancellation)
     {
-        if (board is not null)
+        if ((await workspaces.Get(id, cancellation)).Tracking == TrackingMode.Managed)
         {
-            await board.Reconsider(id, cancellation);
+            guests?.Disconnect(id);
+        }
+        else
+        {
+            accounts?.Disconnect(id);
+            board?.DropAnonymous(id);
         }
     }
 
@@ -1554,122 +1608,111 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         await Tracker().Remove(main, change);
     }
 
-    private RemoteResponse Keys(RemoteRequest request, object owner, string? secret = null)
-    {
-        IReadOnlyList<GuestKeyInfo> keys = Guests().List(RequireWorkspace(request));
-
-        // A guest sees only the keys it may act on.
-        if (admitted.TryGetValue(owner, out GuestGrant? guest))
-        {
-            GuestLevel own = LevelOf(guest);
-            keys = [.. keys.Where(key => key.Level < own)];
-        }
-
-        return new RemoteResponse { Id = 0, GuestKey = secret, GuestKeys = keys, PublicAddress = secret is null ? null : publicAddress };
-    }
-
-    private void RequireBelow(RemoteRequest request, object owner)
-    {
-        if (!admitted.TryGetValue(owner, out GuestGrant? guest))
-        {
-            return;
-        }
-
-        Guid id = RequireKey(request);
-        GuestKeyInfo target = Guests().List(RequireWorkspace(request)).FirstOrDefault(key => key.Id == id) ?? throw new RequestException("The guest key no longer exists.");
-
-        if (target.Level >= LevelOf(guest))
-        {
-            throw new RequestException("Only keys below your own level are yours to change.");
-        }
-    }
-
-    private void RequireGrantable(WorkspaceInfo workspace, GuestLevel level, object owner)
-    {
-        if (!Enum.IsDefined(level))
-        {
-            throw new RequestException("Choose a level.");
-        }
-
-        if (level != GuestLevel.Developer && workspace.Tracking != TrackingMode.Managed)
-        {
-            throw new RequestException("Reporter, Manager and Admin keys are for a workspace tracked in managed mode.");
-        }
-
-        if (admitted.TryGetValue(owner, out GuestGrant? guest) && level >= LevelOf(guest))
-        {
-            throw new RequestException("You can only give levels below your own.");
-        }
-    }
+    private RemoteResponse Keys(RemoteRequest request, string? secret = null)
+        => new() { Id = 0, GuestKey = secret, GuestKeys = Guests().List(RequireWorkspace(request)), PublicAddress = secret is null ? null : publicAddress };
 
     // Anything from Developer up can run commands, which the workspace has to be fit for.
     private void RequireExposable(WorkspaceInfo workspace, bool confirmed)
     {
         if (!workspace.IsIsolated && !guestKeysWithoutIsolation)
         {
-            throw new RequestException("Guest keys need an isolated workspace. Make the workspace isolated first.");
+            throw new RequestException("Letting others run commands needs an isolated workspace. Make the workspace isolated first.");
         }
 
         if (!workspace.IsIsolated && !confirmed)
         {
-            throw new RequestException("Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to create the key anyway.");
+            throw new RequestException("Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to allow it anyway.");
         }
     }
 
-    private async Task<RemoteResponse> CreateKey(RemoteRequest request, object owner, CancellationToken cancellation)
+    private async Task<RemoteResponse> CreateKey(RemoteRequest request, CancellationToken cancellation)
     {
         IGuestKeys store = Guests();
         Guid shared = RequireWorkspace(request);
-        await workspaces.Get(shared, cancellation);
+        WorkspaceInfo workspace = await workspaces.Get(shared, cancellation);
 
         if (workspaces.GetSide(shared) is not null)
         {
             throw new RequestException("A side session cannot have guest keys. Create the key for its workspace.");
         }
 
-        GuestLevel level = request.Level ?? GuestLevel.Developer;
-        DateTimeOffset? expires = request.ExpiresAt;
-        admitted.TryGetValue(owner, out GuestGrant? inviter);
-        RequireGrantable(await workspaces.Get(shared, cancellation), level, owner);
-
-        // A key never outlasts the one it was made with.
-        if (inviter is not null && store.Get(inviter.KeyId)?.ExpiresAt is { } end && (expires is null || expires > end))
+        if (workspace.Tracking == TrackingMode.Managed)
         {
-            expires = end;
+            throw new RequestException("A workspace tracked in managed mode takes accounts instead of guest keys.");
         }
 
-        if (level > GuestLevel.Reporter)
+        if (request.Isolated == true)
         {
-            if (request.Isolated == true && inviter is null)
-            {
-                await RequireIsolation(cancellation);
-                await Isolate(shared, cancellation);
-            }
-
-            RequireExposable(await workspaces.Get(shared, cancellation), request.Force == true);
+            await RequireIsolation(cancellation);
+            await Isolate(shared, cancellation);
         }
 
-        (GuestKeyInfo _, string secret) = await store.Create(shared, Require(request.Name, "name"), Require(request.Email, "email"), expires, cancellation, level, inviter?.KeyId);
-        return Keys(request, owner, secret) with { LinkName = (await workspaces.Get(shared, cancellation)).LinkName };
+        RequireExposable(await workspaces.Get(shared, cancellation), request.Force == true);
+        (GuestKeyInfo _, string secret) = await store.Create(shared, Require(request.Name, "name"), Require(request.Email, "email"), request.ExpiresAt, cancellation);
+        return Keys(request, secret) with { LinkName = workspace.LinkName };
     }
 
-    private async Task SetKeyLevel(RemoteRequest request, object owner, CancellationToken cancellation)
+    private async Task<WorkspaceInfo> RequireManaged(RemoteRequest request, CancellationToken cancellation)
     {
         WorkspaceInfo workspace = await workspaces.Get(RequireWorkspace(request), cancellation);
+        return workspace.Side is null && workspace.Tracking == TrackingMode.Managed ? workspace : throw new RequestException("Accounts are for a workspace that is tracked in managed mode.");
+    }
+
+    // The owner is above every account; an account only above those of a lower level than its own.
+    private Account RequireBelow(RemoteRequest request, object owner)
+    {
+        Guid id = request.MemberId ?? throw new RequestException("The request needs an account.");
+        Account target = Accounts().Get(id) is { } found && found.WorkspaceId == RequireWorkspace(request) ? found : throw new RequestException("The account no longer exists.");
+
+        if (admitted.TryGetValue(owner, out GuestGrant? guest) && target.Level >= LevelOf(guest))
+        {
+            throw new RequestException("Only accounts below your own level are yours to change.");
+        }
+
+        return target;
+    }
+
+    private async Task<RemoteResponse> Members(RemoteRequest request, object owner, CancellationToken cancellation)
+    {
+        WorkspaceInfo workspace = await RequireManaged(request, cancellation);
+        bool isOwner = !admitted.TryGetValue(owner, out GuestGrant? guest);
+        return new() { Id = 0, Accounts = Accounts().Directory(workspace.Id, isOwner ? null : LevelOf(guest!)), LinkName = workspace.LinkName, PublicAddress = isOwner ? publicAddress : null };
+    }
+
+    private async Task SetMemberLevel(RemoteRequest request, object owner, CancellationToken cancellation)
+    {
+        WorkspaceInfo workspace = await RequireManaged(request, cancellation);
         GuestLevel level = request.Level ?? throw new RequestException("The request needs a level.");
-        Guid id = RequireKey(request);
-        RequireBelow(request, owner);
-        RequireGrantable(workspace, level, owner);
-        GuestKeyInfo target = Guests().List(workspace.Id).FirstOrDefault(key => key.Id == id) ?? throw new RequestException("The guest key no longer exists.");
+        Account target = RequireBelow(request, owner);
+
+        if (!Enum.IsDefined(level))
+        {
+            throw new RequestException("Choose a level.");
+        }
+
+        if (admitted.TryGetValue(owner, out GuestGrant? guest) && level >= LevelOf(guest))
+        {
+            throw new RequestException("You can only give levels below your own.");
+        }
 
         if (target.Level == GuestLevel.Reporter && level > GuestLevel.Reporter)
         {
             RequireExposable(workspace, request.Force == true);
         }
 
-        if (!await Guests().SetLevel(workspace.Id, id, level, cancellation))
+        await Accounts().SetLevel(workspace.Id, target.Id, level, cancellation);
+    }
+
+    private async Task SetAccountSettings(RemoteRequest request, CancellationToken cancellation)
+    {
+        WorkspaceInfo workspace = await RequireManaged(request, cancellation);
+        AccountSettings wanted = request.Accounts ?? throw new RequestException("The request needs settings.");
+        AnonymousAccess before = Accounts().Settings(workspace.Id).Anonymous;
+        await Accounts().SetSettings(workspace.Id, wanted, cancellation);
+
+        if (before != wanted.Anonymous)
         {
-            throw new RequestException("The guest key no longer exists.");
+            board?.DropAnonymous(workspace.Id);
         }
     }
 

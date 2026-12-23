@@ -141,7 +141,7 @@ public sealed record RemoteEvent
     public string? Editor { get; init; }
 
     /// <summary>
-    /// Gets the tag that marks the name of <see cref="Editor" /> as unverified, or <see langword="null" /> when a key stands behind it.
+    /// Gets the symbol of <see cref="Editor" /> when they have no account, or <see langword="null" />.
     /// </summary>
-    public string? EditorTag { get; init; }
+    public int? EditorLook { get; init; }
 }

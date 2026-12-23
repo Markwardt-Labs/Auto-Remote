@@ -4,9 +4,6 @@ public sealed class IsolationManagedModeTests
 {
     private readonly string? command = Environment.GetEnvironmentVariable("AUTO_REMOTE_INCUS");
 
-    private async Task<IServerConnection> Guest(TestServer server, string secret)
-        => await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, CancellationToken.None);
-
     private async Task<WorkspaceInfo> Started(TestServer server, IServerConnection connection, Guid main, string request)
     {
         WorkspaceInfo change = await connection.StartChange(main, request, CancellationToken.None);
@@ -96,25 +93,30 @@ public sealed class IsolationManagedModeTests
             Assert.Single(worktrees.Trim().Split('\n'));
             Assert.False(File.Exists(Path.Combine(folder, "feature.txt")));
 
-            (string secret, _, _, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
+            WorkspaceInfo linked = (await server.Connection.ListWorkspaces(none)).Workspaces.Single(entry => entry.Id == workspace.Id);
+            using TrackerClient host = await TrackerClient.Connect(server.Port, new HandshakeRequest { AccessKey = "secret" });
             WorkspaceInfo mine;
             WorkspaceInfo theirs;
+            string token;
 
-            await using (IServerConnection guest = await Guest(server, secret))
+            using (TrackerClient developer = (await TrackerClient.Member(server.Port, host, linked, "Ada", "ada@example.com", GuestLevel.Developer)).Client)
             {
+                token = developer.Token!;
                 mine = await Started(server, server.Connection, workspace.Id, "write shared.txt one");
-                theirs = await Started(server, guest, workspace.Id, "write shared.txt two");
-                Assert.Equal(2, (await guest.GetGitHistory(workspace.Id, 0, null, none)).Commits.Count);
-                Assert.True((await guest.SetChangeComplete(theirs.Id, true, none)).Side!.IsComplete);
-                await Assert.ThrowsAsync<RemoteException>(() => guest.SetTracking(workspace.Id, TrackingMode.Full, none));
-                await Assert.ThrowsAsync<RemoteException>(() => guest.ListGuestKeys(workspace.Id, none));
-                await Assert.ThrowsAsync<RemoteException>(() => guest.Prompt(workspace.Id, "write no.txt no", none));
+                theirs = (await developer.Ok(RemoteCommand.StartChange, workspace.Id, request => request with { Text = "write shared.txt two" })).Workspace!;
+                await TestServer.Until(async () => (await server.Connection.ListWorkspaces(none)).Sessions.FirstOrDefault(session => session.Id == theirs.Id) is { Side.State: SideSessionState.Ready });
+                await TestServer.Until(async () => await server.Connection.GetWorkspaceState(theirs.Id, none) == WorkspaceState.Ready && (await server.Connection.ListFiles(theirs.Id, string.Empty, false, none)).Entries.Any(entry => entry.Name == "shared.txt"));
+                Assert.Equal(2, (await developer.Ok(RemoteCommand.GetGitHistory, workspace.Id, request => request)).GitHistory!.Commits.Count);
+                Assert.True((await developer.Ok(RemoteCommand.SetChangeComplete, theirs.Id, request => request with { Enabled = true })).Workspace!.Side!.IsComplete);
+                await developer.Refused(RemoteCommand.SetTracking, workspace.Id, request => request with { Tracking = TrackingMode.Full }, "may not");
+                await developer.Refused(RemoteCommand.ListMembers, workspace.Id, request => request, "may not");
+                await developer.Refused(RemoteCommand.Prompt, workspace.Id, request => request with { Text = "write no.txt no" }, string.Empty);
 
                 // Owner merges by itself only what the owner marks complete.
                 WorkspaceSettings owners = await server.Connection.GetWorkspaceSettings(workspace.Id, none);
                 await server.Connection.SetWorkspaceSettings(workspace.Id, owners with { AutoMerge = AutoMergeMode.Owner }, none);
-                await guest.SetChangeComplete(theirs.Id, false, none);
-                WorkspaceInfo marked = await guest.SetChangeComplete(theirs.Id, true, none);
+                await developer.Ok(RemoteCommand.SetChangeComplete, theirs.Id, request => request with { Enabled = false });
+                WorkspaceInfo marked = (await developer.Ok(RemoteCommand.SetChangeComplete, theirs.Id, request => request with { Enabled = true })).Workspace!;
                 Assert.Equal((true, false), (marked.Side!.IsComplete, marked.Side.IsMerging));
             }
 
@@ -123,9 +125,9 @@ public sealed class IsolationManagedModeTests
             await server.Connection.SetChangeComplete(mine.Id, true, none);
             await Gone(server, mine.Id);
 
-            await using (IServerConnection returning = await Guest(server, secret))
+            using (TrackerClient returning = await TrackerClient.Connect(server.Port, new HandshakeRequest { AccessKey = string.Empty, Link = linked.LinkName, Token = token }))
             {
-                await returning.MergeChange(theirs.Id, none);
+                await returning.Ok(RemoteCommand.MergeChange, theirs.Id, request => request);
                 await Gone(server, theirs.Id);
             }
 

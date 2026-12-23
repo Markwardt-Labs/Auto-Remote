@@ -12,6 +12,19 @@ internal interface IKeyThrottle
     /// <param name="matches">Checks the key.</param>
     /// <returns>Whether the key is right, or <see langword="null" /> when it was not tried.</returns>
     bool? Try(IPAddress address, Func<bool> matches);
+
+    /// <summary>
+    /// Counts an attempt that is slow to check, as a password is, so that others are not held up meanwhile. It stays counted as wrong unless <see cref="Forgive" /> follows.
+    /// </summary>
+    /// <param name="address">Where the client connects from.</param>
+    /// <returns><see langword="false" /> when the address may not try now.</returns>
+    bool Reserve(IPAddress address);
+
+    /// <summary>
+    /// Takes back an attempt that <see cref="Reserve" /> counted and that turned out right.
+    /// </summary>
+    /// <param name="address">Where the client connects from.</param>
+    void Forgive(IPAddress address);
 }
 
 /// <inheritdoc />
@@ -26,6 +39,21 @@ internal sealed class KeyThrottle(TimeProvider time) : IKeyThrottle
     private readonly Dictionary<IPAddress, Queue<DateTimeOffset>> failures = [];
 
     private readonly Lock gate = new();
+
+    /// <inheritdoc />
+    public bool Reserve(IPAddress address) => Try(address, () => false) is not null;
+
+    /// <inheritdoc />
+    public void Forgive(IPAddress address)
+    {
+        lock (gate)
+        {
+            if (failures.TryGetValue(address, out Queue<DateTimeOffset>? recent) && recent.Count > 0)
+            {
+                failures[address] = new(recent.Take(recent.Count - 1));
+            }
+        }
+    }
 
     /// <inheritdoc />
     public bool? Try(IPAddress address, Func<bool> matches)

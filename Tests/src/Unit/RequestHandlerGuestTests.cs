@@ -18,6 +18,18 @@ public sealed class RequestHandlerGuestTests
 
     private readonly object guest = new();
 
+    private readonly WorkspaceInfo managed = new() { Id = Guid.NewGuid(), Folder = "/work/managed", Tracking = TrackingMode.Managed, LinkName = "managed" };
+
+    private readonly object manager = new();
+
+    private readonly Guid managerId = Guid.NewGuid();
+
+    private readonly Guid memberId = Guid.NewGuid();
+
+    private readonly Mock<IAccounts> accounts = new();
+
+    private readonly Mock<IChangeBoard> board = new();
+
     private readonly RequestHandler handler;
 
     public RequestHandlerGuestTests()
@@ -28,10 +40,18 @@ public sealed class RequestHandlerGuestTests
         finishedWork.Setup(x => x.List()).Returns([]);
         Mock<IWorkQueue> queue = new();
         queue.SetupGet(x => x.Waiting).Returns([]);
-        handler = new RequestHandler(workspaces.Object, Mock.Of<IFolderBrowser>(), Mock.Of<IWorkspaceFileBrowser>(), Mock.Of<IGitService>(), Mock.Of<IWorkspaceVersioning>(), Mock.Of<ISavedInputs>(), Mock.Of<IErrorHistory>(), Mock.Of<IWindowGuard>(), prompts.Object, Mock.Of<IDiagramService>(), Mock.Of<IScriptRunner>(), Mock.Of<IUsageService>(), new WorkspaceActivity(Mock.Of<IEventHub>()), Mock.Of<IWorkspaceControl>(), Mock.Of<ISpeechService>(), Mock.Of<IPrompterHost>(), Mock.Of<IWorkspaceLoops>(), Mock.Of<IWorkspaceWatcher>(), Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), queue.Object, Mock.Of<ISideSessions>(), Mock.Of<ISideIntegrations>(), Mock.Of<ISideSessionRepository>(sideRepository => sideRepository.BranchPrefix == "auto-remote/session/"), Mock.Of<IResourceMonitor>(), Mock.Of<IFollowUps>(), Mock.Of<IActivityLog>(), Mock.Of<IAgendaService>(), finishedWork.Object, null, guests.Object, board: Mock.Of<IChangeBoard>());
-        guests.Setup(x => x.Level(It.IsAny<Guid>())).Returns(GuestLevel.Developer);
+        handler = new RequestHandler(workspaces.Object, Mock.Of<IFolderBrowser>(), Mock.Of<IWorkspaceFileBrowser>(), Mock.Of<IGitService>(), Mock.Of<IWorkspaceVersioning>(), Mock.Of<ISavedInputs>(), Mock.Of<IErrorHistory>(), Mock.Of<IWindowGuard>(), prompts.Object, Mock.Of<IDiagramService>(), Mock.Of<IScriptRunner>(), Mock.Of<IUsageService>(), new WorkspaceActivity(Mock.Of<IEventHub>()), Mock.Of<IWorkspaceControl>(), Mock.Of<ISpeechService>(), Mock.Of<IPrompterHost>(), Mock.Of<IWorkspaceLoops>(), Mock.Of<IWorkspaceWatcher>(), Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), queue.Object, Mock.Of<ISideSessions>(), Mock.Of<ISideIntegrations>(), Mock.Of<ISideSessionRepository>(sideRepository => sideRepository.BranchPrefix == "auto-remote/session/"), Mock.Of<IResourceMonitor>(), Mock.Of<IFollowUps>(), Mock.Of<IActivityLog>(), Mock.Of<IAgendaService>(), finishedWork.Object, null, guests.Object, board: board.Object, accounts: accounts.Object);
         handler.Admit(guest, new GuestGrant(Guid.NewGuid(), workspace.Id, "Ada", "ada@example.com"));
+        workspaces.Setup(x => x.Get(managed.Id, It.IsAny<CancellationToken>())).ReturnsAsync(managed);
+        accounts.Setup(x => x.Get(managerId)).Returns(Member(managerId, GuestLevel.Manager));
+        accounts.Setup(x => x.Directory(managed.Id, It.IsAny<GuestLevel?>())).Returns(new AccountDirectory { Members = [], Invites = [], Settings = new() });
+        accounts.Setup(x => x.Settings(managed.Id)).Returns(new AccountSettings());
+        handler.Admit(manager, new GuestGrant(managerId, managed.Id, "Mia", "mia@example.com") { Session = "session" });
     }
+
+    private Account Member(Guid id, GuestLevel level) => new(id, managed.Id, "Mia", "mia@example.com", level, false, false, false);
+
+    private Task<RemoteResponse> Manage(object connection, RemoteRequest request) => handler.Handle(request, connection, CancellationToken.None);
 
     private Task<RemoteResponse> Send(object connection, RemoteCommand command, Guid? workspaceId = null, Action<RemoteRequest>? _ = null) => handler.Handle(new RemoteRequest { Id = 7, Command = command, WorkspaceId = workspaceId }, connection, CancellationToken.None);
 
@@ -74,8 +94,8 @@ public sealed class RequestHandlerGuestTests
         RemoteResponse refused = await Send(guest, RemoteCommand.GetHistory, other.Id);
         RemoteResponse missing = await Send(guest, RemoteCommand.GetHistory);
 
-        Assert.Equal("A guest key opens one workspace only.", refused.Error);
-        Assert.Equal("A guest key opens one workspace only.", missing.Error);
+        Assert.Equal("You can only reach one workspace.", refused.Error);
+        Assert.Equal("You can only reach one workspace.", missing.Error);
         prompts.Verify(x => x.History(other.Id, It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -143,6 +163,107 @@ public sealed class RequestHandlerGuestTests
         Assert.Empty(ok.GuestKeys!);
         Assert.Equal("The guest key no longer exists.", missing.Error);
         Assert.Equal("The request needs a key.", unnamed.Error);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ListMembers_NamesTheLinkAndSaysWhoLooks(bool owns)
+    {
+        RemoteResponse response = await Manage(owns ? owner : manager, new() { Id = 4, Command = RemoteCommand.ListMembers, WorkspaceId = managed.Id });
+
+        Assert.Null(response.Error);
+        Assert.NotNull(response.Accounts);
+        Assert.Equal("managed", response.LinkName);
+        accounts.Verify(x => x.Directory(managed.Id, owns ? null : GuestLevel.Manager));
+    }
+
+    [Fact]
+    public async Task ListMembers_IsForAWorkspaceTrackedInManagedMode()
+        => Assert.Equal("Accounts are for a workspace that is tracked in managed mode.", (await Send(owner, RemoteCommand.ListMembers, workspace.Id)).Error);
+
+    [Theory]
+    [InlineData(GuestLevel.Developer, null)]
+    [InlineData(GuestLevel.Manager, "Only accounts below your own level are yours to change.")]
+    [InlineData(GuestLevel.Admin, "Only accounts below your own level are yours to change.")]
+    public async Task AManager_ChangesOnlyAccountsBelowItsLevel(GuestLevel target, string? error)
+    {
+        accounts.Setup(x => x.Get(memberId)).Returns(Member(memberId, target));
+
+        RemoteResponse response = await Manage(manager, new() { Id = 4, Command = RemoteCommand.SetMemberVerified, WorkspaceId = managed.Id, MemberId = memberId, Enabled = true });
+
+        Assert.Equal(error, response.Error);
+        accounts.Verify(x => x.SetVerified(managed.Id, memberId, true, It.IsAny<CancellationToken>()), error is null ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task AnAccountOfAnotherWorkspaceIsNotThere()
+    {
+        accounts.Setup(x => x.Get(memberId)).Returns(Member(memberId, GuestLevel.Reporter) with { WorkspaceId = Guid.NewGuid() });
+
+        RemoteResponse response = await Manage(owner, new() { Id = 4, Command = RemoteCommand.DeleteMember, WorkspaceId = managed.Id, MemberId = memberId });
+
+        Assert.Equal("The account no longer exists.", response.Error);
+        accounts.Verify(x => x.Delete(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, GuestLevel.Manager, "You can only give levels below your own.")]
+    [InlineData(true, GuestLevel.Developer, "Letting others run commands needs an isolated workspace. Make the workspace isolated first.")]
+    [InlineData(false, GuestLevel.Admin, "Letting others run commands needs an isolated workspace. Make the workspace isolated first.")]
+    public async Task SetMemberLevel_IsLimitedByWhoAsksAndWhatTheWorkspaceIsFitFor(bool asManager, GuestLevel level, string error)
+    {
+        accounts.Setup(x => x.Get(memberId)).Returns(Member(memberId, GuestLevel.Reporter));
+
+        RemoteResponse response = await Manage(asManager ? manager : owner, new() { Id = 4, Command = RemoteCommand.SetMemberLevel, WorkspaceId = managed.Id, MemberId = memberId, Level = level, Force = true });
+
+        Assert.Equal(error, response.Error);
+        accounts.Verify(x => x.SetLevel(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<GuestLevel>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreatePasswordReset_AnswersWithTheSecret()
+    {
+        accounts.Setup(x => x.Get(memberId)).Returns(Member(memberId, GuestLevel.Reporter));
+        accounts.Setup(x => x.CreateReset(managed.Id, memberId, It.IsAny<CancellationToken>())).ReturnsAsync("rt1.secret");
+
+        RemoteResponse response = await Manage(manager, new() { Id = 4, Command = RemoteCommand.CreatePasswordReset, WorkspaceId = managed.Id, MemberId = memberId });
+
+        Assert.Equal("rt1.secret", response.ResetToken);
+    }
+
+    [Theory]
+    [InlineData(AnonymousAccess.View, true)]
+    [InlineData(AnonymousAccess.Disallowed, false)]
+    public async Task SetAccountSettings_DropsThoseWithoutAnAccountWhenWhatTheyMayDoChanges(AnonymousAccess anonymous, bool dropped)
+    {
+        AccountSettings wanted = new() { Anonymous = anonymous, SignUp = true };
+
+        RemoteResponse response = await Manage(owner, new() { Id = 4, Command = RemoteCommand.SetAccountSettings, WorkspaceId = managed.Id, Accounts = wanted });
+
+        Assert.Null(response.Error);
+        accounts.Verify(x => x.SetSettings(managed.Id, wanted, It.IsAny<CancellationToken>()));
+        board.Verify(x => x.DropAnonymous(managed.Id), dropped ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
+    public async Task AnAccount_ChangesItsOwnProfileAndSignsOut()
+    {
+        RemoteResponse updated = await Manage(manager, new() { Id = 4, Command = RemoteCommand.UpdateProfile, WorkspaceId = managed.Id, Name = "Mia P", Email = "mia@example.com" });
+        RemoteResponse left = await Manage(manager, new() { Id = 5, Command = RemoteCommand.SignOut, WorkspaceId = managed.Id });
+
+        Assert.Null(updated.Error);
+        Assert.Null(left.Error);
+        accounts.Verify(x => x.Update(managed.Id, managerId, "Mia P", "mia@example.com", null, null, "session", It.IsAny<CancellationToken>()));
+        accounts.Verify(x => x.SignOut(managerId, "session", It.IsAny<CancellationToken>()));
+    }
+
+    [Fact]
+    public async Task CreateGuestKey_IsRefusedForAWorkspaceTrackedInManagedMode()
+    {
+        RemoteResponse response = await Manage(owner, new() { Id = 4, Command = RemoteCommand.CreateGuestKey, WorkspaceId = managed.Id, Name = "Ada", Email = "ada@example.com", Force = true });
+
+        Assert.Equal("A workspace tracked in managed mode takes accounts instead of guest keys.", response.Error);
     }
 
     [Fact]

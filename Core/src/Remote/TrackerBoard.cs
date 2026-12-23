@@ -19,9 +19,4 @@ public sealed record TrackerBoard
     /// Gets the changes, the newest first.
     /// </summary>
     public required IReadOnlyList<ChangeSummary> Changes { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether anyone who has the link may read the tracker, report changes and comment.
-    /// </summary>
-    public bool IsPublic { get; init; }
 }
