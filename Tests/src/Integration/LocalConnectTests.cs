@@ -40,6 +40,12 @@ public sealed class LocalConnectTests : IDisposable
         server.Certified += value => fingerprint = value;
         CancellationTokenSource stopping = new();
         Task running = server.Run(new ServerConfig { Port = port, Key = "secret", DataFolder = temp.Combine("data"), LocalUsers = users }, stopping.Token);
+        // A server that cannot listen never says it does, so its failure ends the test rather than leaving it waiting.
+        if (await Task.WhenAny(listening.Task, running) != listening.Task)
+        {
+            await running;
+        }
+
         RunningServer started = new(stopping, running, await listening.Task, fingerprint);
         servers.Add(started);
         return started;
@@ -164,13 +170,26 @@ public sealed class LocalConnectTests : IDisposable
         Assert.False(File.Exists(path));
         Assert.Empty(await new LocalServers(Endpoint()).Find(CancellationToken.None));
 
-        TcpListener probe = new(IPAddress.Loopback, 0);
-        probe.Start();
-        int free = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-        string stale = Path.Combine(temp.Combine("sockets"), $"{free}.sock");
-        await File.WriteAllTextAsync(stale, "stale");
-        RunningServer second = await Start([Me], free);
+        RunningServer? second = null;
+        int free = 0;
+
+        // Something else can take the port between its choosing and the server binding it, so another one is tried then.
+        for (int attempt = 0; second is null; attempt++)
+        {
+            TcpListener probe = new(IPAddress.Loopback, 0);
+            probe.Start();
+            free = ((IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            await File.WriteAllTextAsync(Path.Combine(temp.Combine("sockets"), $"{free}.sock"), "stale");
+
+            try
+            {
+                second = await Start([Me], free);
+            }
+            catch (SocketException) when (attempt < 10)
+            {
+            }
+        }
 
         Assert.Equal(free, Assert.Single(await new LocalServers(Endpoint()).Find(CancellationToken.None)).Port);
         Assert.Equal(free, second.Port);

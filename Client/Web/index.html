@@ -558,6 +558,12 @@ h3.group { font-size: 15px; margin-top: 12px; }
 .drawer .row button.flat:hover:not(:disabled) { background: #ffffff26; }
 .res-row { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; min-width: 0; }
 .res-row.part { margin-left: 16px; }
+.res-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
+button.res-line { width: 100%; padding: 2px 0; background: transparent; border: 0; text-align: left; }
+button.res-line:hover:not(:disabled) { background: var(--hover); box-shadow: 0 0 0 4px var(--hover); }
+button.res-line:focus-visible { outline-offset: 4px; }
+.res-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.res-processes { display: flex; flex-direction: column; gap: 2px; }
 .res-head, .res-process { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .res-head > b { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .res-process { font-size: 11px; }
@@ -2634,6 +2640,7 @@ class ResourceFeed {
     this.timer = null;
     this.run = 0;
     this.disposed = false;
+    this.expanded = new Set();
   }
 
   sync() {
@@ -2716,22 +2723,71 @@ class ResourceFeed {
 
     const rows = !report?.supported ? [] : id === null ? this.allRows(report) : shown ? this.sessionRows(shown) : [];
     const low = machine && machine.availableMemory < machine.totalMemory * 0.1;
-    box.replaceChildren(...[
+    // The rows are kept from one read to the next, since new ones would lose the focus and a click that is under way.
+    const kept = box.resourceRows ?? new Map();
+    box.resourceRows = new Map(rows.map(row => [row.key, kept.get(row.key) ?? this.rowNode(row)]));
+    const nodes = [
       low ? h("div", { class: "error" }, "The server computer is low on memory. Stop work that takes much of it, or the system may end the server.") : null,
       ...lines.map(line => h("div", { class: "muted small" }, line)),
       notice === null ? null : h("div", { class: "muted small" }, notice),
-      ...rows.map(row => h("div", { class: `res-row${row.part ? " part" : ""}` },
-        h("div", { class: "res-head" }, h("b", {}, row.name), row.state ? h("span", { class: "muted small" }, row.state) : null),
-        h("div", { class: "small" }, row.summary),
-        ...(row.processes ?? []).map(process => h("div", { class: "res-process muted" }, h("span", { title: process.command }, process.command), h("span", {}, takenText(process.memory, process.cpu))))))
-    ].filter(node => node !== null));
+      ...rows.map(row => this.fillRow(box.resourceRows.get(row.key), row))
+    ].filter(node => node !== null);
+
+    for (const child of [...box.childNodes]) {
+      if (!nodes.includes(child)) {
+        child.remove();
+      }
+    }
+
+    nodes.forEach((node, index) => {
+      if (box.childNodes[index] !== node) {
+        box.insertBefore(node, box.childNodes[index] ?? null);
+      }
+    });
+  }
+
+  rowNode(row) {
+    const name = h("b", {}, row.name);
+    const state = h("span", { class: "muted small" });
+    const summary = h("div", { class: "small" });
+    const chevron = h("span", { class: "muted", hidden: !row.expandable });
+    const head = h(row.expandable ? "button" : "div", { class: "res-line" }, h("div", { class: "res-text" }, h("div", { class: "res-head" }, name, state), summary), chevron);
+
+    if (row.expandable) {
+      head.addEventListener("click", () => {
+        if (!this.expanded.delete(row.key)) {
+          this.expanded.add(row.key);
+        }
+
+        this.updated();
+      });
+    }
+
+    const processes = h("div", { class: "res-processes" });
+    const element = h("div", { class: `res-row${row.part ? " part" : ""}` }, head, processes);
+    element.parts = { head, state, summary, chevron, processes };
+    return element;
+  }
+
+  fillRow(element, row) {
+    const { head, state, summary, chevron, processes } = element.parts;
+    state.textContent = row.state ?? "";
+    summary.textContent = row.summary;
+
+    if (row.expandable) {
+      chevron.textContent = row.expanded ? "▾" : "▸";
+      head.setAttribute("aria-expanded", row.expanded);
+    }
+
+    processes.replaceChildren(...(row.processes ?? []).map(process => h("div", { class: "res-process muted" }, h("span", { title: process.command }, process.command), h("span", {}, takenText(process.memory, process.cpu)))));
+    return element;
   }
 
   sessionRows(shown) {
     const several = shown.sessions.length > 1;
     return [
-      ...(several ? [{ name: "All sessions", summary: this.summary(shown.total) }] : []),
-      ...shown.sessions.map(session => ({ name: session.name, state: this.state(session.isWorking), summary: this.summary(session.usage), part: several, processes: session.usage.heaviest }))
+      ...(several ? [{ key: "all", name: "All sessions", summary: this.summary(shown.total) }] : []),
+      ...shown.sessions.map(session => ({ key: `${shown.id}/${session.id}`, name: session.name, state: this.state(session.isWorking), summary: this.summary(session.usage), part: several, processes: session.usage.heaviest }))
     ];
   }
 
@@ -2739,18 +2795,20 @@ class ResourceFeed {
     const rows = [];
 
     for (const workspace of report.workspaces) {
-      rows.push({ name: workspace.name, state: this.state(workspace.isWorking), summary: this.summary(workspace.total), processes: workspace.total.heaviest });
+      const open = this.expanded.has(workspace.id);
+      rows.push({ key: workspace.id, name: workspace.name, state: this.state(workspace.isWorking), summary: this.summary(workspace.total), expandable: true, expanded: open, processes: open ? workspace.total.heaviest : [] });
 
       // The sessions are only worth listing when there is more to the workspace than its main session.
-      if (workspace.sessions.some(session => session.id !== workspace.id)) {
-        rows.push(...workspace.sessions.map(session => ({ name: session.name, state: this.state(session.isWorking), summary: this.summary(session.usage), part: true })));
+      if (open && workspace.sessions.some(session => session.id !== workspace.id)) {
+        rows.push(...workspace.sessions.map(session => ({ key: `${workspace.id}/${session.id}`, name: session.name, state: this.state(session.isWorking), summary: this.summary(session.usage), part: true })));
       }
     }
 
-    rows.push({ name: "Server itself", summary: this.summary(report.server) });
+    rows.push({ key: "server", name: "Server itself", summary: this.summary(report.server) });
 
     if (report.other.processes > 0) {
-      rows.push({ name: "Other server processes", summary: this.summary(report.other), processes: report.other.heaviest });
+      const open = this.expanded.has("other");
+      rows.push({ key: "other", name: "Other server processes", summary: this.summary(report.other), expandable: true, expanded: open, processes: open ? report.other.heaviest : [] });
     }
 
     return rows;

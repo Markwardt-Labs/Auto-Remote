@@ -14,6 +14,11 @@ internal sealed class ResourcesViewModel : ViewModelBase, IDisposable
     {
         this.connection = connection;
         this.interval = interval ?? TimeSpan.FromSeconds(3);
+        ToggleCommand = new AsyncCommand(row =>
+        {
+            Toggle(row as ResourceRow);
+            return Task.CompletedTask;
+        });
     }
 
     private readonly IServerConnection connection;
@@ -21,6 +26,10 @@ internal sealed class ResourcesViewModel : ViewModelBase, IDisposable
     private readonly TimeSpan interval;
 
     private readonly double lowMemoryShare = 0.1;
+
+    private readonly HashSet<string> expanded = [];
+
+    private IReadOnlyList<ResourceRow> rows = [];
 
     private CancellationTokenSource? polling;
 
@@ -173,9 +182,14 @@ internal sealed class ResourcesViewModel : ViewModelBase, IDisposable
     public bool HasWarning => Warning is not null;
 
     /// <summary>
-    /// Gets the rows: the sessions of <see cref="Workspace" />, or every workspace followed by the server itself.
+    /// Gets the rows: the sessions of <see cref="Workspace" />, or every workspace followed by the server itself, of which an expanded one also has its processes and is followed by its sessions.
     /// </summary>
-    public IReadOnlyList<ResourceRow> Rows => report is not { Supported: true } ? [] : workspace is null ? AllRows(report) : Shown() is { } shown ? SessionRows(shown) : [];
+    public IReadOnlyList<ResourceRow> Rows => rows;
+
+    /// <summary>
+    /// Gets the command that shows or hides the details of the row given as its parameter.
+    /// </summary>
+    public AsyncCommand ToggleCommand { get; }
 
     /// <summary>
     /// Says in a few words what a working workspace takes.
@@ -262,44 +276,79 @@ internal sealed class ResourcesViewModel : ViewModelBase, IDisposable
         }
     }
 
+    private void Toggle(ResourceRow? row)
+    {
+        if (row is { CanExpand: true })
+        {
+            if (!expanded.Remove(row.Key))
+            {
+                expanded.Add(row.Key);
+            }
+
+            RaiseReport();
+        }
+    }
+
+    private void UpdateRows()
+    {
+        IReadOnlyList<ResourceRow> read = report is not { Supported: true } ? [] : workspace is null ? AllRows(report) : Shown() is { } shown ? SessionRows(shown) : [];
+
+        // The same rows are kept and changed in place, since new ones would be drawn anew under the pointer at every read.
+        if (read.Select(row => row.Key).SequenceEqual(rows.Select(row => row.Key)))
+        {
+            foreach ((ResourceRow kept, ResourceRow fresh) in rows.Zip(read))
+            {
+                kept.Take(fresh);
+            }
+        }
+        else
+        {
+            rows = read;
+            Raise(nameof(Rows));
+        }
+    }
+
     private WorkspaceResources? Shown() => report?.Workspaces.FirstOrDefault(item => item.Id == workspace);
 
     private IReadOnlyList<ResourceRow> SessionRows(WorkspaceResources shown)
     {
-        List<ResourceRow> rows = [];
+        List<ResourceRow> list = [];
 
         if (shown.Sessions.Count > 1)
         {
-            rows.Add(new ResourceRow { Name = "All sessions", Summary = Summary(shown.Total) });
+            list.Add(new ResourceRow { Key = "all", Name = "All sessions", Summary = Summary(shown.Total) });
         }
 
-        rows.AddRange(shown.Sessions.Select(session => new ResourceRow { Name = session.Name, State = State(session.IsWorking), Summary = Summary(session.Usage), IsPart = shown.Sessions.Count > 1, Processes = Lines(session.Usage) }));
-        return rows;
+        list.AddRange(shown.Sessions.Select(session => new ResourceRow { Key = $"{shown.Id}/{session.Id}", Name = session.Name, State = State(session.IsWorking), Summary = Summary(session.Usage), IsPart = shown.Sessions.Count > 1, Processes = Lines(session.Usage) }));
+        return list;
     }
 
     private IReadOnlyList<ResourceRow> AllRows(ResourceReport read)
     {
-        List<ResourceRow> rows = [];
+        List<ResourceRow> list = [];
 
         foreach (WorkspaceResources item in read.Workspaces)
         {
-            rows.Add(new ResourceRow { Name = item.Name, State = State(item.IsWorking), Summary = Summary(item.Total), Processes = Lines(item.Total) });
+            string key = item.Id.ToString();
+            bool isOpen = expanded.Contains(key);
+            list.Add(new ResourceRow { Key = key, Name = item.Name, State = State(item.IsWorking), Summary = Summary(item.Total), CanExpand = true, IsExpanded = isOpen, Processes = isOpen ? Lines(item.Total) : [] });
 
             // The sessions are only worth listing when there is more to the workspace than its main session.
-            if (item.Sessions.Any(session => session.Id != item.Id))
+            if (isOpen && item.Sessions.Any(session => session.Id != item.Id))
             {
-                rows.AddRange(item.Sessions.Select(session => new ResourceRow { Name = session.Name, State = State(session.IsWorking), Summary = Summary(session.Usage), IsPart = true }));
+                list.AddRange(item.Sessions.Select(session => new ResourceRow { Key = $"{item.Id}/{session.Id}", Name = session.Name, State = State(session.IsWorking), Summary = Summary(session.Usage), IsPart = true }));
             }
         }
 
-        rows.Add(new ResourceRow { Name = "Server itself", Summary = Summary(read.Server) });
+        list.Add(new ResourceRow { Key = "server", Name = "Server itself", Summary = Summary(read.Server) });
 
         if (read.Other.Processes > 0)
         {
-            rows.Add(new ResourceRow { Name = "Other server processes", Summary = Summary(read.Other), Processes = Lines(read.Other) });
+            bool isOpen = expanded.Contains("other");
+            list.Add(new ResourceRow { Key = "other", Name = "Other server processes", Summary = Summary(read.Other), CanExpand = true, IsExpanded = isOpen, Processes = isOpen ? Lines(read.Other) : [] });
         }
 
-        return rows;
+        return list;
     }
 
     private string State(bool isWorking) => isWorking ? "Working" : "Not working";
@@ -327,7 +376,7 @@ internal sealed class ResourcesViewModel : ViewModelBase, IDisposable
         Raise(nameof(MachineLines));
         Raise(nameof(Warning));
         Raise(nameof(HasWarning));
-        Raise(nameof(Rows));
+        UpdateRows();
         Updated?.Invoke();
     }
 }

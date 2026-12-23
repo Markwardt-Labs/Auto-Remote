@@ -5696,7 +5696,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
         connection.Setup(x => x.GetResources(It.IsAny<CancellationToken>())).ReturnsAsync(new ResourceReport { Supported = true, Workspaces = [new WorkspaceResources { Id = workspace.Id, Name = "app", IsWorking = true, Total = taken, Sessions = [new SessionResources { Id = workspace.Id, Name = "Main", IsWorking = true, Usage = taken }] }] });
 
-        (string[] listed, string[] ofWorkspace, string[] ofAll) = await fixture.Run(() =>
+        (string[] listed, string[] ofWorkspace, string[] ofAll, string[] expanded) = await fixture.Run(() =>
         {
             string[] Shown(Window window)
             {
@@ -5725,9 +5725,12 @@ public sealed class ViewTests(HeadlessFixture fixture)
             global.Show();
             environment.Tabs.Selected = "System";
             string[] ofAll = Shown(global);
+            Button header = global.GetVisualDescendants().OfType<Button>().First(button => button.Name == "ResourceHeader" && button.IsEffectivelyVisible);
+            header.Command!.Execute(header.CommandParameter);
+            string[] expanded = Shown(global);
             global.Close();
             environment.Resources.IsOnScreen = false;
-            return (listed, ofWorkspace, ofAll);
+            return (listed, ofWorkspace, ofAll, expanded);
         });
 
         Assert.Contains("300 MB · 12% CPU", listed);
@@ -5735,8 +5738,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Contains("300 MB · 12% CPU · 1 process", ofWorkspace);
         Assert.Contains("dotnet build", ofWorkspace);
         Assert.Contains("app", ofAll);
+        Assert.Contains("300 MB · 12% CPU · 1 process", ofAll);
         Assert.Contains("Server itself", ofAll);
-        Assert.Contains("dotnet build", ofAll);
+        Assert.DoesNotContain("dotnet build", ofAll);
+        Assert.Contains("dotnet build", expanded);
     }
 
     [Theory]

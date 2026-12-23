@@ -17,11 +17,22 @@
       <ItemsControl.ItemTemplate>
         <DataTemplate>
           <StackPanel Spacing="2" Margin="{Binding Indent}">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,6,0,0">
-              <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-              <TextBlock Grid.Column="1" Text="{Binding State}" IsVisible="{Binding HasState}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
-            </Grid>
-            <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap" />
+            <local:TouchButton Name="ResourceHeader" Classes="flat" Padding="0,4" Margin="0,2,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsHitTestVisible="{Binding CanExpand}" Focusable="{Binding CanExpand}"
+                               Command="{Binding $parent[ItemsControl].DataContext.ToggleCommand}" CommandParameter="{Binding}">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Text="{Binding State}" IsVisible="{Binding HasState}" Classes="muted" FontSize="12" VerticalAlignment="Center" />
+                  </Grid>
+                  <TextBlock Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap" />
+                </StackPanel>
+                <Panel Grid.Column="1" IsVisible="{Binding CanExpand}" VerticalAlignment="Center" Margin="12,0,4,0">
+                  <TextBlock Text="▸" Classes="muted" IsVisible="{Binding !IsExpanded}" />
+                  <TextBlock Text="▾" Classes="muted" IsVisible="{Binding IsExpanded}" />
+                </Panel>
+              </Grid>
+            </local:TouchButton>
             <ItemsControl ItemsSource="{Binding Processes}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>

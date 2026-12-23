@@ -45,21 +45,70 @@ public sealed class ResourcesViewModelTests
     private string[] Rows(ResourcesViewModel model) => [.. model.Rows.Select(row => $"{(row.IsPart ? "> " : string.Empty)}{row.Name} | {row.State} | {row.Summary}")];
 
     [Fact]
-    public void Rows_ListEveryWorkspaceWithItsSessionsWhenThereAreSeveralAndThenTheServer()
+    public void Rows_ListTheTotalsOfEveryWorkspaceAndThenTheServer()
     {
         using ResourcesViewModel model = Open(Sample());
 
         Assert.Equal(
         [
             "orchard | Working | 1.7 GB · 25% CPU · 3 processes",
-            "> Main | Working | 1.5 GB · 25% CPU · 2 processes",
-            "> second | Not working | 200 MB · 1 process",
             "harbor | Not working | 64 MB · 0% CPU · 1 process",
             "Server itself |  | 300 MB · 1% CPU · 1 process"
         ], Rows(model));
         Assert.Null(model.Notice);
         Assert.Null(model.Warning);
         Assert.Equal(["Server computer memory: 8.2 GB of 16.0 GB used, 7.8 GB available", "Swap: 512 MB of 2.0 GB used", "Processor: 42% of 8 cores"], model.MachineLines);
+    }
+
+    [Fact]
+    public void Toggle_ShowsTheProcessesAndSessionsOfAWorkspaceUntilItIsToggledAgain()
+    {
+        using ResourcesViewModel model = Open(Sample() with { Other = Usage(10, 0, 1, new ProcessUsage { Id = 2, Command = "ollama serve", Memory = 10 * mebibyte }) });
+        Assert.All(model.Rows, row => Assert.False(row.IsExpanded));
+        Assert.All(model.Rows, row => Assert.Empty(row.Processes));
+        Assert.Equal([true, true, false, true], model.Rows.Select(row => row.CanExpand));
+
+        model.ToggleCommand.Execute(model.Rows[0]);
+
+        Assert.Equal(["orchard", "Main", "second", "harbor", "Server itself", "Other server processes"], model.Rows.Select(row => row.Name));
+        Assert.True(model.Rows[0].IsExpanded);
+        Assert.Equal([false, true, true, false, false, false], model.Rows.Select(row => row.IsPart));
+
+        model.ToggleCommand.Execute(model.Rows[5]);
+        Assert.Equal("ollama serve", Assert.Single(model.Rows[5].Processes).Command);
+
+        model.ToggleCommand.Execute(model.Rows[0]);
+        Assert.Equal(["orchard", "harbor", "Server itself", "Other server processes"], model.Rows.Select(row => row.Name));
+        Assert.False(model.Rows[0].IsExpanded);
+        Assert.True(model.Rows[3].IsExpanded);
+    }
+
+    [Fact]
+    public async Task Reading_ChangesTheSameRowsInPlaceAndKeepsWhatIsExpanded()
+    {
+        ResourceReport sample = Sample(sessions: false);
+        ResourceUsage started = Usage(1736, 25, 3, new ProcessUsage { Id = 1, Command = "claude", Memory = 1000 * mebibyte });
+        ResourceReport first = sample with { Workspaces = [sample.Workspaces[0] with { Total = started }, sample.Workspaces[1]] };
+        ResourceUsage grown = Usage(2048, 50, 1, new ProcessUsage { Id = 3, Command = "dotnet build", Memory = 2048 * mebibyte });
+        ResourceReport later = first with { Workspaces = [first.Workspaces[0] with { IsWorking = false, Total = grown }, first.Workspaces[1]] };
+        // The later read is held back until the row is expanded, so that no read runs beside the test, as none would beside the UI thread.
+        TaskCompletionSource<ResourceReport> held = new();
+        connection.SetupSequence(x => x.GetResources(It.IsAny<CancellationToken>())).ReturnsAsync(first).Returns(held.Task).Returns(new TaskCompletionSource<ResourceReport>().Task);
+        using ResourcesViewModel model = new(connection.Object, TimeSpan.FromMilliseconds(10)) { IsExpanded = true };
+        model.ToggleCommand.Execute(model.Rows[0]);
+        ResourceRow orchardRow = model.Rows[0];
+        Assert.Equal("claude", Assert.Single(orchardRow.Processes).Command);
+
+        held.SetResult(later);
+
+        for (int attempt = 0; attempt < 500 && orchardRow.Processes[0].Command == "claude"; attempt++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Same(orchardRow, model.Rows[0]);
+        Assert.Equal(("Not working", "2.0 GB · 50% CPU · 1 process", true), (orchardRow.State, orchardRow.Summary, orchardRow.IsExpanded));
+        Assert.Equal("dotnet build", Assert.Single(orchardRow.Processes).Command);
     }
 
     [Fact]
