@@ -36,6 +36,11 @@ internal sealed class StoredPrompt
     public HashSet<string> Contributors { get; init; } = [];
 
     /// <summary>
+    /// Gets the files of the change that are sent to the AI with it.
+    /// </summary>
+    public HashSet<Guid> Files { get; init; } = [];
+
+    /// <summary>
     /// Gets the latest edits, the newest last, on which an edit made on an older revision is restated.
     /// </summary>
     [JsonIgnore]

@@ -285,4 +285,29 @@ public sealed record RemoteRequest
     /// Gets the password in use, which changing it takes.
     /// </summary>
     public string? CurrentPassword { get; init; }
+
+    /// <summary>
+    /// Gets the files attached to a change or comment that is made.
+    /// </summary>
+    public IReadOnlyList<UploadedFile>? Files { get; init; }
+
+    /// <summary>
+    /// Gets the identifier of a file of a change.
+    /// </summary>
+    public Guid? FileId { get; init; }
+
+    /// <summary>
+    /// Gets the identifier of a comment of a change.
+    /// </summary>
+    public Guid? CommentId { get; init; }
+
+    /// <summary>
+    /// Gets the change that already covers one that is closed as a duplicate.
+    /// </summary>
+    public Guid? DuplicateOf { get; init; }
+
+    /// <summary>
+    /// Gets the identifier of a block to lift.
+    /// </summary>
+    public Guid? BlockId { get; init; }
 }

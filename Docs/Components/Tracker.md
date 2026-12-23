@@ -12,7 +12,23 @@ People are shown by their account's name of now, with a checkmark while it is ve
 
 A change is a ticket with a discussion and an AI work thread. The discussion is the people's comments, which a Developer can lock against Reporters. The work thread is what was sent to the AI and what it answered, without the work on the way.
 
-A change has no session until its first prompt is sent, which starts one as `StartChange` does but with the change's title; later prompts are queued in it. A change made in the normal view appears in the tracker, and one deleted there disappears. Its status (Open, Working, Paused, Ready, Complete, Merging, Done) is read from the session, not stored. A merged change stays, with its conversation saved when its session is removed; its unsent prompts are discarded.
+A change has no session until its first prompt is sent, which starts one as `StartChange` does but with the change's title; later prompts are queued in it. A change made in the normal view appears in the tracker, and one deleted there disappears. Its status (Open, Working, Paused, Ready, Complete, Merging, Done) is read from the session, not stored, except that a closed change is Declined or Duplicate. A merged change stays, with its conversation saved when its session is removed; its unsent prompts are discarded.
+
+Developers close a change that will not be done, with a reason or the change that already covers it. Closing keeps the session and its work, so reopening loses nothing, but refuses one that is being worked on and pauses whatever of it waits (a queued prompt, a loop, work held for the usage limit). A closed change takes no prompts while its discussion goes on, stays even when its session is deleted, and counts as Done if it is merged all the same from the normal view.
+
+## Following
+
+The list is not grouped by status. What the reader tracks comes first, and each part is ordered by last activity: a report, a comment, an edit or sending of a prompt, a prompt or reply in the session, a merge, closing or reopening. Accounts and the owner track changes; someone without an account cannot.
+
+A change follows someone who reported it, commented on it or tracks it. It is unread while it has news (a comment, a reply of the AI, a merge, closing or reopening) since they last looked, which the client says with `SeeChange` once the change is on screen. Only those a change follows are remembered. The web client raises a browser notification for such news and for a change becoming ready, merged or closed, only while the page is open, since nothing is sent otherwise.
+
+## Files
+
+Accounts and the owner attach files to a report or a comment; someone without an account cannot, so that the server stores nothing for those it cannot tell apart. A post carries up to 10 files and 20 MB, and `Reporter` accounts upload at most 100 MB an hour each and 500 MB a workspace. Prepared prompts name which of the change's files go with them, the first prompt the files of the report; sending attaches them to the session as files of a chat message. Only PNG, JPEG, GIF and WebP are drawn in the page, and everything else is downloaded, so that an uploaded file cannot run as part of it.
+
+## Moderation
+
+Developers delete comments. Managers block someone without an account from the comment or change they posted: both the browser and the address it posted from can no longer report, comment or edit, while accounts from that address are not affected. A new address and a new browser get around it, and behind a proxy that hides addresses one block stops everyone without an account who posted through it.
 
 ## Prepared prompts
 
@@ -22,4 +38,4 @@ Everyone who sees a prompt watches it change. The server orders the edits: each 
 
 ## Storage
 
-`changes/<workspace id>.json` in the data folder holds the changes of a workspace, written shortly after each change to it; `changes/<change id>.work` holds the conversation of a merged change. Neither carries a version.
+`changes/<workspace id>.json` in the data folder holds the changes of a workspace and those blocked from it, including the address each anonymous post came from, written shortly after each change to it; `changes/<change id>.work` holds the conversation of a merged change, and `changes/files/<change id>/` its attached files, which go with the change. None carries a version.

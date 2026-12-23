@@ -196,7 +196,7 @@ public sealed class HandshakeTests
     {
         tracking = mode;
         Allow(anonymous);
-        board.Setup(x => x.Welcome(managedId, "0123456789abcdef", It.IsAny<CancellationToken>())).ReturnsAsync(new GuestGrant(Guid.Empty, managedId, "Anonymous", string.Empty, "hash") { CanWrite = false });
+        board.Setup(x => x.Welcome(managedId, "0123456789abcdef", It.IsAny<IPAddress?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new GuestGrant(Guid.Empty, managedId, "Anonymous", string.Empty, "hash") { CanWrite = false });
         board.Setup(x => x.Look("hash")).Returns(7);
 
         (HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted) = await RunLink(",\"visitor\":\"0123456789abcdef\"");
@@ -320,7 +320,7 @@ public sealed class HandshakeTests
         Allow(anonymous);
         Account waiting = Ada with { IsPending = true, IsVerified = false, Level = GuestLevel.Reporter };
         accounts.Setup(x => x.Resume(managedId, "at1.kept")).Returns((waiting, "session"));
-        board.Setup(x => x.Welcome(managedId, "0123456789abcdef", It.IsAny<CancellationToken>())).ReturnsAsync(new GuestGrant(Guid.Empty, managedId, "Anonymous", string.Empty, "hash"));
+        board.Setup(x => x.Welcome(managedId, "0123456789abcdef", It.IsAny<IPAddress?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new GuestGrant(Guid.Empty, managedId, "Anonymous", string.Empty, "hash"));
 
         (HandshakeOutcome outcome, HandshakeResponse? reply, GuestGrant? granted) = await RunLink(",\"token\":\"at1.kept\",\"visitor\":\"0123456789abcdef\"");
 

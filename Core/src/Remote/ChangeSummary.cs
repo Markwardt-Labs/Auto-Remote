@@ -44,4 +44,29 @@ public sealed record ChangeSummary
     /// Gets whether it is marked complete, which its status does not tell while the AI works or is paused.
     /// </summary>
     public bool IsComplete { get; init; }
+
+    /// <summary>
+    /// Gets when something last happened to it, by which the list is ordered.
+    /// </summary>
+    public DateTimeOffset LastActivityAt { get; init; }
+
+    /// <summary>
+    /// Gets when there was last a comment, a reply of the AI or an end of it to tell those who follow it, or <see langword="null" /> when there was none.
+    /// </summary>
+    public DateTimeOffset? LastNewsAt { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether who reads tracks it, which lists it before those they do not.
+    /// </summary>
+    public bool IsTracked { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether who reads reported it or commented on it.
+    /// </summary>
+    public bool IsMine { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether it is theirs or tracked by them and has news they have not seen.
+    /// </summary>
+    public bool IsUnread { get; init; }
 }

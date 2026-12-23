@@ -24,4 +24,9 @@ internal sealed class StoredDirectory
     /// Gets the invite links.
     /// </summary>
     public List<StoredInvite> Invites { get; init; } = [];
+
+    /// <summary>
+    /// Gets who did what to whose access, the oldest first.
+    /// </summary>
+    public List<StoredMemberEvent> History { get; init; } = [];
 }

@@ -11,12 +11,12 @@ internal interface IGuestPermissions
     IReadOnlySet<RemoteCommand> Reporting { get; }
 
     /// <summary>
-    /// Gets the commands of the tracker that only read it, which are all someone without an account may send where they may not write.
+    /// Gets the commands of the tracker that change none of its content, which are all someone without an account may send where they may not write.
     /// </summary>
     IReadOnlySet<RemoteCommand> Viewing { get; }
 
     /// <summary>
-    /// Gets the commands every account may send about itself.
+    /// Gets the commands every account may send and nobody without one: about itself, what it tracks and the files of prompts it may edit.
     /// </summary>
     IReadOnlySet<RemoteCommand> Profile { get; }
 
@@ -76,13 +76,13 @@ internal interface IGuestPermissions
 internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IGuestPermissions
 {
     /// <inheritdoc />
-    public IReadOnlySet<RemoteCommand> Reporting { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange, RemoteCommand.CreateChange, RemoteCommand.CommentChange, RemoteCommand.EditPreparedPrompt };
+    public IReadOnlySet<RemoteCommand> Reporting { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange, RemoteCommand.CreateChange, RemoteCommand.CommentChange, RemoteCommand.EditPreparedPrompt, RemoteCommand.SeeChange, RemoteCommand.GetChangeFile, RemoteCommand.SearchChanges };
 
     /// <inheritdoc />
-    public IReadOnlySet<RemoteCommand> Viewing { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange };
+    public IReadOnlySet<RemoteCommand> Viewing { get; } = new HashSet<RemoteCommand> { RemoteCommand.ListChanges, RemoteCommand.GetChange, RemoteCommand.SeeChange, RemoteCommand.GetChangeFile, RemoteCommand.SearchChanges };
 
     /// <inheritdoc />
-    public IReadOnlySet<RemoteCommand> Profile { get; } = new HashSet<RemoteCommand> { RemoteCommand.UpdateProfile, RemoteCommand.SignOut };
+    public IReadOnlySet<RemoteCommand> Profile { get; } = new HashSet<RemoteCommand> { RemoteCommand.UpdateProfile, RemoteCommand.SignOut, RemoteCommand.TrackChange, RemoteCommand.SetPromptFile };
 
     /// <inheritdoc />
     public IReadOnlySet<RemoteCommand> Administering { get; } = new HashSet<RemoteCommand> { RemoteCommand.GetWorkspaceSettings, RemoteCommand.SetWorkspaceSettings, RemoteCommand.SetAccountSettings };
@@ -91,7 +91,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
     public IReadOnlySet<RemoteCommand> Managing { get; } = new HashSet<RemoteCommand>
     {
         RemoteCommand.ListMembers, RemoteCommand.SetMemberLevel, RemoteCommand.SetMemberVerified, RemoteCommand.ApproveMember, RemoteCommand.SetMemberActive, RemoteCommand.DeleteMember, RemoteCommand.CreatePasswordReset,
-        RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite
+        RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite, RemoteCommand.BlockVisitor, RemoteCommand.UnblockVisitor
     };
 
     /// <inheritdoc />
@@ -108,7 +108,8 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.StartLoop, RemoteCommand.CancelLoop, RemoteCommand.UpdateLoop,
         RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.RenameSideSession, RemoteCommand.DeleteSideSession, RemoteCommand.IntegrateSideSession, RemoteCommand.CancelIntegration, RemoteCommand.SetIntegrateWhenFinished, RemoteCommand.GetSessionChanges, RemoteCommand.GetSessionDiff,
         RemoteCommand.StartChange, RemoteCommand.SetChangeComplete, RemoteCommand.MergeChange,
-        RemoteCommand.SetCommentsLocked, RemoteCommand.AddPreparedPrompt, RemoteCommand.RemovePreparedPrompt, RemoteCommand.SendPreparedPrompt, RemoteCommand.SetPromptAccess, RemoteCommand.DeleteChange
+        RemoteCommand.SetCommentsLocked, RemoteCommand.AddPreparedPrompt, RemoteCommand.RemovePreparedPrompt, RemoteCommand.SendPreparedPrompt, RemoteCommand.SetPromptAccess, RemoteCommand.DeleteChange,
+        RemoteCommand.CloseChange, RemoteCommand.ReopenChange, RemoteCommand.DeleteComment
     };
 
     /// <inheritdoc />

@@ -196,6 +196,88 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ChangesAreTrackedFollowedSearchedDeclinedAndModerated()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        TrackerClient owner = await Owner();
+        await AllowAnonymous(owner, workspace.Id);
+        TrackerClient visitor = await Visitor(workspace);
+        (TrackerClient reporter, _) = await Member(owner, workspace, "Rae", GuestLevel.Reporter);
+        UploadedFile file = new() { Name = "log.txt", Data = Convert.ToBase64String(Encoding.UTF8.GetBytes("trace")) };
+
+        await visitor.Refused(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "With a file", Files = [file] }, "Sign in");
+        Guid first = (await reporter.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Crash", Text = "it crashes", Files = [file] })).Change!.Summary.Id;
+        Guid second = (await visitor.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Same crash" })).Change!.Summary.Id;
+
+        TrackerFile attached = Assert.Single((await visitor.Ok(RemoteCommand.GetChange, workspace.Id, request => request with { ChangeId = first })).Change!.Files);
+        UploadedFile read = (await visitor.Ok(RemoteCommand.GetChangeFile, workspace.Id, request => request with { ChangeId = first, FileId = attached.Id })).File!;
+        Assert.Equal(("log.txt", "trace"), (read.Name, Encoding.UTF8.GetString(Convert.FromBase64String(read.Data))));
+        Assert.Equal([first], (await visitor.Ok(RemoteCommand.SearchChanges, workspace.Id, request => request with { Text = "it crashes" })).ChangeIds!);
+
+        await visitor.Refused(RemoteCommand.TrackChange, workspace.Id, request => request with { ChangeId = first, Enabled = true }, "Sign in");
+        await reporter.Ok(RemoteCommand.TrackChange, workspace.Id, request => request with { ChangeId = first, Enabled = true });
+        TrackerBoard listed = (await reporter.Ok(RemoteCommand.ListChanges, workspace.Id, request => request)).Board!;
+        Assert.Equal((first, true), (listed.Changes[0].Id, listed.Changes[0].IsTracked));
+
+        await reporter.Refused(RemoteCommand.CloseChange, workspace.Id, request => request with { ChangeId = second, DuplicateOf = first }, "Reporter");
+        await owner.Ok(RemoteCommand.CloseChange, workspace.Id, request => request with { ChangeId = second, DuplicateOf = first });
+        ChangeDetail duplicate = (await visitor.Ok(RemoteCommand.GetChange, workspace.Id, request => request with { ChangeId = second })).Change!;
+        Assert.Equal((ChangeStatus.Duplicate, "Crash", true), (duplicate.Summary.Status, duplicate.DuplicateTitle, duplicate.Summary.IsUnread));
+        await visitor.Ok(RemoteCommand.SeeChange, workspace.Id, request => request with { ChangeId = second });
+        Assert.All((await visitor.Ok(RemoteCommand.ListChanges, workspace.Id, request => request)).Board!.Changes, change => Assert.False(change.IsUnread));
+        await owner.Ok(RemoteCommand.ReopenChange, workspace.Id, request => request with { ChangeId = second });
+
+        ChangeDetail commented = (await visitor.Ok(RemoteCommand.CommentChange, workspace.Id, request => request with { ChangeId = first, Text = "spam" })).Change!;
+        Guid comment = Assert.Single(commented.Comments).Id;
+        await reporter.Refused(RemoteCommand.DeleteComment, workspace.Id, request => request with { ChangeId = first, CommentId = comment }, "Reporter");
+        await reporter.Refused(RemoteCommand.BlockVisitor, workspace.Id, request => request with { ChangeId = first, CommentId = comment }, "Reporter");
+        await owner.Ok(RemoteCommand.BlockVisitor, workspace.Id, request => request with { ChangeId = first, CommentId = comment });
+        await visitor.Closed();
+        TrackerClient again = await Visitor(workspace);
+        Assert.False(again.Identity!.CanWrite);
+        await again.Refused(RemoteCommand.CommentChange, workspace.Id, request => request with { ChangeId = first, Text = "more" }, "Sign in");
+        Assert.Empty((await owner.Ok(RemoteCommand.DeleteComment, workspace.Id, request => request with { ChangeId = first, CommentId = comment })).Change!.Comments);
+
+        AccountDirectory directory = (await owner.Ok(RemoteCommand.ListMembers, workspace.Id, request => request)).Accounts!;
+        BlockedVisitor blocked = Assert.Single(directory.Blocked);
+        directory = (await owner.Ok(RemoteCommand.UnblockVisitor, workspace.Id, request => request with { BlockId = blocked.Id })).Accounts!;
+        Assert.Empty(directory.Blocked);
+        Guid rae = directory.Members.Single().Id;
+        directory = (await owner.Ok(RemoteCommand.SetMemberVerified, workspace.Id, request => request with { MemberId = rae, Enabled = true })).Accounts!;
+        Assert.Equal([MemberAction.Verified, MemberAction.Unblocked, MemberAction.Blocked], directory.History.Select(entry => entry.Action));
+        Assert.Equal(("Rae", true), (directory.History[0].Target.Name, directory.History[0].Actor.IsVerified));
+    }
+
+    [Fact]
+    public async Task TheFilesOfAReportReachTheSessionThatWorksOnIt()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        TrackerClient owner = await Owner();
+        UploadedFile file = new() { Name = "log.txt", Data = Convert.ToBase64String(Encoding.UTF8.GetBytes("trace")) };
+        ChangeDetail change = (await owner.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Crash", Text = "look at the log", Files = [file] })).Change!;
+
+        await owner.Ok(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id, PromptId = change.Prompts[0].Id, Revision = 0 });
+        ChangeDetail ready = await Until(owner, workspace.Id, change.Summary.Id, found => found.Summary.Status == ChangeStatus.Ready && found.Work.Count >= 2);
+
+        ChatHistory history = await Connection.GetHistory(ready.SessionId!.Value, null, null, null, CancellationToken.None);
+        string sent = history.Messages.First(message => message.Role == MessageRole.User).Text;
+        string path = sent.Split('\n').Single(line => line.StartsWith("Attached file: ", StringComparison.Ordinal))["Attached file: ".Length..];
+        Assert.Contains(ready.SessionId.Value.ToString("N"), path);
+        Assert.Equal("trace", await File.ReadAllTextAsync(path));
+
+        // The next prompt goes to the session that is there.
+        change = (await owner.Ok(RemoteCommand.AddPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id })).Change!;
+        change = await Write(owner, workspace.Id, change, 0, "again");
+        await owner.Ok(RemoteCommand.SetPromptFile, workspace.Id, request => request with { ChangeId = change.Summary.Id, PromptId = change.Prompts[0].Id, FileId = change.Files[0].Id, Enabled = true });
+        change = (await owner.Ok(RemoteCommand.GetChange, workspace.Id, request => request with { ChangeId = change.Summary.Id })).Change!;
+        await owner.Ok(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id, PromptId = change.Prompts[0].Id, Revision = change.Prompts[0].Revision });
+        await Until(owner, workspace.Id, change.Summary.Id, found => found.Work.Count >= 4);
+
+        history = await Connection.GetHistory(ready.SessionId.Value, null, null, null, CancellationToken.None);
+        Assert.Equal(2, history.Messages.Count(message => message.Role == MessageRole.User && message.Text.Contains("Attached file: ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task AChangeStartedInTheFullInterfaceShowsInTheTracker()
     {
         (WorkspaceInfo workspace, _) = await Project();

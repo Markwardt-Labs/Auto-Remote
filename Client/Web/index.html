@@ -80,7 +80,7 @@ button.primary:disabled { background: var(--elevated); color: var(--muted); opac
 button.danger { background: var(--danger); color: #fff; border: 0; }
 button.danger:hover:not(:disabled) { background: #D9604B; }
 button.block { width: 100%; text-align: center; }
-input[type=text], input[type=password], input[type=number], input[type=date], input[type=time], textarea, select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; min-height: 40px; outline: none; }
+input[type=text], input[type=password], input[type=number], input[type=date], input[type=time], input[type=search], textarea, select { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 10px 12px; min-height: 40px; outline: none; }
 input:focus, textarea:focus, select:focus { border-color: var(--accent); }
 select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat; }
 label.check { display: flex; gap: 10px; align-items: center; cursor: pointer; }
@@ -697,11 +697,18 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .tracker-tools button { flex: 1; }
 .tracker-side > .error { padding: 0 10px 8px; }
 .change-list { flex: 1; overflow-y: auto; padding-bottom: 8px; }
-.change-group { padding: 10px 12px 4px; font-size: 12px; font-weight: 600; }
+.change-filters { display: flex; gap: 6px; padding: 0 8px 8px; }
+.change-filters input { flex: 1; min-width: 0; min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
+.change-filters button { min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
+.change-filters button.on { background: var(--selection); border-color: var(--accent); }
 .change-row { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 0; padding: 8px 12px; }
 .change-row:hover:not(:disabled) { background: var(--hover); }
 .change-row.on, .change-row.on:hover:not(:disabled) { background: var(--selection); }
-.change-name { overflow-wrap: anywhere; }
+.change-name { overflow-wrap: anywhere; display: flex; align-items: baseline; gap: 6px; }
+.change-name > span:first-child { flex: 1; min-width: 0; }
+.change-row.unread .change-name { font-weight: 700; }
+.change-row.unread .change-name::before { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 4px; background: var(--accent-hover); }
+.tracked-mark { flex: none; color: var(--warning); }
 .tracker-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .change-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .change-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 16px 4px; }
@@ -723,6 +730,18 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .access { display: flex; flex-direction: column; gap: 6px; }
 .comment { border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 8px; }
 .comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.comment-head button { min-height: 0; padding: 2px 8px; font-size: 12px; }
+.file-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.file-chip { display: flex; align-items: center; gap: 6px; background: var(--elevated); border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font-size: 12px; max-width: 100%; overflow-wrap: anywhere; }
+.file-chip.picture { flex-direction: column; }
+.file-chip img { max-width: 160px; max-height: 120px; object-fit: contain; }
+.picture-view { max-width: 100%; max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.picture-view img { max-width: 100%; max-height: calc(100vh - 160px); min-height: 0; object-fit: contain; }
+.picture-view .actions-row { justify-content: center; }
+.closed-note { overflow-wrap: anywhere; white-space: pre-wrap; }
+.history summary { cursor: pointer; }
+.history > div { margin-top: 8px; }
 .person { overflow-wrap: anywhere; }
 .person.verified::after { content: " ✓"; color: var(--git-added); }
 .person.anonymous { display: inline-flex; align-items: center; gap: 4px; vertical-align: bottom; }
@@ -733,6 +752,7 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .status.working, .status.merging { color: var(--accent-hover); }
 .status.paused { color: var(--warning); }
 .status.complete, .status.done { color: var(--git-added); }
+.status.declined, .status.duplicate { color: var(--muted); }
 .tracker .dialog-wrap { position: absolute; }
 .guest-key select { width: auto; min-height: 32px; padding-top: 4px; padding-bottom: 4px; padding-right: 36px; }
 @media (max-width: 800px) {
@@ -1240,8 +1260,8 @@ function offerOnHold(button, offer) {
   }, true);
 }
 
-// Shows a notification, where the user allows them, that opens its workspace when pressed.
-function notify(home, workspaceId, title, tag) {
+// Shows a notification, where the user allows them, that opens its workspace, or a change of it, when pressed.
+function notify(home, workspaceId, title, tag, changeId = null) {
   try {
     if (!("Notification" in window) || Notification.permission !== "granted") {
       return null;
@@ -1253,14 +1273,20 @@ function notify(home, workspaceId, title, tag) {
       const note = new Notification(text, tag ? { tag } : {});
       note.onclick = () => {
         window.focus();
-        home.app.showWorkspace(home, workspaceId);
+
+        if (changeId) {
+          home.app.showChange(home, workspaceId, changeId);
+        } else {
+          home.app.showWorkspace(home, workspaceId);
+        }
+
         note.close();
       };
       return note;
     } catch (exception) {
       // Phone browsers only show notifications through a service worker, which the served page has.
-      const link = isServing(home.app.saved) ? home.known(home.mainOf(workspaceId))?.linkName : undefined;
-      const data = { server: home.app.saved.id, workspace: workspaceId, link };
+      const link = isServing(home.app.saved) ? home.app.manager.link ?? home.known?.(home.mainOf(workspaceId))?.linkName : undefined;
+      const data = { server: home.app.saved.id, workspace: workspaceId, change: changeId ?? undefined, link };
       navigator.serviceWorker?.ready.then(worker => worker.showNotification(text, tag ? { tag, data } : { data })).catch(() => {});
       return tag ? { close: () => navigator.serviceWorker?.ready.then(worker => worker.getNotifications({ tag })).then(shown => shown.forEach(note => note.close())).catch(() => {}) } : null;
     }
@@ -2338,8 +2364,17 @@ class Connection {
   members(command, workspaceId, fields = {}) { return this.request(command, { workspaceId, ...fields }); }
   listChanges(workspaceId) { return this.request("ListChanges", { workspaceId }).then(r => r.board); }
   getChange(workspaceId, changeId) { return this.request("GetChange", { workspaceId, changeId }).then(r => r.change); }
-  createChange(workspaceId, name, text) { return this.request("CreateChange", { workspaceId, name, text }).then(r => r.change); }
-  commentChange(workspaceId, changeId, text) { return this.request("CommentChange", { workspaceId, changeId, text }).then(r => r.change); }
+  createChange(workspaceId, name, text, files) { return this.request("CreateChange", { workspaceId, name, text, files }).then(r => r.change); }
+  commentChange(workspaceId, changeId, text, files) { return this.request("CommentChange", { workspaceId, changeId, text, files }).then(r => r.change); }
+  deleteComment(workspaceId, changeId, commentId) { return this.request("DeleteComment", { workspaceId, changeId, commentId }).then(r => r.change); }
+  trackChange(workspaceId, changeId, enabled) { return this.request("TrackChange", { workspaceId, changeId, enabled }).then(r => r.change); }
+  seeChange(workspaceId, changeId) { return this.request("SeeChange", { workspaceId, changeId }); }
+  closeChange(workspaceId, changeId, text, duplicateOf) { return this.request("CloseChange", { workspaceId, changeId, text, duplicateOf }).then(r => r.change); }
+  reopenChange(workspaceId, changeId) { return this.request("ReopenChange", { workspaceId, changeId }).then(r => r.change); }
+  setPromptFile(workspaceId, changeId, promptId, fileId, enabled) { return this.request("SetPromptFile", { workspaceId, changeId, promptId, fileId, enabled }).then(r => r.change); }
+  getChangeFile(workspaceId, changeId, fileId) { return this.request("GetChangeFile", { workspaceId, changeId, fileId }).then(r => r.file); }
+  searchChanges(workspaceId, text) { return this.request("SearchChanges", { workspaceId, text }).then(r => r.changeIds); }
+  blockVisitor(workspaceId, changeId, commentId) { return this.request("BlockVisitor", { workspaceId, changeId, commentId }); }
   setCommentsLocked(workspaceId, changeId, enabled) { return this.request("SetCommentsLocked", { workspaceId, changeId, enabled }).then(r => r.change); }
   addPreparedPrompt(workspaceId, changeId) { return this.request("AddPreparedPrompt", { workspaceId, changeId }).then(r => r.change); }
   editPreparedPrompt(workspaceId, changeId, promptId, revision, splice, editId) { return this.request("EditPreparedPrompt", { workspaceId, changeId, promptId, revision, splice, editId }); }
@@ -3073,6 +3108,17 @@ function codeNodes(text, tokens, starts, length, current, lines = false) {
   }
 
   return nodes;
+}
+
+async function base64Of(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+
+  for (let index = 0; index < bytes.length; index += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
+  }
+
+  return btoa(binary);
 }
 
 function bytesOf(base64) {
@@ -6495,15 +6541,8 @@ class WorkspaceView {
     this.inputChanged();
   }
 
-  async encode(file) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = "";
-
-    for (let index = 0; index < bytes.length; index += 32768) {
-      binary += String.fromCharCode(...bytes.subarray(index, index + 32768));
-    }
-
-    return btoa(binary);
+  encode(file) {
+    return base64Of(file);
   }
 
   fitInput() {
@@ -9481,6 +9520,11 @@ class Home {
   }
 
   // A workspace tracked in managed mode shows its changes, unless the normal view was chosen.
+  openChange(workspaceId, changeId) {
+    this.switchTo("changes", workspaceId);
+    this.tracked?.open(changeId);
+  }
+
   showsTracker(workspace) {
     return !!workspace && (this.known(workspace.id) ?? workspace).tracking === "Managed" && (this.viewOverride ?? this.app.view) !== "normal";
   }
@@ -9502,7 +9546,8 @@ class Home {
     let tracker = this.trackers.get(workspace.id);
 
     if (!tracker) {
-      tracker = new TrackerView(this.connection, workspace.id, this.connection.guest, undefined, () => this.located());
+      tracker = new TrackerView(this.connection, workspace.id, this.connection.guest, undefined, () => this.located(),
+        (changeId, title) => notify(this, workspace.id, title, `change-${changeId}`, changeId));
       this.trackers.set(workspace.id, tracker);
       this.content.append(tracker.element);
     }
@@ -12236,6 +12281,11 @@ class MembersPanel {
     this.invites = h("div", { class: "stack tight" });
     this.newInvite = this.inviteForm(null, "Create Invite", invite => this.run("CreateInvite", { invite }));
     this.list = h("div", { class: "stack tight" });
+    this.blocked = h("div", { class: "stack tight" });
+    this.blockedGroup = settingsGroup("Blocked", this.blocked);
+    this.blockedGroup.hidden = true;
+    this.history = h("div", { class: "stack tight" });
+    this.historyGroup = h("details", { class: "history", hidden: true }, h("summary", {}, h("span", { class: "serif" }, "History")), this.history);
     this.reset = h("input", { type: "text", readOnly: true });
     this.resetName = h("div", { class: "muted" });
     this.resetBox = h("div", { class: "stack tight", hidden: true },
@@ -12249,7 +12299,9 @@ class MembersPanel {
       this.resetBox,
       settingsGroup("Members", this.list),
       settingsGroup("Invite links", this.invites, this.newInvite),
+      this.blockedGroup,
       this.settings,
+      this.historyGroup,
       h("div", { class: "actions-row" }, this.copyButton));
     this.copyButton.disabled = true;
     this.listener = event => {
@@ -12311,6 +12363,16 @@ class MembersPanel {
     const focused = document.activeElement;
     this.list.replaceChildren(...members.map(member => this.memberRow(member)));
     this.invites.replaceChildren(...invites.map(invite => this.inviteRow(invite)));
+    const blocked = response.accounts.blocked ?? [];
+    this.blockedGroup.hidden = blocked.length === 0;
+    this.blocked.replaceChildren(...blocked.map(visitor => h("div", { class: "guest-key" },
+      h("div", {}, personChip({ name: "Anonymous", look: visitor.look }), h("span", { class: "muted small" }, ` ${shortDate(visitor.blockedAt)}`)),
+      h("div", { class: "actions" }, h("button", { onclick: () => this.run("UnblockVisitor", { blockId: visitor.id }) }, "Unblock")))));
+    const history = response.accounts.history ?? [];
+    this.historyGroup.hidden = history.length === 0;
+    this.history.replaceChildren(...history.map(event => h("div", { class: "small" },
+      personChip(event.actor), ` ${memberActions[event.action]} `, personChip(event.target), event.action === "ChangedLevel" ? ` to ${event.level}` : "",
+      h("span", { class: "muted" }, ` ${shortDate(event.time)}`))));
 
     if (this.invites.contains(focused)) {
       focused.focus();
@@ -12485,7 +12547,6 @@ function splitAddress(address) {
 // The levels of the guests of a workspace tracked in managed mode, lowest first.
 const guestLevels = ["Reporter", "Developer", "Manager", "Admin"];
 const rankOf = level => guestLevels.indexOf(level);
-const changeGroups = ["Working", "Merging", "Paused", "Complete", "Ready", "Open", "Done"];
 const views = [["changes", "Changes"], ["normal", "Normal"]];
 // An earlier release saved the views as simple and full.
 const viewNamed = saved => saved === "full" || saved === "normal" ? "normal" : "changes";
@@ -12599,8 +12660,11 @@ class PreparedEditor {
     this.removeButton = h("button", { onclick: () => this.page.removePrompt(this) }, "Remove");
     this.sendButton = h("button", { class: "primary", onclick: () => this.page.send(this) }, "Send");
     this.access = h("div", { class: "access", hidden: true });
+    this.filesButton = h("button", { onclick: () => { this.fileList.hidden = !this.fileList.hidden; } }, "Files");
+    this.fileList = h("div", { class: "access", hidden: true });
     this.element = h("div", { class: "prepared" }, this.area,
-      h("div", { class: "prepared-foot" }, this.typing, h("span", { class: "spacer" }), this.accessButton, this.removeButton, this.sendButton),
+      h("div", { class: "prepared-foot" }, this.typing, h("span", { class: "spacer" }), this.filesButton, this.accessButton, this.removeButton, this.sendButton),
+      this.fileList,
       this.access);
   }
 
@@ -12625,6 +12689,16 @@ class PreparedEditor {
     }
 
     this.access.replaceChildren(...people.map(someone => this.page.accessRow(someone, (prompt.editors ?? []).includes(someone.id), this.id)));
+    const files = [...detail.files ?? [], ...detail.comments.flatMap(comment => comment.files ?? [])];
+    const chosen = new Set(prompt.files ?? []);
+    this.filesButton.hidden = files.length === 0;
+    this.filesButton.textContent = chosen.size > 0 ? `Files (${chosen.size})` : "Files";
+
+    if (this.filesButton.hidden) {
+      this.fileList.hidden = true;
+    }
+
+    this.fileList.replaceChildren(...files.map(file => this.page.fileRow(file, chosen.has(file.id), this.id, prompt.canEdit && this.page.view.isKnown)));
   }
 
   // Takes the text of a fresh read, unless an edit on its way will tell of it.
@@ -12789,9 +12863,11 @@ class ChangePage {
     this.comments = h("div", { class: "comments" });
     this.commentBox = h("textarea", { rows: 3, placeholder: "Comment" });
     this.commentButton = h("button", { class: "primary", onclick: () => this.comment() }, "Comment");
+    this.picker = new FilePicker(this.error);
+    this.picker.listen(this.commentBox);
     this.lockButton = h("button", { onclick: () => this.run(() => this.view.connection.setCommentsLocked(this.view.workspaceId, this.id, !this.detail.isLocked)) });
     this.lockedNote = h("div", { class: "muted" }, "Comments are locked.");
-    this.composer = h("div", { class: "stack tight" }, this.commentBox, h("div", { class: "actions-row" }, this.commentButton));
+    this.composer = h("div", { class: "stack tight" }, this.commentBox, this.picker.input, this.picker.chips, h("div", { class: "actions-row" }, this.commentButton, this.picker.button));
     this.discussion = h("div", { class: "change-scroll", hidden: true }, h("div", { class: "change-inner" }, this.comments, this.lockedNote, this.composer, h("div", { class: "actions-row" }, this.lockButton)));
     this.workTab = h("button", { class: "on", onclick: () => this.show("work") }, "AI Work");
     this.discussionTab = h("button", { onclick: () => this.show("discussion") }, "Discussion");
@@ -12871,20 +12947,27 @@ class ChangePage {
     this.detail = detail;
     const summary = detail.summary;
     const done = summary.status === "Done";
+    const closed = !!detail.closedBy;
     this.head.replaceChildren(
       h("button", { class: "flat back", title: "Back to the changes", onclick: () => this.view.close() }, "‹"),
       h("div", { class: "change-title" },
         h("h2", { class: "serif selectable" }, summary.title),
-        h("div", { class: "muted small" }, h("span", { class: `status ${summary.status.toLowerCase()}` }, summary.status), " ", personChip(summary.reporter), ` · ${messageStamp(summary.createdAt)}`)));
+        h("div", { class: "muted small" }, h("span", { class: `status ${summary.status.toLowerCase()}` }, summary.status), " ", personChip(summary.reporter), ` · ${messageStamp(summary.createdAt)}`),
+        closed ? this.closedNote(detail) : null,
+        this.view.fileChips(this.id, detail.files)));
     this.renderActions();
     this.failure.set(detail.error ?? null);
     const atEnd = this.work.scrollHeight - this.work.scrollTop - this.work.clientHeight < 40;
     this.workList.replaceChildren(...detail.work.map(entry => this.entry(entry)));
-    this.renderPrompts(detail, done, resume);
+    this.renderPrompts(detail, done || closed, resume);
+    this.picker.button.hidden = !this.view.isKnown;
     this.discussionTab.textContent = detail.comments.length > 0 ? `Discussion (${detail.comments.length})` : "Discussion";
     this.comments.replaceChildren(...detail.comments.map(comment => h("div", { class: "comment" },
-      h("div", {}, personChip(comment.author), h("span", { class: "muted small" }, ` ${messageStamp(comment.time)}`)),
-      h("div", { class: "comment-text selectable" }, comment.text))));
+      h("div", { class: "comment-head" }, personChip(comment.author), h("span", { class: "muted small" }, messageStamp(comment.time)), h("span", { class: "spacer" }),
+        this.blocks && (comment.author.look ?? null) !== null ? h("button", { onclick: () => this.block(comment.id) }, "Block") : null,
+        this.runs ? h("button", { class: "danger", onclick: () => this.removeComment(comment) }, "Delete") : null),
+      comment.text ? h("div", { class: "comment-text selectable" }, comment.text) : null,
+      this.view.fileChips(this.id, comment.files))));
     const barred = detail.isLocked && !this.runs || this.view.who?.canWrite === false;
     this.lockedNote.hidden = !detail.isLocked;
     this.composer.hidden = barred;
@@ -12894,6 +12977,65 @@ class ChangePage {
     if (atEnd) {
       this.work.scrollTop = this.work.scrollHeight;
     }
+
+    this.view.look();
+  }
+
+  // Why the change is closed.
+  closedNote(detail) {
+    const covering = detail.duplicateOf;
+    return h("div", { class: "closed-note small selectable" },
+      covering ? "Duplicate of " : "Declined by ",
+      covering ? detail.duplicateTitle ? h("button", { class: "small", onclick: () => this.view.open(covering) }, detail.duplicateTitle) : "a change that was deleted" : personChip(detail.closedBy),
+      covering ? [", marked by ", personChip(detail.closedBy)] : null,
+      detail.closeReason ? `: ${detail.closeReason}` : "");
+  }
+
+  // Managers and up block those without an account.
+  get blocks() {
+    return this.view.rank >= rankOf("Manager");
+  }
+
+  block(commentId) {
+    this.view.ask("Block this visitor?", "This browser and the address it posted from can no longer post here. Unblock in Members.", "Block Visitor",
+      () => this.run(() => this.view.connection.blockVisitor(this.view.workspaceId, this.id, commentId)), "danger");
+  }
+
+  removeComment(comment) {
+    this.view.ask("Delete this comment?", "The comment and its files are removed.", "Delete Comment",
+      () => this.run(() => this.view.connection.deleteComment(this.view.workspaceId, this.id, comment.id)), "danger");
+  }
+
+  // Declining, or pointing at the change that already covers this one.
+  decline() {
+    const others = (this.view.board?.changes ?? []).filter(change => change.id !== this.id && change.status !== "Declined" && change.status !== "Duplicate");
+    const covering = h("select", {}, h("option", { value: "" }, "None"), others.map(change => h("option", { value: change.id }, change.title)));
+    const reason = h("textarea", { rows: 3, placeholder: "Reason", maxLength: 4000 });
+    this.view.form("Decline this change?", [h("div", { class: "muted" }, "Duplicate of"), covering, reason], "Decline Change",
+      async error => {
+        if (!covering.value && !reason.value.trim()) {
+          error.set("Say why the change is declined.");
+          return false;
+        }
+
+        const result = await attempt(() => this.view.connection.closeChange(this.view.workspaceId, this.id, reason.value.trim() || undefined, covering.value || undefined), error);
+
+        if (result.ok) {
+          this.render(result.value);
+          this.view.reload();
+        }
+
+        return result.ok;
+      });
+  }
+
+  fileRow(file, sent, promptId, enabled) {
+    const box = h("input", { type: "checkbox", checked: sent, disabled: !enabled, onchange: async () => {
+      if (!await this.run(() => this.view.connection.setPromptFile(this.view.workspaceId, this.id, promptId, file.id, box.checked))) {
+        box.checked = !box.checked;
+      }
+    } });
+    return h("label", { class: "check" }, box, h("span", {}, file.name));
   }
 
   entry(entry) {
@@ -12972,8 +13114,19 @@ class ChangePage {
     const connection = () => this.view.connection;
     const buttons = [];
     const button = (label, action, type = "") => buttons.push(h("button", { class: type, onclick: action }, label));
+    const closed = !!this.detail.closedBy;
 
-    if (this.runs && sessionId && status !== "Done" && status !== "Merging") {
+    if (this.view.isKnown) {
+      button(summary.isTracked ? "Untrack" : "Track", async () => {
+        requestNotifications();
+
+        if (await this.run(() => connection().trackChange(this.view.workspaceId, this.id, !summary.isTracked))) {
+          this.view.reload();
+        }
+      });
+    }
+
+    if (this.runs && sessionId && status !== "Done" && status !== "Merging" && !closed) {
       if (status === "Working") {
         button("Pause", () => this.run(async () => { await connection().pauseWorkspace(sessionId); this.reload(); }));
       }
@@ -12995,6 +13148,22 @@ class ChangePage {
       if (summary.isComplete && status !== "Working") {
         button("Merge", () => this.unsent("Merge", () => this.run(async () => { await connection().mergeChange(sessionId); this.reload(); })), "primary");
       }
+    }
+
+    if (this.runs && status !== "Done" && status !== "Merging" && status !== "Working") {
+      if (closed) {
+        button("Reopen", async () => {
+          if (await this.run(() => connection().reopenChange(this.view.workspaceId, this.id))) {
+            this.view.reload();
+          }
+        });
+      } else {
+        button("Decline", () => this.decline());
+      }
+    }
+
+    if (this.blocks && (summary.reporter.look ?? null) !== null) {
+      button("Block Reporter", () => this.block(undefined));
     }
 
     if (this.runs && status !== "Merging") {
@@ -13059,14 +13228,17 @@ class ChangePage {
   async comment() {
     const text = this.commentBox.value.trim();
 
-    if (!text) {
+    if (!text && this.picker.files.length === 0) {
       return;
     }
 
+    requestNotifications();
     this.commentButton.disabled = true;
 
-    if (await this.run(() => this.view.connection.commentChange(this.view.workspaceId, this.id, text))) {
+    if (await this.run(async () => this.view.connection.commentChange(this.view.workspaceId, this.id, text, await this.picker.take()))) {
       this.commentBox.value = "";
+      this.picker.clear();
+      this.view.reload();
     }
 
     this.commentButton.disabled = false;
@@ -13181,6 +13353,74 @@ class TrackerSettingsPage {
   }
 }
 
+// What each entry of the history of members says was done.
+const memberActions = {
+  Approved: "approved", Verified: "verified", Unverified: "unverified", ChangedLevel: "changed the level of", Deactivated: "deactivated",
+  Reactivated: "reactivated", Deleted: "deleted", ResetPassword: "made a password link for", Blocked: "blocked", Unblocked: "unblocked"
+};
+
+// Only these show as pictures; anything else, which could run in the page, is only ever downloaded.
+const pictureTypes = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const pictureType = name => pictureTypes[name.split(".").pop().toLowerCase()];
+const maxPostFiles = 10;
+
+// The files that go with a report or a comment, chosen or pasted.
+class FilePicker {
+  constructor(error) {
+    this.error = error;
+    this.files = [];
+    this.input = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.add([...this.input.files]); this.input.value = ""; } });
+    this.button = h("button", { onclick: () => this.input.click() }, "Attach Files");
+    this.chips = h("div", { class: "file-chips", hidden: true });
+  }
+
+  listen(box) {
+    box.addEventListener("paste", event => {
+      const files = [...(event.clipboardData?.files ?? [])];
+
+      if (files.length > 0 && !this.button.hidden) {
+        event.preventDefault();
+        this.add(files);
+      }
+    });
+  }
+
+  add(files) {
+    this.error.set(null);
+
+    for (const file of files) {
+      const size = this.files.reduce((sum, other) => sum + other.size, file.size);
+
+      if (file.size === 0 || size > maxAttachment) {
+        this.error.set(`${file.name} is empty, or the files are larger than ${maxAttachment / 1024 / 1024} MB together.`);
+      } else if (this.files.length >= maxPostFiles) {
+        this.error.set(`Attach up to ${maxPostFiles} files at a time.`);
+      } else {
+        this.files.push(file);
+      }
+    }
+
+    this.render();
+  }
+
+  render() {
+    this.chips.replaceChildren(...this.files.map(file => h("div", { class: "file-chip" },
+      icon("file"),
+      h("span", {}, file.name || "pasted-image.png"),
+      h("button", { class: "flat icon", title: "Remove", onclick: () => { this.files = this.files.filter(other => other !== file); this.render(); } }, icon("close")))));
+    this.chips.hidden = this.files.length === 0;
+  }
+
+  take() {
+    return Promise.all(this.files.map(async file => ({ name: file.name || "pasted-image.png", data: await base64Of(file) })));
+  }
+
+  clear() {
+    this.files = [];
+    this.render();
+  }
+}
+
 // The form a change is reported with.
 class NewChangePage {
   constructor(view) {
@@ -13188,10 +13428,13 @@ class NewChangePage {
     this.error = new ErrorLine();
     this.title = h("input", { type: "text", placeholder: "Title", maxLength: 200 });
     this.text = h("textarea", { rows: 8, placeholder: "Prompt" });
+    this.picker = new FilePicker(this.error);
+    this.picker.button.hidden = !view.isKnown;
+    this.picker.listen(this.text);
     this.button = h("button", { class: "primary", onclick: () => this.create() }, "Create Change");
     this.element = h("div", { class: "change-page" },
       h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "New Change"))),
-      h("div", { class: "change-scroll" }, h("div", { class: "change-inner stack" }, this.title, this.text, this.error.element, h("div", { class: "actions-row" }, this.button))));
+      h("div", { class: "change-scroll" }, h("div", { class: "change-inner stack" }, this.title, this.text, this.picker.input, this.picker.chips, this.error.element, h("div", { class: "actions-row" }, this.button, this.picker.button))));
   }
 
   async create() {
@@ -13200,8 +13443,9 @@ class NewChangePage {
       return;
     }
 
+    requestNotifications();
     this.button.disabled = true;
-    const result = await attempt(() => this.view.connection.createChange(this.view.workspaceId, this.title.value.trim(), this.text.value), this.error);
+    const result = await attempt(async () => this.view.connection.createChange(this.view.workspaceId, this.title.value.trim(), this.text.value, await this.picker.take()), this.error);
     this.button.disabled = false;
 
     if (result.ok) {
@@ -13212,8 +13456,14 @@ class NewChangePage {
 
 // The changes view of one workspace tracked in managed mode: its changes beside the one that is open.
 class TrackerView {
-  constructor(connection, workspaceId, who, named = () => {}, moved = () => {}) {
+  constructor(connection, workspaceId, who, named = () => {}, moved = () => {}, announce = () => {}) {
     this.connection = connection;
+    this.announce = announce;
+    this.found = null;
+    this.searches = 0;
+    this.searchTimer = null;
+    this.mineOnly = false;
+    this.files = new Map();
     this.workspaceId = workspaceId;
     this.named = named;
     this.moved = moved;
@@ -13226,16 +13476,140 @@ class TrackerView {
     this.membersButton = h("button", { onclick: () => this.turn(new MembersPage(this)) }, "Members");
     this.pendingNote = h("div", { class: "muted", hidden: true }, "Waiting for Approval");
     this.list = h("div", { class: "change-list" });
+    this.search = h("input", { type: "search", placeholder: "Search", oninput: () => { clearTimeout(this.searchTimer); this.searchTimer = setTimeout(() => this.find(), 300); } });
+    this.mineButton = h("button", { title: "Only changes you reported, commented on or track", onclick: () => {
+      this.mineOnly = !this.mineOnly;
+      this.mineButton.classList.toggle("on", this.mineOnly);
+      this.renderList();
+    } }, "Mine");
     this.main = h("div", { class: "tracker-main" });
     this.dialogHost = h("div", { class: "dialog-wrap", hidden: true });
     this.element = h("div", { class: "tracker" },
-      h("div", { class: "tracker-side" }, h("div", { class: "tracker-tools" }, this.newButton, this.membersButton), this.pendingNote, this.error.element, this.list),
+      h("div", { class: "tracker-side" }, h("div", { class: "tracker-tools" }, this.newButton, this.membersButton), h("div", { class: "change-filters" }, this.search, this.mineButton), this.pendingNote, this.error.element, this.list),
       this.main,
       this.dialogHost);
     this.setWho(who);
     this.listener = event => this.heard(event);
     connection.listeners.add(this.listener);
+    this.looking = () => this.look();
+    document.addEventListener("visibilitychange", this.looking);
+    window.addEventListener("focus", this.looking);
     this.reload();
+  }
+
+  // Whether they are the owner or signed in to an account, who track changes and attach files.
+  get isKnown() {
+    return this.isHost || !this.who.isAnonymous;
+  }
+
+  // Whether this change is on screen in front of the user.
+  isShown(id) {
+    return this.openId === id && this.element.isConnected && !this.element.hidden && document.visibilityState === "visible";
+  }
+
+  // Tells the server that the open change was looked at, which ends its being unread.
+  look() {
+    const change = this.board?.changes.find(item => item.id === this.openId);
+
+    if (change?.isUnread && this.isShown(change.id)) {
+      change.isUnread = false;
+      this.renderList();
+      this.connection.seeChange(this.workspaceId, change.id).catch(() => {});
+    }
+  }
+
+  async find() {
+    const text = this.search.value.trim();
+    const asked = ++this.searches;
+
+    if (!text) {
+      this.found = null;
+      this.renderList();
+      return;
+    }
+
+    try {
+      const found = await this.connection.searchChanges(this.workspaceId, text);
+
+      // An answer to an earlier text must not replace a later one.
+      if (asked === this.searches) {
+        this.found = new Set(found);
+        this.renderList();
+      }
+    } catch (exception) {
+      this.error.set(exception.message);
+    }
+  }
+
+  // Says what happened to the changes they follow since the list was last read.
+  tell(before, after) {
+    const known = new Map(before.map(change => [change.id, change]));
+    const endings = { Ready: "is ready", Done: "was merged", Declined: "was declined", Duplicate: "was closed as a duplicate" };
+
+    for (const change of after) {
+      const old = known.get(change.id);
+
+      if (!old || !(change.isMine || change.isTracked) || this.isShown(change.id) && document.hasFocus()) {
+        continue;
+      }
+
+      if (old.status !== change.status && endings[change.status]) {
+        this.announce(change.id, `${change.title} ${endings[change.status]}`);
+      } else if (change.isUnread && Date.parse(change.lastNewsAt ?? 0) > Date.parse(old.lastNewsAt ?? 0)) {
+        this.announce(change.id, change.comments > old.comments ? `New comment on ${change.title}` : `Reply on ${change.title}`);
+      }
+    }
+  }
+
+  // The address of the content of a file in this page, read once.
+  fileUrl(changeId, file) {
+    let url = this.files.get(file.id);
+
+    if (!url) {
+      url = this.connection.getChangeFile(this.workspaceId, changeId, file.id)
+        .then(read => URL.createObjectURL(new Blob([bytesOf(read.data)], { type: pictureType(file.name) ?? "application/octet-stream" })));
+      url.catch(() => this.files.delete(file.id));
+      this.files.set(file.id, url);
+    }
+
+    return url;
+  }
+
+  fileChips(changeId, files) {
+    return (files ?? []).length === 0 ? null : h("div", { class: "file-chips" }, files.map(file => {
+      const picture = !!pictureType(file.name);
+      const chip = h("button", { class: `file-chip${picture ? " picture" : ""}`, title: file.name, onclick: () => this.openFile(changeId, file) }, picture ? null : icon("file"), h("span", {}, file.name));
+
+      if (picture) {
+        this.fileUrl(changeId, file).then(url => chip.prepend(h("img", { src: url, alt: file.name }))).catch(() => {});
+      }
+
+      return chip;
+    }));
+  }
+
+  // A picture is shown, and anything else downloaded.
+  async openFile(changeId, file) {
+    let url;
+
+    try {
+      url = await this.fileUrl(changeId, file);
+    } catch (exception) {
+      this.notice("Cannot Open File", exception.message);
+      return;
+    }
+
+    const save = () => h("a", { href: url, download: file.name }).click();
+
+    if (!pictureType(file.name)) {
+      save();
+      return;
+    }
+
+    this.dialogHost.replaceChildren(h("div", { class: "picture-view" },
+      h("img", { src: url, alt: file.name }),
+      h("div", { class: "actions-row" }, h("button", { onclick: save }, "Download"), h("button", { class: "primary", onclick: () => { this.dialogHost.hidden = true; } }, "Close"))));
+    this.dialogHost.hidden = false;
   }
 
   // The level of whoever looks, which is highest for the owner.
@@ -13281,10 +13655,21 @@ class TrackerView {
       this.again = false;
 
       try {
+        const before = this.board?.changes;
         this.board = await this.connection.listChanges(this.workspaceId);
         this.error.set(null);
         this.named(this.board.name);
         this.renderList();
+
+        if (before) {
+          this.tell(before, this.board.changes);
+        }
+
+        this.look();
+
+        if (this.search.value.trim()) {
+          this.find();
+        }
       } catch (exception) {
         this.error.set(exception.message);
       }
@@ -13294,13 +13679,10 @@ class TrackerView {
   }
 
   renderList() {
-    const changes = this.board?.changes ?? [];
-    this.list.replaceChildren(...changeGroups.flatMap(status => {
-      const group = changes.filter(change => change.status === status);
-      return group.length === 0 ? [] : [h("div", { class: "change-group muted" }, status), ...group.map(change => h("button", { class: `change-row${change.id === this.openId ? " on" : ""}`, onclick: () => this.open(change.id) },
-        h("span", { class: "change-name" }, change.title),
-        h("span", { class: "muted small" }, personChip(change.reporter), change.comments > 0 ? ` · ${change.comments} ${change.comments === 1 ? "comment" : "comments"}` : "")))];
-    }));
+    const changes = (this.board?.changes ?? []).filter(change => (!this.found || this.found.has(change.id)) && (!this.mineOnly || change.isMine || change.isTracked));
+    this.list.replaceChildren(...changes.map(change => h("button", { class: `change-row${change.id === this.openId ? " on" : ""}${change.isUnread ? " unread" : ""}`, onclick: () => this.open(change.id) },
+      h("span", { class: "change-name" }, h("span", {}, change.title), change.isTracked ? h("span", { class: "tracked-mark", title: "Tracked" }, "★") : null),
+      h("span", { class: "muted small" }, h("span", { class: `status ${change.status.toLowerCase()}` }, change.status), " · ", personChip(change.reporter), change.comments > 0 ? ` · ${change.comments} ${change.comments === 1 ? "comment" : "comments"}` : ""))));
   }
 
   turn(page, id = null) {
@@ -13357,6 +13739,28 @@ class TrackerView {
     this.dialogHost.hidden = false;
   }
 
+  // A dialog with fields, which stays while what it asks for is refused.
+  form(title, fields, confirm, action) {
+    const error = new ErrorLine();
+    const close = () => { this.dialogHost.hidden = true; };
+    const button = h("button", { class: "primary block", onclick: async () => {
+      button.disabled = true;
+
+      if (await action(error)) {
+        close();
+      }
+
+      button.disabled = false;
+    } }, confirm);
+    this.dialogHost.replaceChildren(h("div", { class: "dialog" },
+      h("h3", { class: "serif" }, title),
+      fields,
+      error.element,
+      button,
+      h("button", { class: "block", onclick: close }, "Cancel")));
+    this.dialogHost.hidden = false;
+  }
+
   ask(title, body, confirm, action, type = "primary", other = null) {
     const close = () => { this.dialogHost.hidden = true; };
     this.dialogHost.replaceChildren(h("div", { class: "dialog" },
@@ -13380,12 +13784,16 @@ class TrackerView {
     this.reload();
 
     for (const page of this.pages.values()) {
+      // What failed only because the connection did is over.
+      page.error.set(null);
       page.reload(true);
     }
   }
 
   dispose() {
     this.connection.listeners.delete(this.listener);
+    document.removeEventListener("visibilitychange", this.looking);
+    window.removeEventListener("focus", this.looking);
 
     if (this.page instanceof MembersPage) {
       this.page.dispose();
@@ -13393,6 +13801,10 @@ class TrackerView {
 
     for (const page of this.pages.values()) {
       page.dispose();
+    }
+
+    for (const url of this.files.values()) {
+      url.then(URL.revokeObjectURL).catch(() => {});
     }
   }
 }
@@ -13411,7 +13823,8 @@ class TrackerHome {
     this.accountButton = h("button", { class: "flat", onclick: () => app.manager.account() }, "Account");
     this.topbar = h("div", { class: "topbar switching" }, h("div", { class: "sign-out" }, this.signOutButton), h("div", { class: "title serif" }, this.titleText), h("div", { class: "tools account" }, this.accountButton, this.signInButton, this.signUpButton));
     this.renderIdentity();
-    this.view = new TrackerView(connection, connection.guest.workspaceId, connection.guest, name => { this.titleText.textContent = name; app.manager.locate(); }, () => app.manager.locate());
+    this.view = new TrackerView(connection, connection.guest.workspaceId, connection.guest, name => { this.titleText.textContent = name; app.manager.locate(); }, () => app.manager.locate(),
+      (changeId, title) => notify(this, connection.guest.workspaceId, title, `change-${changeId}`, changeId));
     this.element = h("div", { class: "home" }, this.topbar, h("div", { class: "content" }, this.view.element));
   }
 
@@ -13432,6 +13845,10 @@ class TrackerHome {
   }
 
   lookAtFocused() {
+  }
+
+  openChange(workspaceId, changeId) {
+    this.view.open(changeId);
   }
 
   show() {
@@ -14001,6 +14418,14 @@ class Server {
     home.show(workspaceId);
   }
 
+  async showChange(home, workspaceId, changeId) {
+    await this.showWorkspace(home, workspaceId);
+
+    if (this.home === home) {
+      home.openChange(workspaceId, changeId);
+    }
+  }
+
   showEnvironment(connection, home) {
     const screen = new AiEnvironmentScreen(this, connection, home);
     this.show(screen.element, screen);
@@ -14187,6 +14612,14 @@ class App {
       (data?.link ? this.servers.find(item => isServing(item.saved) && item.home?.workspaces?.some(workspace => workspace.linkName === data.link)) : null);
 
     if (server?.home) {
+      this.reveal(server, data);
+    }
+  }
+
+  reveal(server, data) {
+    if (data.change) {
+      server.showChange(server.home, data.workspace, data.change);
+    } else {
       server.showWorkspace(server.home, data.workspace);
     }
   }
@@ -14645,7 +15078,7 @@ class LinkApp extends App {
 
   pressed(data) {
     if (data?.link === this.link && this.selected?.home) {
-      this.selected.showWorkspace(this.selected.home, data.workspace);
+      this.reveal(this.selected, data);
     }
   }
 

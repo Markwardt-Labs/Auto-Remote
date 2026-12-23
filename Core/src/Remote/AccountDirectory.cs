@@ -19,4 +19,14 @@ public sealed record AccountDirectory
     /// Gets who else gets in.
     /// </summary>
     public required AccountSettings Settings { get; init; }
+
+    /// <summary>
+    /// Gets those without an account who can no longer write.
+    /// </summary>
+    public IReadOnlyList<BlockedVisitor> Blocked { get; init; } = [];
+
+    /// <summary>
+    /// Gets who did what to whose access, the newest first.
+    /// </summary>
+    public IReadOnlyList<MemberEvent> History { get; init; } = [];
 }

@@ -8,6 +8,8 @@ public sealed class ChangeBoardTests
 
     private readonly Mock<IPromptService> prompts = new();
 
+    private readonly Mock<IAgendaService> agenda = new();
+
     private readonly TestTime time = new(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
 
     private readonly List<RemoteEvent> events = [];
@@ -30,7 +32,7 @@ public sealed class ChangeBoardTests
         accounts.Setup(x => x.Get(holder)).Returns(() => Rae);
         Mock<IEventHub> hub = new();
         hub.Setup(x => x.Publish(It.IsAny<RemoteEvent>())).Callback<RemoteEvent>(events.Add);
-        board = new ChangeBoard(workspaces.Object, prompts.Object, Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), Mock.Of<IAgendaService>(), accounts.Object, hub.Object, time);
+        board = new ChangeBoard(workspaces.Object, prompts.Object, Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), agenda.Object, accounts.Object, hub.Object, time);
     }
 
     private Account Rae => new(holder, workspace, "Rae", "rae@example.com", GuestLevel.Reporter, false, false, true);
@@ -41,7 +43,7 @@ public sealed class ChangeBoardTests
 
     private StoredSideSession Side(string title) => new() { ParentId = workspace, Name = "change", Service = AiService.ClaudeCode, State = SideSessionState.Ready, StartedFrom = SideSessionStart.Files, Root = "/sessions", Folder = "/sessions/change", Title = title };
 
-    private Task<Guid> Report(BoardActor actor, string title = "Fix it", string text = "please") => board.Create(workspace, title, text, actor, CancellationToken.None);
+    private Task<Guid> Report(BoardActor actor, string title = "Fix it", string text = "please") => board.Create(workspace, title, text, [], actor, CancellationToken.None);
 
     private Task<ChangeDetail> Read(Guid change, BoardActor? actor = null) => board.Read(workspace, change, actor ?? owner, CancellationToken.None);
 
@@ -55,13 +57,13 @@ public sealed class ChangeBoardTests
     {
         anonymous = access;
 
-        GuestGrant grant = await board.Welcome(workspace, "0123456789abcdef", CancellationToken.None);
+        GuestGrant grant = await board.Welcome(workspace, "0123456789abcdef", null, CancellationToken.None);
 
         Assert.Equal(("Anonymous", workspace, Guid.Empty, canWrite), (grant.Label, grant.WorkspaceId, grant.KeyId, grant.CanWrite));
         Assert.NotEqual("0123456789abcdef", grant.Visitor);
         Assert.InRange(board.Look(grant.Visitor!), 0, 119);
-        Assert.Equal(grant.Visitor, (await board.Welcome(workspace, "0123456789abcdef", CancellationToken.None)).Visitor);
-        Assert.NotEqual(grant.Visitor, (await board.Welcome(workspace, "fedcba9876543210", CancellationToken.None)).Visitor);
+        Assert.Equal(grant.Visitor, (await board.Welcome(workspace, "0123456789abcdef", null, CancellationToken.None)).Visitor);
+        Assert.NotEqual(grant.Visitor, (await board.Welcome(workspace, "fedcba9876543210", null, CancellationToken.None)).Visitor);
     }
 
     [Theory]
@@ -72,7 +74,7 @@ public sealed class ChangeBoardTests
     {
         anonymous = access;
 
-        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, secret, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, secret, null, CancellationToken.None));
     }
 
     [Fact]
@@ -199,7 +201,7 @@ public sealed class ChangeBoardTests
     public async Task ACommenterWithoutAnAccountIsNotACollaborator()
     {
         Guid change = await Report(owner);
-        await board.Comment(workspace, change, "hi", Visitor(), CancellationToken.None);
+        await board.Comment(workspace, change, "hi", [], Visitor(), CancellationToken.None);
 
         Assert.Empty((await Read(change)).Collaborators);
         await Assert.ThrowsAsync<RequestException>(() => board.SetAccess(workspace, change, null, Visitor().Identity, true, CancellationToken.None));
@@ -213,7 +215,7 @@ public sealed class ChangeBoardTests
     {
         accounts.Setup(x => x.Get(holder)).Returns(Rae with { Level = level, IsPending = pending });
         Guid change = await Report(owner);
-        await board.Comment(workspace, change, "hi", Holder(), CancellationToken.None);
+        await board.Comment(workspace, change, "hi", [], Holder(), CancellationToken.None);
 
         Assert.Equal(listed, (await Read(change)).Collaborators.Count == 1);
     }
@@ -246,9 +248,9 @@ public sealed class ChangeBoardTests
         Guid change = await Report(owner);
         await board.SetLocked(workspace, change, true, CancellationToken.None);
 
-        await Assert.ThrowsAsync<RequestException>(() => board.Comment(workspace, change, "hi", Holder(), CancellationToken.None));
-        await board.Comment(workspace, change, "closed", owner, CancellationToken.None);
-        await Assert.ThrowsAsync<RequestException>(() => board.Comment(workspace, change, "  ", owner, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.Comment(workspace, change, "hi", [], Holder(), CancellationToken.None));
+        await board.Comment(workspace, change, "closed", [], owner, CancellationToken.None);
+        await Assert.ThrowsAsync<RequestException>(() => board.Comment(workspace, change, "  ", [], owner, CancellationToken.None));
 
         ChangeDetail detail = await Read(change);
         Assert.True(detail.IsLocked);
@@ -286,8 +288,8 @@ public sealed class ChangeBoardTests
     {
         workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Full });
 
-        await Assert.ThrowsAsync<RequestException>(() => board.List(workspace, CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, "0123456789abcdef", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.List(workspace, owner, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.Welcome(workspace, "0123456789abcdef", null, CancellationToken.None));
     }
 
     [Fact]
@@ -297,9 +299,191 @@ public sealed class ChangeBoardTests
         await Report(owner);
 
         await board.Remove(workspace, first);
-        Assert.Single((await board.List(workspace, CancellationToken.None)).Changes);
+        Assert.Single((await board.List(workspace, owner, CancellationToken.None)).Changes);
 
         board.Forget(workspace);
-        Assert.Empty((await board.List(workspace, CancellationToken.None)).Changes);
+        Assert.Empty((await board.List(workspace, owner, CancellationToken.None)).Changes);
     }
+
+    private async Task<IReadOnlyList<ChangeSummary>> List(BoardActor actor) => (await board.List(workspace, actor, CancellationToken.None)).Changes;
+
+    private Task Say(Guid change, BoardActor actor, string text = "hi")
+    {
+        time.Advance(TimeSpan.FromMinutes(1));
+        return board.Comment(workspace, change, text, [], actor, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task List_PutsWhatOneTracksFirstAndEachPartByLastActivity()
+    {
+        Guid oldest = await Report(owner, "oldest");
+        time.Advance(TimeSpan.FromMinutes(1));
+        Guid middle = await Report(owner, "middle");
+        time.Advance(TimeSpan.FromMinutes(1));
+        Guid newest = await Report(owner, "newest");
+
+        Assert.Equal([newest, middle, oldest], (await List(owner)).Select(change => change.Id));
+
+        await Say(oldest, Holder());
+        Assert.Equal([oldest, newest, middle], (await List(owner)).Select(change => change.Id));
+
+        await board.Track(workspace, middle, true, Holder(), CancellationToken.None);
+        Assert.Equal([middle, oldest, newest], (await List(Holder())).Select(change => change.Id));
+        Assert.True((await List(Holder()))[0].IsTracked);
+
+        // What one tracks is nobody else's order.
+        Assert.Equal([oldest, newest, middle], (await List(owner)).Select(change => change.Id));
+
+        await board.Track(workspace, middle, false, Holder(), CancellationToken.None);
+        Assert.Equal([oldest, newest, middle], (await List(Holder())).Select(change => change.Id));
+    }
+
+    [Fact]
+    public async Task List_MarksUnreadWhatIsNewToThoseWhoFollowIt()
+    {
+        Guid change = await Report(Holder());
+        Assert.Equal((true, false), (Assert.Single(await List(Holder())).IsMine, Assert.Single(await List(Holder())).IsUnread));
+
+        await Say(change, owner);
+
+        ChangeSummary mine = Assert.Single(await List(Holder()));
+        Assert.True(mine.IsUnread);
+        Assert.NotNull(mine.LastNewsAt);
+        Assert.False(Assert.Single(await List(owner)).IsUnread);
+        Assert.False(Assert.Single(await List(Visitor())).IsUnread);
+
+        await board.See(workspace, change, Holder(), CancellationToken.None);
+        Assert.False(Assert.Single(await List(Holder())).IsUnread);
+
+        // Looking at what one does not follow makes it nothing of theirs.
+        await board.See(workspace, change, Visitor(), CancellationToken.None);
+        await board.Track(workspace, change, true, Visitor(), CancellationToken.None);
+        Assert.False(Assert.Single(await List(Visitor())).IsUnread);
+    }
+
+    [Fact]
+    public async Task Close_NeedsAReasonAndStopsThePromptsUntilReopened()
+    {
+        Guid change = await Report(Holder());
+        Guid prompt = (await Read(change)).Prompts[0].Id;
+        await Assert.ThrowsAsync<RequestException>(() => board.Close(workspace, change, "  ", null, owner, CancellationToken.None));
+        time.Advance(TimeSpan.FromMinutes(1));
+
+        Assert.Null(await board.Close(workspace, change, " not wanted ", null, owner, CancellationToken.None));
+
+        ChangeDetail closed = await Read(change, Holder());
+        Assert.Equal((ChangeStatus.Declined, "not wanted", "Owner"), (closed.Summary.Status, closed.CloseReason, closed.ClosedBy!.Name));
+        Assert.True(closed.Summary.IsUnread);
+        Assert.False(closed.Prompts[0].CanEdit);
+        await Assert.ThrowsAsync<RequestException>(() => Edit(change, prompt, 0, 0, 0, "x"));
+        await Assert.ThrowsAsync<RequestException>(() => board.Take(workspace, change, prompt, 0, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.AddPrompt(workspace, change, CancellationToken.None));
+
+        // The discussion goes on.
+        await Say(change, Holder());
+
+        await board.Reopen(workspace, change, owner, CancellationToken.None);
+        ChangeDetail open = await Read(change);
+        Assert.Equal((ChangeStatus.Open, null, null), (open.Summary.Status, open.CloseReason, open.ClosedBy));
+        await Assert.ThrowsAsync<RequestException>(() => board.Reopen(workspace, change, owner, CancellationToken.None));
+        await Edit(change, prompt, 0, 0, 0, "x");
+    }
+
+    [Fact]
+    public async Task Close_AsADuplicateNamesTheOtherChange()
+    {
+        Guid first = await Report(owner, "first");
+        Guid second = await Report(owner, "second");
+        await Assert.ThrowsAsync<RequestException>(() => board.Close(workspace, second, null, second, owner, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.Close(workspace, second, null, Guid.NewGuid(), owner, CancellationToken.None));
+
+        await board.Close(workspace, second, null, first, owner, CancellationToken.None);
+
+        ChangeDetail detail = await Read(second);
+        Assert.Equal((ChangeStatus.Duplicate, first, "first"), (detail.Summary.Status, detail.DuplicateOf, detail.DuplicateTitle));
+
+        await board.Remove(workspace, first);
+        Assert.Null((await Read(second)).DuplicateTitle);
+    }
+
+    [Fact]
+    public async Task Close_RefusesAChangeThatIsBeingWorkedOnAndKeepsItOnceItsSessionIsGone()
+    {
+        Guid session = Guid.NewGuid();
+        StoredSideSession side = Side("Fix it") with { State = SideSessionState.Creating };
+        workspaces.Setup(x => x.Sides(workspace)).Returns([(session, side)]);
+        workspaces.Setup(x => x.GetSide(session)).Returns(() => side);
+        Guid change = Assert.Single(await List(owner)).Id;
+
+        await Assert.ThrowsAsync<RequestException>(() => board.Close(workspace, change, "no", null, owner, CancellationToken.None));
+
+        side = side with { State = SideSessionState.Ready };
+        workspaces.Setup(x => x.Sides(workspace)).Returns([(session, side)]);
+        agenda.Setup(x => x.Get(session, It.IsAny<CancellationToken>())).ReturnsAsync(new Agenda { Items = [], IsPaused = true });
+        Assert.Equal(session, await board.Close(workspace, change, "no", null, owner, CancellationToken.None));
+
+        workspaces.Setup(x => x.Sides(workspace)).Returns([]);
+        workspaces.Setup(x => x.GetSide(session)).Returns((StoredSideSession?)null);
+
+        ChangeSummary kept = Assert.Single(await List(owner));
+        Assert.Equal((ChangeStatus.Declined, null), (kept.Status, kept.SessionId));
+    }
+
+    [Fact]
+    public async Task Block_StopsSomeoneWithoutAnAccountByBrowserAndAddress()
+    {
+        Guid change = await Report(owner);
+        await Say(change, Visitor());
+        await Say(change, Holder());
+        ChangeDetail detail = await Read(change);
+        await Assert.ThrowsAsync<RequestException>(() => board.Block(workspace, change, detail.Comments[1].Id, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => board.Block(workspace, change, null, CancellationToken.None));
+
+        ChangePerson blocked = await board.Block(workspace, change, detail.Comments[0].Id, CancellationToken.None);
+
+        Assert.NotNull(blocked.Look);
+        await Assert.ThrowsAsync<RequestException>(() => Say(change, Visitor()));
+        await Assert.ThrowsAsync<RequestException>(() => Say(change, Visitor("another")));
+        await Assert.ThrowsAsync<RequestException>(() => Report(Visitor()));
+        await Say(change, Visitor("another", "10.0.0.2"));
+        await Say(change, Holder());
+        await Assert.ThrowsAsync<RequestException>(() => board.Block(workspace, change, detail.Comments[0].Id, CancellationToken.None));
+
+        BlockedVisitor entry = Assert.Single(board.Blocked(workspace));
+        await board.Unblock(workspace, entry.Id, CancellationToken.None);
+
+        Assert.Empty(board.Blocked(workspace));
+        await Say(change, Visitor());
+        await Assert.ThrowsAsync<RequestException>(() => board.Unblock(workspace, entry.Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DeleteComment_RemovesIt()
+    {
+        Guid change = await Report(owner);
+        await Say(change, Holder());
+
+        await board.DeleteComment(workspace, change, (await Read(change)).Comments[0].Id, CancellationToken.None);
+
+        Assert.Empty((await Read(change)).Comments);
+        await Assert.ThrowsAsync<RequestException>(() => board.DeleteComment(workspace, change, Guid.NewGuid(), CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("LOGIN")]
+    [InlineData("crashes on")]
+    [InlineData("stack trace")]
+    [InlineData("rae")]
+    public async Task Search_LooksInTitlesReportsCommentsAndNames(string text)
+    {
+        Guid found = await Report(owner, "Login page", "it crashes on start");
+        await Say(found, Holder(), "here is the stack trace");
+        await Report(owner, "Other", "unrelated");
+
+        Assert.Equal([found], await board.Search(workspace, text, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Files_AreNotTakenFromSomeoneWithoutAnAccount()
+        => await Assert.ThrowsAsync<RequestException>(() => board.Create(workspace, "title", "text", [new UploadedFile { Name = "a.txt", Data = "aGk=" }], Visitor(), CancellationToken.None));
 }

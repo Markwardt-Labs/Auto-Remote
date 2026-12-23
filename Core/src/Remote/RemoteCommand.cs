@@ -684,5 +684,55 @@ public enum RemoteCommand
     /// <summary>
     /// Ends the session the connection signed in with.
     /// </summary>
-    SignOut
+    SignOut,
+
+    /// <summary>
+    /// Tracks the change <c>changeId</c>, or stops, as <c>enabled</c> says; accounts and the owner.
+    /// </summary>
+    TrackChange,
+
+    /// <summary>
+    /// Tells that the change <c>changeId</c> was looked at, which ends its being unread.
+    /// </summary>
+    SeeChange,
+
+    /// <summary>
+    /// Closes the change <c>changeId</c> as declined for the reason <c>text</c>, or as a duplicate of <c>duplicateOf</c>.
+    /// </summary>
+    CloseChange,
+
+    /// <summary>
+    /// Opens the closed change <c>changeId</c> again.
+    /// </summary>
+    ReopenChange,
+
+    /// <summary>
+    /// Removes the comment <c>commentId</c> of the change <c>changeId</c>.
+    /// </summary>
+    DeleteComment,
+
+    /// <summary>
+    /// Sends the file <c>fileId</c> with the prepared prompt <c>promptId</c>, or not, as <c>enabled</c> says.
+    /// </summary>
+    SetPromptFile,
+
+    /// <summary>
+    /// Reads the file <c>fileId</c> of the change <c>changeId</c>.
+    /// </summary>
+    GetChangeFile,
+
+    /// <summary>
+    /// Finds the changes that hold <c>text</c>.
+    /// </summary>
+    SearchChanges,
+
+    /// <summary>
+    /// Stops whoever without an account wrote the comment <c>commentId</c>, or reported the change <c>changeId</c>, writing again; Manager and up.
+    /// </summary>
+    BlockVisitor,
+
+    /// <summary>
+    /// Lifts the block <c>blockId</c>; Manager and up.
+    /// </summary>
+    UnblockVisitor
 }

@@ -44,4 +44,29 @@ public sealed record ChangeDetail
     /// Gets who can be let edit prompts, told to those who may do that.
     /// </summary>
     public IReadOnlyList<ChangeCollaborator> Collaborators { get; init; } = [];
+
+    /// <summary>
+    /// Gets the files it was reported with.
+    /// </summary>
+    public IReadOnlyList<TrackerFile> Files { get; init; } = [];
+
+    /// <summary>
+    /// Gets who declined it or marked it a duplicate, or <see langword="null" /> while it is not closed.
+    /// </summary>
+    public ChangePerson? ClosedBy { get; init; }
+
+    /// <summary>
+    /// Gets why it was closed.
+    /// </summary>
+    public string? CloseReason { get; init; }
+
+    /// <summary>
+    /// Gets the change that already covers it.
+    /// </summary>
+    public Guid? DuplicateOf { get; init; }
+
+    /// <summary>
+    /// Gets the title of the change that already covers it, or <see langword="null" /> when that one was deleted.
+    /// </summary>
+    public string? DuplicateTitle { get; init; }
 }

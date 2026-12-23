@@ -141,7 +141,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
                     throw new RequestException("This workspace needs an account.");
                 }
 
-                GuestGrant grant = await board.Welcome(opened.Id, supplied.Visitor, cancellation) with { Address = from };
+                GuestGrant grant = await board.Welcome(opened.Id, supplied.Visitor, from, cancellation) with { Address = from };
                 return new(HandshakeOutcome.Anonymous) { Grant = grant, Identity = Anonymous(opened, grant, false) };
             }
             catch (RequestException exception)
@@ -227,7 +227,7 @@ internal sealed class Handshake(IAppInfo info, IGuestKeys? guests = null, IWorks
             // While waiting, someone has what anyone without an account has.
             if (settings.Anonymous != AnonymousAccess.Disallowed && supplied.Visitor is not null && board is not null)
             {
-                GuestGrant grant = await board.Welcome(opened!.Id, supplied.Visitor, cancellation) with { Address = from, KeyId = account.Id, Session = session };
+                GuestGrant grant = await board.Welcome(opened!.Id, supplied.Visitor, from, cancellation) with { Address = from, KeyId = account.Id, Session = session };
                 return new(HandshakeOutcome.Anonymous) { Grant = grant, Identity = Anonymous(opened, grant, true), Token = created, IsPending = true };
             }
 

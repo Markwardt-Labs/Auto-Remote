@@ -61,6 +61,56 @@ internal sealed class StoredChange
     public HashSet<string> AllEditors { get; init; } = [];
 
     /// <summary>
+    /// Gets or sets what it was reported as, which stays once its first prompt is sent.
+    /// </summary>
+    public string? Report { get; set; }
+
+    /// <summary>
+    /// Gets the files it was reported with.
+    /// </summary>
+    public List<StoredChangeFile> Files { get; init; } = [];
+
+    /// <summary>
+    /// Gets or sets when something last happened to it, or <see langword="null" /> when that was before it was kept.
+    /// </summary>
+    public DateTimeOffset? ActivityAt { get; set; }
+
+    /// <summary>
+    /// Gets or sets when there was last something to tell those who follow it.
+    /// </summary>
+    public DateTimeOffset? NewsAt { get; set; }
+
+    /// <summary>
+    /// Gets when those who follow it last looked at it.
+    /// </summary>
+    public Dictionary<string, DateTimeOffset> Seen { get; init; } = [];
+
+    /// <summary>
+    /// Gets who tracks it.
+    /// </summary>
+    public HashSet<string> Trackers { get; init; } = [];
+
+    /// <summary>
+    /// Gets or sets how it was closed without being done, or <see langword="null" /> while it is not.
+    /// </summary>
+    public ChangeStatus? ClosedAs { get; set; }
+
+    /// <summary>
+    /// Gets or sets who closed it.
+    /// </summary>
+    public StoredPerson? ClosedBy { get; set; }
+
+    /// <summary>
+    /// Gets or sets why it was closed.
+    /// </summary>
+    public string? CloseReason { get; set; }
+
+    /// <summary>
+    /// Gets or sets the change that already covers it.
+    /// </summary>
+    public Guid? DuplicateOf { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether its session is being made for its first prompt.
     /// </summary>
     [JsonIgnore]

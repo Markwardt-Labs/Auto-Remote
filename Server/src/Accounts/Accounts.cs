@@ -38,6 +38,15 @@ internal interface IAccounts
     AccountDirectory Directory(Guid workspaceId, GuestLevel? viewer);
 
     /// <summary>
+    /// Adds to the history of who did what to whose access.
+    /// </summary>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <param name="entry">What was done; its time is set here.</param>
+    /// <param name="cancellation">Cancels the write.</param>
+    /// <returns>A task that completes once it is kept.</returns>
+    Task Note(Guid workspaceId, StoredMemberEvent entry, CancellationToken cancellation);
+
+    /// <summary>
     /// Tells whether an invite link of a workspace still works.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
@@ -335,6 +344,17 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
     }
 
     /// <inheritdoc />
+    public async Task Note(Guid workspaceId, StoredMemberEvent entry, CancellationToken cancellation)
+    {
+        lock (gate)
+        {
+            Of(workspaceId).History.Add(entry with { Time = time.GetUtcNow() });
+        }
+
+        await Changed(workspaceId, cancellation);
+    }
+
+    /// <inheritdoc />
     public AccountDirectory Directory(Guid workspaceId, GuestLevel? viewer)
     {
         lock (gate)
@@ -357,7 +377,16 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
                     CanManage = viewer is not { } level || account.Level < level
                 })],
                 Invites = [.. directory.Invites.Where(Works).OrderByDescending(invite => invite.CreatedAt).Select(invite => new InviteInfo { Id = invite.Id, Token = invite.Token, Uses = invite.Uses, Used = invite.Used, Approval = invite.Approval, CreatedAt = invite.CreatedAt, ExpiresAt = invite.ExpiresAt })],
-                Settings = directory.Settings
+                Settings = directory.Settings,
+                History = [.. directory.History.AsEnumerable().Reverse().Select(entry => new MemberEvent
+                {
+                    Time = entry.Time,
+                    // Without an account it was the owner, who is always verified.
+                    Actor = entry.ActorId is { } actor ? Named(directory, actor, entry.ActorName) : new ChangePerson { Name = entry.ActorName, IsVerified = true },
+                    Action = entry.Action,
+                    Target = entry.TargetId is { } target ? Named(directory, target, entry.TargetName) : new ChangePerson { Name = entry.TargetName, Look = entry.TargetLook },
+                    Level = entry.Level
+                })]
             };
         }
     }
@@ -802,6 +831,13 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
         {
             throw new RequestException("The expiry must be in the future.");
         }
+    }
+
+    // As they are called now, or as they were then once the account is gone.
+    private ChangePerson Named(StoredDirectory directory, Guid id, string then)
+    {
+        StoredAccount? found = directory.Accounts.FirstOrDefault(account => account.Id == id);
+        return new ChangePerson { Name = found?.Name ?? then, IsVerified = found?.IsVerified == true };
     }
 
     private bool Works(StoredInvite invite) => invite.Uses is not <= 0 && (invite.ExpiresAt is not { } end || end > time.GetUtcNow());

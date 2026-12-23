@@ -7,4 +7,10 @@ namespace Markwardt.AutoRemote.Server;
 /// <param name="Author">Who wrote it.</param>
 /// <param name="Text">What they wrote.</param>
 /// <param name="Time">When.</param>
-internal sealed record StoredComment(Guid Id, StoredPerson Author, string Text, DateTimeOffset Time);
+internal sealed record StoredComment(Guid Id, StoredPerson Author, string Text, DateTimeOffset Time)
+{
+    /// <summary>
+    /// Gets the files attached to it.
+    /// </summary>
+    public List<StoredChangeFile> Files { get; init; } = [];
+}

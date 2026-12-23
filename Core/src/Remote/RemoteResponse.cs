@@ -224,4 +224,14 @@ public sealed record RemoteResponse
     /// Gets the secret of a password reset link that was made.
     /// </summary>
     public string? ResetToken { get; init; }
+
+    /// <summary>
+    /// Gets the changes a search found.
+    /// </summary>
+    public IReadOnlyList<Guid>? ChangeIds { get; init; }
+
+    /// <summary>
+    /// Gets a file of a change.
+    /// </summary>
+    public UploadedFile? File { get; init; }
 }

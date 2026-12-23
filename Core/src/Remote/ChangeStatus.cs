@@ -39,5 +39,15 @@ public enum ChangeStatus
     /// <summary>
     /// Merged.
     /// </summary>
-    Done
+    Done,
+
+    /// <summary>
+    /// Closed because it will not be done.
+    /// </summary>
+    Declined,
+
+    /// <summary>
+    /// Closed because another change already covers it.
+    /// </summary>
+    Duplicate
 }

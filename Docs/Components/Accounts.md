@@ -19,9 +19,11 @@ Approval is whether a new account has to be looked at before it can be used. One
 | Level | May also |
 | --- | --- |
 | Reporter | See the changes, report one, comment, and edit prepared prompts it was given access to. Reaches nothing else of the workspace, so the normal view refuses it. |
-| Developer | Send prepared prompts, pause, resume and stop, mark complete or incomplete, merge, delete changes, manage access to prompts, lock comments, and use the normal view. |
-| Manager | Approve, verify, raise or lower, deactivate and delete the accounts below Manager, give out password links for them, and manage invite links. |
+| Developer | Send prepared prompts, pause, resume and stop, mark complete or incomplete, merge, decline, reopen and delete changes, delete comments, manage access to prompts, lock comments, and use the normal view. |
+| Manager | Approve, verify, raise or lower, deactivate and delete the accounts below Manager, give out password links for them, manage invite links, and block and unblock those without an account. |
 | Admin | The same for Managers, decide who gets in without being invited, and change the workspace settings that stay within the workspace (not tracking, sandboxing or what else reaches beyond it). |
+
+What is done to an account (approving, verifying, levels, deactivating, deleting, password links) and blocking are kept as a history of who did it to whom and when, which Managers and up see.
 
 The owner is above every level and the only one who makes Admins. An account manages only accounts below its own level and gives only levels below it. Where an account came from does not matter once it can be used.
 
@@ -43,4 +45,4 @@ Anonymous access and open sign-up let strangers in, so the server bounds them: 1
 
 ## Storage
 
-`Accounts` keeps `accounts.json` in the data folder, readable only by the server's user: per workspace the settings, the accounts (name, email, level, flags and a salted PBKDF2 hash of the password), their sessions and reset link (both as SHA-256 hashes) and the invite links (whose secrets are kept, so that they can be copied again). The browser keeps only the session, which ends after 90 days without use, on signing out, on deactivation and with a new password set elsewhere. Deleting the workspace removes it all. An account is one workspace's: the same person elsewhere is another account.
+`Accounts` keeps `accounts.json` in the data folder, readable only by the server's user: per workspace the settings, the history, the accounts (name, email, level, flags and a salted PBKDF2 hash of the password), their sessions and reset link (both as SHA-256 hashes) and the invite links (whose secrets are kept, so that they can be copied again). The browser keeps only the session, which ends after 90 days without use, on signing out, on deactivation and with a new password set elsewhere. Deleting the workspace removes it all. An account is one workspace's: the same person elsewhere is another account.

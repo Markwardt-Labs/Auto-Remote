@@ -29,4 +29,9 @@ public sealed record PreparedPrompt
     /// Gets the identifiers of the collaborators who may edit this prompt, told to those who may change that.
     /// </summary>
     public IReadOnlyList<string> Editors { get; init; } = [];
+
+    /// <summary>
+    /// Gets the files of the change that are sent to the AI with it.
+    /// </summary>
+    public IReadOnlyList<Guid> Files { get; init; } = [];
 }

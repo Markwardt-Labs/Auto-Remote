@@ -7,4 +7,5 @@ namespace Markwardt.AutoRemote.Server;
 /// <param name="Title">The title of the change.</param>
 /// <param name="Text">The prompt.</param>
 /// <param name="Contributors">Who wrote it, as far as they have an email to be credited by.</param>
-internal sealed record PreparedSend(Guid? SessionId, string Title, string Text, IReadOnlyList<Contributor> Contributors);
+/// <param name="Files">The files that go with it.</param>
+internal sealed record PreparedSend(Guid? SessionId, string Title, string Text, IReadOnlyList<Contributor> Contributors, IReadOnlyList<PromptFile> Files);

@@ -24,4 +24,14 @@ public sealed record ChangeComment
     /// Gets when they wrote it.
     /// </summary>
     public required DateTimeOffset Time { get; init; }
+
+    /// <summary>
+    /// Gets the files attached to it.
+    /// </summary>
+    public IReadOnlyList<TrackerFile> Files { get; init; } = [];
+
+    /// <summary>
+    /// Gets a value indicating whether it was written without an account.
+    /// </summary>
+    public bool IsAnonymous { get; init; }
 }

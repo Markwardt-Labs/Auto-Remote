@@ -60,7 +60,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     // What only a workspace itself takes, which a side session is not.
     private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.SetLinkName,
-        RemoteCommand.ListMembers, RemoteCommand.SetMemberLevel, RemoteCommand.SetMemberVerified, RemoteCommand.ApproveMember, RemoteCommand.SetMemberActive, RemoteCommand.DeleteMember, RemoteCommand.CreatePasswordReset, RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite, RemoteCommand.SetAccountSettings, RemoteCommand.UpdateProfile, RemoteCommand.SignOut];
+        RemoteCommand.ListMembers, RemoteCommand.SetMemberLevel, RemoteCommand.SetMemberVerified, RemoteCommand.ApproveMember, RemoteCommand.SetMemberActive, RemoteCommand.DeleteMember, RemoteCommand.CreatePasswordReset, RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite, RemoteCommand.SetAccountSettings, RemoteCommand.UpdateProfile, RemoteCommand.SignOut, RemoteCommand.BlockVisitor, RemoteCommand.UnblockVisitor];
 
     // A side session shares the main repository, where these would change branches, tags or remotes of the main workspace, or push the session's branch.
     private readonly HashSet<RemoteCommand> refusedInSideSessions =
@@ -797,19 +797,35 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await SetMemberLevel(request, owner, cancellation);
                 return await Members(request, owner, cancellation);
             case RemoteCommand.SetMemberVerified:
-                await Accounts().SetVerified(RequireWorkspace(request), RequireBelow(request, owner).Id, RequireEnabled(request), cancellation);
+                Account verified = RequireBelow(request, owner);
+                await Accounts().SetVerified(verified.WorkspaceId, verified.Id, RequireEnabled(request), cancellation);
+                await Note(owner, verified, request.Enabled == true ? MemberAction.Verified : MemberAction.Unverified, cancellation);
                 return await Members(request, owner, cancellation);
             case RemoteCommand.ApproveMember:
-                await Accounts().Approve(RequireWorkspace(request), RequireBelow(request, owner).Id, request.Enabled == true, cancellation);
+                Account approved = RequireBelow(request, owner);
+                await Accounts().Approve(approved.WorkspaceId, approved.Id, request.Enabled == true, cancellation);
+                await Note(owner, approved, MemberAction.Approved, cancellation);
+
+                if (request.Enabled == true)
+                {
+                    await Note(owner, approved, MemberAction.Verified, cancellation);
+                }
+
                 return await Members(request, owner, cancellation);
             case RemoteCommand.SetMemberActive:
-                await Accounts().SetActive(RequireWorkspace(request), RequireBelow(request, owner).Id, RequireEnabled(request), cancellation);
+                Account switched = RequireBelow(request, owner);
+                await Accounts().SetActive(switched.WorkspaceId, switched.Id, RequireEnabled(request), cancellation);
+                await Note(owner, switched, request.Enabled == true ? MemberAction.Reactivated : MemberAction.Deactivated, cancellation);
                 return await Members(request, owner, cancellation);
             case RemoteCommand.DeleteMember:
-                await Accounts().Delete(RequireWorkspace(request), RequireBelow(request, owner).Id, cancellation);
+                Account deleted = RequireBelow(request, owner);
+                await Accounts().Delete(deleted.WorkspaceId, deleted.Id, cancellation);
+                await Note(owner, deleted, MemberAction.Deleted, cancellation);
                 return await Members(request, owner, cancellation);
             case RemoteCommand.CreatePasswordReset:
-                string reset = await Accounts().CreateReset(RequireWorkspace(request), RequireBelow(request, owner).Id, cancellation);
+                Account locked = RequireBelow(request, owner);
+                string reset = await Accounts().CreateReset(locked.WorkspaceId, locked.Id, cancellation);
+                await Note(owner, locked, MemberAction.ResetPassword, cancellation);
                 return await Members(request, owner, cancellation) with { ResetToken = reset };
             case RemoteCommand.CreateInvite:
                 await RequireManaged(request, cancellation);
@@ -833,14 +849,14 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await Accounts().SignOut(leaving.KeyId, leaving.Session!, cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.ListChanges:
-                return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), cancellation), PublicAddress = admitted.ContainsKey(owner) ? null : publicAddress };
+                return new RemoteResponse { Id = 0, Board = await Tracker().List(RequireWorkspace(request), Actor(owner, request), cancellation), PublicAddress = admitted.ContainsKey(owner) ? null : publicAddress };
             case RemoteCommand.GetChange:
                 return await Change(request, owner, RequireChange(request), cancellation);
             case RemoteCommand.CreateChange:
-                Guid reported = await Tracker().Create(RequireWorkspace(request), Require(request.Name, "name"), request.Text ?? string.Empty, Actor(owner, request), cancellation);
+                Guid reported = await Tracker().Create(RequireWorkspace(request), Require(request.Name, "name"), request.Text ?? string.Empty, request.Files ?? [], Actor(owner, request), cancellation);
                 return await Change(request, owner, reported, cancellation);
             case RemoteCommand.CommentChange:
-                await Tracker().Comment(RequireWorkspace(request), RequireChange(request), Require(request.Text, "text"), Actor(owner, request), cancellation);
+                await Tracker().Comment(RequireWorkspace(request), RequireChange(request), request.Text ?? string.Empty, request.Files ?? [], Actor(owner, request), cancellation);
                 return await Change(request, owner, RequireChange(request), cancellation);
             case RemoteCommand.SetCommentsLocked:
                 await Tracker().SetLocked(RequireWorkspace(request), RequireChange(request), request.Enabled ?? throw new RequestException("The request needs enabled."), cancellation);
@@ -863,6 +879,41 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.DeleteChange:
                 await DeleteChange(request, owner, cancellation);
                 return new RemoteResponse { Id = 0 };
+            case RemoteCommand.DeleteComment:
+                await Tracker().DeleteComment(RequireWorkspace(request), RequireChange(request), RequireComment(request), cancellation);
+                return await Change(request, owner, RequireChange(request), cancellation);
+            case RemoteCommand.TrackChange:
+                await Tracker().Track(RequireWorkspace(request), RequireChange(request), RequireEnabled(request), Actor(owner, request), cancellation);
+                return await Change(request, owner, RequireChange(request), cancellation);
+            case RemoteCommand.SeeChange:
+                await Tracker().See(RequireWorkspace(request), RequireChange(request), Actor(owner, request), cancellation);
+                return new RemoteResponse { Id = 0 };
+            case RemoteCommand.CloseChange:
+                if (await Tracker().Close(RequireWorkspace(request), RequireChange(request), request.Text, request.DuplicateOf, Actor(owner, request), cancellation) is { } waiting)
+                {
+                    // Held as a pause by the user holds it, which nothing but a user ends.
+                    await followUps.PauseByUser(waiting, cancellation);
+                }
+
+                return await Change(request, owner, RequireChange(request), cancellation);
+            case RemoteCommand.ReopenChange:
+                await Tracker().Reopen(RequireWorkspace(request), RequireChange(request), Actor(owner, request), cancellation);
+                return await Change(request, owner, RequireChange(request), cancellation);
+            case RemoteCommand.SetPromptFile:
+                await Tracker().SetPromptFile(RequireWorkspace(request), RequireChange(request), RequirePrompt(request), RequireFile(request), RequireEnabled(request), Actor(owner, request), cancellation);
+                return await Change(request, owner, RequireChange(request), cancellation);
+            case RemoteCommand.GetChangeFile:
+                return new RemoteResponse { Id = 0, File = await Tracker().ReadFile(RequireWorkspace(request), RequireChange(request), RequireFile(request), cancellation) };
+            case RemoteCommand.SearchChanges:
+                return new RemoteResponse { Id = 0, ChangeIds = await Tracker().Search(RequireWorkspace(request), Require(request.Text, "text"), cancellation) };
+            case RemoteCommand.BlockVisitor:
+                ChangePerson blocked = await Tracker().Block(RequireWorkspace(request), RequireChange(request), request.CommentId, cancellation);
+                await Note(RequireWorkspace(request), owner, new StoredMemberEvent(default, null, string.Empty, MemberAction.Blocked, null, blocked.Name) { TargetLook = blocked.Look }, cancellation);
+                return new RemoteResponse { Id = 0 };
+            case RemoteCommand.UnblockVisitor:
+                ChangePerson unblocked = await Tracker().Unblock(RequireWorkspace(request), request.BlockId ?? throw new RequestException("The request needs a block."), cancellation);
+                await Note(RequireWorkspace(request), owner, new StoredMemberEvent(default, null, string.Empty, MemberAction.Unblocked, null, unblocked.Name) { TargetLook = unblocked.Look }, cancellation);
+                return await Members(request, owner, cancellation);
             case RemoteCommand.GetErrors:
                 return new RemoteResponse { Id = 0, Errors = await errors.List(RequireWorkspace(request), cancellation) };
             case RemoteCommand.SetBringInCommit:
@@ -1518,6 +1569,21 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
     private Guid RequirePrompt(RemoteRequest request) => request.PromptId ?? throw new RequestException("The request needs a prompt.");
 
+    private Guid RequireComment(RemoteRequest request) => request.CommentId ?? throw new RequestException("The request needs a comment.");
+
+    private Guid RequireFile(RemoteRequest request) => request.FileId ?? throw new RequestException("The request needs a file.");
+
+    private Task Note(object owner, Account target, MemberAction action, CancellationToken cancellation, GuestLevel? level = null)
+        => Note(target.WorkspaceId, owner, new StoredMemberEvent(default, null, string.Empty, action, target.Id, target.Name) { Level = level }, cancellation);
+
+    // Who did it is whoever the connection is signed in as, or the owner.
+    private Task Note(Guid workspaceId, object owner, StoredMemberEvent entry, CancellationToken cancellation)
+    {
+        GuestGrant? guest = admitted.GetValueOrDefault(owner);
+        string name = guest is null ? workspaces.GetOwner(workspaceId)?.Name ?? "Owner" : Accounts().Get(guest.KeyId)?.Name ?? guest.Label;
+        return Accounts().Note(workspaceId, entry with { ActorId = guest?.KeyId, ActorName = name }, cancellation);
+    }
+
     private int RequireRevision(RemoteRequest request) => request.Revision ?? throw new RequestException("The request needs a revision.");
 
     private GuestLevel LevelOf(GuestGrant guest) => guest switch
@@ -1566,16 +1632,25 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         try
         {
             Guid session;
+            // A session that is yet to be made copies what is attached to its workspace.
+            List<string> lines = [];
+
+            foreach (PromptFile file in send.Files)
+            {
+                lines.Add($"Attached file: {await prompts.Attach(send.SessionId ?? main, file.Name, Convert.ToBase64String(await File.ReadAllBytesAsync(file.Path, cancellation)), cancellation)}");
+            }
+
+            string text = PromptPart.Attach(send.Text, string.Join('\n', lines));
 
             if (send.SessionId is { } existing)
             {
                 session = existing;
                 // As a message typed in the chat would be, which waits its turn while the AI works.
-                await Dispatch(new() { Id = request.Id, Command = RemoteCommand.QueueInput, WorkspaceId = existing, Text = send.Text }, owner, cancellation);
+                await Dispatch(new() { Id = request.Id, Command = RemoteCommand.QueueInput, WorkspaceId = existing, Text = text }, owner, cancellation);
             }
             else
             {
-                session = (await RequireChanges().Start(main, send.Text, Requester(owner), cancellation, send.Title)).Id;
+                session = (await RequireChanges().Start(main, text, Requester(owner), cancellation, send.Title)).Id;
             }
 
             if (credits is not null && send.Contributors.Count > 0)
@@ -1676,7 +1751,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     {
         WorkspaceInfo workspace = await RequireManaged(request, cancellation);
         bool isOwner = !admitted.TryGetValue(owner, out GuestGrant? guest);
-        return new() { Id = 0, Accounts = Accounts().Directory(workspace.Id, isOwner ? null : LevelOf(guest!)), LinkName = workspace.LinkName, PublicAddress = isOwner ? publicAddress : null };
+        AccountDirectory directory = Accounts().Directory(workspace.Id, isOwner ? null : LevelOf(guest!)) with { Blocked = board?.Blocked(workspace.Id) ?? [] };
+        return new() { Id = 0, Accounts = directory, LinkName = workspace.LinkName, PublicAddress = isOwner ? publicAddress : null };
     }
 
     private async Task SetMemberLevel(RemoteRequest request, object owner, CancellationToken cancellation)
@@ -1701,6 +1777,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
 
         await Accounts().SetLevel(workspace.Id, target.Id, level, cancellation);
+
+        if (level != target.Level)
+        {
+            await Note(owner, target, MemberAction.ChangedLevel, cancellation, level);
+        }
     }
 
     private async Task SetAccountSettings(RemoteRequest request, CancellationToken cancellation)

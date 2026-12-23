@@ -16,7 +16,7 @@ public sealed record TrackerBoard
     public string? LinkName { get; init; }
 
     /// <summary>
-    /// Gets the changes, the newest first.
+    /// Gets the changes: those tracked by who reads first, each part the last active first.
     /// </summary>
     public required IReadOnlyList<ChangeSummary> Changes { get; init; }
 }
