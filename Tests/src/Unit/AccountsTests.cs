@@ -139,8 +139,11 @@ public sealed class AccountsTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(1001)]
+    [InlineData(-1)]
     public async Task AnInvite_RefusesAnUnusableNumberOfUses(int uses) => await Assert.ThrowsAsync<RequestException>(() => Invite(uses));
+
+    [Fact]
+    public async Task AnInvite_TakesAnyPositiveNumberOfUses() => Assert.Equal(int.MaxValue, (await Invite(int.MaxValue)).Uses);
 
     [Fact]
     public async Task AnInvite_RefusesAnExpiryThatHasPassed() => await Assert.ThrowsAsync<RequestException>(() => Invite(expiresAt: time.GetUtcNow()));

@@ -12411,7 +12411,7 @@ class MembersPanel {
   }
 
   inviteForm(invite, name, save, cancel = null) {
-    const uses = h("input", { type: "number", min: "1", max: "1000", step: "1", value: invite ? invite.uses ?? "" : 1 });
+    const uses = h("input", { type: "number", min: "1", step: "1", value: invite ? invite.uses ?? "" : 1 });
     const unlimited = h("input", { type: "checkbox", checked: !!invite && (invite.uses ?? null) === null, onchange: () => { uses.disabled = unlimited.checked; } });
     uses.disabled = unlimited.checked;
     const approval = h("select", {}, options(approvalChoices));
@@ -12425,6 +12425,8 @@ class MembersPanel {
 
       if (!unlimited.checked && (!Number.isInteger(count) || count < 1)) {
         this.error.set("The uses must be a whole number of at least 1.");
+      } else if (!unlimited.checked && count > 2147483647) {
+        this.error.set("Choose Unlimited for a number that large.");
       } else if (lasts !== null && (!Number.isInteger(lasts) || lasts < 1)) {
         this.error.set("The days must be a whole number of at least 1.");
       } else {

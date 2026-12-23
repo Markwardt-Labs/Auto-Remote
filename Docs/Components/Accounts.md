@@ -39,7 +39,7 @@ Someone without an account is called `Anonymous` and nothing else, and is never 
 
 ## Limits
 
-Anonymous access and open sign-up let strangers in, so the server bounds them: 100 connections without an account per workspace and 10 per address, 10 writes a minute per address or Reporter account and 60 per workspace, 900 prompt edits a minute, 10 new accounts an hour per address, 100 accounts waiting for approval, and 1000 accounts and 100 invite links per workspace. A wrong password counts like a wrong key and is slow to check.
+Anonymous access and open sign-up let strangers in, so the server bounds them: 100 connections without an account per workspace and 10 per address, 10 writes a minute per address or Reporter account and 60 per workspace, 900 prompt edits a minute, and 10 new accounts an hour per address. That rate is all that holds back a flood of sign-ups: accounts, those waiting for approval and invite links have no cap. A wrong password counts like a wrong key and is slow to check.
 
 ## Storage
 

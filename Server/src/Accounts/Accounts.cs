@@ -265,14 +265,6 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
 
     private readonly int maxPassword = 200;
 
-    private readonly int maxAccounts = 1000;
-
-    private readonly int maxPending = 100;
-
-    private readonly int maxInvites = 100;
-
-    private readonly int maxUses = 1000;
-
     private readonly int maxSessions = 20;
 
     private readonly int joinsPerAddress = 10;
@@ -400,11 +392,6 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
             StoredInvite? used = RequireJoinable(workspaceId, mail, invite);
             StoredDirectory directory = Of(workspaceId);
             bool pending = used is null ? directory.Settings.ApproveSignUps : used.Approval == InviteApproval.Required || used.Approval == InviteApproval.Default && directory.Settings.ApproveInvited;
-
-            if (pending && directory.Accounts.Count(account => account.IsPending) >= maxPending)
-            {
-                throw new RequestException("Too many accounts are waiting for approval. Try again later.");
-            }
 
             StoredAccount made = new() { Id = id, Name = trimmed, Email = mail, Password = hashed, IsPending = pending, CreatedAt = time.GetUtcNow() };
             made.Sessions.Add(session);
@@ -678,11 +665,6 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
             StoredDirectory directory = Of(workspaceId);
             directory.Invites.RemoveAll(invite => !Works(invite));
 
-            if (directory.Invites.Count >= maxInvites)
-            {
-                throw new RequestException("There are too many invite links. Revoke some to make more.");
-            }
-
             directory.Invites.Add(new StoredInvite { Id = Guid.NewGuid(), Token = Secret(), Uses = settings.Uses, Approval = settings.Approval, ExpiresAt = settings.ExpiresAt, CreatedAt = time.GetUtcNow() });
         }
 
@@ -806,9 +788,9 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
 
     private void Require(InviteSettings settings)
     {
-        if (settings.Uses is { } uses && (uses < 1 || uses > maxUses))
+        if (settings.Uses < 1)
         {
-            throw new RequestException($"An invite link is for 1 to {maxUses} accounts, or for any number.");
+            throw new RequestException("An invite link is for at least 1 account, or for any number.");
         }
 
         if (!Enum.IsDefined(settings.Approval))
@@ -839,14 +821,7 @@ internal sealed class Accounts(IPasswordHasher hasher, IEventHub events, TimePro
             throw new RequestException("An account needs an invite link here.");
         }
 
-        List<StoredAccount> accounts = directories.GetValueOrDefault(workspaceId)?.Accounts ?? [];
-
-        if (accounts.Count >= maxAccounts)
-        {
-            throw new RequestException("No more accounts can be made here.");
-        }
-
-        if (accounts.Any(account => string.Equals(account.Email, email, StringComparison.OrdinalIgnoreCase)))
+        if (directories.GetValueOrDefault(workspaceId)?.Accounts.Any(account => string.Equals(account.Email, email, StringComparison.OrdinalIgnoreCase)) == true)
         {
             throw new RequestException("An account with this email already exists.");
         }
