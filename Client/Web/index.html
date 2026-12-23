@@ -11059,11 +11059,11 @@ class AiEnvironmentScreen {
     this.providerTabs = new SettingsTabs(["Claude", "Codex", "Local", "Images"], () => {});
     this.providerTabs.bar.classList.add("sub-tabs");
     this.providerTabs.bar.hidden = true;
-    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "System"], name => {
+    this.tabs = new SettingsTabs(["General", "Prompts", "Providers", "System", "Status"], name => {
       this.providerTabs.bar.hidden = name !== "Providers";
       this.resources.sync();
     });
-    this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.tabs.selected === "System", () => this.resources.render(this.resourcesBox, null));
+    this.resources = new ResourceFeed(() => this.connection, () => this.element.isConnected && this.tabs.selected === "Status", () => this.resources.render(this.resourcesBox, null));
     this.resources.render(this.resourcesBox, null);
     this.isolationSetup = new IsolationSetupPanel(connection);
     this.build();
@@ -11192,8 +11192,9 @@ class AiEnvironmentScreen {
             this.localNames,
             this.imageNames)),
         this.tabs.panel("System",
-          this.resourcesSection,
-          this.isolationSetup.section)));
+          this.isolationSetup.section),
+        this.tabs.panel("Status",
+          this.resourcesSection)));
     this.element = h("div", { class: "newws" },
       this.header,
       this.tabs.bar,

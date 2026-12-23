@@ -16,7 +16,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         Update = update;
         Resources = new ResourcesViewModel(connection) { IsOnScreen = false };
         IsolationSetup = new IsolationSetupViewModel(connection);
-        Tabs.PropertyChanged += (_, _) => Resources.IsExpanded = Tabs.Selected == "System";
+        Tabs.PropertyChanged += (_, _) => Resources.IsExpanded = Tabs.Selected == "Status";
         selectedDefault = Services[0];
         selectedImage = ImageKinds[0];
         selectedWorkMode = WorkModes[0];

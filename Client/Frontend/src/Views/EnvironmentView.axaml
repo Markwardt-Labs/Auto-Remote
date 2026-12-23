@@ -16,6 +16,7 @@
         <local:TouchButton Content="Prompts" Command="{Binding SelectCommand}" CommandParameter="Prompts" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}" />
         <local:TouchButton Content="Providers" Command="{Binding SelectCommand}" CommandParameter="Providers" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}" />
         <local:TouchButton Content="System" Command="{Binding SelectCommand}" CommandParameter="System" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}" />
+        <local:TouchButton Content="Status" Command="{Binding SelectCommand}" CommandParameter="Status" Classes="tab" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Status}" />
       </UniformGrid>
       <UniformGrid Name="ProviderTabs" Rows="1" MaxWidth="640" DataContext="{Binding ProviderTabs}" IsVisible="{Binding $parent[UserControl].DataContext.Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
         <local:TouchButton Content="Claude" Command="{Binding SelectCommand}" CommandParameter="Claude" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Claude}" />
@@ -221,10 +222,6 @@
           </StackPanel>
         </StackPanel>
         <StackPanel Name="SystemSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=System}">
-          <StackPanel Spacing="4" DataContext="{Binding Resources}">
-            <TextBlock Text="Resources" Classes="group" />
-            <local:ResourcesView />
-          </StackPanel>
           <StackPanel Spacing="8" DataContext="{Binding IsolationSetup}">
             <TextBlock Text="Isolation" Classes="group" />
             <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
@@ -258,6 +255,12 @@
               </DataTemplate>
             </ContentControl.ContentTemplate>
           </ContentControl>
+        </StackPanel>
+        <StackPanel Name="StatusSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Status}">
+          <StackPanel Spacing="4" DataContext="{Binding Resources}">
+            <TextBlock Text="Resources" Classes="group" />
+            <local:ResourcesView />
+          </StackPanel>
         </StackPanel>
       </StackPanel>
     </ScrollViewer>

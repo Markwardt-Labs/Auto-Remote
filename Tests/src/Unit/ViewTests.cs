@@ -5723,7 +5723,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             environment.Load().GetAwaiter().GetResult();
             Window global = new() { Width = 1600, Height = 1000, Content = new EnvironmentView { DataContext = environment } };
             global.Show();
-            environment.Tabs.Selected = "System";
+            environment.Tabs.Selected = "Status";
             string[] ofAll = Shown(global);
             Button header = global.GetVisualDescendants().OfType<Button>().First(button => button.Name == "ResourceHeader" && button.IsEffectivelyVisible);
             header.Command!.Execute(header.CommandParameter);
@@ -5810,7 +5810,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
             environment.Load().GetAwaiter().GetResult();
             Window global = new() { Width = width, Height = 2400, Content = new EnvironmentView { DataContext = environment } };
             global.Show();
-            List<string> ofServer = Visit(global, environment.Tabs, "General", "Prompts", "Providers", "System");
+            List<string> ofServer = Visit(global, environment.Tabs, "General", "Prompts", "Providers", "System", "Status");
+            resources &= environment.Resources.IsExpanded;
+            environment.Tabs.Selected = "System";
+            resources &= !environment.Resources.IsExpanded;
             List<string> ofProviders = [];
             Avalonia.Controls.Primitives.UniformGrid bar = global.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.UniformGrid>().Single(grid => grid.Name == "ProviderTabs");
             bool barFollows = !bar.IsEffectivelyVisible;
@@ -5829,7 +5832,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.Equal(["GeneralSettings", "AccessSettings", "PromptsSettings", "GuestsSettings", "StatusSettings"], ofWorkspace);
-        Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SystemSettings"], ofServer);
+        Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SystemSettings", "StatusSettings"], ofServer);
         Assert.Equal(["ClaudeProvider", "CodexProvider", "LocalProvider", "ImagesProvider"], ofProviders);
         Assert.True(barFollows);
         Assert.Empty(problems);
