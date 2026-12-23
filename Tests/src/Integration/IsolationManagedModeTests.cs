@@ -1,6 +1,6 @@
 namespace Markwardt.AutoRemote.Tests.Integration;
 
-public sealed class IsolationSimpleModeTests
+public sealed class IsolationManagedModeTests
 {
     private readonly string? command = Environment.GetEnvironmentVariable("AUTO_REMOTE_INCUS");
 
@@ -19,7 +19,7 @@ public sealed class IsolationSimpleModeTests
         => await TestServer.Until(async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.All(session => session.Id != id), async () => (await server.Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == id)?.Side?.Error ?? "still there");
 
     [IncusFact]
-    public async Task AnIsolatedWorkspaceInSimpleModeMergesChangesForTheOwnerAndGuests()
+    public async Task AnIsolatedWorkspaceInManagedModeMergesChangesForTheOwnerAndGuests()
     {
         CancellationToken none = CancellationToken.None;
         string root = Path.Combine(Path.GetTempPath(), "autoremote-iso-" + Guid.NewGuid().ToString("N"));
@@ -68,8 +68,8 @@ public sealed class IsolationSimpleModeTests
             instance = $"arm-{workspace.Id:N}"[..16];
             Assert.True(isolated.IsIsolated);
 
-            WorkspaceInfo simple = await server.Connection.SetTracking(workspace.Id, TrackingMode.Simple, none);
-            Assert.Equal(TrackingMode.Simple, simple.Tracking);
+            WorkspaceInfo managed = await server.Connection.SetTracking(workspace.Id, TrackingMode.Managed, none);
+            Assert.Equal(TrackingMode.Managed, managed.Tracking);
             Assert.True((await server.Connection.GetGitStatus(workspace.Id, none)).IsRepo);
             Assert.False(Directory.Exists(Path.Combine(folder, ".git")));
 

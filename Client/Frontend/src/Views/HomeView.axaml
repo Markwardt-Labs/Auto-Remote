@@ -1091,7 +1091,7 @@
                       <TextBox Name="CommitEmailBox" Text="{Binding CommitEmail}" PlaceholderText="{Binding GlobalCommitEmail}" />
                     </local:FieldRow>
                   </StackPanel>
-                  <StackPanel Spacing="8" IsVisible="{Binding IsSimple}">
+                  <StackPanel Spacing="8" IsVisible="{Binding IsManaged}">
                     <local:FieldRow>
                       <TextBlock Text="Auto Merge" Classes="muted" />
                       <ComboBox Name="AutoMergeBox" ItemsSource="{Binding AutoMerges}" SelectedItem="{Binding SelectedAutoMerge}" HorizontalAlignment="Stretch" ToolTip.Tip="Merges a change once it is marked complete. Owner: only when you mark it. On: also when a guest does.">

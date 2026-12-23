@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// What a guest key allows in a workspace tracked in <see cref="TrackingMode.Simple" />, from the least to the most. Each level does what the ones before it do.
+/// What a guest key allows in a workspace tracked in <see cref="TrackingMode.Managed" />, from the least to the most. Each level does what the ones before it do.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum GuestLevel
@@ -12,7 +12,7 @@ public enum GuestLevel
     Reporter,
 
     /// <summary>
-    /// Also gives the AI work, pauses and stops it, marks changes complete, has them merged, and may use the full interface.
+    /// Also gives the AI work, pauses and stops it, marks changes complete, has them merged, and may use the normal view.
     /// </summary>
     Developer,
 

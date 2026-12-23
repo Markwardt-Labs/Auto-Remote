@@ -140,7 +140,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
     private readonly IBuiltInInstructions builtIn = new BuiltInInstructions();
 
-    private readonly IStoredFile stored = new StoredFile([UpgradeToSavedPrompts], true);
+    private readonly IStoredFile stored = new StoredFile([UpgradeToSavedPrompts, RenameSimpleTracking], true);
 
     private IPrompter? prompter;
 
@@ -478,6 +478,15 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
         }
 
         content["savedPrompts"] = prompts;
+    }
+
+    // The managed tracking mode was saved as Simple.
+    private static void RenameSimpleTracking(JsonObject content)
+    {
+        if (content["newWorkspaces"] is JsonObject defaults && defaults["tracking"]?.GetValue<string>() == "Simple")
+        {
+            defaults["tracking"] = "Managed";
+        }
     }
 
     private async Task<AiEnvironment> Read(CancellationToken cancellation)

@@ -151,7 +151,7 @@ internal sealed class WorkspaceStore : IWorkspaceStore
     {
         this.maxMessages = maxMessages;
         this.maxBytes = maxBytes;
-        file = new StoredFile([UpgradeToTwo, UpgradeToThree, UpgradeToFour]);
+        file = new StoredFile([UpgradeToTwo, UpgradeToThree, UpgradeToFour, UpgradeToFive]);
     }
 
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -651,6 +651,18 @@ internal sealed class WorkspaceStore : IWorkspaceStore
             {
                 workspace["savedPrompts"] = own;
                 workspace["disabledPrompts"] = disabled;
+            }
+        }
+    }
+
+    // The managed tracking mode was saved as Simple.
+    private void UpgradeToFive(JsonObject content)
+    {
+        foreach (JsonObject workspace in (content["workspaces"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (workspace["tracking"]?.GetValue<string>() == "Simple")
+            {
+                workspace["tracking"] = "Managed";
             }
         }
     }

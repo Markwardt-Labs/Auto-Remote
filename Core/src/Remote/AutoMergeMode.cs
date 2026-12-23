@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// Which pending changes of a workspace tracked in simple mode are marked to be merged as soon as they are marked complete.
+/// Which pending changes of a workspace tracked in managed mode are marked to be merged as soon as they are marked complete.
 /// </summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum AutoMergeMode

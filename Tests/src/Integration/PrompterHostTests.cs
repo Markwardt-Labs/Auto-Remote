@@ -183,7 +183,7 @@ public sealed class PrompterHostTests : IDisposable
         Assert.Equal([SavedPrompt.DefaultReview with { Prompt = review }, SavedPrompt.DefaultExpand with { Prompt = expand }], host.Get().SavedPrompts);
         string written = File.ReadAllText(Path.Combine(temp.Path, "environment.json"));
         Assert.DoesNotContain("reviewPrompt", written);
-        Assert.Contains("\"version\": 2", written);
+        Assert.Contains("\"version\": 3", written);
         Assert.Equal(stored, File.ReadAllText(Path.Combine(temp.Path, "environment.json.v1.bak")));
     }
 
@@ -366,7 +366,7 @@ public sealed class PrompterHostTests : IDisposable
         PrompterHost host = await Configured();
         await host.Set(new AiEnvironment { DefaultService = AiService.Codex }, CancellationToken.None);
 
-        Assert.Equal(2, JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")))!["version"]!.GetValue<int>());
+        Assert.Equal(3, JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")))!["version"]!.GetValue<int>());
         Assert.Equal(AiService.Codex, (await Configured()).DefaultService);
     }
 
@@ -380,7 +380,20 @@ public sealed class PrompterHostTests : IDisposable
 
         Assert.Equal((AiService.Codex, "/opt/claude"), (host.DefaultService, host.Get().ClaudeCommand));
         Assert.Equal([path + ".v1.bak"], Directory.GetFiles(temp.Path, "*.bak"));
-        Assert.Equal(2, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+        Assert.Equal(3, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Configure_ReadsTheSimpleTrackingModeOfNewWorkspacesAsManaged()
+    {
+        string path = Path.Combine(temp.Path, "environment.json");
+        await File.WriteAllTextAsync(path, """{ "version": 2, "defaultService": "Codex", "newWorkspaces": { "tracking": "Simple" } }""");
+
+        PrompterHost host = await Configured();
+
+        Assert.Equal((AiService.Codex, TrackingMode.Managed), (host.DefaultService, host.Get().NewWorkspaces.Tracking));
+        Assert.Equal([path + ".v2.bak"], Directory.GetFiles(temp.Path, "*.bak"));
+        Assert.DoesNotContain("Simple", await File.ReadAllTextAsync(path));
     }
 
     [Fact]

@@ -74,7 +74,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         }
 
         WorkspaceInfo workspace = await Connection.CreateWorkspace(folder, AiService.Local, null, null, CancellationToken.None);
-        return (await Connection.SetTracking(workspace.Id, TrackingMode.Simple, CancellationToken.None), folder);
+        return (await Connection.SetTracking(workspace.Id, TrackingMode.Managed, CancellationToken.None), folder);
     }
 
     private async Task<TrackerClient> Join(HandshakeRequest handshake)
@@ -235,7 +235,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LevelsBoundWhatKeyHoldersMayGiveAndPublicAccessEndsWithSimpleTracking()
+    public async Task LevelsBoundWhatKeyHoldersMayGiveAndPublicAccessEndsWithManagedTracking()
     {
         (WorkspaceInfo workspace, _) = await Project();
         TrackerClient owner = await Owner();
@@ -269,7 +269,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         Assert.Null(settings.GlobalCommitEmail);
         RemoteResponse saved = await boss.Ok(RemoteCommand.SetWorkspaceSettings, workspace.Id, request => request with { Settings = settings with { AutoMerge = AutoMergeMode.On, Tracking = TrackingMode.Full, IsSandboxed = !settings.IsSandboxed } });
         Assert.Equal(AutoMergeMode.On, saved.Settings!.AutoMerge);
-        Assert.Equal(TrackingMode.Simple, saved.Settings.Tracking);
+        Assert.Equal(TrackingMode.Managed, saved.Settings.Tracking);
         Assert.Equal(settings.IsSandboxed, saved.Settings.IsSandboxed);
 
         await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true });

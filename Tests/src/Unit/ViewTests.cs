@@ -621,13 +621,13 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Fact]
     public async Task HomeView_SwitchingWorkspacesWithSettingsOpenChangesNeithersSettings()
     {
-        WorkspaceInfo simple = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, Tracking = TrackingMode.Simple };
+        WorkspaceInfo managed = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, Tracking = TrackingMode.Managed };
         WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/two", Service = AiService.Codex, Tracking = TrackingMode.None };
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [simple, other] });
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [managed, other] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         TaskCompletionSource<WorkspaceSettings> slow = new();
-        connection.Setup(x => x.GetWorkspaceSettings(simple.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
+        connection.Setup(x => x.GetWorkspaceSettings(managed.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
         connection.Setup(x => x.GetWorkspaceSettings(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.None, Effort = AiEffort.Low, Capability = AiCapability.Fast });
 
         (bool pending, TrackingMode tracking, AiEffort effort, string merges) = await fixture.Run(() =>
@@ -640,20 +640,20 @@ public sealed class ViewTests(HeadlessFixture fixture)
             model.Active!.ToggleSettingsCommand.Execute(null);
             Expand(window);
             WorkspaceViewModel first = model.Active;
-            model.Start(simple.Id).GetAwaiter().GetResult();
-            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == simple.Id);
+            model.Start(managed.Id).GetAwaiter().GetResult();
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == managed.Id);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             model.Active!.ToggleSettingsCommand.Execute(null);
             Expand(window);
             WorkspaceViewModel second = model.Active;
             model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == other.Id);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == simple.Id);
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == managed.Id);
             Expand(window);
-            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.Simple, Effort = AiEffort.High, Capability = AiCapability.Strong });
+            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.Managed, Effort = AiEffort.High, Capability = AiCapability.Strong });
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-            foreach (Guid next in new[] { other.Id, simple.Id, other.Id, simple.Id })
+            foreach (Guid next in new[] { other.Id, managed.Id, other.Id, managed.Id })
             {
                 model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == next);
                 Expand(window);
@@ -665,7 +665,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (first.Settings.HasPending || second.Settings.HasPending, second.Settings.SelectedTracking.Value, second.Settings.SelectedEffort.Value, merges);
         });
 
-        Assert.Equal((false, TrackingMode.Simple, AiEffort.High, "Off Owner On"), (pending, tracking, effort, merges));
+        Assert.Equal((false, TrackingMode.Managed, AiEffort.High, "Off Owner On"), (pending, tracking, effort, merges));
     }
 
     [Fact]

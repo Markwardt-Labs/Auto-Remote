@@ -1,18 +1,18 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// The changes of a workspace tracked in simple mode. The user works in changes without seeing git: a change is a branch with a session of its own, which starts as an empty commit holding the title the AI gave the request, gets a commit with a regenerated title whenever its session finishes work, and ends by being merged into the workspace's main line as one commit.
+/// The changes of a workspace tracked in managed mode. The user works in changes without seeing git: a change is a branch with a session of its own, which starts as an empty commit holding the title the AI gave the request, gets a commit with a regenerated title whenever its session finishes work, and ends by being merged into the workspace's main line as one commit.
 /// </summary>
 internal interface IChanges
 {
     /// <summary>
-    /// Sets how a workspace is tracked. Simple mode makes the folder a repository with a commit, and an identity of its own when git knows none, since nobody sees git to set them.
+    /// Sets how a workspace is tracked. Managed mode makes the folder a repository with a commit, and an identity of its own when git knows none, since nobody sees git to set them.
     /// </summary>
     /// <param name="id">The workspace.</param>
     /// <param name="tracking">The mode.</param>
     /// <param name="cancellation">Cancels the change.</param>
     /// <returns>The workspace as it now is.</returns>
-    /// <exception cref="RequestException">The workspace is a side session, or the folder cannot be tracked in simple mode.</exception>
+    /// <exception cref="RequestException">The workspace is a side session, or the folder cannot be tracked in managed mode.</exception>
     Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation);
 
     /// <summary>
@@ -24,7 +24,7 @@ internal interface IChanges
     /// <param name="cancellation">Cancels the work.</param>
     /// <param name="title">The title, which the AI writes from the request when omitted.</param>
     /// <returns>The session of the pending change.</returns>
-    /// <exception cref="RequestException">The workspace is not tracked in simple mode, or the title or the session could not be made.</exception>
+    /// <exception cref="RequestException">The workspace is not tracked in managed mode, or the title or the session could not be made.</exception>
     Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null);
 
     /// <summary>
@@ -116,12 +116,12 @@ internal sealed class Changes : IChanges
             throw new RequestException("This is a side session. Set the tracking of its workspace instead.");
         }
 
-        if (workspace.Tracking == TrackingMode.Simple && tracking != TrackingMode.Simple && workspaces.Sides(id).Any(entry => entry.Side.Title is not null))
+        if (workspace.Tracking == TrackingMode.Managed && tracking != TrackingMode.Managed && workspaces.Sides(id).Any(entry => entry.Side.Title is not null))
         {
             throw new RequestException("Merge or delete the pending changes of this workspace before changing how it is tracked.");
         }
 
-        if (tracking == TrackingMode.Simple && workspace.Tracking != TrackingMode.Simple)
+        if (tracking == TrackingMode.Managed && workspace.Tracking != TrackingMode.Managed)
         {
             await Prepare(workspace, cancellation);
 
@@ -138,7 +138,7 @@ internal sealed class Changes : IChanges
     public async Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null)
     {
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
-        RequireSimple(main);
+        RequireManaged(main);
 
         if (string.IsNullOrWhiteSpace(request))
         {
@@ -270,7 +270,7 @@ internal sealed class Changes : IChanges
     {
         StoredSideSession side = workspaces.GetSide(id) is { Title: not null } found ? found : throw new RequestException("This is not a change.");
         WorkspaceInfo main = await workspaces.Get(side.ParentId, cancellation);
-        RequireSimple(main);
+        RequireManaged(main);
 
         if (side.State != SideSessionState.Ready)
         {
@@ -357,11 +357,11 @@ internal sealed class Changes : IChanges
         }
     }
 
-    private void RequireSimple(WorkspaceInfo workspace)
+    private void RequireManaged(WorkspaceInfo workspace)
     {
-        if (workspace.Tracking != TrackingMode.Simple || workspace.Side is not null)
+        if (workspace.Tracking != TrackingMode.Managed || workspace.Side is not null)
         {
-            throw new RequestException("Changes are made in a workspace that is tracked in simple mode.");
+            throw new RequestException("Changes are made in a workspace that is tracked in managed mode.");
         }
     }
 
@@ -374,7 +374,7 @@ internal sealed class Changes : IChanges
             Check(await git.Run(folder, ["init", "--quiet"], cancellation));
         }
 
-        // Nobody sees git in simple mode to give it a name, so the repository gets one of its own where it has none.
+        // Nobody sees git in managed mode to give it a name, so the repository gets one of its own where it has none.
         if ((await git.Run(folder, ["config", "user.name"], cancellation)).Output.Trim().Length == 0)
         {
             Check(await git.Run(folder, ["config", "--local", "user.name", name], cancellation));
@@ -394,7 +394,7 @@ internal sealed class Changes : IChanges
 
         if ((await git.Status(folder, cancellation)).Branch is null)
         {
-            throw new RequestException("Simple tracking needs a branch checked out in the workspace.");
+            throw new RequestException("Managed tracking needs a branch checked out in the workspace.");
         }
     }
 

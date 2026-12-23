@@ -1052,12 +1052,12 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        bool simple = (Workspace(selected.Id) ?? selected).Tracking == TrackingMode.Simple;
-        Sessions.IsSimple = simple;
-        List<SessionEntry> rows = [simple ? Row(selected, "New Change", null) with { IsNewChange = true } : Row(selected, "Main", null)];
+        bool managed = (Workspace(selected.Id) ?? selected).Tracking == TrackingMode.Managed;
+        Sessions.IsManaged = managed;
+        List<SessionEntry> rows = [managed ? Row(selected, "New Change", null) with { IsNewChange = true } : Row(selected, "Main", null)];
         IEnumerable<WorkspaceInfo> mine = sideSessions.Where(session => session.Side!.ParentId == selected.Id);
 
-        if (simple)
+        if (managed)
         {
             mine = mine.OrderByDescending(session => session.Side!.IsComplete);
 

@@ -108,7 +108,7 @@ internal sealed class GitCommitViewModel : ViewModelBase
     /// <summary>
     /// Gets a value indicating whether the hash shows, which it does not where Auto Remote manages the repository.
     /// </summary>
-    public bool ShowDetails => !git.IsSimple;
+    public bool ShowDetails => !git.IsManaged;
 
     /// <summary>
     /// Gets the author's name.

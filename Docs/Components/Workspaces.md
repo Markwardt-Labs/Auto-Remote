@@ -2,7 +2,7 @@
 
 A workspace is a folder on the server's machine that the user works in. An AI session is a conversation with the workspace's AI service (Claude Code, OpenAI Codex or Local, which runs models through OpenCode) that the server creates and attaches to a workspace the first time it is prompted. The two are separate: the workspace is the durable thing the user sees and manages, the AI session is replaceable.
 
-A workspace also has a tracking mode (`None`, `Full` or `Simple`) that decides how git is shown and managed; new workspaces default to the one in the AI environment.
+A workspace also has a tracking mode (`None`, `Full` or `Managed`) that decides how git is shown and handled; new workspaces default to the one in the AI environment.
 
 ## A workspace is its folder
 

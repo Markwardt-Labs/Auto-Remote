@@ -700,7 +700,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether no change is focused in a workspace that tracks changes simply.
     /// </summary>
-    public bool IsNoChange => Git.IsSimple && !IsSideSession;
+    public bool IsNoChange => Git.IsManaged && !IsSideSession;
 
     /// <summary>
     /// Takes how the workspace is tracked and the title of its pending change.

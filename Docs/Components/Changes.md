@@ -1,14 +1,14 @@
 # Changes
 
-A workspace has a tracking mode that decides how git is managed: None (no repository is shown or touched), Full (git works as a repository is used by hand, with raw views and controls) and Simple (Auto Remote manages git and sessions, so the user works in changes and never sees git). It is set when the workspace is created and in its settings; new workspaces take the default of the AI environment. Side sessions follow their workspace.
+A workspace has a tracking mode that decides how git is handled: None (no repository is shown or touched), Full (git works as a repository is used by hand, with raw views and controls) and Managed (Auto Remote manages git and sessions, so the user works in changes and never sees git). It is set when the workspace is created and in its settings; new workspaces take the default of the AI environment. Side sessions follow their workspace.
 
 ## None
 
 The server answers git status with "not a repository" and refuses every git command, so every client hides the version section, the history tab and the commit options. An existing `.git` folder is left alone.
 
-## Simple
+## Managed
 
-Switching to Simple prepares the folder: it becomes a repository when it is none (never inside a larger one), gets a repository-local identity when git knows none, gets a first commit when it has none, and must have a branch checked out. The main session is the workspace itself and stays on the head of its branch with no changes, so it always shows the current stable state. It takes no prompts, loops or side sessions (changes take their place); git commands that change anything are refused, the list of uncommitted changes is always empty, and the version section, uncommitted changes, refs, remotes and session controls are not shown.
+Switching to Managed prepares the folder: it becomes a repository when it is none (never inside a larger one), gets a repository-local identity when git knows none, gets a first commit when it has none, and must have a branch checked out. The main session is the workspace itself and stays on the head of its branch with no changes, so it always shows the current stable state. It takes no prompts, loops or side sessions (changes take their place); git commands that change anything are refused, the list of uncommitted changes is always empty, and the version section, uncommitted changes, refs, remotes and session controls are not shown.
 
 ### Pending changes
 
@@ -22,7 +22,7 @@ A change can be marked complete by the user while it is focused; it becomes inco
 
 Merge marks a complete change to be merged. While any change is marked, the list shows an Integrating row that cannot be switched to. The server takes the marked changes one at a time: the branch is checked out and squashed to one commit with the change's title, rebased onto the main branch with the AI of the workspace resolving conflicts, and the main branch is fast-forwarded to it, which updates the files of the workspace to the new head. The branch is deleted and the session removed, then the next change is taken. A change that fails stays complete, shows the error and can be merged again. Marked changes continue once the server is up again (and, in an isolated workspace, its machine): the branch to merge into is remembered, a rebase or merge that was cut short is aborted first, and a branch that is already gone counts as merged.
 
-The main session must have no uncommitted changes for a merge, so marking a change for merge is refused while it has some, and with no change focused the chat offers Discard Changes (a reset of the workspace, which is the one git command Simple allows, and is refused while a merge runs). Tracking cannot be switched away from Simple while changes are pending, and cannot be switched to Simple while the folder has uncommitted changes or the main session is working.
+The main session must have no uncommitted changes for a merge, so marking a change for merge is refused while it has some, and with no change focused the chat offers Discard Changes (a reset of the workspace, which is the one git command Managed allows, and is refused while a merge runs). Tracking cannot be switched away from Managed while changes are pending, and cannot be switched to Managed while the folder has uncommitted changes or the main session is working.
 
 ### History
 

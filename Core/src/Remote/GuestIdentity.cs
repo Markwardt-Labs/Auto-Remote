@@ -21,7 +21,7 @@ public sealed record GuestIdentity
     public required string Label { get; init; }
 
     /// <summary>
-    /// Gets what the key allows in a workspace tracked in simple mode.
+    /// Gets what the key allows in a workspace tracked in managed mode.
     /// </summary>
     public GuestLevel Level { get; init; } = GuestLevel.Developer;
 

@@ -91,7 +91,7 @@ internal sealed class SessionsViewModel : ViewModelBase
 
     private bool isChange;
 
-    private bool simple;
+    private bool managed;
 
     private string name = string.Empty;
 
@@ -288,12 +288,12 @@ internal sealed class SessionsViewModel : ViewModelBase
     /// <summary>
     /// Gets or sets a value indicating whether the workspace tracks changes simply, so that the list holds its pending changes.
     /// </summary>
-    public bool IsSimple
+    public bool IsManaged
     {
-        get => simple;
+        get => managed;
         set
         {
-            if (Set(ref simple, value))
+            if (Set(ref managed, value))
             {
                 Raise(nameof(Heading));
             }
@@ -303,7 +303,7 @@ internal sealed class SessionsViewModel : ViewModelBase
     /// <summary>
     /// Gets the heading of the list.
     /// </summary>
-    public string Heading => simple ? "Changes" : "Sessions";
+    public string Heading => managed ? "Changes" : "Sessions";
 
     /// <summary>
     /// Gets the command that asks whether to bring a row's session into the main one.

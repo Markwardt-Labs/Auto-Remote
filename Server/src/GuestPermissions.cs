@@ -16,12 +16,12 @@ internal interface IGuestPermissions
     IReadOnlySet<RemoteCommand> Scoped { get; }
 
     /// <summary>
-    /// Gets the commands an Admin of a workspace tracked in simple mode may also send.
+    /// Gets the commands an Admin of a workspace tracked in managed mode may also send.
     /// </summary>
     IReadOnlySet<RemoteCommand> Administering { get; }
 
     /// <summary>
-    /// Gets the commands a guest from Manager up may also send, about keys below its own level, in a workspace tracked in simple mode.
+    /// Gets the commands a guest from Manager up may also send, about keys below its own level, in a workspace tracked in managed mode.
     /// </summary>
     IReadOnlySet<RemoteCommand> Inviting { get; }
 
@@ -126,7 +126,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         }
         else if (Administering.Contains(request.Command) || Inviting.Contains(request.Command))
         {
-            bool allowed = access.IsSimple && access.Level >= (Administering.Contains(request.Command) ? GuestLevel.Admin : GuestLevel.Manager);
+            bool allowed = access.IsManaged && access.Level >= (Administering.Contains(request.Command) ? GuestLevel.Admin : GuestLevel.Manager);
             return !allowed ? refused : request.WorkspaceId == workspaceId ? null : "A guest key opens one workspace only.";
         }
         else if (!Scoped.Contains(request.Command) && !Reporting.Contains(request.Command))

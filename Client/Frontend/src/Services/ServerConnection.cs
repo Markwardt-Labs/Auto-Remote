@@ -102,7 +102,7 @@ internal interface IServerConnection : IAsyncDisposable
     Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation);
 
     /// <summary>
-    /// Starts a change in a workspace that is tracked in simple mode.
+    /// Starts a change in a workspace that is tracked in managed mode.
     /// </summary>
     /// <param name="id">The workspace.</param>
     /// <param name="request">What the change should do, which is also its first task.</param>

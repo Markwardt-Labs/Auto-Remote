@@ -993,8 +993,8 @@ public sealed class SendOptionsViewModelTests
     [Fact]
     public async Task WhereWhatIsSentStartsAChange_OnlyStartingItAndKeepingADraftAreOffered()
     {
-        WorkspaceInfo simple = workspace with { Tracking = TrackingMode.Simple };
-        WorkspaceViewModel view = new(connection.Object, simple);
+        WorkspaceInfo managed = workspace with { Tracking = TrackingMode.Managed };
+        WorkspaceViewModel view = new(connection.Object, managed);
         await view.Start();
         await Task.Delay(20);
         SendOptionsViewModel options = view.SendOptions;

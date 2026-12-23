@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// The trackers of the workspaces tracked in simple mode: the changes, their discussions, the prompts being written for them and who reaches them without a key.
+/// The trackers of the workspaces tracked in managed mode: the changes, their discussions, the prompts being written for them and who reaches them without a key.
 /// </summary>
 internal interface IChangeBoard
 {
@@ -49,7 +49,7 @@ internal interface IChangeBoard
     Task SetPublic(Guid workspaceId, bool enabled, CancellationToken cancellation);
 
     /// <summary>
-    /// Ends the public access of a workspace that is no longer tracked in simple mode.
+    /// Ends the public access of a workspace that is no longer tracked in managed mode.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
     /// <param name="cancellation">Cancels the wait.</param>
@@ -454,7 +454,7 @@ internal sealed class ChangeBoard : IChangeBoard
     /// <inheritdoc />
     public async Task Reconsider(Guid workspaceId, CancellationToken cancellation)
     {
-        if (IsPublic(workspaceId) && (await workspaces.Get(workspaceId, cancellation)).Tracking != TrackingMode.Simple)
+        if (IsPublic(workspaceId) && (await workspaces.Get(workspaceId, cancellation)).Tracking != TrackingMode.Managed)
         {
             await SetPublic(workspaceId, false, cancellation);
         }
@@ -949,7 +949,7 @@ internal sealed class ChangeBoard : IChangeBoard
     private async Task<WorkspaceInfo> Main(Guid workspaceId, CancellationToken cancellation)
     {
         WorkspaceInfo workspace = await workspaces.Get(workspaceId, cancellation);
-        return workspace.Side is null && workspace.Tracking == TrackingMode.Simple ? workspace : throw new RequestException("The tracker is for a workspace that is tracked in simple mode.");
+        return workspace.Side is null && workspace.Tracking == TrackingMode.Managed ? workspace : throw new RequestException("The tracker is for a workspace that is tracked in managed mode.");
     }
 
     private StoredBoard Board(Guid workspaceId)
@@ -988,7 +988,7 @@ internal sealed class ChangeBoard : IChangeBoard
         }
     }
 
-    // Takes up the changes made elsewhere, such as by a message in the full interface, and drops those deleted there.
+    // Takes up the changes made elsewhere, such as by a message in the normal view, and drops those deleted there.
     private void Sync(Guid workspaceId)
     {
         IReadOnlyList<(Guid Id, StoredSideSession Side)> sessions = [.. workspaces.Sides(workspaceId).Where(entry => entry.Side.Title is not null)];

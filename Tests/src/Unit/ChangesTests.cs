@@ -39,7 +39,7 @@ public sealed class ChangesTests
     {
         workspaces.Setup(x => x.Get(changeId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = changeId, Folder = "/sessions/change", Side = new SideSession { ParentId = mainId, Name = "change" } });
 
-        await Assert.ThrowsAsync<RequestException>(() => changes.SetTracking(changeId, TrackingMode.Simple, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => changes.SetTracking(changeId, TrackingMode.Managed, CancellationToken.None));
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public sealed class ChangesTests
     public async Task SetComplete_MarksTheChangeForMergeAccordingToAutoMergeAndWhoMarksIt(AutoMergeMode mode, bool isOwner, bool merged)
     {
         workspaces.Setup(x => x.GetSide(changeId)).Returns(() => Change(true));
-        workspaces.Setup(x => x.Get(mainId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = mainId, Folder = "/work", Tracking = TrackingMode.Simple, AutoMerge = mode });
+        workspaces.Setup(x => x.Get(mainId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = mainId, Folder = "/work", Tracking = TrackingMode.Managed, AutoMerge = mode });
         workspaces.Setup(x => x.Get(changeId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = changeId, Folder = "/sessions/change" });
         workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [], Sessions = [] });
         activity.Setup(x => x.Get(changeId)).Returns(WorkspaceState.Ready);
@@ -123,9 +123,9 @@ public sealed class ChangesTests
     }
 
     [Fact]
-    public async Task SetTracking_RefusesLeavingSimpleWhileChangesArePending()
+    public async Task SetTracking_RefusesLeavingManagedWhileChangesArePending()
     {
-        Main(TrackingMode.Simple);
+        Main(TrackingMode.Managed);
         workspaces.Setup(x => x.Sides(mainId)).Returns([(changeId, Change())]);
 
         await Assert.ThrowsAsync<RequestException>(() => changes.SetTracking(mainId, TrackingMode.Full, CancellationToken.None));
@@ -133,14 +133,14 @@ public sealed class ChangesTests
     }
 
     [Fact]
-    public async Task SetTracking_RefusesSimpleWhileTheWorkspaceHasUncommittedChanges()
+    public async Task SetTracking_RefusesManagedWhileTheWorkspaceHasUncommittedChanges()
     {
         Main(TrackingMode.Full);
         git.Setup(x => x.Run("/work", It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>())).ReturnsAsync(new GitOutput(0, "x\n", string.Empty));
         git.Setup(x => x.Status("/work", It.IsAny<CancellationToken>())).ReturnsAsync(new GitStatus { IsRepo = true, Branch = "main" });
         git.Setup(x => x.HasChangesToCommit("/work", It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
-        await Assert.ThrowsAsync<RequestException>(() => changes.SetTracking(mainId, TrackingMode.Simple, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => changes.SetTracking(mainId, TrackingMode.Managed, CancellationToken.None));
         workspaces.Verify(x => x.SetTracking(It.IsAny<Guid>(), It.IsAny<TrackingMode>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -148,7 +148,7 @@ public sealed class ChangesTests
     public async Task Merge_RefusesWhileTheWorkspaceHasChangesThatAreNoChange()
     {
         workspaces.Setup(x => x.GetSide(changeId)).Returns(Change(true));
-        Main(TrackingMode.Simple);
+        Main(TrackingMode.Managed);
         git.Setup(x => x.HasChangesToCommit("/work", It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
         await Assert.ThrowsAsync<RequestException>(() => changes.Merge(changeId, CancellationToken.None));

@@ -402,7 +402,7 @@ public enum RemoteCommand
     SetTracking,
 
     /// <summary>
-    /// Starts a change in a workspace tracked in simple mode: the AI titles the request in <see cref="RemoteRequest.Text" />, a branch that holds the title in an empty commit and a session of its own are made, and the request is the session's first task. Answered with the session, which is the pending change.
+    /// Starts a change in a workspace tracked in managed mode: the AI titles the request in <see cref="RemoteRequest.Text" />, a branch that holds the title in an empty commit and a session of its own are made, and the request is the session's first task. Answered with the session, which is the pending change.
     /// </summary>
     StartChange,
 
@@ -562,7 +562,7 @@ public enum RemoteCommand
     UpdateGuestKey,
 
     /// <summary>
-    /// Lists the changes of the tracker of a workspace tracked in simple mode, answered in <c>board</c>. A connection that asked is told of what happens to the tracker.
+    /// Lists the changes of the tracker of a workspace tracked in managed mode, answered in <c>board</c>. A connection that asked is told of what happens to the tracker.
     /// </summary>
     ListChanges,
 

@@ -39,7 +39,7 @@ internal interface ISideSessions
     Task Speculate(Guid mainId, string question, SideSessionStart start, CancellationToken cancellation);
 
     /// <summary>
-    /// Makes the session of a pending change in a workspace tracked in simple mode: a branch whose empty first commit holds the title, started from the commit main has checked out, and the request as the first task, which is sent once the session is set up. It is merged into main only when the user asks.
+    /// Makes the session of a pending change in a workspace tracked in managed mode: a branch whose empty first commit holds the title, started from the commit main has checked out, and the request as the first task, which is sent once the session is set up. It is merged into main only when the user asks.
     /// </summary>
     /// <param name="mainId">The main workspace.</param>
     /// <param name="title">The title of the change.</param>

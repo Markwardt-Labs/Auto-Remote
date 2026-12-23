@@ -19,5 +19,5 @@ public enum TrackingMode
     /// <summary>
     /// The server manages git and sessions: the user works in changes, each a branch with a session of its own, and sees only the history of the changes that were merged.
     /// </summary>
-    Simple
+    Managed
 }

@@ -26,12 +26,12 @@ public sealed record WorkspaceSettings
     public bool IsSandboxed { get; init; }
 
     /// <summary>
-    /// Gets how the history of the workspace is tracked. Switching to <see cref="TrackingMode.Simple" /> makes the folder a repository when it is none.
+    /// Gets how the history of the workspace is tracked. Switching to <see cref="TrackingMode.Managed" /> makes the folder a repository when it is none.
     /// </summary>
     public TrackingMode Tracking { get; init; } = TrackingMode.Full;
 
     /// <summary>
-    /// Gets which pending changes are marked to be merged as soon as they are marked complete, in a workspace tracked in <see cref="TrackingMode.Simple" />.
+    /// Gets which pending changes are marked to be merged as soon as they are marked complete, in a workspace tracked in <see cref="TrackingMode.Managed" />.
     /// </summary>
     public AutoMergeMode AutoMerge { get; init; }
 

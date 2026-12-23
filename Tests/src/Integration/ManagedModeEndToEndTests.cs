@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Tests.Integration;
 
 [Collection("Git")]
-public sealed class SimpleModeEndToEndTests : IAsyncLifetime
+public sealed class ManagedModeEndToEndTests : IAsyncLifetime
 {
     private readonly TempFolder temp = new();
 
@@ -94,9 +94,9 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         await Git(folder, "add", "-A");
         await Git(folder, "commit", "--quiet", "-m", "first");
         WorkspaceInfo workspace = await Connection.CreateWorkspace(folder, AiService.Local, null, null, CancellationToken.None);
-        WorkspaceInfo simple = await Connection.SetTracking(workspace.Id, TrackingMode.Simple, CancellationToken.None);
-        Assert.Equal(TrackingMode.Simple, simple.Tracking);
-        return (simple, folder);
+        WorkspaceInfo managed = await Connection.SetTracking(workspace.Id, TrackingMode.Managed, CancellationToken.None);
+        Assert.Equal(TrackingMode.Managed, managed.Tracking);
+        return (managed, folder);
     }
 
     private async Task<WorkspaceInfo?> Change(Guid id) => (await Connection.ListWorkspaces(CancellationToken.None)).Sessions.FirstOrDefault(session => session.Id == id);
@@ -185,7 +185,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MainRefusesWorkTheWayItDoesInSimpleAndMergeNeedsACleanMain()
+    public async Task MainRefusesWorkTheWayItDoesInManagedAndMergeNeedsACleanMain()
     {
         (WorkspaceInfo workspace, string folder) = await Project();
 
@@ -317,7 +317,7 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task SimpleIsRefusedWhileTheWorkspaceWorks()
+    public async Task ManagedIsRefusedWhileTheWorkspaceWorks()
     {
         (WorkspaceInfo workspace, _) = await Project();
         await Connection.SetTracking(workspace.Id, TrackingMode.Full, CancellationToken.None);
@@ -326,12 +326,12 @@ public sealed class SimpleModeEndToEndTests : IAsyncLifetime
         await TestServer.Until(async () => await Connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Working);
         WorkspaceSettings settings = await Connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
 
-        await Assert.ThrowsAsync<RemoteException>(() => Connection.SetTracking(workspace.Id, TrackingMode.Simple, CancellationToken.None));
-        await Assert.ThrowsAsync<RemoteException>(() => Connection.SetWorkspaceSettings(workspace.Id, settings with { Tracking = TrackingMode.Simple }, CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.SetTracking(workspace.Id, TrackingMode.Managed, CancellationToken.None));
+        await Assert.ThrowsAsync<RemoteException>(() => Connection.SetWorkspaceSettings(workspace.Id, settings with { Tracking = TrackingMode.Managed }, CancellationToken.None));
 
         release.Set();
         await Idle(workspace.Id);
-        Assert.Equal(TrackingMode.Simple, (await Connection.SetTracking(workspace.Id, TrackingMode.Simple, CancellationToken.None)).Tracking);
+        Assert.Equal(TrackingMode.Managed, (await Connection.SetTracking(workspace.Id, TrackingMode.Managed, CancellationToken.None)).Tracking);
     }
 
     [Fact]

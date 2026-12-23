@@ -85,7 +85,7 @@ public sealed record WorkspaceInfo
     public TrackingMode Tracking { get; init; } = TrackingMode.Full;
 
     /// <summary>
-    /// Gets which pending changes are marked to be merged as soon as they are marked complete, which only applies to a workspace tracked in <see cref="TrackingMode.Simple" />.
+    /// Gets which pending changes are marked to be merged as soon as they are marked complete, which only applies to a workspace tracked in <see cref="TrackingMode.Managed" />.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public AutoMergeMode AutoMerge { get; init; }

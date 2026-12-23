@@ -942,7 +942,7 @@ const services = {
 };
 const capabilities = ["Fast", "Balanced", "Strong", "Max"];
 const efforts = ["Low", "Medium", "High", "Max"];
-const trackings = ["None", "Full", "Simple"];
+const trackings = ["None", "Full", "Managed"];
 const autoMerges = ["Off", "Owner", "On"];
 const imageKinds = { None: "None", OpenAi: "OpenAI", Local: "Local Stable Diffusion server" };
 const sandboxTip = "No shell, and no files outside the workspace except what Auto Remote shares.";
@@ -3834,7 +3834,7 @@ class WorkspaceView {
       h("div", { class: "composer" }, this.promptMenu, this.gitBar, this.workRow, this.chips, (this.box = h("div", { class: "box" }, this.attachButton, this.voiceButton, this.input, this.storedButton, this.cancelLoopButton, this.promptsButton, this.pauseButton, this.resumeButton, this.sendButton, this.stopButton)), this.fileInput));
     this.historyList = h("div", { class: "items" });
     this.historyBody = h("div", { class: "pane-body history", hidden: true },
-      h("div", { class: "head" }, h("div", {}, this.remoteButton = h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo || this.isSimple(), onclick: () => this.beginGit("remote") }, icon("remote")), this.fetchButton = h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo || this.isSimple(), onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
+      h("div", { class: "head" }, h("div", {}, this.remoteButton = h("button", { class: "flat icon", title: "Git remote", hidden: !!this.sideInfo || this.isManaged(), onclick: () => this.beginGit("remote") }, icon("remote")), this.fetchButton = h("button", { class: "flat icon", title: "Fetch from the remote", hidden: !!this.sideInfo || this.isManaged(), onclick: () => this.fetchGit() }, icon("fetch")), h("button", { class: "flat icon", title: "Refresh", onclick: () => this.loadHistory(true) }, icon("refresh")))),
       h("div", { style: "padding:0 16px" }, this.historyError.element),
       this.historyList);
     this.scriptSelect = h("select", { onchange: () => this.selectScript(this.scriptSelect.value) });
@@ -3946,7 +3946,7 @@ class WorkspaceView {
     this.menuListener = () => { this.versionMenu.hidden = true; this.levelMenu.hidden = true; this.outlineMenu.hidden = true; };
     document.addEventListener("click", this.menuListener);
     this.changesToggle = h("button", { class: "flat icon", title: "Toggle changes mode", hidden: true, onclick: () => this.setChangesMode(!this.changesMode || this.sinceStart) }, icon("changes"));
-    this.sinceToggle = h("button", { class: "flat icon since-toggle", title: "Changes Since Session Start", hidden: !this.sideInfo || this.isSimple(), onclick: () => this.setChangesMode(!this.sinceStart, true) }, icon("session"));
+    this.sinceToggle = h("button", { class: "flat icon since-toggle", title: "Changes Since Session Start", hidden: !this.sideInfo || this.isManaged(), onclick: () => this.setChangesMode(!this.sinceStart, true) }, icon("session"));
     this.hiddenToggle = h("button", { class: "flat icon", title: "See hidden files", onclick: () => this.setShowHidden(!this.showHidden) }, icon("eye"));
     this.searchToggle = h("button", { class: "flat icon", title: "Search files", onclick: () => this.setSearch(!this.searchOpen) }, icon("find"));
     this.searchInput = h("input", { type: "text", placeholder: "Search files by name", oninput: () => this.runSearch(), onkeydown: event => { if (event.key === "Escape") { this.setSearch(false); } } });
@@ -4223,7 +4223,7 @@ class WorkspaceView {
 
   showAutoMerge() {
     this.commitFields.hidden = this.trackingSelect.value === "None" || !!this.sideInfo;
-    this.autoMergeRow.hidden = this.trackingSelect.value !== "Simple" || !!this.sideInfo;
+    this.autoMergeRow.hidden = this.trackingSelect.value !== "Managed" || !!this.sideInfo;
   }
 
   editedSettings() {
@@ -4351,18 +4351,18 @@ class WorkspaceView {
     }
   }
 
-  isSimple() {
-    return this.trackingMode === "Simple";
+  isManaged() {
+    return this.trackingMode === "Managed";
   }
 
-  // The version section and the commit options show for a repository that is not tracked in simple mode.
+  // The version section and the commit options show for a repository that is not tracked in managed mode.
   showsVersion() {
-    return this.gitStatus.isRepo === true && !this.isSimple();
+    return this.gitStatus.isRepo === true && !this.isManaged();
   }
 
-  // The main view of a workspace tracked in simple mode has no change in it, only the place to prompt for one.
+  // The main view of a workspace tracked in managed mode has no change in it, only the place to prompt for one.
   isNoChange() {
-    return this.isSimple() && !this.sideInfo;
+    return this.isManaged() && !this.sideInfo;
   }
 
   setTrackingMode(mode) {
@@ -4372,14 +4372,14 @@ class WorkspaceView {
 
     this.trackingMode = mode;
 
-    if (this.isSimple()) {
+    if (this.isManaged()) {
       this.changesMode = false;
       this.sinceStart = false;
     }
 
-    this.remoteButton.hidden = !!this.sideInfo || this.isSimple();
-    this.fetchButton.hidden = !!this.sideInfo || this.isSimple();
-    this.sinceToggle.hidden = !this.sideInfo || this.isSimple();
+    this.remoteButton.hidden = !!this.sideInfo || this.isManaged();
+    this.fetchButton.hidden = !!this.sideInfo || this.isManaged();
+    this.sinceToggle.hidden = !this.sideInfo || this.isManaged();
     this.history.open.clear();
     this.history.changes.clear();
     this.renderGit();
@@ -8104,7 +8104,7 @@ class WorkspaceView {
       this.gitStatus = status;
       this.gitChanges = changes;
 
-      if (!status.isRepo || this.isSimple()) {
+      if (!status.isRepo || this.isManaged()) {
         this.changesMode = false;
         this.sinceStart = false;
       }
@@ -8141,7 +8141,7 @@ class WorkspaceView {
     this.versionMessage.textContent = status.message ?? "";
     this.versionHash.textContent = status.commit ?? "";
     this.versionStar.hidden = !status.hasChanges;
-    this.dirtyText.hidden = this.discardButton.hidden = !(this.isSimple() && status.hasChanges);
+    this.dirtyText.hidden = this.discardButton.hidden = !(this.isManaged() && status.hasChanges);
     this.versionButton.classList.toggle("pending", !!status.hasChanges);
 
     if (!status.isRepo && this.side === "history") {
@@ -8247,7 +8247,7 @@ class WorkspaceView {
 
   setChangesMode(on, sinceStart = false) {
     // A side session is always a repository, which may not have been read yet.
-    this.changesMode = on && !this.isSimple() && (sinceStart ? !!this.sideInfo : !!this.gitStatus.isRepo);
+    this.changesMode = on && !this.isManaged() && (sinceStart ? !!this.sideInfo : !!this.gitStatus.isRepo);
     const compared = this.changesMode && sinceStart;
     const other = compared !== this.sinceStart;
     this.sinceStart = compared;
@@ -8635,12 +8635,12 @@ class WorkspaceView {
         }))
         : null;
       const date = new Date(commit.date).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-      const main = h("div", { class: "commit-row", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isSimple()) { popupMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
+      const main = h("div", { class: "commit-row", title: commit.hash, onclick: () => this.toggleCommit(commit), oncontextmenu: event => { event.preventDefault(); if (!this.sideInfo && !this.isManaged()) { popupMenu(event, [{ label: "Checkout", action: () => this.checkout(commit.hash) }]); } } },
         refs,
         h("div", { class: "subject" }, commit.subject),
         h("div", { class: "author" }, commit.author),
         h("div", { class: "when" }, date),
-        this.isSimple() ? null : h("div", { class: "hash" }, commit.hash.slice(0, 7)));
+        this.isManaged() ? null : h("div", { class: "hash" }, commit.hash.slice(0, 7)));
       let expanded = null;
 
       if (this.history.open.has(commit.hash)) {
@@ -8757,7 +8757,7 @@ class WorkspaceView {
     const id = this.info.id;
 
     if (kind === "reset") {
-      const [title, body] = this.isSimple()
+      const [title, body] = this.isManaged()
         ? ["Discard Changes", "Discard all changes in the workspace, new files included? This cannot be undone."]
         : ["Reset", "Discard all changes that are not committed, new files included? This cannot be undone."];
       this.askGit({ title, body, confirm: "Discard", destructive: true, action: () => this.connection.gitReset(id) });
@@ -8931,7 +8931,7 @@ class WorkspaceView {
 
   refMenu(event, ref, current) {
     // The branches of side sessions are theirs alone, and a side session changes no refs at all.
-    if (this.sideInfo || this.isSimple() || ref.kind === "Session") {
+    if (this.sideInfo || this.isManaged() || ref.kind === "Session") {
       return;
     }
 
@@ -9232,15 +9232,15 @@ class Home {
     this.activate(this.shownOf(this.selected));
   }
 
-  // A workspace tracked in simple mode shows its changes, unless the full interface was chosen.
+  // A workspace tracked in managed mode shows its changes, unless the normal view was chosen.
   showsTracker(workspace) {
-    return !!workspace && (this.known(workspace.id) ?? workspace).tracking === "Simple" && this.app.view !== "full";
+    return !!workspace && (this.known(workspace.id) ?? workspace).tracking === "Managed" && this.app.view !== "normal";
   }
 
   switchView(view) {
     this.app.view = view;
 
-    if (view === "simple") {
+    if (view === "changes") {
       this.active?.applySettings();
       this.shownSessions.delete(this.selected?.id);
     }
@@ -9273,11 +9273,11 @@ class Home {
     }
 
     const main = info ? this.known(this.mainOf(info.id)) ?? info : null;
-    const simple = !!main && main.tracking === "Simple";
+    const managed = !!main && main.tracking === "Managed";
     this.tracked = this.showsTracker(main) ? this.showTracker(main) : null;
-    this.viewSwitch.element.hidden = !simple;
+    this.viewSwitch.element.hidden = !managed;
     this.viewSwitch.set(this.app.view);
-    this.topbar.classList.toggle("switching", simple);
+    this.topbar.classList.toggle("switching", managed);
     this.gearButton.hidden = this.tracked ? !this.tracked.mayEditSettings : !!this.connection.guest;
     this.activeId = this.tracked ? null : info?.id ?? null;
     this.loopIndicator.hidden = true;
@@ -9344,19 +9344,19 @@ class Home {
     return states[session.side?.state] ?? (this.busy.has(session.id) ? "Working" : this.queued.has(session.id) ? "Waiting for Local AI" : this.looping.has(session.id) ? "Loop" : "Ready");
   }
 
-  // The workspace on screen is tracked in simple mode, whose sessions are pending changes.
-  isSimpleSelected() {
-    return !!this.selected && (this.known(this.selected.id) ?? this.selected).tracking === "Simple";
+  // The workspace on screen is tracked in managed mode, whose sessions are pending changes.
+  isManagedSelected() {
+    return !!this.selected && (this.known(this.selected.id) ?? this.selected).tracking === "Managed";
   }
 
   renderSessions() {
     const main = this.selected;
-    const simple = this.isSimpleSelected();
+    const managed = this.isManagedSelected();
     const mine = main ? this.sideSessions.filter(session => session.side.parentId === main.id) : [];
-    const ordered = simple ? [...mine.filter(session => session.side.isComplete), ...mine.filter(session => !session.side.isComplete)] : mine;
+    const ordered = managed ? [...mine.filter(session => session.side.isComplete), ...mine.filter(session => !session.side.isComplete)] : mine;
     const rows = main ? [main, ...ordered] : [];
     this.closeStaleSessionDialog(rows);
-    this.sessionsHeading.textContent = simple ? "Changes" : "Sessions";
+    this.sessionsHeading.textContent = managed ? "Changes" : "Sessions";
 
     if (!main) {
       this.sessionsWrap.hidden = true;
@@ -9366,7 +9366,7 @@ class Home {
       return;
     }
 
-    const integrating = simple && mine.some(session => session.side.isMerging)
+    const integrating = managed && mine.some(session => session.side.isMerging)
       ? [h("div", { class: "session-row integrating" }, h("button", { class: "pick", disabled: true }, h("div", { class: "entry" }, h("div", { class: "lines" }, h("div", { class: "name" }, h("span", {}, "Integrating..."), h("span", { class: "dot" }, "●"))))))]
       : [];
     this.sessionRows.replaceChildren(...integrating, ...rows.map(session => {
@@ -9381,7 +9381,7 @@ class Home {
         h("div", { class: "entry" },
           ...(side && !change ? [icon("session")] : []),
           h("div", { class: "lines" },
-            h("div", { class: "name" }, h("span", {}, side ? side.title ?? side.name : simple ? "New Change" : "Main"), ...(this.busy.has(session.id) ? [h("span", { class: "dot" }, "●")] : [])),
+            h("div", { class: "name" }, h("span", {}, side ? side.title ?? side.name : managed ? "New Change" : "Main"), ...(this.busy.has(session.id) ? [h("span", { class: "dot" }, "●")] : [])),
             h("div", { class: "muted small" }, detail))));
       const row = h("div", { class: "session-row" },
         pick,
@@ -11787,11 +11787,13 @@ function splitAddress(address) {
   return colon > 0 ? [address.slice(0, colon).replace(/^\[|\]$/g, ""), Number.parseInt(address.slice(colon + 1), 10)] : [address, 0];
 }
 
-// The levels of the guests of a workspace tracked in simple mode, lowest first.
+// The levels of the guests of a workspace tracked in managed mode, lowest first.
 const guestLevels = ["Reporter", "Developer", "Manager", "Admin"];
 const rankOf = level => guestLevels.indexOf(level);
 const changeGroups = ["Working", "Merging", "Paused", "Complete", "Ready", "Open", "Done"];
-const views = [["simple", "Simple"], ["full", "Full"]];
+const views = [["changes", "Changes"], ["normal", "Normal"]];
+// An earlier release saved the views as simple and full.
+const viewNamed = saved => saved === "full" || saved === "normal" ? "normal" : "changes";
 
 // The difference of two texts as one replaced stretch, which is how edits of a prepared prompt are sent.
 function spliceBetween(from, to) {
@@ -12353,7 +12355,7 @@ class ChangePage {
   }
 }
 
-// Who else may get into a workspace tracked in simple mode: the public, and the holders of guest keys.
+// Who else may get into a workspace tracked in managed mode: the public, and the holders of guest keys.
 class PeoplePage {
   constructor(view) {
     this.view = view;
@@ -12402,7 +12404,7 @@ class PeoplePage {
   }
 }
 
-// The settings an Admin may change, which are also what the owner reaches from the simple interface.
+// The settings an Admin may change, which are also what the owner reaches from the changes view.
 class TrackerSettingsPage {
   constructor(view) {
     this.view = view;
@@ -12513,7 +12515,7 @@ class NewChangePage {
   }
 }
 
-// The simple interface of one workspace tracked in simple mode: its changes beside the one that is open.
+// The changes view of one workspace tracked in managed mode: its changes beside the one that is open.
 class TrackerView {
   constructor(connection, workspaceId, who, named = () => {}) {
     this.connection = connection;
@@ -12679,7 +12681,7 @@ class TrackerView {
   }
 }
 
-// The whole screen of those who only have the simple interface: the public, and Reporters. It stands where Home stands.
+// The whole screen of those who only have the changes view: the public, and Reporters. It stands where Home stands.
 class TrackerHome {
   constructor(app, connection) {
     this.app = app;
@@ -12797,7 +12799,7 @@ class ServerDialog {
       this.trust.textContent = address;
     };
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
-    this.view = segments(views, defaults.view ?? "simple");
+    this.view = segments(views, viewNamed(defaults.view));
     this.removeButton = h("button", { class: "block", hidden: !editing, onclick: () => this.askRemove(true) }, "Remove Server");
     this.removeQuestion = h("div", { hidden: true },
       h("div", {}, `Remove ${editing?.name ?? ""} from this client?`),
@@ -12870,7 +12872,7 @@ class SignInDialog {
     this.key = h("input", { type: "password", value: key, autocomplete: "current-password" });
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
     this.key.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
-    this.view = segments(views, "simple");
+    this.view = segments(views, "changes");
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Sign In"),
@@ -12982,7 +12984,7 @@ class SharedDialog {
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
     const submit = event => { if (event.key === "Enter") { this.connect(); } };
     [this.name, this.key].forEach(box => box.addEventListener("keydown", submit));
-    this.view = segments(views, "simple");
+    this.view = segments(views, "changes");
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Add Shared Workspace"),
@@ -13039,9 +13041,9 @@ class Server {
     return !!this.saved.guestKey || !!this.saved.publicWorkspace;
   }
 
-  // Which interface the workspaces tracked in simple mode open in.
+  // Which interface the workspaces tracked in managed mode open in.
   get view() {
-    return this.saved.view ?? "simple";
+    return viewNamed(this.saved.view);
   }
 
   set view(value) {

@@ -318,7 +318,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal((TrackingMode.Full, "Merge the pending changes first.", (string?)null), (settings.SelectedTracking.Value, settings.TrackingError, settings.Error));
         Assert.Equal(("keep me", true), (settings.Instructions, settings.HasPending));
 
-        settings.SelectedTracking = settings.Trackings.Single(choice => choice.Value == TrackingMode.Simple);
+        settings.SelectedTracking = settings.Trackings.Single(choice => choice.Value == TrackingMode.Managed);
 
         Assert.False(settings.HasTrackingError);
     }

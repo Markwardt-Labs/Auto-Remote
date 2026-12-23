@@ -136,13 +136,13 @@ public sealed class GuestPermissionsTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void EveryLevelMayDoWhatTheLevelBelowItMay(bool simple)
+    public void EveryLevelMayDoWhatTheLevelBelowItMay(bool managed)
     {
         GuestLevel[] levels = Enum.GetValues<GuestLevel>();
 
         foreach (RemoteCommand command in Enum.GetValues<RemoteCommand>())
         {
-            bool[] allowed = [.. levels.Select(level => permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(level, simple)) is null)];
+            bool[] allowed = [.. levels.Select(level => permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId, new GuestAccess(level, managed)) is null)];
 
             Assert.True(allowed.SequenceEqual(allowed.Order()), $"{command} is refused to a level above one that may send it.");
         }
@@ -199,7 +199,7 @@ public sealed class GuestPermissionsTests
     [Theory]
     [InlineData(RemoteCommand.GetWorkspaceSettings)]
     [InlineData(RemoteCommand.SetWorkspaceSettings)]
-    public void SettingsAreForAnAdminOfASimpleWorkspace(RemoteCommand command)
+    public void SettingsAreForAnAdminOfAManagedWorkspace(RemoteCommand command)
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
 
@@ -215,7 +215,7 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.RevokeGuestKey)]
     [InlineData(RemoteCommand.UpdateGuestKey)]
     [InlineData(RemoteCommand.SetGuestKeyLevel)]
-    public void KeysAreForAManagerOrAboveInASimpleWorkspace(RemoteCommand command)
+    public void KeysAreForAManagerOrAboveInAManagedWorkspace(RemoteCommand command)
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = workspaceId };
 

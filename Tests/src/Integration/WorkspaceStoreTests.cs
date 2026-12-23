@@ -301,7 +301,7 @@ public sealed class WorkspaceStoreTests
         Assert.Equal((null, "/work/two", AiService.Local), (loaded.Workspaces[1].SessionId, loaded.Workspaces[1].Folder, loaded.Workspaces[1].Service));
         Assert.Equal((null, "/work/three"), (loaded.Workspaces[2].SessionId, loaded.Workspaces[2].Folder));
         JsonObject stored = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
-        Assert.Equal(4, stored["version"]!.GetValue<int>());
+        Assert.Equal(5, stored["version"]!.GetValue<int>());
         Assert.All(stored["workspaces"]!.AsArray(), workspace => Assert.True(workspace!["model"] is null && workspace["effort"] is null && workspace["aiSessionId"] is null));
         Assert.Equal(original, await File.ReadAllTextAsync(path + ".v1.bak"));
     }
@@ -353,6 +353,28 @@ public sealed class WorkspaceStoreTests
     }
 
     [Fact]
+    public async Task Load_ReadsTheSimpleTrackingModeAsManaged()
+    {
+        using TempFolder temp = new();
+        string path = temp.Combine("workspaces.json");
+        string original = $$"""
+            { "version": 4, "groups": [], "workspaces": [
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "tracking": "Simple" },
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "tracking": "None" },
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}" } ] }
+            """;
+        await File.WriteAllTextAsync(path, original);
+        WorkspaceStore store = new();
+        store.Open(path);
+
+        StoredCatalog loaded = await store.Load(CancellationToken.None);
+
+        Assert.Equal([TrackingMode.Managed, TrackingMode.None, TrackingMode.Full], loaded.Workspaces.Select(workspace => workspace.Tracking));
+        Assert.DoesNotContain("Simple", await File.ReadAllTextAsync(path));
+        Assert.Equal(original, await File.ReadAllTextAsync(path + ".v4.bak"));
+    }
+
+    [Fact]
     public async Task Save_StoresTheVersionAndTheFileReadsBackAsIs()
     {
         using TempFolder temp = new();
@@ -363,7 +385,7 @@ public sealed class WorkspaceStoreTests
         await store.Save(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = Guid.NewGuid(), SessionId = Guid.NewGuid().ToString("N") }] }, CancellationToken.None);
         StoredCatalog loaded = await store.Load(CancellationToken.None);
 
-        Assert.Equal(4, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+        Assert.Equal(5, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
         Assert.Single(loaded.Workspaces);
         Assert.Empty(Directory.GetFiles(temp.Path, "*.bak"));
     }

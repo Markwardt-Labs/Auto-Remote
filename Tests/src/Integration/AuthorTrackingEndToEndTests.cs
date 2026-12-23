@@ -137,7 +137,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
     public async Task AMergedChangeCreditsItsStarterEveryoneWhoAddedToItAndWhoAskedForTheMerge()
     {
         CancellationToken none = CancellationToken.None;
-        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Simple);
+        (WorkspaceInfo workspace, string folder) = await Project(TrackingMode.Managed);
         await using IServerConnection first = await Guest(workspace.Id, ada);
         await using IServerConnection second = await Guest(workspace.Id, ben);
 
@@ -160,7 +160,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
     public async Task WithAutoMergeOnAGuestWhoMarksAChangeCompleteGetsItMergedAndIsItsCommitter()
     {
         CancellationToken none = CancellationToken.None;
-        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Simple);
+        (WorkspaceInfo workspace, _) = await Project(TrackingMode.Managed);
         WorkspaceSettings settings = await Connection.GetWorkspaceSettings(workspace.Id, none);
         await Connection.SetWorkspaceSettings(workspace.Id, settings with { AutoMerge = AutoMergeMode.On }, none);
         await using IServerConnection guest = await Guest(workspace.Id, ada);

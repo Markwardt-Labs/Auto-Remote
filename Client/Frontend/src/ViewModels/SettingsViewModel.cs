@@ -150,9 +150,9 @@ internal sealed class SettingsViewModel : ViewModelBase
     public bool HasTrackingError => trackingError is not null;
 
     /// <summary>
-    /// Gets a value indicating whether the workspace is tracked in simple mode, which has changes that can be merged.
+    /// Gets a value indicating whether the workspace is tracked in managed mode, which has changes that can be merged.
     /// </summary>
-    public bool IsSimple => pending.Tracking == TrackingMode.Simple;
+    public bool IsManaged => pending.Tracking == TrackingMode.Managed;
 
     /// <summary>
     /// Gets a value indicating whether the owner's commit name is set here: for a tracked workspace, not one of its sessions, which use the workspace's.
@@ -374,7 +374,7 @@ internal sealed class SettingsViewModel : ViewModelBase
         }
 
         Raise(nameof(HasPending));
-        Raise(nameof(IsSimple));
+        Raise(nameof(IsManaged));
         Raise(nameof(IsTracked));
     }
 
@@ -445,7 +445,7 @@ internal sealed class SettingsViewModel : ViewModelBase
         Raise(nameof(SelectedCapability));
         Raise(nameof(SelectedEffort));
         Raise(nameof(SelectedTracking));
-        Raise(nameof(IsSimple));
+        Raise(nameof(IsManaged));
         Raise(nameof(SelectedAutoMerge));
         Raise(nameof(IsTracked));
         Raise(nameof(CommitName));

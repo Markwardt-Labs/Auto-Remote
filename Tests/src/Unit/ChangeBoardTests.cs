@@ -22,7 +22,7 @@ public sealed class ChangeBoardTests
 
     public ChangeBoardTests()
     {
-        workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Simple });
+        workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Managed });
         workspaces.Setup(x => x.Sides(workspace)).Returns([]);
         guests.Setup(x => x.Get(key)).Returns(new GuestKeyInfo { Id = key, WorkspaceId = workspace, Label = "Rae", CreatedAt = time.GetUtcNow(), Level = GuestLevel.Reporter });
         Mock<IEventHub> hub = new();
@@ -228,7 +228,7 @@ public sealed class ChangeBoardTests
     }
 
     [Fact]
-    public async Task TheTrackerIsOnlyForWorkspacesTrackedInSimpleMode()
+    public async Task TheTrackerIsOnlyForWorkspacesTrackedInManagedMode()
     {
         workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Full });
 

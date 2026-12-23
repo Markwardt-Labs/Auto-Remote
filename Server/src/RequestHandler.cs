@@ -417,7 +417,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     throw new RequestException("This workspace does not track changes.");
                 }
             }
-            else if (tracked.Tracking == TrackingMode.Simple)
+            else if (tracked.Tracking == TrackingMode.Managed)
             {
                 if ((gitActions.Contains(request.Command) && !(request.Command == RemoteCommand.GitReset && tracked.Side is null)) || (gitReads.Contains(request.Command) && request.Command == RemoteCommand.GetGitBranchState))
                 {
@@ -457,7 +457,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         switch (request.Command)
         {
             case RemoteCommand.SetTracking:
-                if (request.Tracking == TrackingMode.Simple)
+                if (request.Tracking == TrackingMode.Managed)
                 {
                     await RequireIdle(request);
                 }
@@ -1360,7 +1360,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
         if (wanted.Tracking != before.Tracking)
         {
-            if (wanted.Tracking == TrackingMode.Simple)
+            if (wanted.Tracking == TrackingMode.Managed)
             {
                 await RequireIdle(request);
             }
@@ -1475,8 +1475,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             return new(level);
         }
 
-        bool simple = (await workspaces.Get(guest.WorkspaceId, cancellation)).Tracking == TrackingMode.Simple;
-        return new(level, simple);
+        bool managed = (await workspaces.Get(guest.WorkspaceId, cancellation)).Tracking == TrackingMode.Managed;
+        return new(level, managed);
     }
 
     private async Task Reconsider(Guid id, CancellationToken cancellation)
@@ -1589,9 +1589,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             throw new RequestException("Choose a level.");
         }
 
-        if (level != GuestLevel.Developer && workspace.Tracking != TrackingMode.Simple)
+        if (level != GuestLevel.Developer && workspace.Tracking != TrackingMode.Managed)
         {
-            throw new RequestException("Reporter, Manager and Admin keys are for a workspace tracked in simple mode.");
+            throw new RequestException("Reporter, Manager and Admin keys are for a workspace tracked in managed mode.");
         }
 
         if (admitted.TryGetValue(owner, out GuestGrant? guest) && level >= LevelOf(guest))

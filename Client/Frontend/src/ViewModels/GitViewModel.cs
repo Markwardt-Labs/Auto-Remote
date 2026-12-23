@@ -206,22 +206,22 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether branches, tags and the remote can be changed.
     /// </summary>
-    public bool CanChangeRefs => !IsSideSession && !IsSimple;
+    public bool CanChangeRefs => !IsSideSession && !IsManaged;
 
     /// <summary>
     /// Gets a value indicating whether Auto Remote manages the repository, so that only its history of changes shows.
     /// </summary>
-    public bool IsSimple => tracking == TrackingMode.Simple;
+    public bool IsManaged => tracking == TrackingMode.Managed;
 
     /// <summary>
     /// Gets a value indicating whether the version section and the git controls above the files show.
     /// </summary>
-    public bool ShowVersion => IsRepo && !IsSimple;
+    public bool ShowVersion => IsRepo && !IsManaged;
 
     /// <summary>
     /// Gets a value indicating whether the changes since a session started can be shown.
     /// </summary>
-    public bool CanShowSessionChanges => IsSideSession && !IsSimple;
+    public bool CanShowSessionChanges => IsSideSession && !IsManaged;
 
     /// <summary>
     /// Takes how the workspace is tracked.
@@ -235,7 +235,7 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
         }
 
         tracking = mode;
-        Raise(nameof(IsSimple));
+        Raise(nameof(IsManaged));
         Raise(nameof(ShowVersion));
         Raise(nameof(CanShowSessionChanges));
         Raise(nameof(CanChangeRefs));
@@ -758,7 +758,7 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
 
     private Task AskReset()
     {
-        (string title, string question) = IsSimple
+        (string title, string question) = IsManaged
             ? ("Discard Changes", "Discard all changes in the workspace, new files included? This cannot be undone.")
             : ("Reset", "Discard all changes that are not committed, new files included? This cannot be undone.");
         Ask(GitPrompt.Confirm, title, question, "Discard", () => connection.GitReset(workspaceId, CancellationToken.None), destructive: true);

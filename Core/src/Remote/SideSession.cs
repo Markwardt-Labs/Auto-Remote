@@ -56,7 +56,7 @@ public sealed record SideSession
     public string? UnsentTask { get; init; }
 
     /// <summary>
-    /// Gets the title of the change this session is, or <see langword="null" /> for an ordinary side session. A change is a session the server manages for a workspace that is tracked in simple mode.
+    /// Gets the title of the change this session is, or <see langword="null" /> for an ordinary side session. A change is a session the server manages for a workspace that is tracked in managed mode.
     /// </summary>
     public string? Title { get; init; }
 

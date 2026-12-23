@@ -21,7 +21,7 @@ internal interface IGuestKeys
     /// <param name="email">The email that commits of the guest's work are made with.</param>
     /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
     /// <param name="cancellation">Cancels the write.</param>
-    /// <param name="level">What the key allows in a workspace tracked in simple mode.</param>
+    /// <param name="level">What the key allows in a workspace tracked in managed mode.</param>
     /// <param name="createdBy">The key whose holder makes it, or <see langword="null" /> for the owner.</param>
     /// <returns>The key as listed and its secret, which is not kept and cannot be asked for again.</returns>
     /// <exception cref="RequestException">The label is empty or too long, or the expiry has passed.</exception>
