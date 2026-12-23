@@ -278,7 +278,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
             expires = time.GetUtcNow().AddDays(count);
         }
 
-        (string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress)? created = null;
+        (string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress, string? LinkName)? created = null;
 
         try
         {
@@ -289,7 +289,7 @@ internal sealed class GuestKeysViewModel : ViewModelBase
                 NamingChanged?.Invoke();
                 (string host, int port) = Split(result.PublicAddress ?? connection.Address);
                 Invitation made = new(host, port, result.Secret);
-                Link = made.Link;
+                Link = made.LinkTo(result.LinkName);
                 Invitation = made.ToString();
                 Label = string.Empty;
                 Email = string.Empty;

@@ -100,7 +100,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.CreateWorkspace, RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.GetAiEnvironment, RemoteCommand.SetAiEnvironment, RemoteCommand.ListLocalModels, RemoteCommand.ListImageModels,
         RemoteCommand.MoveWorkspace, RemoteCommand.CreateGroup, RemoteCommand.MoveGroup, RemoteCommand.RenameGroup, RemoteCommand.DeleteGroup, RemoteCommand.ShiftGroup, RemoteCommand.DeleteWorkspace, RemoteCommand.ListFolders, RemoteCommand.CreateFolder,
         RemoteCommand.CloneWorkspace,
-        RemoteCommand.SetPublicAccess, RemoteCommand.GitSetIdentity,
+        RemoteCommand.SetPublicAccess, RemoteCommand.SetLinkName, RemoteCommand.GitSetIdentity,
         RemoteCommand.UpdateServer, RemoteCommand.SetShowWork, RemoteCommand.GetResources,
         RemoteCommand.SetBringInCommit,
         RemoteCommand.SetTracking,

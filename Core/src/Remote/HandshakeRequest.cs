@@ -16,9 +16,9 @@ public sealed record HandshakeRequest
     public string? GuestKey { get; init; }
 
     /// <summary>
-    /// Gets the workspace whose tracker someone opens through public access, who then sends an empty access key.
+    /// Gets the link name of the one workspace the web client's address names. A guest key is then only taken for that workspace. With an empty access key and no guest key it asks for public access, or with no <see cref="Name" /> and <see cref="Visitor" /> only whether there is any.
     /// </summary>
-    public Guid? PublicWorkspace { get; init; }
+    public string? Link { get; init; }
 
     /// <summary>
     /// Gets the name they go by.

@@ -60,7 +60,7 @@ public sealed class GuestKeysViewModelTests
     [Fact]
     public async Task Creating_SendsTheLabelAndExpiryAndShowsTheInvitationOnce()
     {
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", new DateTimeOffset(2026, 1, 8, 0, 0, 0, TimeSpan.Zero), false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")], null));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", new DateTimeOffset(2026, 1, 8, 0, 0, 0, TimeSpan.Zero), false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")], null, "app"));
         model.Label = " Friend ";
         model.Email = "guest@example.com";
         model.Days = "7";
@@ -69,7 +69,7 @@ public sealed class GuestKeysViewModelTests
         await WaitFor(() => model.HasInvitation);
 
         Assert.Equal("arguest://work.example:52679/ar1.id.secret", model.Invitation);
-        Assert.Equal("https://work.example:52679/#ar1.id.secret", model.Link);
+        Assert.Equal("https://work.example:52679/app#ar1.id.secret", model.Link);
         Assert.Single(model.Keys);
         Assert.Equal(string.Empty, model.Label);
 
@@ -81,7 +81,7 @@ public sealed class GuestKeysViewModelTests
     [Fact]
     public async Task APublicAddressOfTheServer_StandsInTheInvitationAndTheLink()
     {
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")], "public.example:443"));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, false, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")], "public.example:443", "app"));
         model.Label = "Friend";
         model.Email = "guest@example.com";
 
@@ -89,7 +89,7 @@ public sealed class GuestKeysViewModelTests
         await WaitFor(() => model.HasInvitation);
 
         Assert.Equal("arguest://public.example:443/ar1.id.secret", model.Invitation);
-        Assert.Equal("https://public.example/#ar1.id.secret", model.Link);
+        Assert.Equal("https://public.example/app#ar1.id.secret", model.Link);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class GuestKeysViewModelTests
     {
         string warning = "Guests of this workspace can run commands as the user the server runs as, with access to the whole machine, and use the server's AI account. Confirm to create the key anyway.";
         connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException(warning));
-        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, true, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")], null));
+        connection.Setup(x => x.CreateGuestKey(workspaceId, "Friend", "guest@example.com", null, true, It.IsAny<CancellationToken>())).ReturnsAsync(("ar1.id.secret", [Key("Friend")], null, "app"));
         model.Label = "Friend";
         model.Email = "guest@example.com";
 

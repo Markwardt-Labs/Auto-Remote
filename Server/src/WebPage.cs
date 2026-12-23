@@ -22,19 +22,29 @@ internal sealed class WebPage : IWebPage
 
     private readonly string background = "#1E1E1E";
 
+    // A notification of a workspace goes to a window that can show it, which is the whole app or one opened at the workspace's link.
     private readonly string worker = """
         self.addEventListener("notificationclick", event => {
           event.notification.close();
+          const link = event.notification.data?.link;
           event.waitUntil(self.clients.matchAll({ type: "window" }).then(windows => {
-            if (windows.length === 0) {
-              return self.clients.openWindow("/");
+            const shown = windows.find(window => {
+              const first = new URL(window.url).pathname.split("/")[1];
+              return !link || first === "" || first === "index.html" || first === link;
+            });
+
+            if (!shown) {
+              return self.clients.openWindow(link ? `/${link}` : "/");
             }
 
-            windows[0].postMessage(event.notification.data);
-            return windows[0].focus();
+            shown.postMessage(event.notification.data);
+            return shown.focus();
           }));
         });
         """;
+
+    // A page opened at a workspace link: the link name, then whatever of the workspace the rest names.
+    private readonly Regex workspacePath = new("^/(?<link>[a-z0-9-]{1,64})(?<rest>/.*)?$", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WebPage" /> class.
@@ -54,13 +64,30 @@ internal sealed class WebPage : IWebPage
             return (Build("405 Method Not Allowed", [("Allow", "GET, HEAD")], []), "405 Method Not Allowed");
         }
 
-        if (!assets.Value.TryGetValue(request.Path == "/index.html" ? "/" : request.Path, out Asset? asset))
+        string name = request.Path;
+
+        if (request.Path is "/index.html")
         {
-            return (Build("404 Not Found", [], []), "404 Not Found");
+            name = "/";
+        }
+
+        if (!assets.Value.TryGetValue(name, out Asset? asset))
+        {
+            Match match = workspacePath.Match(request.Path);
+
+            if (!match.Success)
+            {
+                return (Build("404 Not Found", [], []), "404 Not Found");
+            }
+
+            // A home screen icon of a workspace link opens that link again, which takes a manifest of its own.
+            bool isManifest = match.Groups["rest"].Value == "/manifest.webmanifest";
+            asset = isManifest ? Manifest(match.Groups["link"].Value) : assets.Value["/"];
+            name = isManifest ? "/manifest.webmanifest" : "/";
         }
 
         List<(string Name, string Value)> headers = [("Cache-Control", "no-cache"), ("ETag", asset.Tag), ("Vary", "Accept-Encoding")];
-        string name = request.Path is "/" or "/index.html" ? "the web client" : request.Path;
+        name = name == "/" ? "the web client" : request.Path;
 
         if (request.Headers.TryGetValue("If-None-Match", out string? known) && known == asset.Tag)
         {
@@ -110,11 +137,23 @@ internal sealed class WebPage : IWebPage
             <link rel="apple-touch-icon" href="/icon.png">
             """;
         string page = Encoding.UTF8.GetString(Resource("web/index.html")).Replace(marker, head, StringComparison.Ordinal);
+
+        return new()
+        {
+            ["/"] = Text("text/html; charset=utf-8", page),
+            ["/manifest.webmanifest"] = Manifest(null),
+            ["/sw.js"] = Text("text/javascript; charset=utf-8", worker),
+            ["/icon.png"] = Create("image/png", Resource("web/icon.png"), false)
+        };
+    }
+
+    private Asset Manifest(string? link)
+    {
         JsonObject manifest = new()
         {
-            ["name"] = "Auto Remote",
-            ["short_name"] = "Auto Remote",
-            ["start_url"] = "/",
+            ["name"] = link is null ? "Auto Remote" : $"Auto Remote: {link}",
+            ["short_name"] = link ?? "Auto Remote",
+            ["start_url"] = $"/{link}",
             ["scope"] = "/",
             ["display"] = "standalone",
             ["background_color"] = background,
@@ -122,13 +161,7 @@ internal sealed class WebPage : IWebPage
             ["icons"] = new JsonArray(new JsonObject { ["src"] = "/icon.png", ["sizes"] = "192x192", ["type"] = "image/png" })
         };
 
-        return new()
-        {
-            ["/"] = Text("text/html; charset=utf-8", page),
-            ["/manifest.webmanifest"] = Text("application/manifest+json", manifest.ToJsonString()),
-            ["/sw.js"] = Text("text/javascript; charset=utf-8", worker),
-            ["/icon.png"] = Create("image/png", Resource("web/icon.png"), false)
-        };
+        return Text("application/manifest+json", manifest.ToJsonString());
     }
 
     private Asset Text(string type, string text) => Create(type, Encoding.UTF8.GetBytes(text), true);

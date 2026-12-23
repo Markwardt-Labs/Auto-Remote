@@ -49,6 +49,13 @@ internal interface IChangeBoard
     Task SetPublic(Guid workspaceId, bool enabled, CancellationToken cancellation);
 
     /// <summary>
+    /// Tells whether anyone who has the link may open the tracker of a workspace.
+    /// </summary>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <returns><see langword="true" /> while public access is on.</returns>
+    bool IsPublic(Guid workspaceId);
+
+    /// <summary>
     /// Ends the public access of a workspace that is no longer tracked in managed mode.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
@@ -482,7 +489,7 @@ internal sealed class ChangeBoard : IChangeBoard
             summaries.Add(await Summarize(change, cancellation));
         }
 
-        return new TrackerBoard { Name = main.Name, Changes = summaries, IsPublic = isPublic };
+        return new TrackerBoard { Name = main.Name, LinkName = main.LinkName, Changes = summaries, IsPublic = isPublic };
     }
 
     /// <inheritdoc />
@@ -938,7 +945,8 @@ internal sealed class ChangeBoard : IChangeBoard
         Drop(drops);
     }
 
-    private bool IsPublic(Guid workspaceId)
+    /// <inheritdoc />
+    public bool IsPublic(Guid workspaceId)
     {
         lock (gate)
         {
@@ -1039,7 +1047,7 @@ internal sealed class ChangeBoard : IChangeBoard
 
         lock (gate)
         {
-            return new ChangeSummary { Id = change.Id, Title = side?.Title ?? change.Title, Status = status, Reporter = Present(change.Reporter), CreatedAt = change.CreatedAt, Comments = change.Comments.Count, IsComplete = side?.IsComplete == true };
+            return new ChangeSummary { Id = change.Id, SessionId = side is null ? null : change.SessionId, Title = side?.Title ?? change.Title, Status = status, Reporter = Present(change.Reporter), CreatedAt = change.CreatedAt, Comments = change.Comments.Count, IsComplete = side?.IsComplete == true };
         }
     }
 

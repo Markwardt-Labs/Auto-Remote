@@ -57,7 +57,7 @@ public sealed class GuestFullModeEndToEndTests : IAsyncLifetime
         CancellationToken none = CancellationToken.None;
         (WorkspaceInfo workspace, string folder) = await Project("shared");
         (WorkspaceInfo other, _) = await Project("private");
-        (string secret, _, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
+        (string secret, _, _, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
         await using IServerConnection guest = await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, none);
         int listChanges = 0;
         guest.EventReceived += heard =>
@@ -100,7 +100,7 @@ public sealed class GuestFullModeEndToEndTests : IAsyncLifetime
     {
         CancellationToken none = CancellationToken.None;
         (WorkspaceInfo workspace, _) = await Project("shared");
-        (string secret, _, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
+        (string secret, _, _, _) = await server.Connection.CreateGuestKey(workspace.Id, "Ada", "ada@example.com", null, true, none);
         await using IServerConnection guest = await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, none);
 
         Assert.True((await guest.GetGitStatus(workspace.Id, none)).HasIdentity);

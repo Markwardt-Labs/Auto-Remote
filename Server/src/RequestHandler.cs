@@ -59,7 +59,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     ];
 
     // What only a workspace itself takes, which a side session is not.
-    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate];
+    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.SetLinkName];
 
     // A side session shares the main repository, where these would change branches, tags or remotes of the main workspace, or push the session's branch.
     private readonly HashSet<RemoteCommand> refusedInSideSessions =
@@ -505,7 +505,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             case RemoteCommand.GetSessionDiff:
                 return new RemoteResponse { Id = 0, GitDiff = await sideSessions.Diff(RequireWorkspace(request), Require(request.Path, "path"), cancellation) };
             case RemoteCommand.ListWorkspaces:
-                return new RemoteResponse { Id = 0, Catalog = await Catalog(cancellation) };
+                return new RemoteResponse { Id = 0, Catalog = await Catalog(cancellation), PublicAddress = admitted.ContainsKey(owner) ? null : publicAddress };
             case RemoteCommand.CreateWorkspace:
                 return new RemoteResponse { Id = 0, Workspace = await CreateWorkspace(Require(request.Path, "path"), request, cancellation) };
             case RemoteCommand.RenameWorkspace:
@@ -525,6 +525,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 WorkspaceInfo moved = await workspaces.MoveToFolder(RequireWorkspace(request), Require(request.Path, "path"), cancellation);
                 await FollowMove(RequireWorkspace(request), cancellation);
                 return new RemoteResponse { Id = 0, Workspace = moved };
+            case RemoteCommand.SetLinkName:
+                return new RemoteResponse { Id = 0, Workspace = await workspaces.SetLinkName(RequireWorkspace(request), Require(request.Name, "name"), cancellation) };
             case RemoteCommand.StartLoop:
                 // A commit that follows work ends by itself, so a loop can be started while it is made.
                 if (!followUps.IsCommitting(RequireWorkspace(request)))
@@ -1648,7 +1650,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
 
         (GuestKeyInfo _, string secret) = await store.Create(shared, Require(request.Name, "name"), Require(request.Email, "email"), expires, cancellation, level, inviter?.KeyId);
-        return Keys(request, owner, secret);
+        return Keys(request, owner, secret) with { LinkName = (await workspaces.Get(shared, cancellation)).LinkName };
     }
 
     private async Task SetKeyLevel(RemoteRequest request, object owner, CancellationToken cancellation)

@@ -36,6 +36,11 @@ internal enum HandshakeOutcome
     NotPublic,
 
     /// <summary>
+    /// The client asked whether a link name is open to the public, and was told, without being let in.
+    /// </summary>
+    Asked,
+
+    /// <summary>
     /// No complete handshake line arrived in time.
     /// </summary>
     TimedOut,

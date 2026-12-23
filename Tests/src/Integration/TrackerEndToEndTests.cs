@@ -86,11 +86,12 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
 
     private Task<TrackerClient> Owner() => Join(new HandshakeRequest { AccessKey = "secret" });
 
-    private Task<TrackerClient> Visitor(Guid workspace, string name = "Sam") => Join(new HandshakeRequest { AccessKey = string.Empty, PublicWorkspace = workspace, Name = name, Visitor = $"{name}-0123456789abcdef" });
+    private Task<TrackerClient> Visitor(WorkspaceInfo workspace, string name = "Sam") => Join(new HandshakeRequest { AccessKey = string.Empty, Link = workspace.LinkName, Name = name, Visitor = $"{name}-0123456789abcdef" });
 
     private async Task<(TrackerClient Client, GuestKeyInfo Key)> Holder(TrackerClient owner, Guid workspace, string name, GuestLevel level)
     {
         RemoteResponse made = await owner.Ok(RemoteCommand.CreateGuestKey, workspace, request => request with { Name = name, Email = $"{name}@example.com", Level = level, Force = true });
+        Assert.NotNull(made.LinkName);
         GuestKeyInfo key = made.GuestKeys!.Single(entry => entry.Label == name);
         return (await Join(new HandshakeRequest { AccessKey = string.Empty, GuestKey = made.GuestKey }), key);
     }
@@ -116,9 +117,9 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     {
         (WorkspaceInfo workspace, string folder) = await Project();
         TrackerClient owner = await Owner();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Visitor(workspace.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Visitor(workspace));
         Assert.True((await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true })).Board!.IsPublic);
-        TrackerClient visitor = await Visitor(workspace.Id);
+        TrackerClient visitor = await Visitor(workspace);
         Assert.True(visitor.Identity!.IsPublic);
         Assert.Equal(GuestLevel.Reporter, visitor.Identity.Level);
 
@@ -143,6 +144,8 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
 
         Assert.Empty(ready.Prompts);
         Assert.NotNull(ready.SessionId);
+        TrackerBoard listed = (await developer.Ok(RemoteCommand.ListChanges, workspace.Id, request => request)).Board!;
+        Assert.Equal((workspace.LinkName, ready.SessionId), (listed.LinkName, Assert.Single(listed.Changes).SessionId));
         Assert.Equal("add a greeting file", ready.Work[0].Text);
         Assert.Equal("Dev", ready.Work[0].Sender);
         Assert.Contains(ready.Work, entry => entry.Role == MessageRole.Assistant && entry.Text == "Done: add a greeting file");
@@ -156,6 +159,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
 
         Assert.True(File.Exists(Path.Combine(folder, "greeting.txt")));
         Assert.Null(done.SessionId);
+        Assert.Null(done.Summary.SessionId);
         Assert.Equal("add a greeting file", done.Work[0].Text);
         Assert.Contains(done.Work, entry => entry.Role == MessageRole.Assistant);
         await developer.Refused(RemoteCommand.AddPreparedPrompt, workspace.Id, request => request with { ChangeId = reported.Summary.Id }, "merged");
@@ -207,7 +211,7 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, _) = await Project();
         TrackerClient owner = await Owner();
         await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true });
-        TrackerClient visitor = await Visitor(workspace.Id);
+        TrackerClient visitor = await Visitor(workspace);
         (TrackerClient reporter, GuestKeyInfo key) = await Holder(owner, workspace.Id, "Rae", GuestLevel.Reporter);
         ChangeDetail change = (await owner.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Discuss", Text = "plan" })).Change!;
         Func<RemoteRequest, RemoteRequest> about = request => request with { ChangeId = change.Summary.Id };
@@ -273,10 +277,10 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
         Assert.Equal(settings.IsSandboxed, saved.Settings.IsSandboxed);
 
         await owner.Ok(RemoteCommand.SetPublicAccess, workspace.Id, request => request with { Enabled = true });
-        TrackerClient visitor = await Visitor(workspace.Id);
+        TrackerClient visitor = await Visitor(workspace);
         await Connection.SetTracking(workspace.Id, TrackingMode.Full, CancellationToken.None);
         await visitor.Closed();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Visitor(workspace.Id, "Kim"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Visitor(workspace, "Kim"));
     }
 
     private sealed class TrackerClient : IDisposable

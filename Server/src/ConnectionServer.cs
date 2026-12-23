@@ -111,6 +111,7 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                     HandshakeOutcome.Guest => $"Accepted guest {remote}",
                     HandshakeOutcome.Public => $"Accepted {remote} through public access",
                     HandshakeOutcome.NotPublic => $"Refused {remote}: public access not given",
+                    HandshakeOutcome.Asked => $"Told {remote} how a workspace link is opened",
                     HandshakeOutcome.WrongKey => $"Refused {remote}: wrong key",
                     HandshakeOutcome.Throttled => $"Refused {remote}: too many wrong keys from its address, connection closed without a reply",
                     HandshakeOutcome.TimedOut => $"Refused {remote}: no handshake line within {timeout.TotalSeconds:0} seconds, connection closed without a reply",

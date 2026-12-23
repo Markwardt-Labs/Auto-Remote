@@ -24,4 +24,9 @@ public sealed record HandshakeResponse
     /// Gets why the connection was refused, when there is more to say than that the key is wrong.
     /// </summary>
     public string? Reason { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace asked about by its link name is open to the public; sent only when it is, to a client that asked without giving a name.
+    /// </summary>
+    public bool? IsPublic { get; init; }
 }

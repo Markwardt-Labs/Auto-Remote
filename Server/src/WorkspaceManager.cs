@@ -59,6 +59,24 @@ internal interface IWorkspaceManager
     Task<WorkspaceInfo> Rename(Guid id, string name, CancellationToken cancellation);
 
     /// <summary>
+    /// Finds the workspace that is opened by a link name.
+    /// </summary>
+    /// <param name="linkName">The name.</param>
+    /// <param name="cancellation">Cancels the search.</param>
+    /// <returns>The identifier of the workspace, or <see langword="null" /> when none has the name.</returns>
+    Task<Guid?> FindLink(string linkName, CancellationToken cancellation);
+
+    /// <summary>
+    /// Changes the name a workspace is opened by, which ends every link that has the old one.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="linkName">The new name.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>The workspace as it is now.</returns>
+    /// <exception cref="RequestException">The name is not one a link takes, another workspace has it, or the workspace is a side session.</exception>
+    Task<WorkspaceInfo> SetLinkName(Guid id, string linkName, CancellationToken cancellation);
+
+    /// <summary>
     /// Moves a workspace to another folder: tells the AI session that the workspace is there now, which is what tracks its place. No file is moved, so the folder must already exist.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -332,6 +350,8 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 {
     private readonly SemaphoreSlim gate = new(1, 1);
 
+    private readonly LinkNames linkNames = new();
+
     private readonly List<WorkspaceInfo> workspaces = [];
 
     private readonly List<WorkspaceGroup> groups = [];
@@ -429,7 +449,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 }
                 else if (stored.SessionId is { } sessionId && sessions.TryGetValue(sessionId, out PromptSessionInfo? info) && info.WorkspacePath is { } folder)
                 {
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, LinkName = stored.LinkName, Folder = folder, Service = ServiceOf(info.Provider), SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsSandboxed = stored.IsSandboxed, Tracking = stored.Tracking, AutoMerge = stored.AutoMerge, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
 
                     if (stored.Isolation is { } isolated)
                     {
@@ -448,6 +468,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             }
 
             KeepOrphansAway(entries);
+            changed = NameLinks() || changed;
             ReadOwners();
             Order();
 
@@ -529,7 +550,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             }
 
             string sessionId = await host.CreateSession(full, service, apiKey, cancellation);
-            WorkspaceInfo created = new() { Id = Guid.NewGuid(), Folder = full, Service = service, SessionId = sessionId, GroupId = groupId, LastUpdated = await Loaded(sessionId, cancellation), ShowWork = host.Get().NewWorkspaces.ShowWork, IsSandboxed = host.Get().NewWorkspaces.IsSandboxed, Tracking = host.Get().NewWorkspaces.Tracking };
+            WorkspaceInfo created = new() { Id = Guid.NewGuid(), LinkName = linkNames.Suggest(full, TakenLinks(null)), Folder = full, Service = service, SessionId = sessionId, GroupId = groupId, LastUpdated = await Loaded(sessionId, cancellation), ShowWork = host.Get().NewWorkspaces.ShowWork, IsSandboxed = host.Get().NewWorkspaces.IsSandboxed, Tracking = host.Get().NewWorkspaces.Tracking };
             workspaces.Add(created);
 
             try
@@ -544,6 +565,48 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             }
 
             return created;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<Guid?> FindLink(string linkName, CancellationToken cancellation)
+    {
+        using (await Lock(cancellation))
+        {
+            return workspaces.FirstOrDefault(workspace => workspace.LinkName == linkName)?.Id;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetLinkName(Guid id, string linkName, CancellationToken cancellation)
+    {
+        string name = linkName.Trim();
+
+        if (!linkNames.IsValid(name))
+        {
+            throw new RequestException("A link name is lowercase letters, digits and hyphens, at most 64 of them.");
+        }
+
+        using (await Lock(cancellation))
+        {
+            WorkspaceInfo workspace = Find(id);
+
+            if (sides.ContainsKey(id))
+            {
+                throw new RequestException("A side session has no link name.");
+            }
+
+            if (workspace.LinkName == name)
+            {
+                return workspace;
+            }
+
+            if (TakenLinks(id).Contains(name))
+            {
+                throw new RequestException("Another workspace has this link name.");
+            }
+
+            return await Replace(workspace with { LinkName = name }, cancellation);
         }
     }
 
@@ -1050,6 +1113,28 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
         }
     }
 
+    // Workspaces that cannot be listed for now keep their names, so no other takes them meanwhile.
+    private HashSet<string> TakenLinks(Guid? except) => [.. workspaces.Where(workspace => workspace.Id != except).Select(workspace => workspace.LinkName).Concat(unresolved.Where(stored => stored.Id != except).Select(stored => stored.LinkName)).OfType<string>()];
+
+    private bool NameLinks()
+    {
+        HashSet<string> taken = TakenLinks(null);
+        bool named = false;
+
+        for (int index = 0; index < workspaces.Count; index++)
+        {
+            if (workspaces[index].LinkName is null && !sides.ContainsKey(workspaces[index].Id))
+            {
+                string name = linkNames.Suggest(workspaces[index].Folder, taken);
+                taken.Add(name);
+                workspaces[index] = workspaces[index] with { LinkName = name };
+                named = true;
+            }
+        }
+
+        return named;
+    }
+
     // Side sessions of the workspace itself are removed with it.
     private void RequireUnshared(WorkspaceInfo workspace)
     {
@@ -1153,7 +1238,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
         ReadOwners();
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), LinkName = workspace.LinkName, SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

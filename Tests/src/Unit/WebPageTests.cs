@@ -31,7 +31,7 @@ public sealed class WebPageTests
     [Fact]
     public void EveryResponse_ForbidsFramingByOtherSites()
     {
-        foreach (string head in new[] { Get("/").Head, Get("/missing").Head, Get("/", "POST").Head })
+        foreach (string head in new[] { Get("/").Head, Get("/missing.txt").Head, Get("/", "POST").Head })
         {
             Assert.Contains("X-Frame-Options: DENY\r\n", head);
             Assert.Contains("Content-Security-Policy: frame-ancestors 'none'\r\n", head);
@@ -86,7 +86,34 @@ public sealed class WebPageTests
     }
 
     [Theory]
+    [InlineData("/my-app")]
+    [InlineData("/my-app/")]
+    [InlineData("/app-2/changes")]
+    [InlineData("/app/changes/3f8a2c1e9b474d0aa5e27c6b1f0d8e93")]
+    [InlineData("/app/files/src/Program.cs")]
+    [InlineData("/app/changes/3f8a2c1e9b474d0aa5e27c6b1f0d8e93/files/a%20folder/read.me")]
+    public void AWorkspaceLink_IsTheWebClient(string path)
+    {
+        (string head, byte[] body, string description) = Get(path);
+
+        Assert.StartsWith("HTTP/1.1 200 OK\r\n", head);
+        Assert.Equal(Get("/").Body, body);
+        Assert.Equal("sent the web client", description);
+    }
+
+    [Fact]
+    public void AWorkspaceLink_HasAManifestThatStartsThere()
+    {
+        (string head, byte[] body, _) = Get("/my-app/manifest.webmanifest");
+
+        Assert.Contains("Content-Type: application/manifest+json\r\n", head);
+        Assert.Contains("\"start_url\":\"/my-app\"", Encoding.UTF8.GetString(body));
+        Assert.Contains("\"start_url\":\"/\"", Encoding.UTF8.GetString(Get("/manifest.webmanifest").Body));
+    }
+
+    [Theory]
     [InlineData("/favicon.ico", "GET", "404 Not Found")]
+    [InlineData("/My-App", "GET", "404 Not Found")]
     [InlineData("/../config.json", "GET", "404 Not Found")]
     [InlineData("/", "POST", "405 Method Not Allowed")]
     public void AnythingElse_IsRefused(string path, string method, string status) => Assert.StartsWith($"HTTP/1.1 {status}\r\n", Get(path, method).Head);

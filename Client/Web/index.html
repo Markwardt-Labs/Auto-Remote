@@ -58,8 +58,6 @@ body { background: var(--background); color: var(--text); font: 15px/1.4 system-
 .guest-key { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; overflow-wrap: anywhere; }
 .guest-key .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .sender { font-size: 11px; font-weight: 600; color: var(--muted); }
-.shared-row { display: flex; gap: 6px; margin-bottom: 6px; }
-.shared-row .open { flex: 1; display: flex; justify-content: space-between; text-align: left; }
 .offline-screen .drawer { position: static; width: min(340px, 100%); flex: none; border-right: 1px solid var(--border); }
 .drawer-head .switcher { flex: 1; min-width: 0; margin-right: 8px; }
 .drawer-head .server-switcher { font-size: 18px; }
@@ -105,9 +103,12 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
 .topbar .title { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; white-space: nowrap; overflow: hidden; }
 .topbar .tools { display: flex; width: 144px; justify-content: flex-end; }
 .topbar .gear, .topbar .usage { width: 48px; font-size: 20px; padding: 8px 0; display: flex; align-items: center; justify-content: center; }
+/* At a workspace link it stands where the menu button does, as wide as the tools across from it. */
+.topbar .sign-out { width: 144px; text-align: left; white-space: nowrap; font-size: 14px; }
 @media (max-width: 600px) {
   .topbar .menu { margin-right: 48px; }
   .topbar .tools { width: 96px; }
+  .topbar .sign-out { width: 96px; }
 }
 /* The usage icon stays white and its backing says the pace when it is over, in shades dark enough for white and apart from the blue of a working top bar. */
 .topbar .usage { position: relative; color: #FFFFFF; }
@@ -741,7 +742,7 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .phone .tracker.open .tracker-main { display: flex; }
 .phone .change-head .back { display: block; }
 .phone .topbar.switching .menu { margin-right: 0; }
-.phone .topbar.switching .tools { width: auto; }
+.phone .topbar.switching .tools, .phone .topbar.switching .sign-out { width: auto; }
 /* Safari zooms the page in on a box with smaller text than this. */
 @supports (-webkit-touch-callout: none) {
   .phone input, .phone textarea, .phone select, .phone .composer .line-box { font-size: 16px; }
@@ -755,6 +756,7 @@ button.res-line:focus-visible { outline-offset: 4px; }
 
 const storageKey = "autoRemote.connection";
 const serversKey = "autoRemote.servers";
+const linksKey = "autoRemote.links";
 // The version of the server that serves this page, or null for a copy served some other way or opened from disk.
 const servedBy = document.querySelector('meta[name="autoremote-server"]')?.content ?? null;
 const unbracketed = host => host.replace(/^\[|\]$/g, "");
@@ -765,7 +767,55 @@ const isServing = saved => !!servingServer && unbracketed(saved.host) === servin
 const phone = matchMedia("(hover: none) and (pointer: coarse)").matches;
 document.documentElement.classList.toggle("phone", phone);
 
-// A guest link carries its key after the #, which is taken out of the address bar at once.
+// A workspace link is the address of the page followed by the link name of a workspace, and then a change and a file of it where one is meant.
+const linkPattern = /^[a-z0-9-]{1,64}$/;
+
+function decoded(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch (exception) {
+    return part;
+  }
+}
+
+function readRoute(path) {
+  const parts = path.split("/").slice(1);
+  const link = parts.shift() ?? "";
+
+  if (!linkPattern.test(link)) {
+    return null;
+  }
+
+  const route = { link, changes: false, change: null, file: null };
+
+  if (parts[0] === "changes") {
+    parts.shift();
+    route.changes = true;
+
+    if (/^[0-9a-f]{32}$/.test(parts[0] ?? "")) {
+      route.change = parts.shift().replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+    }
+  }
+
+  if (parts[0] === "files") {
+    route.file = parts.slice(1).filter(part => part !== "").map(decoded).join("/") || null;
+  }
+
+  return route;
+}
+
+function routePath({ link, changes, change, file }) {
+  const under = change ? `/changes/${change.replaceAll("-", "")}` : changes ? "/changes" : "";
+  return `/${link}${under}${file ? `/files/${file.split("/").map(encodeURIComponent).join("/")}` : ""}`;
+}
+
+// The line a link ends with, such as #L120.
+const lineOf = hash => Number(/^#L([1-9]\d*)$/.exec(hash)?.[1]) || null;
+
+// The workspace link this page was opened at, or null for the whole app.
+const linkedRoute = servingServer ? readRoute(location.pathname) : null;
+
+// A guest link carries its key after the #, which is taken out of the address bar at once. It only counts at a workspace link.
 function takeLinkedKey() {
   if (!servingServer || !location.hash.startsWith("#ar1.")) {
     return null;
@@ -773,19 +823,7 @@ function takeLinkedKey() {
 
   const key = location.hash.slice(1);
   history.replaceState(null, "", location.pathname + location.search);
-  return key;
-}
-
-// A public link names its workspace after the #, which likewise is taken out of the address bar.
-function takeLinkedPublic() {
-  const match = servingServer && /^#public=([0-9a-fA-F-]{32,36})$/.exec(location.hash);
-
-  if (!match) {
-    return null;
-  }
-
-  history.replaceState(null, "", location.pathname + location.search);
-  return match[1].toLowerCase();
+  return linkedRoute ? key : null;
 }
 
 const numberedKey = "autoRemote.numbered.";
@@ -1216,7 +1254,8 @@ function notify(home, workspaceId, title, tag) {
       return note;
     } catch (exception) {
       // Phone browsers only show notifications through a service worker, which the served page has.
-      const data = { server: home.app.saved.id, workspace: workspaceId };
+      const link = isServing(home.app.saved) ? home.known(home.mainOf(workspaceId))?.linkName : undefined;
+      const data = { server: home.app.saved.id, workspace: workspaceId, link };
       navigator.serviceWorker?.ready.then(worker => worker.showNotification(text, tag ? { tag, data } : { data })).catch(() => {});
       return tag ? { close: () => navigator.serviceWorker?.ready.then(worker => worker.getNotifications({ tag })).then(shown => shown.forEach(note => note.close())).catch(() => {}) } : null;
     }
@@ -2149,7 +2188,9 @@ class Connection {
       socket.onopen = () => {
         opened = true;
         log(`WebSocket and TLS established with ${url}`);
-        socket.send(JSON.stringify(settings.publicWorkspace ? { accessKey: "", publicWorkspace: settings.publicWorkspace, name: settings.visitorName, visitor: visitorSecret() } : settings.guestKey ? { accessKey: "", guestKey: settings.guestKey } : { accessKey: settings.accessKey }));
+        // With no key at all it asks only whether the workspace of the link is open to the public.
+        const hello = settings.guestKey ? { accessKey: "", guestKey: settings.guestKey, link: settings.link } : settings.accessKey ? { accessKey: settings.accessKey } : { accessKey: "", link: settings.link, ...settings.visitorName ? { name: settings.visitorName, visitor: visitorSecret() } : {} };
+        socket.send(JSON.stringify(hello));
       };
       socket.onerror = () => finish(reject, new Error(`Could not connect to ${url}. If the server uses a self-signed certificate, open https://${url.slice(6)} once and accept it.`));
       socket.onclose = () => finish(reject, new Error(`The server at ${url} closed the connection.`));
@@ -2170,8 +2211,9 @@ class Connection {
         } else {
           socket.onclose = null;
           socket.close();
-          const refusal = new Error(reply?.reason ?? (settings.guestKey ? "The server refused the guest key." : settings.publicWorkspace ? "The server refused public access." : "The server refused the access key."));
+          const refusal = new Error(reply?.reason ?? (settings.guestKey ? "The server refused the guest key." : settings.visitorName ? "The server refused public access." : "The server refused the access key."));
           refusal.refused = true;
+          refusal.isPublic = reply?.isPublic === true;
           finish(reject, refusal);
         }
       };
@@ -2255,7 +2297,8 @@ class Connection {
     this.socket.close();
   }
 
-  listWorkspaces() { return this.request("ListWorkspaces").then(r => r.catalog); }
+  listWorkspaces() { return this.request("ListWorkspaces").then(r => { this.publicAddress = r.publicAddress ?? null; return r.catalog; }); }
+  setLinkName(workspaceId, name) { return this.request("SetLinkName", { workspaceId, name }).then(r => r.workspace); }
   stopWorkspace(workspaceId) { return this.request("StopWorkspace", { workspaceId }); }
   getWorkspaceState(workspaceId) { return this.request("GetWorkspaceState", { workspaceId }).then(r => r.state); }
   getScripts(workspaceId) { return this.request("GetScripts", { workspaceId }).then(r => r.scripts); }
@@ -3685,6 +3728,8 @@ class WorkspaceView {
     this.previewAgain = false;
     this.previewRequest = 0;
     this.preview = null;
+    this.linkedFolder = null;
+    this.linkedLine = null;
     this.tokens = [];
     this.find = { open: false, query: "", matchCase: false, wholeWord: false, starts: [], current: -1 };
     this.wrap = false;
@@ -4054,7 +4099,9 @@ class WorkspaceView {
         this.ownPrompts.element));
     this.renameButton = h("button", { onclick: () => this.home.beginRename() }, "Rename Workspace");
     this.relocateButton = h("button", { onclick: () => this.home.beginRelocate() }, "Move Workspace to Folder");
+    this.linkPanel = this.connection.guest ? null : new LinkNamePanel(this.connection, this.info.id);
     const workspaceSection = settingsGroup("Workspace",
+      this.linkPanel?.section,
       h("div", { class: "actions-row" },
         this.renameButton,
         this.relocateButton,
@@ -4338,6 +4385,7 @@ class WorkspaceView {
 
   // Takes what the server knows about the side session now.
   updateSide(info) {
+    this.linkPanel?.show(info.linkName);
     this.sideInfo = info.side ?? null;
     this.setTrackingMode(info.tracking ?? "Full");
     this.showChange();
@@ -7456,7 +7504,7 @@ class WorkspaceView {
     const touch = () => matchMedia("(pointer: coarse)").matches;
     const rows = (nodes, depth) => nodes.flatMap(node => [
       h("div", {
-        class: `row${this.statusClass(this.statusOf(node.entry.path, node.entry.isFolder))}${!node.entry.isFolder && node.entry.path === open ? " on" : ""}${script(node) && active.has(node.entry.path) ? " running" : ""}`,
+        class: `row${this.statusClass(this.statusOf(node.entry.path, node.entry.isFolder))}${(node.entry.isFolder ? node.entry.path === this.linkedFolder : node.entry.path === open) ? " on" : ""}${script(node) && active.has(node.entry.path) ? " running" : ""}`,
         style: `padding-left:${8 + depth * 16}px`,
         onclick: () => this.choose(node),
         ondblclick: () => script(node) && !touch() && this.runScript(node.entry.path),
@@ -7468,7 +7516,8 @@ class WorkspaceView {
             return;
           }
 
-          popupMenu(event, [{ label: "Copy Name", action: () => navigator.clipboard?.writeText(node.entry.name) }, { label: "Copy Relative Path", action: () => this.copyPath(node, false) }, { label: "Copy Absolute Path", action: () => this.copyPath(node, true) }]);
+          const address = this.linkTo(node.entry.path);
+          popupMenu(event, [{ label: "Copy Name", action: () => navigator.clipboard?.writeText(node.entry.name) }, { label: "Copy Relative Path", action: () => this.copyPath(node, false) }, { label: "Copy Absolute Path", action: () => this.copyPath(node, true) }, address ? { label: "Copy Link", action: () => navigator.clipboard?.writeText(address) } : null]);
         } },
         h("span", { class: "slot" }, icon(node.entry.isFolder ? "folder" : script(node) ? (/\.task$/i.test(node.entry.name) ? "task" : "script") : "file")),
         h("div", { class: "name" }, node.entry.name)),
@@ -7479,7 +7528,120 @@ class WorkspaceView {
     this.fileList.scrollTop = scroll;
   }
 
+  // The link to a path of this session, which only the main copy and the copy of a change have.
+  linkTo(path) {
+    const main = this.home.known(this.home.mainOf(this.info.id));
+    const change = this.info.side ? this.home.changeOf(this.info.id) : null;
+    return main?.linkName && (!this.info.side || change) ? workspaceUrl(this.connection, { link: main.linkName, change, file: path }) : null;
+  }
+
+  // The file on screen as the address of a link names it, with the line the link had.
+  addressed() {
+    const diff = this.diffState && (!this.diffState.commit || this.diffState.commit === sessionStartCommit) ? this.diffState.path : null;
+    // A phone shows the file only on the tab it was opened from.
+    const file = phone && this.side !== "files" ? null : this.preview?.path ?? diff ?? this.linkedFolder ?? null;
+    return { file, line: file !== null && this.linkedLine?.path === file ? this.linkedLine.line : null };
+  }
+
+  // Opens what a link names: a file, at a line of it, or a folder, which is expanded in the tree. False where there is no such thing.
+  async openLinked(path, line) {
+    if (this.settingsOpen) {
+      await this.toggleSettings();
+
+      if (this.settingsOpen) {
+        return true;
+      }
+    }
+
+    const slash = path.lastIndexOf("/");
+    let entry = null;
+
+    try {
+      const listing = await this.connection.listFiles(this.info.id, slash < 0 ? "" : path.slice(0, slash), true);
+      entry = listing.entries.find(item => item.path === path) ?? null;
+    } catch (exception) {
+    }
+
+    if (!entry) {
+      return false;
+    }
+
+    if (phone) {
+      this.showSide("files");
+    }
+
+    if (entry.isFolder) {
+      return this.expandTo(path);
+    }
+
+    this.linkedLine = line ? { path, line } : null;
+
+    if (!await this.openFile(path)) {
+      return false;
+    }
+
+    this.remember({ path, commit: null, diff: false });
+
+    if (line) {
+      requestAnimationFrame(() => this.scrollToLine(line));
+    }
+
+    return true;
+  }
+
+  async expandTo(path) {
+    const parts = path.split("/");
+
+    if (!this.showHidden && parts.some(part => part.startsWith("."))) {
+      await this.setShowHidden(true);
+    }
+
+    this.closePreview();
+
+    if (!this.files) {
+      await this.loadRoot("", false);
+    }
+
+    let level = this.nodes;
+
+    for (let i = 0; i < parts.length; i++) {
+      const folder = level.find(node => node.entry.isFolder && node.entry.path === parts.slice(0, i + 1).join("/"));
+
+      if (!folder) {
+        return false;
+      }
+
+      if (!folder.loaded) {
+        await this.loadNode(folder);
+      }
+
+      folder.expanded = true;
+      level = folder.children;
+    }
+
+    this.linkedFolder = path;
+    this.renderTree();
+    this.fileList.querySelector(".row.on")?.scrollIntoView({ block: "nearest" });
+    this.home.located();
+    return true;
+  }
+
+  scrollToLine(line) {
+    const row = this.source.querySelector(`.ln[data-n="${line}"]`);
+
+    if (this.wrap && row) {
+      row.scrollIntoView({ block: "center" });
+      return;
+    }
+
+    // Unwrapped, every line is as tall as the next.
+    this.previewCode.scrollTop = parseFloat(getComputedStyle(this.source).lineHeight) * (line - 1) - this.previewCode.clientHeight / 3;
+  }
+
   async choose(node) {
+    this.linkedFolder = null;
+    this.linkedLine = null;
+
     if (node.entry.isFolder) {
       node.expanded = !node.expanded;
       node.loaded = node.expanded && node.loaded;
@@ -7489,6 +7651,7 @@ class WorkspaceView {
       }
 
       this.renderTree();
+      this.home.located();
       return;
     }
 
@@ -7571,8 +7734,9 @@ class WorkspaceView {
     }
   }
 
+  // A link to a line shows the source, which has the lines.
   isMarkdown() {
-    return !this.preview?.image && /\.(md|markdown)$/i.test(this.preview?.path ?? "");
+    return !this.preview?.image && /\.(md|markdown)$/i.test(this.preview?.path ?? "") && this.linkedLine?.path !== this.preview.path;
   }
 
   showsPicture() {
@@ -7605,6 +7769,7 @@ class WorkspaceView {
     }
 
     this.preview = content;
+    this.linkedFolder = null;
     this.previewTitle.textContent = content.truncated ? `${content.path} (first part only)` : content.path;
     const markdown = this.isMarkdown();
     this.diffState = null;
@@ -7639,11 +7804,14 @@ class WorkspaceView {
     this.reveal(other);
 
     this.search(other, other);
+    this.home.located();
   }
 
   closePreview(forget = false) {
     this.preview = null;
     this.diffState = null;
+    this.linkedFolder = null;
+    this.linkedLine = null;
     this.imageViewer.clear();
 
     if (forget) {
@@ -7658,6 +7826,7 @@ class WorkspaceView {
     this.previewPane.hidden = true;
     this.arrange();
     this.renderTree();
+    this.home.located();
   }
 
   setWrap(wrap) {
@@ -8340,6 +8509,7 @@ class WorkspaceView {
 
     if (result.ok) {
       this.showDiff(result.value, path, commit);
+      this.home.located();
 
       if (remember && !quiet) {
         this.remember({ path, commit: commit ?? null, diff: true });
@@ -8422,6 +8592,10 @@ class WorkspaceView {
     this.historyTab.classList.toggle("on", this.side === "history");
     this.filesTab.classList.toggle("on", this.side === "files");
     this.arrange();
+
+    if (phone) {
+      this.home.located();
+    }
 
     if (this.side === "history") {
       this.syncOnce();
@@ -8963,6 +9137,12 @@ class Home {
     this.app = app;
     this.connection = connection;
     this.settingsTab = "General";
+    // At a workspace link the one workspace shows without the list of the others.
+    this.linked = !!app.manager.link;
+    this.linkedId = null;
+    this.viewOverride = null;
+    this.changeIds = new Map();
+    this.readingChanges = false;
     this.resources = new ResourceFeed(() => this.connection, () => this.element?.isConnected === true && (this.drawerOpen || !!(this.active?.settingsOpen && this.active.settingsTabs.selected === "Status")), () => this.showResources());
     this.workspaces = [];
     this.sideSessions = [];
@@ -9029,6 +9209,15 @@ class Home {
         this.finish(event.workspaceId, event.time);
         this.renderDrawer();
         this.lookAtFocused();
+      } else if (event.kind === "TrackerChanged") {
+        // A session that was no change may be one now.
+        for (const [session, change] of [...this.changeIds]) {
+          if (change === null) {
+            this.changeIds.delete(session);
+          }
+        }
+
+        this.located();
       } else if (event.kind === "LoopChanged") {
         this.loopingHeard.set(event.workspaceId, !!event.loop);
         const had = this.looping.has(event.workspaceId);
@@ -9050,7 +9239,8 @@ class Home {
   }
 
   build() {
-    this.menuButton = h("button", { class: "flat menu", title: "Workspaces", onclick: () => this.setDrawer(!this.drawerOpen) }, "☰");
+    this.menuButton = h("button", { class: "flat menu", title: "Workspaces", hidden: this.linked, onclick: () => this.setDrawer(!this.drawerOpen) }, "☰");
+    this.signOutButton = this.linked ? h("button", { class: "flat sign-out", onclick: () => this.app.manager.signOut() }, "Sign Out") : null;
     this.titleText = h("span", { class: "name" }, "Auto Remote");
     this.sideMarker = h("span", { class: "side-marker", hidden: true, title: "A side session" }, icon("session"), "Side");
     this.sessionsButton = h("button", { class: "sessions", title: "Sessions of this workspace", disabled: true, onclick: () => this.toggleSessions() }, this.titleText, this.sideMarker);
@@ -9067,7 +9257,7 @@ class Home {
     const bars = phone ? { box: "2 2 12 12", size: 22, stroke: 1.2 } : { box: "0 0 16 16", size: 18, stroke: 2 };
     this.usageButton.innerHTML = `<svg viewBox="${bars.box}" width="${bars.size}" height="${bars.size}"><path d="M3,13 L3,8 M8,13 L8,3 M13,13 L13,10" stroke="currentColor" stroke-width="${bars.stroke}" stroke-linecap="round" fill="none"/></svg>`;
     this.tools = h("div", { class: "tools", hidden: true }, this.viewSwitch.element, this.usageButton, this.gearButton);
-    this.topbar = h("div", { class: "topbar" }, this.menuButton, this.title, this.tools);
+    this.topbar = h("div", { class: "topbar" }, this.menuButton, this.signOutButton, this.title, this.tools);
     this.content = h("div", { class: "content" });
     this.usageCard = h("div", { class: "usage-card" });
     this.usageWrap = h("div", { class: "usage-wrap", hidden: true, onclick: event => event.target === this.usageWrap && this.toggleUsage(false) }, this.usageCard);
@@ -9234,10 +9424,11 @@ class Home {
 
   // A workspace tracked in managed mode shows its changes, unless the normal view was chosen.
   showsTracker(workspace) {
-    return !!workspace && (this.known(workspace.id) ?? workspace).tracking === "Managed" && this.app.view !== "normal";
+    return !!workspace && (this.known(workspace.id) ?? workspace).tracking === "Managed" && (this.viewOverride ?? this.app.view) !== "normal";
   }
 
   switchView(view) {
+    this.viewOverride = null;
     this.app.view = view;
 
     if (view === "changes") {
@@ -9253,7 +9444,7 @@ class Home {
     let tracker = this.trackers.get(workspace.id);
 
     if (!tracker) {
-      tracker = new TrackerView(this.connection, workspace.id, this.connection.guest);
+      tracker = new TrackerView(this.connection, workspace.id, this.connection.guest, undefined, () => this.located());
       this.trackers.set(workspace.id, tracker);
       this.content.append(tracker.element);
     }
@@ -9276,7 +9467,7 @@ class Home {
     const managed = !!main && main.tracking === "Managed";
     this.tracked = this.showsTracker(main) ? this.showTracker(main) : null;
     this.viewSwitch.element.hidden = !managed;
-    this.viewSwitch.set(this.app.view);
+    this.viewSwitch.set(this.viewOverride ?? this.app.view);
     this.topbar.classList.toggle("switching", managed);
     this.gearButton.hidden = this.tracked ? !this.tracked.mayEditSettings : !!this.connection.guest;
     this.activeId = this.tracked ? null : info?.id ?? null;
@@ -9288,6 +9479,7 @@ class Home {
 
     if (!info || this.tracked) {
       this.resources.sync();
+      this.located();
       return;
     }
 
@@ -9303,6 +9495,164 @@ class Home {
     this.updateLoop(view);
     this.updateLimit(view);
     this.updateNotify(view);
+
+    // Read ahead, for the links of the files of a change.
+    if (info.side) {
+      this.changeOf(info.id);
+    }
+
+    this.located();
+  }
+
+  located() {
+    this.app.manager.locate();
+  }
+
+  // The change a side session is the copy of: null for one that is none, and undefined while that is being read.
+  changeOf(session) {
+    const workspace = this.mainOf(session);
+
+    if (this.known(workspace)?.tracking !== "Managed") {
+      return null;
+    }
+
+    const change = this.changeIds.get(session);
+
+    if (change === undefined) {
+      this.readChanges(workspace, session);
+    }
+
+    return change;
+  }
+
+  async readChanges(workspaceId, session) {
+    if (this.readingChanges) {
+      return;
+    }
+
+    this.readingChanges = true;
+
+    try {
+      await this.listChangeIds(workspaceId);
+    } catch (exception) {
+    }
+
+    if (!this.changeIds.has(session)) {
+      this.changeIds.set(session, null);
+    }
+
+    this.readingChanges = false;
+    this.located();
+  }
+
+  async listChangeIds(workspaceId) {
+    const board = await this.connection.listChanges(workspaceId);
+
+    for (const change of board.changes.filter(item => item.sessionId)) {
+      this.changeIds.set(change.sessionId, change.id);
+    }
+
+    return board;
+  }
+
+  // What is on screen as the address of a link names it, or null while that cannot be told yet.
+  place() {
+    const workspace = this.selected ? this.known(this.selected.id) : null;
+
+    if (!workspace?.linkName) {
+      return null;
+    }
+
+    const link = workspace.linkName;
+
+    if (this.tracked) {
+      return { link, changes: true, change: this.tracked.page instanceof ChangePage ? this.tracked.openId : null };
+    }
+
+    const view = this.active;
+
+    if (!view) {
+      return { link };
+    }
+
+    const open = view.addressed();
+
+    if (!view.info.side) {
+      return { link, ...open };
+    }
+
+    const change = this.changeOf(view.info.id);
+
+    if (change === undefined) {
+      return null;
+    }
+
+    // A file of a side session that is no change has no address.
+    return change ? { link, change, ...open } : { link };
+  }
+
+  // Shows what the address of a link names. It opens the view that fits, without changing the one that is preferred.
+  async go(route, line) {
+    const main = this.selected ? this.known(this.selected.id) : null;
+
+    if (!main) {
+      return;
+    }
+
+    const managed = main.tracking === "Managed";
+    let change = null;
+
+    if (route.change && managed) {
+      try {
+        change = (await this.listChangeIds(main.id)).changes.find(item => item.id === route.change) ?? null;
+      } catch (exception) {
+      }
+    }
+
+    if (this.selected?.id !== main.id) {
+      return;
+    }
+
+    if (route.change && !change) {
+      this.switchTo(null, main.id);
+      this.tracked?.close();
+      this.notice("Not Found", "That change was not found.");
+      return;
+    }
+
+    const session = change?.sessionId ? this.sideSessions.find(item => item.id === change.sessionId && item.side.state === "Ready") : null;
+
+    // A change that has no copy of its own, as once it is merged, is opened itself.
+    if (change && (!route.file || !session)) {
+      this.switchTo("changes", main.id);
+      this.tracked?.open(change.id);
+    } else if (route.file) {
+      this.switchTo(managed ? "normal" : null, session?.id ?? main.id);
+
+      if (!await this.active?.openLinked(route.file, line)) {
+        this.notice("Not Found", "That file was not found.");
+      }
+    } else if (route.changes && managed) {
+      this.switchTo("changes", main.id);
+      this.tracked?.close();
+    } else {
+      this.switchTo(null, main.id);
+      this.active?.closePreview();
+    }
+  }
+
+  switchTo(view, sessionId) {
+    this.viewOverride = view;
+
+    if (sessionId === this.selected.id) {
+      this.shownSessions.delete(this.selected.id);
+    } else {
+      this.shownSessions.set(this.selected.id, sessionId);
+    }
+
+    this.closeDialog();
+    this.toggleSessions(false);
+    this.activate(this.shownOf(this.selected));
   }
 
   updateTitle() {
@@ -9561,7 +9911,7 @@ class Home {
     this.attended.add(entry.id);
     const info = this.known(workspaceId);
 
-    if (info) {
+    if (info && (!this.linked || this.mainOf(workspaceId) === this.linkedId)) {
       notify(this, workspaceId, `${workspaceName(info)} needs attention`, `attention-${entry.id}`);
     }
   }
@@ -9637,6 +9987,7 @@ class Home {
     if (!current) {
       this.select(null);
       this.setDrawer(true);
+      this.error.set(this.linked ? "That workspace was not found." : null);
     } else if (reopen) {
       this.select(null);
       this.select(current);
@@ -9653,6 +10004,14 @@ class Home {
       this.showAwaited();
       this.renderSessions();
     }
+
+    for (const [id, tracker] of this.trackers) {
+      if (tracker.board && this.known(id)?.linkName !== tracker.board.linkName) {
+        tracker.reload();
+      }
+    }
+
+    this.located();
   }
 
   reconnected(connection) {
@@ -9680,7 +10039,7 @@ class Home {
   }
 
   setDrawer(open) {
-    open = open || this.selected === null;
+    open = !this.linked && (open || this.selected === null);
     this.drawerOpen = open;
     this.drawer.hidden = !open;
     this.scrim.hidden = !open;
@@ -10108,6 +10467,15 @@ class Home {
       this.shownSessions.set(side.side.parentId, side.id);
     }
 
+    if (this.linked) {
+      // A guest reaches one workspace only, which stays theirs should its link name change.
+      const workspace = this.workspaces.find(item => item.id === this.linkedId) ?? this.workspaces.find(item => item.linkName === this.app.manager.link) ?? (this.connection.guest ? this.workspaces[0] : null) ?? null;
+      this.linkedId = workspace?.id ?? null;
+      this.error.set(workspace ? null : "That workspace was not found.");
+      this.select(workspace);
+      return;
+    }
+
     this.select(this.workspaces.find(workspace => workspace.id === this.mainOf(focus)) ?? first);
     this.setDrawer(this.selected === null);
   }
@@ -10116,7 +10484,7 @@ class Home {
   show(id) {
     const workspace = this.workspaces.find(item => item.id === this.mainOf(id));
 
-    if (!workspace) {
+    if (!workspace || this.linked && workspace.id !== this.linkedId) {
       return false;
     }
 
@@ -11359,26 +11727,99 @@ class AiEnvironmentScreen {
   }
 }
 
-// Reads an invitation, or a guest link that stands for one.
-function parseInvitation(text) {
-  const link = /^https:\/\/(\[[^\]\s]+\]|[^:\/\s#]+)(?::(\d+))?\/#(ar1\.[^\s\/]+)$/.exec(text.trim());
-
-  if (link) {
-    return { host: unbracketed(link[1]), port: Number(link[2] ?? 443), key: link[3] };
-  }
-
-  const match = /^arguest:\/\/(\[[^\]\s]+\]|[^:\/\s]+):(\d+)\/(ar1\.[^\s\/]+)$/.exec(text.trim());
-  const port = match ? Number.parseInt(match[2], 10) : 0;
-  return match && port >= 1 && port <= 65535 ? { host: match[1].replace(/^\[|\]$/g, ""), port, key: match[3] } : null;
-}
-
 function formatInvitation(host, port, key) {
   return `arguest://${host.includes(":") ? `[${host}]` : host}:${port}/${key}`;
 }
 
-// The link that opens the server's web client with the key, which stands after the # so that it is never sent with the request for the page.
-function formatLink(host, port, key) {
-  return `https://${host.includes(":") ? `[${host}]` : host}${Number(port) === 443 ? "" : `:${port}`}/#${key}`;
+// A link into the server's web client. A guest key stands after the # so that it is never sent with the request for the page.
+function formatLink(host, port, path) {
+  return `https://${host.includes(":") ? `[${host}]` : host}${Number(port) === 443 ? "" : `:${port}`}${path}`;
+}
+
+// The link to something of a workspace, at the address its guests reach the server at.
+function workspaceUrl(connection, route) {
+  const [host, port] = splitAddress(connection.publicAddress ?? connection.address);
+  return formatLink(host, port, routePath(route));
+}
+
+// The link name of a workspace in its settings, which only the owner sets.
+class LinkNamePanel {
+  constructor(connection, workspaceId, changed = () => {}) {
+    this.connection = connection;
+    this.workspaceId = workspaceId;
+    this.changed = changed;
+    this.saved = "";
+    this.error = new ErrorLine();
+    this.box = h("input", { type: "text", autocapitalize: "off", spellcheck: false, maxLength: 64, oninput: () => this.render(), onkeydown: event => { if (event.key === "Enter") { this.ask(); } } });
+    this.copyButton = h("button", { onclick: () => navigator.clipboard?.writeText(workspaceUrl(this.connection, { link: this.saved })) }, "Copy Link");
+    this.changeButton = h("button", { onclick: () => this.ask() }, "Change Link Name");
+    this.question = h("div", { class: "stack tight", hidden: true },
+      h("div", {}, "Every existing link to this workspace stops working."),
+      h("div", { class: "actions-row" },
+        h("button", { class: "primary", onclick: () => this.change() }, "Change Link Name"),
+        h("button", { onclick: () => this.keep() }, "Keep Link Name")));
+    this.section = settingsField("Link name", h("div", { class: "stack tight" }, this.box, h("div", { class: "actions-row" }, this.copyButton, this.changeButton), this.question, this.error.element));
+    this.section.classList.add("top");
+
+    // It is changed by its own button, so typing in it is no edit of the other settings.
+    for (const name of ["input", "change"]) {
+      this.section.addEventListener(name, event => event.stopPropagation());
+    }
+
+    this.render();
+  }
+
+  show(linkName) {
+    if (linkName && linkName !== this.saved) {
+      const untouched = this.box.value === this.saved;
+      this.saved = linkName;
+
+      if (untouched) {
+        this.box.value = linkName;
+      }
+    }
+
+    this.render();
+  }
+
+  render() {
+    this.copyButton.disabled = !this.saved;
+    this.changeButton.disabled = !this.saved || this.box.value.trim() === this.saved;
+
+    if (this.changeButton.disabled) {
+      this.question.hidden = true;
+    }
+
+    // The question has the button that goes ahead.
+    this.changeButton.hidden = !this.question.hidden;
+  }
+
+  ask() {
+    if (!this.changeButton.disabled) {
+      this.error.set(null);
+      this.question.hidden = false;
+      this.render();
+    }
+  }
+
+  keep() {
+    this.box.value = this.saved;
+    this.error.set(null);
+    this.render();
+  }
+
+  async change() {
+    this.question.hidden = true;
+    this.render();
+    const result = await attempt(() => this.connection.setLinkName(this.workspaceId, this.box.value.trim()), this.error);
+
+    if (result.ok) {
+      this.box.value = result.value.linkName;
+      this.saved = result.value.linkName;
+      this.render();
+      this.changed();
+    }
+  }
 }
 
 // The isolation of one workspace, as its owner sees it in its settings.
@@ -11761,7 +12202,7 @@ class GuestKeysPanel {
       this.show(result.value.guestKeys);
       this.namingChanged();
       this.invitation.value = formatInvitation(host, port, result.value.guestKey);
-      this.link = formatLink(host, port, result.value.guestKey);
+      this.link = formatLink(host, port, `/${result.value.linkName}#${result.value.guestKey}`);
       this.invitationBox.hidden = false;
       this.label.value = "";
       this.email.value = "";
@@ -12289,6 +12730,12 @@ class ChangePage {
         }, "danger"));
     }
 
+    const link = this.view.board?.linkName;
+
+    if (link) {
+      button("Copy Link", () => navigator.clipboard?.writeText(workspaceUrl(this.view.connection, { link, change: this.id })));
+    }
+
     this.actions.replaceChildren(...buttons);
   }
 
@@ -12399,7 +12846,7 @@ class PeoplePage {
 
     if (result.ok) {
       const [host, port] = splitAddress(result.value.publicAddress ?? this.view.connection.address);
-      navigator.clipboard?.writeText(formatLink(host, port, `public=${this.view.workspaceId}`));
+      navigator.clipboard?.writeText(formatLink(host, port, routePath({ link: result.value.board.linkName })));
     }
   }
 }
@@ -12422,9 +12869,12 @@ class TrackerSettingsPage {
     this.files = h("textarea", { rows: 3, placeholder: ".env" });
     this.script = h("input", { type: "text", placeholder: "Scripts/setup.cs" });
     this.save = h("button", { class: "primary", disabled: true, onclick: () => this.apply() }, "Save");
+    this.linkPanel = view.isHost ? new LinkNamePanel(view.connection, view.workspaceId, () => view.reload()) : null;
+    this.linkPanel?.show(view.board?.linkName);
     this.element = h("div", { class: "change-page" },
       h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "Settings"))),
       h("div", { class: "change-scroll" }, h("div", { class: "change-inner settings" },
+        this.linkPanel?.section,
         settingsField("Capability", this.capability),
         settingsField("Effort", this.effort),
         settingsField("Auto Merge", this.autoMerge),
@@ -12517,10 +12967,11 @@ class NewChangePage {
 
 // The changes view of one workspace tracked in managed mode: its changes beside the one that is open.
 class TrackerView {
-  constructor(connection, workspaceId, who, named = () => {}) {
+  constructor(connection, workspaceId, who, named = () => {}, moved = () => {}) {
     this.connection = connection;
     this.workspaceId = workspaceId;
     this.named = named;
+    this.moved = moved;
     this.board = null;
     this.page = null;
     this.pages = new Map();
@@ -12610,6 +13061,7 @@ class TrackerView {
     this.main.replaceChildren(...page ? [page.element] : []);
     this.element.classList.toggle("open", !!page);
     this.renderList();
+    this.moved();
   }
 
   open(id, detail = null) {
@@ -12643,6 +13095,14 @@ class TrackerView {
     } else {
       this.turn(new TrackerSettingsPage(this));
     }
+  }
+
+  notice(title, body) {
+    this.dialogHost.replaceChildren(h("div", { class: "dialog" },
+      h("h3", { class: "serif" }, title),
+      h("div", { class: "muted" }, body),
+      h("button", { class: "primary block", onclick: () => { this.dialogHost.hidden = true; } }, "OK")));
+    this.dialogHost.hidden = false;
   }
 
   ask(title, body, confirm, action, type = "primary", other = null) {
@@ -12681,7 +13141,7 @@ class TrackerView {
   }
 }
 
-// The whole screen of those who only have the changes view: the public, and Reporters. It stands where Home stands.
+// The whole screen of those who only have the changes view: the public, and Reporters. It stands where Home stands, and only a workspace link leads to it.
 class TrackerHome {
   constructor(app, connection) {
     this.app = app;
@@ -12689,21 +13149,11 @@ class TrackerHome {
     this.opened = new Map();
     this.resources = { sync: () => {} };
     this.titleText = h("span", { class: "name" }, app.name);
-    this.menuButton = h("button", { class: "flat menu", title: "Servers", onclick: () => this.setDrawer(true) }, "☰");
+    this.signOutButton = h("button", { class: "flat sign-out", onclick: () => app.manager.signOut() }, "Sign Out");
     this.signInButton = h("button", { hidden: !connection.guest?.isPublic, onclick: () => app.manager.signIn() }, "Sign In");
-    this.topbar = h("div", { class: "topbar switching" }, this.menuButton, h("div", { class: "title serif" }, this.titleText), h("div", { class: "tools" }, this.signInButton));
-    this.switcher = app.manager.switcher();
-    this.drawer = h("div", { class: "drawer", hidden: true },
-      h("div", { class: "drawer-head" }, this.switcher.element),
-      h("div", { class: "drawer-lists" }),
-      h("div", { class: "actions" }, h("button", { class: "block", onclick: () => app.manager.add() }, "Add Server")));
-    this.scrim = h("div", { class: "overlay", hidden: true, onclick: () => this.setDrawer(false) });
-    this.view = new TrackerView(connection, connection.guest.workspaceId, connection.guest, name => { this.titleText.textContent = name; });
-    this.element = h("div", { class: "home" }, this.topbar, h("div", { class: "content" }, this.view.element), this.scrim, this.drawer);
-  }
-
-  setDrawer(open) {
-    this.drawer.hidden = this.scrim.hidden = !open;
+    this.topbar = h("div", { class: "topbar switching" }, this.signOutButton, h("div", { class: "title serif" }, this.titleText), h("div", { class: "tools" }, this.signInButton));
+    this.view = new TrackerView(connection, connection.guest.workspaceId, connection.guest, name => { this.titleText.textContent = name; app.manager.locate(); }, () => app.manager.locate());
+    this.element = h("div", { class: "home" }, this.topbar, h("div", { class: "content" }, this.view.element));
   }
 
   setOffline(offline) {
@@ -12720,6 +13170,33 @@ class TrackerHome {
     return false;
   }
 
+  place() {
+    return { link: this.view.board?.linkName ?? this.app.manager.link, changes: true, change: this.view.page instanceof ChangePage ? this.view.openId : null };
+  }
+
+  // Files are not a Reporter's to see, so a link to one shows the list.
+  async go(route) {
+    if (!route.change || route.file) {
+      this.view.close();
+      return;
+    }
+
+    let board;
+
+    try {
+      board = await this.connection.listChanges(this.view.workspaceId);
+    } catch (exception) {
+      return;
+    }
+
+    if (board.changes.some(change => change.id === route.change)) {
+      this.view.open(route.change);
+    } else {
+      this.view.close();
+      this.view.notice("Not Found", "That change was not found.");
+    }
+  }
+
   reconnected(connection) {
     this.setOffline(false);
     this.connection = connection;
@@ -12728,20 +13205,17 @@ class TrackerHome {
   }
 
   dispose() {
-    this.switcher.dispose();
     this.view.dispose();
   }
 }
 
 // Asks whoever opens a public link for the name they are shown as.
 class PublicDialog {
-  constructor(manager, workspaceId) {
+  constructor(manager) {
     this.manager = manager;
-    this.workspaceId = workspaceId;
     this.error = new ErrorLine();
     this.progress = h("div", { class: "progress", hidden: true });
-    this.known = manager.publicEntry(workspaceId);
-    this.name = h("input", { type: "text", value: this.known?.saved.visitorName ?? "", maxLength: 40, autocomplete: "nickname" });
+    this.name = h("input", { type: "text", value: readLinks()[manager.link]?.visitorName ?? "", maxLength: 40, autocomplete: "nickname" });
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Continue");
     this.name.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
     this.element = h("div", { class: "connect server-dialog" },
@@ -12762,7 +13236,7 @@ class PublicDialog {
       return;
     }
 
-    const saved = { id: this.known?.saved.id ?? newId(), name: this.known?.saved.name ?? servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: "", publicWorkspace: this.workspaceId, visitorName: name };
+    const saved = this.manager.entry({ visitorName: name });
     this.progress.hidden = false;
     this.button.disabled = true;
     const result = await attempt(() => Connection.open(saved), this.error);
@@ -12770,9 +13244,7 @@ class PublicDialog {
     this.button.disabled = false;
 
     if (result.ok) {
-      saved.name = result.value.guest?.workspaceName || saved.name;
-      saved.workspaceId = this.workspaceId;
-      await this.manager.acceptPublic(saved, result.value);
+      await this.manager.admit(saved, result.value);
     }
   }
 }
@@ -12863,7 +13335,7 @@ class ServerDialog {
   }
 }
 
-// The sign-in of a page its server serves: the address is known, so a key is all it asks for. A guest key opens the workspace it was made for.
+// The sign-in of a page its server serves: the address is known, so a key is all it asks for. At a workspace link a guest key does too.
 class SignInDialog {
   constructor(manager, key = "") {
     this.manager = manager;
@@ -12872,15 +13344,16 @@ class SignInDialog {
     this.key = h("input", { type: "password", value: key, autocomplete: "current-password" });
     this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
     this.key.addEventListener("keydown", event => { if (event.key === "Enter") { this.connect(); } });
-    this.view = segments(views, "changes");
+    // The view of a workspace link is chosen in the top bar, so only the whole app asks for it.
+    this.view = manager.link ? null : segments(views, "changes");
     this.element = h("div", { class: "connect server-dialog" },
       h("div", { class: "form" },
         h("h1", { class: "serif" }, "Sign In"),
         h("div", { class: "muted" }, "Key"), this.key,
-        h("div", { class: "muted" }, "View"), this.view.element,
+        this.view ? [h("div", { class: "muted" }, "View"), this.view.element] : null,
         this.error.element,
         this.button,
-        h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
+        manager.cancels ? h("button", { class: "block", onclick: () => manager.cancelSignIn() }, "Cancel") : null,
         this.progress));
   }
 
@@ -12892,23 +13365,17 @@ class SignInDialog {
       return;
     }
 
-    const guest = key.startsWith("ar1.");
-    const saved = { id: newId(), name: servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: guest ? "" : key, view: this.view.value, ...guest ? { guestKey: key } : {} };
+    const saved = this.manager.link
+      ? this.manager.entry(key.startsWith("ar1.") ? { guestKey: key } : { id: newId(), accessKey: key })
+      : { id: newId(), name: servingServer.host, host: servingServer.host, port: servingServer.port, accessKey: key, view: this.view.value };
     this.progress.hidden = false;
     this.button.disabled = true;
     const result = await attempt(() => Connection.open(saved), this.error);
     this.progress.hidden = true;
     this.button.disabled = false;
 
-    if (!result.ok) {
-      return;
-    }
-
-    if (guest) {
-      saved.name = result.value.guest?.workspaceName || saved.name;
-      await this.manager.acceptShared(saved, result.value);
-    } else {
-      await this.manager.accept(null, saved, result.value);
+    if (result.ok) {
+      await this.manager.signedIn(saved, result.value);
     }
   }
 }
@@ -12920,16 +13387,29 @@ function newId() {
 // The workspace sidebar of a server that is not connected, or of no server: nothing to list, and what the connection is doing.
 class OfflineScreen {
   constructor(manager, server, message) {
-    this.switcher = manager.switcher();
     const connecting = server?.state === "connecting";
     const status = h("div", { class: message ? "error" : "muted", hidden: !connecting && !message }, connecting ? "Connecting…" : message ?? "");
+
+    // A workspace link has no list of servers.
+    if (manager.link) {
+      this.switcher = { dispose: () => {} };
+      this.element = h("div", { class: "connect" },
+        h("div", { class: "form" },
+          connecting ? h("div", { class: "progress" }) : null,
+          status,
+          h("button", { class: "primary block", hidden: !server || connecting, onclick: () => server.retry() }, "Retry"),
+          h("button", { class: "block", onclick: () => manager.signOut() }, "Sign Out")));
+      return;
+    }
+
+    this.switcher = manager.switcher();
     this.element = h("div", { class: "offline-screen" },
       h("div", { class: "drawer" },
         h("div", { class: "drawer-head" }, this.switcher.element),
         h("div", { class: "drawer-lists" }, connecting ? h("div", { class: "progress" }) : "", status),
         h("div", { class: "actions" },
           h("button", { class: "block", hidden: !server || connecting, onclick: () => server.retry() }, "Retry"),
-          h("button", { class: "block", hidden: !server || server.isGuest, onclick: () => manager.edit(server) }, "Edit Server"),
+          h("button", { class: "block", hidden: !server, onclick: () => manager.edit(server) }, "Edit Server"),
           h("button", { class: "block", onclick: () => manager.add() }, "Add Server"))));
   }
 
@@ -12938,88 +13418,6 @@ class OfflineScreen {
   }
 }
 
-// The Shared entry of the dropdown: the shared workspaces the client opens with a guest key, each with its own connection, and the way to add one.
-class SharedScreen {
-  constructor(manager) {
-    this.manager = manager;
-    this.switcher = manager.switcher();
-    this.list = h("div", {});
-    this.question = h("div", { class: "stack tight", hidden: true });
-    this.element = h("div", { class: "offline-screen" },
-      h("div", { class: "drawer" },
-        h("div", { class: "drawer-head" }, this.switcher.element),
-        h("div", { class: "drawer-lists" }, this.list, this.question),
-        h("div", { class: "actions" },
-          h("button", { class: "block", onclick: () => manager.addShared() }, "Add Shared Workspace"))));
-    this.refresh();
-  }
-
-  refresh() {
-    this.list.replaceChildren(...this.manager.guests.map(server => h("div", { class: "shared-row" },
-      h("button", { class: "block open", onclick: () => this.manager.select(server) }, h("span", {}, server.name), h("span", { class: "muted small" }, server.detail)),
-      h("button", { onclick: () => this.ask(server) }, "Remove"))));
-  }
-
-  ask(server) {
-    this.question.replaceChildren(
-      h("div", {}, `Remove ${server.name} from this client? The key stays valid until its owner revokes it.`),
-      h("button", { class: "block", onclick: () => { this.question.hidden = true; this.manager.removeShared(server); } }, "Remove Shared Workspace"),
-      h("button", { class: "block", onclick: () => { this.question.hidden = true; } }, "Keep Shared Workspace"));
-    this.question.hidden = false;
-  }
-
-  dispose() {
-    this.switcher.dispose();
-  }
-}
-
-// The dialog that adds a shared workspace: asks for the invitation the owner gave out and a name for it.
-class SharedDialog {
-  constructor(manager) {
-    this.manager = manager;
-    this.error = new ErrorLine();
-    this.progress = h("div", { class: "progress", hidden: true });
-    this.name = h("input", { type: "text", placeholder: "Workspace name", autocapitalize: "off", spellcheck: false });
-    this.key = h("input", { type: "password", placeholder: "arguest://", autocomplete: "off" });
-    this.button = h("button", { class: "primary block", style: "margin-top:8px", onclick: () => this.connect() }, "Connect");
-    const submit = event => { if (event.key === "Enter") { this.connect(); } };
-    [this.name, this.key].forEach(box => box.addEventListener("keydown", submit));
-    this.view = segments(views, "changes");
-    this.element = h("div", { class: "connect server-dialog" },
-      h("div", { class: "form" },
-        h("h1", { class: "serif" }, "Add Shared Workspace"),
-        h("div", { class: "muted" }, "Name"), this.name,
-        h("div", { class: "muted" }, "Invitation"), this.key,
-        h("div", { class: "muted" }, "View"), this.view.element,
-        this.error.element,
-        this.button,
-        h("button", { class: "block", onclick: () => manager.closeDialog() }, "Cancel"),
-        this.progress));
-  }
-
-  async connect() {
-    const invitation = parseInvitation(this.key.value);
-
-    if (!invitation) {
-      this.error.set("Paste the invitation the owner gave you.");
-      return;
-    }
-
-    const saved = { id: newId(), name: this.name.value.trim(), host: invitation.host, port: invitation.port, accessKey: "", guestKey: invitation.key, view: this.view.value };
-    this.progress.hidden = false;
-    this.button.disabled = true;
-    const result = await attempt(() => Connection.open(saved), this.error);
-    this.progress.hidden = true;
-    this.button.disabled = false;
-
-    if (result.ok) {
-      saved.name ||= result.value.guest?.workspaceName || invitation.host;
-      await this.manager.acceptShared(saved, result.value);
-    }
-  }
-}
-
-// One server the client keeps a connection to. It stands in as the app for the main screen and the screens that cover it.
 class Server {
   constructor(manager, saved) {
     this.manager = manager;
@@ -13035,10 +13433,6 @@ class Server {
 
   get name() {
     return this.saved.name;
-  }
-
-  get isGuest() {
-    return !!this.saved.guestKey || !!this.saved.publicWorkspace;
   }
 
   // Which interface the workspaces tracked in managed mode open in.
@@ -13086,14 +13480,14 @@ class Server {
 
   // Whether this page is what the user looks at.
   isInFront() {
-    return this.manager.selected === this && !this.manager.showingShared && document.visibilityState === "visible" && document.hasFocus();
+    return this.manager.selected === this && document.visibilityState === "visible" && document.hasFocus();
   }
 
   async start() {
     try {
       await this.open(await Connection.open(this.saved));
     } catch (exception) {
-      this.goOffline(exception.message);
+      this.goOffline(exception.message, exception.refused === true);
     }
   }
 
@@ -13104,11 +13498,15 @@ class Server {
     await this.start();
   }
 
-  goOffline(message) {
+  goOffline(message, refused = false) {
     this.close();
     this.state = "offline";
     this.showOffline(message);
     this.manager.changed();
+
+    if (refused) {
+      this.manager.refused(this);
+    }
   }
 
   async open(connection) {
@@ -13120,7 +13518,14 @@ class Server {
     this.watch(connection);
     this.show(this.home.element);
     this.manager.changed();
-    await this.home.start(null, false);
+    this.manager.opening();
+
+    try {
+      await this.home.start(null, false);
+      await this.manager.arrived(this);
+    } finally {
+      this.manager.opened();
+    }
   }
 
   watch(connection) {
@@ -13170,7 +13575,7 @@ class Server {
         return;
       } catch (exception) {
         if (exception.refused) {
-          this.goOffline(exception.message);
+          this.goOffline(exception.message, true);
           return;
         }
       }
@@ -13260,14 +13665,34 @@ class Server {
   }
 }
 
-// The client: keeps a server object for every saved server, shows the selected one and owns the dialog that adds or changes a server.
+function readLinks() {
+  try {
+    const links = JSON.parse(localStorage.getItem(linksKey));
+    return links && typeof links === "object" ? links : {};
+  } catch (exception) {
+    return {};
+  }
+}
+
+// What this browser keeps of a workspace link: a guest key or a visitor's name, or nothing to forget it.
+function writeLink(link, entry) {
+  const links = readLinks();
+
+  if (entry) {
+    links[link] = entry;
+  } else {
+    delete links[link];
+  }
+
+  localStorage.setItem(linksKey, JSON.stringify(links));
+}
+
+// The client: keeps a server object for every saved server, shows the selected one and owns the dialog that adds or changes a server. It is the owner's: it signs in with access keys only.
 class App {
   constructor(root) {
     this.root = root;
+    this.link = null;
     this.servers = [];
-    this.guests = [];
-    this.showingShared = false;
-    this.sharedScreen = null;
     this.selected = null;
     this.switchers = new Set();
     this.main = h("div", { class: "main" });
@@ -13277,16 +13702,7 @@ class App {
     this.reloadOffer = null;
     let hiddenAt = 0;
 
-    window.addEventListener("hashchange", () => {
-      const key = takeLinkedKey();
-      const workspace = takeLinkedPublic();
-
-      if (key) {
-        this.openLinked(key);
-      } else if (workspace) {
-        this.openPublic(workspace);
-      }
-    });
+    window.addEventListener("hashchange", () => this.hashed());
 
     for (const [target, name] of [[window, "focus"], [window, "blur"], [document, "visibilitychange"]]) {
       target.addEventListener(name, () => this.selected?.home?.lookAtFocused());
@@ -13298,11 +13714,24 @@ class App {
       } else if (hiddenAt && Date.now() - hiddenAt > 3000) {
         hiddenAt = 0;
 
-        for (const server of this.every()) {
+        for (const server of this.servers) {
           server.connection?.drop();
         }
       }
     });
+  }
+
+  // Whether there is something to go back to from signing in.
+  get cancels() {
+    return true;
+  }
+
+  cancelSignIn() {
+    this.closeDialog();
+  }
+
+  async signedIn(saved, connection) {
+    await this.accept(null, saved, connection);
   }
 
   load() {
@@ -13310,7 +13739,8 @@ class App {
       const stored = JSON.parse(localStorage.getItem(serversKey));
 
       if (Array.isArray(stored?.servers)) {
-        return stored;
+        // What an earlier page kept for guests is only reached through workspace links now.
+        return { ...stored, servers: stored.servers.filter(server => !server.guestKey && !server.publicWorkspace) };
       }
     } catch (exception) {
     }
@@ -13328,12 +13758,12 @@ class App {
     return { servers: [], selected: null };
   }
 
-  every() {
-    return [...this.servers, ...this.guests];
+  save(stored) {
+    localStorage.setItem(serversKey, JSON.stringify(stored));
   }
 
   persist() {
-    localStorage.setItem(serversKey, JSON.stringify({ servers: this.servers.map(server => server.saved), shared: this.guests.map(server => server.saved), selected: this.selected?.saved.id ?? null, showShared: this.showingShared }));
+    this.save({ servers: this.servers.map(server => server.saved), selected: this.selected?.saved.id ?? null });
   }
 
   // Offers to load the page again once its server runs another version, which is where the page comes from.
@@ -13348,19 +13778,25 @@ class App {
     this.root.prepend(this.reloadOffer);
   }
 
-  // Opens the workspace a guest link was made for, which is added to the shared ones unless it is one of them.
-  openLinked(key) {
-    const known = this.guests.find(server => server.saved.guestKey === key && isServing(server.saved));
+  // An old guest link, which the whole app no longer takes, loses its key from the address bar.
+  hashed() {
+    takeLinkedKey();
+  }
 
-    if (known) {
-      this.closeDialog();
-      this.select(known);
-      return;
-    }
+  // The address stays as it is in the whole app; only a workspace link follows what is open.
+  locate() {
+  }
 
-    const dialog = new SignInDialog(this, key);
-    this.dialogHost.replaceChildren(dialog.element);
-    dialog.connect();
+  opening() {
+  }
+
+  async arrived() {
+  }
+
+  opened() {
+  }
+
+  refused() {
   }
 
   // A served page shows the notifications of phone browsers through a service worker, which tells it which one was pressed.
@@ -13370,94 +13806,50 @@ class App {
     }
 
     navigator.serviceWorker.register("/sw.js").catch(() => {});
-    navigator.serviceWorker.addEventListener("message", event => {
-      const server = this.every().find(item => item.saved.id === event.data?.server);
+    navigator.serviceWorker.addEventListener("message", event => this.pressed(event.data));
+  }
 
-      if (server?.home) {
-        server.showWorkspace(server.home, event.data.workspace);
-      }
-    });
+  pressed(data) {
+    // One raised at a workspace link names the workspace by it.
+    const server = this.servers.find(item => item.saved.id === data?.server) ??
+      (data?.link ? this.servers.find(item => isServing(item.saved) && item.home?.workspaces?.some(workspace => workspace.linkName === data.link)) : null);
+
+    if (server?.home) {
+      server.showWorkspace(server.home, data.workspace);
+    }
   }
 
   async start() {
+    takeLinkedKey();
     const stored = this.load();
     this.servers = stored.servers.map(saved => new Server(this, saved));
-    this.guests = (Array.isArray(stored.shared) ? stored.shared : []).map(saved => new Server(this, saved));
-    this.selected = this.every().find(server => server.saved.id === stored.selected) ?? this.servers[0] ?? null;
-    this.showingShared = !!stored.showShared || (!this.selected && this.guests.length > 0);
+    this.selected = this.servers.find(server => server.saved.id === stored.selected) ?? this.servers[0] ?? null;
     this.render();
     this.watchNotifications();
-    const starting = Promise.all(this.every().map(server => server.start()));
-    const linked = takeLinkedKey();
-    const published = takeLinkedPublic();
-    let signedIn = null;
+    const starting = Promise.all(this.servers.map(server => server.start()));
 
-    if (linked) {
-      this.openLinked(linked);
-    } else if (published) {
-      signedIn = this.openPublic(published);
-    } else if (this.every().length === 0) {
+    if (this.servers.length === 0) {
       this.add();
     }
 
     await starting;
-    signedIn?.home?.show?.(published);
-  }
-
-  publicEntry(workspaceId) {
-    return this.guests.find(server => server.saved.publicWorkspace === workspaceId && isServing(server.saved));
-  }
-
-  // A public link opens the normal app for whoever is signed in with more than it gives, and otherwise asks for a name.
-  openPublic(workspaceId) {
-    const signedIn = this.every().find(server => isServing(server.saved) && !server.saved.publicWorkspace && (!server.saved.guestKey || server.saved.workspaceId === workspaceId));
-
-    if (signedIn) {
-      this.closeDialog();
-      this.select(signedIn);
-      signedIn.home?.show?.(workspaceId);
-      return signedIn;
-    }
-
-    this.dialogHost.replaceChildren(new PublicDialog(this, workspaceId).element);
-    return null;
   }
 
   signIn() {
     this.dialogHost.replaceChildren(new SignInDialog(this).element);
   }
 
-  async acceptPublic(saved, connection) {
-    let server = this.publicEntry(saved.publicWorkspace);
-
-    if (server) {
-      server.saved = saved;
-    } else {
-      server = new Server(this, saved);
-      this.guests.push(server);
-    }
-
-    this.closeDialog();
-    this.select(server);
-    await server.open(connection);
-    this.persist();
-  }
-
   render() {
     this.empty?.dispose();
     this.empty = null;
-    this.sharedScreen?.dispose();
-    this.sharedScreen = null;
 
-    if (this.showingShared) {
-      this.sharedScreen = new SharedScreen(this);
-    } else if (!this.selected) {
+    if (!this.selected) {
       this.empty = new OfflineScreen(this, null, null);
     }
 
-    this.main.replaceChildren(this.sharedScreen?.element ?? this.selected?.root ?? this.empty.element);
+    this.main.replaceChildren(this.selected?.root ?? this.empty.element);
 
-    for (const server of this.every()) {
+    for (const server of this.servers) {
       server.home?.resources.sync();
     }
 
@@ -13466,11 +13858,10 @@ class App {
   }
 
   select(server) {
-    if (this.selected === server && !this.showingShared) {
+    if (this.selected === server) {
       return;
     }
 
-    this.showingShared = false;
     this.selected = server;
     this.persist();
     this.render();
@@ -13479,19 +13870,18 @@ class App {
   // The dropdown of servers for a sidebar, with a plain title while there is none; it follows the servers until it is disposed.
   switcher() {
     const select = h("select", { class: "server-switcher", title: "Server" });
-    const shared = "shared";
     const title = h("h2", { class: "serif" }, "Workspaces");
     const switcher = {
       element: h("div", { class: "switcher" }, title, select),
       refresh: () => {
-        select.replaceChildren(...this.servers.map(server => h("option", { value: server.saved.id }, server.detail ? `${server.name} (${server.detail})` : server.name)), h("option", { value: shared }, "Shared"));
-        select.value = this.showingShared || this.selected?.isGuest ? shared : this.selected?.saved.id ?? "";
-        select.hidden = false;
-        title.hidden = true;
+        select.replaceChildren(...this.servers.map(server => h("option", { value: server.saved.id }, server.detail ? `${server.name} (${server.detail})` : server.name)));
+        select.value = this.selected?.saved.id ?? "";
+        select.hidden = this.servers.length === 0;
+        title.hidden = this.servers.length > 0;
       },
       dispose: () => this.switchers.delete(switcher)
     };
-    select.addEventListener("change", () => select.value === shared ? this.showShared() : this.select(this.servers.find(server => server.saved.id === select.value)));
+    select.addEventListener("change", () => this.select(this.servers.find(server => server.saved.id === select.value)));
     this.switchers.add(switcher);
     switcher.refresh();
     return switcher;
@@ -13501,58 +13891,11 @@ class App {
     for (const switcher of this.switchers) {
       switcher.refresh();
     }
-
-    this.sharedScreen?.refresh();
-  }
-
-  showShared() {
-    if (this.showingShared) {
-      return;
-    }
-
-    this.showingShared = true;
-
-    if (this.selected?.isGuest) {
-      this.selected = this.servers[0] ?? null;
-    }
-
-    this.persist();
-    this.render();
-  }
-
-  addShared() {
-    this.dialogHost.replaceChildren(new SharedDialog(this).element);
-  }
-
-  async acceptShared(saved, connection) {
-    saved.workspaceId = connection.guest?.workspaceId;
-    const server = new Server(this, saved);
-    this.guests.push(server);
-    this.closeDialog();
-    this.select(server);
-    await server.open(connection);
-    this.persist();
-  }
-
-  removeShared(server) {
-    if (!this.guests.includes(server)) {
-      return;
-    }
-
-    this.guests = this.guests.filter(item => item !== server);
-    server.dispose();
-
-    if (this.selected === server) {
-      this.selected = this.servers[0] ?? null;
-    }
-
-    this.persist();
-    this.render();
   }
 
   add() {
     if (servingServer && !this.servers.some(server => isServing(server.saved))) {
-      this.dialogHost.replaceChildren(new SignInDialog(this).element);
+      this.signIn();
     } else {
       this.showDialog(null);
     }
@@ -13610,7 +13953,331 @@ class App {
   }
 }
 
-new App(document.getElementById("app")).start();
+// The client of a workspace link: one workspace with no list of others, opened with whatever the browser holds for it, and an address that follows what is open.
+class LinkApp extends App {
+  constructor(root, link) {
+    super(root);
+    this.link = link;
+    this.isPublic = false;
+    this.navigating = 0;
+    this.locating = false;
+    this.path = location.pathname;
+    window.addEventListener("popstate", () => this.returned());
+    this.nameManifest();
+  }
+
+  get cancels() {
+    return !!this.selected?.connection || this.isPublic;
+  }
+
+  // A home screen icon opens the link it was added from.
+  nameManifest() {
+    document.querySelector('link[rel="manifest"]')?.setAttribute("href", `/${this.link}/manifest.webmanifest`);
+  }
+
+  // A sign-in of the link, as a server object takes it.
+  entry(fields) {
+    return { id: `link:${this.link}`, name: this.link, host: servingServer.host, port: servingServer.port, accessKey: "", link: this.link, view: readLinks()[this.link]?.view, ...fields };
+  }
+
+  // What this browser holds that may open the link, what may do the most first.
+  held() {
+    const kept = readLinks()[this.link] ?? {};
+    const owner = this.load().servers.find(server => isServing(server) && server.accessKey);
+    return [
+      owner ? this.entry({ id: owner.id, accessKey: owner.accessKey, view: owner.view }) : null,
+      kept.guestKey ? this.entry({ guestKey: kept.guestKey }) : null,
+      kept.visitorName ? this.entry({ visitorName: kept.visitorName }) : null
+    ].filter(Boolean);
+  }
+
+  async start() {
+    this.watchNotifications();
+    const key = takeLinkedKey();
+
+    if (key) {
+      this.tryKey(key);
+      return;
+    }
+
+    await this.enter();
+  }
+
+  // Opens the link with what is held, and asks who is there where none of it is taken.
+  async enter() {
+    for (const saved of this.held()) {
+      let connection;
+
+      try {
+        connection = await Connection.open(saved);
+      } catch (exception) {
+        if (exception.refused) {
+          this.forgetRefused(saved);
+          continue;
+        }
+
+        this.put(saved).goOffline(exception.message);
+        return;
+      }
+
+      await this.admit(saved, connection);
+      return;
+    }
+
+    await this.ask();
+  }
+
+  // A guest key or name the server no longer takes is not tried again, which it would count as a wrong key.
+  forgetRefused(saved) {
+    if (saved.guestKey || saved.visitorName) {
+      writeLink(this.link, null);
+    }
+  }
+
+  tryKey(key) {
+    const dialog = new SignInDialog(this, key);
+    this.dialogHost.replaceChildren(dialog.element);
+    dialog.connect();
+  }
+
+  hashed() {
+    const key = takeLinkedKey();
+
+    if (key) {
+      this.tryKey(key);
+    } else if (lineOf(location.hash)) {
+      this.returned();
+    }
+  }
+
+  // Asks who is there. Only a public workspace says so: a private one and a wrong link name both lead to the same sign-in.
+  async ask() {
+    this.isPublic = false;
+
+    try {
+      (await Connection.open(this.entry({}))).close();
+    } catch (exception) {
+      if (!exception.refused) {
+        this.put(this.entry({})).goOffline(exception.message);
+        return;
+      }
+
+      this.isPublic = exception.isPublic === true;
+    }
+
+    this.discard();
+    this.prompt();
+  }
+
+  prompt() {
+    this.dialogHost.replaceChildren((this.isPublic ? new PublicDialog(this) : new SignInDialog(this)).element);
+  }
+
+  cancelSignIn() {
+    if (this.selected?.connection) {
+      this.closeDialog();
+    } else {
+      this.prompt();
+    }
+  }
+
+  discard() {
+    for (const server of this.servers) {
+      server.dispose();
+    }
+
+    this.servers = [];
+    this.selected = null;
+    this.main.replaceChildren();
+  }
+
+  // Shows the one server of the link, in place of one before it.
+  put(saved) {
+    this.discard();
+    const server = new Server(this, saved);
+    this.servers = [server];
+    this.selected = server;
+    this.closeDialog();
+    this.render();
+    return server;
+  }
+
+  async signedIn(saved, connection) {
+    await this.admit(saved, connection);
+  }
+
+  async admit(saved, connection) {
+    saved.name = connection.guest?.workspaceName || saved.name;
+    this.remember(saved);
+    await this.put(saved).open(connection);
+  }
+
+  // The access key is kept for the whole app too, so signing in once does for both.
+  remember(saved) {
+    if (!saved.accessKey) {
+      writeLink(this.link, saved.guestKey ? { guestKey: saved.guestKey, view: saved.view } : { visitorName: saved.visitorName });
+      return;
+    }
+
+    const stored = this.load();
+    const owner = stored.servers.find(server => isServing(server));
+
+    if (owner) {
+      owner.accessKey = saved.accessKey;
+      saved.id = owner.id;
+    } else {
+      stored.servers.push({ id: saved.id, name: servingServer.host, host: saved.host, port: saved.port, accessKey: saved.accessKey, view: saved.view });
+      stored.selected ??= saved.id;
+    }
+
+    this.save(stored);
+  }
+
+  persist() {
+    const saved = this.selected?.saved;
+
+    if (!saved) {
+      return;
+    }
+
+    if (saved.accessKey) {
+      const stored = this.load();
+      const owner = stored.servers.find(server => server.id === saved.id);
+
+      if (owner) {
+        owner.view = saved.view;
+        this.save(stored);
+      }
+    } else if (readLinks()[this.link]) {
+      writeLink(this.link, { ...readLinks()[this.link], view: saved.view });
+    }
+  }
+
+  // The server no longer takes what the connection was opened with: its key was revoked or the link name changed.
+  refused(server) {
+    this.forgetRefused(server.saved);
+    this.discard();
+
+    // A sign-in that carried nothing only asked, so there is nothing else to try.
+    if (server.saved.accessKey || server.saved.guestKey || server.saved.visitorName) {
+      this.enter();
+    } else {
+      this.ask();
+    }
+  }
+
+  signOut() {
+    const visitor = !!this.selected?.saved.visitorName;
+    this.dialogHost.replaceChildren(h("div", { class: "dialog-wrap" },
+      h("div", { class: "dialog" },
+        h("h3", { class: "serif" }, "Sign Out"),
+        h("div", { class: "muted" }, visitor ? "This browser forgets your name." : "This browser forgets the key."),
+        h("button", { class: "primary block", onclick: () => this.forget() }, "Sign Out"),
+        h("button", { class: "block", onclick: () => this.closeDialog() }, "Cancel"))));
+  }
+
+  forget() {
+    writeLink(this.link, null);
+
+    if (this.selected?.saved.accessKey) {
+      const stored = this.load();
+      stored.servers = stored.servers.filter(server => !isServing(server));
+      this.save(stored);
+      localStorage.removeItem(storageKey);
+    }
+
+    location.replace(location.pathname);
+  }
+
+  pressed(data) {
+    if (data?.link === this.link && this.selected?.home) {
+      this.selected.showWorkspace(this.selected.home, data.workspace);
+    }
+  }
+
+  opening() {
+    this.navigating++;
+  }
+
+  // A connection that is new shows what the address names.
+  async arrived(server) {
+    await server.home?.go(readRoute(location.pathname) ?? { link: this.link }, lineOf(location.hash));
+  }
+
+  opened() {
+    this.navigating--;
+    this.write(true);
+  }
+
+  // Back and forward, and a link to a line of what is open.
+  async returned() {
+    const route = readRoute(location.pathname);
+
+    if (route?.link !== this.link) {
+      location.reload();
+      return;
+    }
+
+    const line = lineOf(location.hash);
+    const home = this.selected?.home;
+
+    if (!home || location.pathname === this.path && !line) {
+      return;
+    }
+
+    this.path = location.pathname;
+    this.opening();
+
+    try {
+      await home.go(route, line);
+    } finally {
+      this.opened();
+    }
+  }
+
+  // Asked for after anything on screen changes; several changes of one action are written once.
+  locate() {
+    if (!this.locating) {
+      this.locating = true;
+      queueMicrotask(() => {
+        this.locating = false;
+        this.write(false);
+      });
+    }
+  }
+
+  write(replace) {
+    const place = this.navigating > 0 ? null : this.selected?.home?.place();
+
+    if (!place) {
+      return;
+    }
+
+    if (place.link !== this.link) {
+      // Only the owner follows a renamed link. For anyone else the old one ends, and nothing tells them the new one.
+      if (this.selected.saved.accessKey) {
+        this.link = place.link;
+        this.selected.saved.link = place.link;
+        this.nameManifest();
+        replace = true;
+      } else {
+        place.link = this.link;
+      }
+    }
+
+    const path = routePath(place);
+    const hash = place.line ? `#L${place.line}` : "";
+
+    if (path !== location.pathname || hash !== location.hash) {
+      history[replace ? "replaceState" : "pushState"](null, "", path + hash);
+    }
+
+    this.path = location.pathname;
+    document.title = `${this.selected.home.titleText.textContent} - Auto Remote`;
+  }
+}
+
+(linkedRoute ? new LinkApp(document.getElementById("app"), linkedRoute.link) : new App(document.getElementById("app"))).start();
 </script>
 </body>
 </html>

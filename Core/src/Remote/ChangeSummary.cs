@@ -11,6 +11,11 @@ public sealed record ChangeSummary
     public required Guid Id { get; init; }
 
     /// <summary>
+    /// Gets the side session that holds the change's own copy of the workspace, or <see langword="null" /> before the change is started and after it is merged.
+    /// </summary>
+    public Guid? SessionId { get; init; }
+
+    /// <summary>
     /// Gets the title.
     /// </summary>
     public required string Title { get; init; }

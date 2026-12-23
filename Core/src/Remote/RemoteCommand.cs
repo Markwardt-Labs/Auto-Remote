@@ -624,5 +624,10 @@ public enum RemoteCommand
     /// <summary>
     /// Gives the guest key <c>keyId</c> the level <c>level</c>.
     /// </summary>
-    SetGuestKeyLevel
+    SetGuestKeyLevel,
+
+    /// <summary>
+    /// Changes the name a workspace is opened by in the addresses of the web client to <c>name</c>; owner only.
+    /// </summary>
+    SetLinkName
 }

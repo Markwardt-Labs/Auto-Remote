@@ -196,9 +196,14 @@ public sealed record RemoteResponse
     public string? GuestKey { get; init; }
 
     /// <summary>
-    /// Gets the address guests reach the server at, as <c>host:port</c>, answering <see cref="RemoteCommand.CreateGuestKey" /> when the server's config names one.
+    /// Gets the address guests reach the server at, as <c>host:port</c>, when the server's config names one: answering <see cref="RemoteCommand.CreateGuestKey" />, and <see cref="RemoteCommand.ListWorkspaces" /> and <see cref="RemoteCommand.ListChanges" /> for the owner, for the links they make.
     /// </summary>
     public string? PublicAddress { get; init; }
+
+    /// <summary>
+    /// Gets the link name of the workspace a key was made for, answering <see cref="RemoteCommand.CreateGuestKey" />, for the link that carries the key.
+    /// </summary>
+    public string? LinkName { get; init; }
 
     /// <summary>
     /// Gets the tracker, answering <see cref="RemoteCommand.ListChanges" /> and <see cref="RemoteCommand.SetPublicAccess" />.

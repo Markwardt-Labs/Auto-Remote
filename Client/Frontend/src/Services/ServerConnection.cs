@@ -832,9 +832,9 @@ internal interface IServerConnection : IAsyncDisposable
     /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
     /// <param name="confirmed">Whether the owner confirmed the warning that a guest of a workspace that is not isolated can run commands on the whole machine.</param>
     /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>The secret of the new key, which cannot be asked for again, the keys of the workspace, and the address guests reach the server at when its config names one.</returns>
+    /// <returns>The secret of the new key, which cannot be asked for again, the keys of the workspace, the address guests reach the server at when its config names one, and the link name of the workspace.</returns>
     /// <exception cref="RemoteException">The server refused.</exception>
-    Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress)> CreateGuestKey(Guid id, string name, string email, DateTimeOffset? expiresAt, bool confirmed, CancellationToken cancellation);
+    Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress, string? LinkName)> CreateGuestKey(Guid id, string name, string email, DateTimeOffset? expiresAt, bool confirmed, CancellationToken cancellation);
 
     /// <summary>
     /// Revokes a guest key, which drops the guests connected with it. Only the owner may.
@@ -1610,10 +1610,10 @@ internal sealed class ServerConnection : IServerConnection
     public async Task<IReadOnlyList<GuestKeyInfo>> ListGuestKeys(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ListGuestKeys, WorkspaceId = id }, cancellation)).GuestKeys ?? throw Malformed();
 
     /// <inheritdoc />
-    public async Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress)> CreateGuestKey(Guid id, string name, string email, DateTimeOffset? expiresAt, bool confirmed, CancellationToken cancellation)
+    public async Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress, string? LinkName)> CreateGuestKey(Guid id, string name, string email, DateTimeOffset? expiresAt, bool confirmed, CancellationToken cancellation)
     {
         RemoteResponse response = await Send(new() { Id = 0, Command = RemoteCommand.CreateGuestKey, WorkspaceId = id, Name = name, Email = email, ExpiresAt = expiresAt, Force = confirmed }, cancellation);
-        return (response.GuestKey ?? throw Malformed(), response.GuestKeys ?? throw Malformed(), response.PublicAddress);
+        return (response.GuestKey ?? throw Malformed(), response.GuestKeys ?? throw Malformed(), response.PublicAddress, response.LinkName);
     }
 
     /// <inheritdoc />

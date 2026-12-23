@@ -110,7 +110,7 @@ public sealed class AuthorTrackingEndToEndTests : IAsyncLifetime
     private async Task<IServerConnection> Guest(Guid workspaceId, GitPerson person)
     {
         CancellationToken none = CancellationToken.None;
-        (string secret, IReadOnlyList<GuestKeyInfo> keys, _) = await Connection.CreateGuestKey(workspaceId, person.Name, person.Email, null, true, none);
+        (string secret, IReadOnlyList<GuestKeyInfo> keys, _, _) = await Connection.CreateGuestKey(workspaceId, person.Name, person.Email, null, true, none);
         Assert.Contains(keys, key => key.Label == person.Name && key.Email == person.Email);
         return await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = server.Port, AccessKey = string.Empty, GuestKey = secret }, none);
     }

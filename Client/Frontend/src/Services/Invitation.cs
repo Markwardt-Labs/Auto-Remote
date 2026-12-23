@@ -9,9 +9,11 @@ namespace Markwardt.AutoRemote.Client;
 internal sealed record Invitation(string Host, int Port, string Key)
 {
     /// <summary>
-    /// Gets the link that opens the server's web client with the key, which stands after the <c>#</c> so that it is never sent with the request for the page.
+    /// Gets the link that opens the web client at the workspace with the key, which stands after the # so that it is never sent with the request for the page.
     /// </summary>
-    public string Link => $"https://{Bracketed}{(Port == 443 ? string.Empty : $":{Port}")}/#{Key}";
+    /// <param name="linkName">The link name of the workspace the key opens.</param>
+    /// <returns>The link.</returns>
+    public string LinkTo(string? linkName) => $"https://{Bracketed}{(Port == 443 ? string.Empty : $":{Port}")}/{linkName}#{Key}";
 
     private string Bracketed => Host.Contains(':') && !Host.StartsWith('[') ? $"[{Host}]" : Host;
 

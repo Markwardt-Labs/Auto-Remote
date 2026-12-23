@@ -206,12 +206,13 @@ public sealed class SharedWorkspaceTests : IDisposable
     [Theory]
     [InlineData("https://host.example:52679/#ar1.abc.def", "host.example", 52679, "https://host.example:52679/#ar1.abc.def")]
     [InlineData("https://host.example/#ar1.abc.def", "host.example", 443, "https://host.example/#ar1.abc.def")]
+    [InlineData("https://host.example/my-app#ar1.abc.def", "host.example", 443, "https://host.example/#ar1.abc.def")]
     public void ALink_IsReadAsTheInvitationItStandsFor(string text, string host, int port, string link)
     {
         Invitation? read = Invitation.Parse(text);
 
         Assert.Equal(new Invitation(host, port, "ar1.abc.def"), read);
-        Assert.Equal(link, read!.Link);
+        Assert.Equal(link, read!.LinkTo(null));
     }
 
     [Theory]

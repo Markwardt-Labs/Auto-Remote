@@ -21,6 +21,12 @@ internal sealed record StoredWorkspace
     public Guid? GroupId { get; init; }
 
     /// <summary>
+    /// Gets the name the workspace is opened by in the addresses of the web client, or <see langword="null" /> for a side session and a workspace not yet given one.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LinkName { get; init; }
+
+    /// <summary>
     /// Gets the saved prompts of the workspace itself, or <see langword="null" /> when it has none.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

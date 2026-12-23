@@ -16,6 +16,11 @@ public sealed record WorkspaceInfo
     public required string Folder { get; init; }
 
     /// <summary>
+    /// Gets the name the workspace is opened by in the addresses of the web client (lowercase letters, digits and hyphens), named after the folder to begin with and kept when the folder is renamed or moved; <see langword="null" /> for a side session.
+    /// </summary>
+    public string? LinkName { get; init; }
+
+    /// <summary>
     /// Gets the identifier of the live AI session of <see cref="Service" /> that holds the workspace's folder, provider and AI configuration (32 hexadecimal digits). Informational: the server manages it, and replaces the session, keeping the workspace, when the session can no longer be used.
     /// </summary>
     public string? SessionId { get; init; }

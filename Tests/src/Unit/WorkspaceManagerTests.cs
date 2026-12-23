@@ -30,18 +30,69 @@ public sealed class WorkspaceManagerTests
         string first = await Session("/work/b", AiService.Codex);
         string second = await Session("/work/a");
         Guid group = Guid.NewGuid();
-        StoredWorkspace one = new() { Id = Guid.NewGuid(), SessionId = first, GroupId = group };
-        StoredWorkspace two = new() { Id = Guid.NewGuid(), SessionId = second };
+        StoredWorkspace one = new() { Id = Guid.NewGuid(), SessionId = first, GroupId = group, LinkName = "b" };
+        StoredWorkspace two = new() { Id = Guid.NewGuid(), SessionId = second, LinkName = "a" };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Groups = [new WorkspaceGroup { Id = group, Name = "Work" }], Workspaces = [one, two] });
 
         await manager.Open("workspaces.json", CancellationToken.None);
 
         store.Verify(x => x.Open("workspaces.json"), Times.Once);
         WorkspaceCatalog catalog = await manager.List(CancellationToken.None);
-        Assert.Equal([new WorkspaceInfo { Id = one.Id, Folder = "/work/b", Service = AiService.Codex, SessionId = first, GroupId = group }, new WorkspaceInfo { Id = two.Id, Folder = "/work/a", Service = AiService.ClaudeCode, SessionId = second }], catalog.Workspaces.Select(workspace => workspace with { LastUpdated = null }));
+        Assert.Equal([new WorkspaceInfo { Id = one.Id, LinkName = "b", Folder = "/work/b", Service = AiService.Codex, SessionId = first, GroupId = group }, new WorkspaceInfo { Id = two.Id, LinkName = "a", Folder = "/work/a", Service = AiService.ClaudeCode, SessionId = second }], catalog.Workspaces.Select(workspace => workspace with { LastUpdated = null }));
         Assert.All(catalog.Workspaces, workspace => Assert.NotNull(workspace.LastUpdated));
         Assert.Single(catalog.Groups);
         store.Verify(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Open_NamesTheWorkspacesThatHaveNoLinkNameAndLeavesTheNamesInUseAlone()
+    {
+        string first = await Session("/work/app");
+        string second = await Session("/other/app");
+        StoredWorkspace unnamed = new() { Id = Guid.NewGuid(), SessionId = first };
+        StoredWorkspace also = new() { Id = Guid.NewGuid(), SessionId = second };
+        StoredWorkspace lost = new() { Id = Guid.NewGuid(), SessionId = "0123456789abcdef0123456789abcdef", LinkName = "app" };
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [unnamed, also, lost] });
+        StoredCatalog? saved = null;
+        store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved = catalog).Returns(Task.CompletedTask);
+
+        await manager.Open("workspaces.json", CancellationToken.None);
+
+        Assert.Equal(["app-2", "app-3"], (await manager.List(CancellationToken.None)).Workspaces.Select(workspace => workspace.LinkName));
+        Assert.Equal(["app-2", "app-3", "app"], saved!.Workspaces.Select(workspace => workspace.LinkName));
+    }
+
+    [Fact]
+    public async Task SetLinkName_ChangesTheNameAWorkspaceIsFoundByAndAnnouncesIt()
+    {
+        WorkspaceInfo first = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo second = await manager.Create("/other/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        Assert.Equal(("app", "app-2"), (first.LinkName, second.LinkName));
+        events.Invocations.Clear();
+
+        WorkspaceInfo renamed = await manager.SetLinkName(second.Id, " web-2 ", CancellationToken.None);
+
+        Assert.Equal("web-2", renamed.LinkName);
+        Assert.Equal(second.Id, await manager.FindLink("web-2", CancellationToken.None));
+        Assert.Null(await manager.FindLink("app-2", CancellationToken.None));
+        VerifyAnnounced(1);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("My-App")]
+    [InlineData("sw.js")]
+    [InlineData("a/b")]
+    [InlineData("two words")]
+    [InlineData("app")]
+    public async Task SetLinkName_RefusesANameNoLinkTakesOrAnotherWorkspaceHas(string name)
+    {
+        await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo other = await manager.Create("/work/other", AiService.ClaudeCode, null, null, CancellationToken.None);
+
+        await Assert.ThrowsAsync<RequestException>(() => manager.SetLinkName(other.Id, name, CancellationToken.None));
+
+        Assert.Equal("other", (await manager.Get(other.Id, CancellationToken.None)).LinkName);
     }
 
     [Fact]
@@ -248,7 +299,7 @@ public sealed class WorkspaceManagerTests
         Guid id = Guid.NewGuid();
         Guid off = Guid.NewGuid();
         SavedPrompt old = new() { Id = Guid.NewGuid(), Name = "old", Prompt = "old prompt" };
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, SavedPrompts = [old] }] });
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LinkName = "a", SavedPrompts = [old] }] });
         List<StoredCatalog> saved = [];
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
         await manager.Open("workspaces.json", CancellationToken.None);
@@ -302,7 +353,7 @@ public sealed class WorkspaceManagerTests
     {
         string session = await Session("/work/a");
         Guid id = Guid.NewGuid();
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session }] });
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LinkName = "a" }] });
         List<StoredCatalog> saved = [];
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
         await manager.Open("workspaces.json", CancellationToken.None);
@@ -355,7 +406,7 @@ public sealed class WorkspaceManagerTests
     {
         string session = await Session("/work/a");
         Guid id = Guid.NewGuid();
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, StatusMinutes = 15 }] });
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LinkName = "a", StatusMinutes = 15 }] });
         List<StoredCatalog> saved = [];
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
         await manager.Open("workspaces.json", CancellationToken.None);
