@@ -668,6 +668,52 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal((false, TrackingMode.Managed, AiEffort.High, "Off Owner On"), (pending, tracking, effort, merges));
     }
 
+    [Theory]
+    [InlineData(400, ClientLayout.Tabs)]
+    [InlineData(1200, ClientLayout.Panels)]
+    public async Task HomeView_ShowsTheCyclesOfAManagedWorkspaceAndTheMarksOfAChange(int width, ClientLayout layout)
+    {
+        ChangeCycle cycle = new() { Id = Guid.NewGuid(), Settings = new CycleSettings { Repeat = new LoopSettings { Prompt = "Tidy up whatever the last change left behind in the project" }, MaxWorking = 1 }, Error = "The change could not be started" };
+        WorkspaceInfo managed = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, Tracking = TrackingMode.Managed, Cycles = [cycle] };
+        WorkspaceInfo change = new() { Id = Guid.NewGuid(), Folder = "/sessions/change", Service = AiService.Codex, Tracking = TrackingMode.Managed, Side = new SideSession { ParentId = managed.Id, Name = "change", Title = "Add the first page of the project", AutoComplete = true } };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [managed], Sessions = [change] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        connection.Setup(x => x.GetUsage(AiService.Codex, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.Codex, Windows = [] });
+
+        (string[] problems, bool editor, bool send, bool question, bool marked) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, layout);
+            List<string> problems = [.. screen.Misplaced(screen.Named<ScrollViewer>("NoChangeScroller")).Select(problem => $"list: {problem}")];
+
+            screen.Named<TouchButton>("CycleEdit").Command!.Execute(screen.Named<TouchButton>("CycleEdit").CommandParameter);
+            screen.Settle();
+            bool editor = screen.Named<Grid>("CycleEditorPanel").IsVisible;
+            problems.AddRange(screen.Misplaced(screen.Named<Grid>("CycleEditorPanel")).Select(problem => $"editor: {problem}"));
+            screen.Model.Active!.Cycles.IsEditing = false;
+
+            screen.Model.Active.Chat.Input = "add a page";
+            screen.Model.Active.OpenSendOptionsCommand.Execute(null);
+            screen.Settle();
+            screen.Model.Active.SendOptions.IsCycle = true;
+            screen.Settle();
+            bool send = Within<NumericUpDown>(screen, "SendOptionsPanel", "CycleMaxWorking").IsEffectivelyVisible;
+            problems.AddRange(screen.Misplaced(screen.Named<Grid>("SendOptionsPanel")).Select(problem => $"send: {problem}"));
+            screen.Model.Active.SendOptions.IsOpen = false;
+            screen.Model.Active.Chat.Input = string.Empty;
+
+            screen.Model.Sessions.ChooseCommand.Execute(screen.Model.Sessions.Entries.Single(entry => entry.Id == change.Id));
+            screen.Settle();
+            bool marked = screen.Named<Avalonia.Controls.Primitives.ToggleButton>("AutoCompleteButton") is { IsEffectivelyVisible: true, IsChecked: true };
+            problems.AddRange(screen.Misplaced(screen.Named<Border>("ChangeTitleBar")).Select(problem => $"change: {problem}"));
+            bool question = screen.Named<StackPanel>("CompleteQuestion").IsVisible;
+            return (problems.ToArray(), editor, send, question, marked);
+        });
+
+        Assert.Equal([], problems);
+        Assert.Equal((true, true, false, true), (editor, send, question, marked));
+    }
+
     [Fact]
     public async Task HomeView_SettingsShowTheLockedProviderAndOneControlForEachSetting()
     {

@@ -269,6 +269,27 @@
     <Style Selector="ToggleButton.icon:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
     </Style>
+    <!-- A mark on a change, which looks like the buttons beside it and is outlined while it is set. -->
+    <Style Selector="ToggleButton.mark">
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Background" Value="{DynamicResource Control}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    </Style>
+    <Style Selector="ToggleButton.mark:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Selection}" />
+    </Style>
+    <Style Selector="ToggleButton.mark:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Control}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentHover}" />
+    </Style>
+    <Style Selector="ToggleButton.mark:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Selection}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentHover}" />
+    </Style>
     <!-- A button that stays on, as the auto commit button does. -->
     <Style Selector="Button.action.toggled /template/ ContentPresenter#PART_ContentPresenter, Button.icon.toggled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />

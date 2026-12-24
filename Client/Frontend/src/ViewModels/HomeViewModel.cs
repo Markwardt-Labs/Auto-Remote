@@ -1104,6 +1104,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             SideSessionState.Deleting => "Deleting",
             _ when side?.IsSpeculation == true => "Answering",
             _ when side?.IsMerging == true => "Waiting to Merge",
+            _ when side?.IsClosed == true => "Closed",
             _ when side is { IsComplete: true, Error: not null } && !busy.Contains(session.Id) => "Merge Failed",
             _ when side?.IsComplete == true && !busy.Contains(session.Id) => "Complete",
             _ => busy.Contains(session.Id) ? "Working" : waiting.Contains(session.Id) ? "Waiting for Local AI" : looping.Contains(session.Id) ? "Loop" : "Ready"
@@ -1415,6 +1416,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             if (Workspace(id) is { } known)
             {
                 view.ShowTracking(known.Tracking, known.Side?.Title);
+                view.Cycles.Show(known.Cycles ?? [], sideSessions.Where(session => session.Side!.ParentId == id));
             }
 
             if (sideSessions.FirstOrDefault(session => session.Id == id) is { } side)
@@ -1458,6 +1460,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         WorkspaceViewModel created = new(connection, workspace, layout, drafts, recorder, preferences);
+        created.Cycles.Show(workspace.Cycles ?? [], sideSessions.Where(session => session.Side!.ParentId == workspace.Id));
         created.SessionMade += Await;
         created.SessionNames = () => sideSessions.Where(session => session.Side!.ParentId == MainOf(workspace.Id)).Select(session => session.Side!.Name);
         // What was edited in main's settings applies to the session made next.

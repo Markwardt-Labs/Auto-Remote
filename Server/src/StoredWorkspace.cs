@@ -109,6 +109,12 @@ internal sealed record StoredWorkspace
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RunChoice? OwnRun { get; init; }
 
+    /// <summary>
+    /// Gets the change cycles of a workspace that is tracked in managed mode.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StoredCycle>? Cycles { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Adopt { get; init; }
 

@@ -438,12 +438,23 @@ button.icon.recording { color: var(--danger); }
 .files .bar .since-toggle { margin-right: auto; }
 .since-title { flex: none; font-size: 12px; padding: 0 8px 4px 12px; }
 .since-title[hidden] { display: none; }
-.change-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--border); }
+.change-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--border); }
 .change-bar[hidden] { display: none; }
-.change-bar .title-text { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.change-bar .title-text { flex: 1 1 160px; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .change-bar button { flex: none; font-size: 12px; padding: 4px 8px; }
+.change-bar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.change-bar button.toggled { border-color: var(--accent); color: var(--accent-hover); }
 .no-change { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
 .no-change[hidden] { display: none; }
+.no-change { min-height: 0; overflow-y: auto; justify-content: safe center; }
+.checks { display: flex; flex-wrap: wrap; gap: 16px; }
+.checks[hidden] { display: none; }
+.cycles { width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.cycles[hidden] { display: none; }
+.cycles h4 { margin: 0; }
+.cycle { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.cycle-prompt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cycle-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .side-error[hidden] { display: none; }
 .side-error { flex: none; font-size: 12px; padding: 8px 14px; background: var(--elevated); border-bottom: 1px solid var(--danger); color: var(--danger); white-space: pre-wrap; }
 .dialog textarea { resize: vertical; min-height: 60px; }
@@ -585,6 +596,8 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .dialog .note { font-size: 12px; color: var(--muted); }
 .dialog .run-choice .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .dialog .run-choice select { width: 100%; min-width: 0; }
+.dialog .pair.range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dialog .pair.range input { width: 100%; min-width: 0; }
 .dialog .unavailable { white-space: pre-line; }
 .dialog:focus { outline: none; }
 /* The parts of a prompt by name with the button that edits them. Each shows its whole text in a tooltip of its own, since that of the browser cuts a long one off. */
@@ -749,7 +762,9 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .member-actions input[type=number] { width: 96px; }
 .unused { display: none; }
 .status { font-weight: 600; }
-.status.working, .status.merging { color: var(--accent-hover); }
+.status.working, .status.looping, .status.merging { color: var(--accent-hover); }
+.loop-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.change-tools button.toggled, .prepared-foot button.toggled { border-color: var(--accent); color: var(--accent-hover); }
 .status.paused { color: var(--warning); }
 .status.complete, .status.done { color: var(--git-added); }
 .status.declined, .status.duplicate { color: var(--muted); }
@@ -1037,8 +1052,11 @@ function repeatLine(repeat, next) {
   return ends ? `${name} · ${ends()}` : name;
 }
 
-// How often a loop runs and when it ends by itself, for Send Options and the editor of a running loop, which shows what that one runs with.
-function loopFields(field, windows, running = null) {
+// How often a loop runs and when it ends by itself, for Send Options and the editor of a running loop, which shows what that one runs with. A cycle repeats in the same way, with changes for runs.
+function loopFields(field, windows, running = null, cycle = false) {
+  const noun = cycle ? "cycle" : "loop";
+  const unit = cycle ? "change" : "run";
+  const units = cycle ? "Changes" : "Runs";
   const two = number => String(number).padStart(2, "0");
   const day = at => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
   const clock = at => `${two(at.getHours())}:${two(at.getMinutes())}`;
@@ -1070,7 +1088,7 @@ function loopFields(field, windows, running = null) {
   const boxes = {
     UntilTime: field("Date and time", h("div", { style: "display:flex;gap:8px" }, date, time)),
     ForDuration: field("Hours and minutes", h("div", { style: "display:flex;gap:8px" }, hours, minutes)),
-    Runs: field("Runs", runs),
+    Runs: field(units, runs),
     UntilWindow: field("Usage window and share of its limit (%)", windowSelect, percent)
   };
   const showCondition = () => { for (const [name, box] of Object.entries(boxes)) { box.hidden = name !== kind.value; } };
@@ -1083,7 +1101,7 @@ function loopFields(field, windows, running = null) {
     const condition = kind.value || running?.condition || "Forever";
     windowSelect.replaceChildren(...offered.map(name => h("option", { value: name }, name)));
     windowSelect.value = offered.includes(chosen) ? chosen : offered[0] ?? "";
-    const conditions = [["Forever", "Until I cancel it"], ["UntilTime", "Until a date and time"], ["ForDuration", "For a length of time"], ["Runs", "For a number of runs"], ...(offered.length > 0 ? [["UntilWindow", "Until a usage limit reaches a share"]] : [])];
+    const conditions = [["Forever", "Until I cancel it"], ["UntilTime", "Until a date and time"], ["ForDuration", "For a length of time"], ["Runs", `For a number of ${unit}s`], ...(offered.length > 0 ? [["UntilWindow", "Until a usage limit reaches a share"]] : [])];
     kind.replaceChildren(...conditions.map(([value, label]) => h("option", { value }, label)));
     kind.value = conditions.some(([value]) => value === condition) ? condition : "Forever";
     showCondition();
@@ -1098,7 +1116,7 @@ function loopFields(field, windows, running = null) {
 
     // An empty box counts as 0; a number box also reads as empty while it holds something that is no number.
     if (interval.validity.badInput || !(minutesBetween >= 0 && minutesBetween <= 1440)) {
-      return { error: "The minutes between runs must be between 0 and 1440." };
+      return { error: `The minutes between ${unit}s must be between 0 and 1440.` };
     }
 
     const loop = { prompt, intervalSeconds: running && interval.value === shown.interval ? running.intervalSeconds : Math.round(minutesBetween * 60), condition };
@@ -1113,7 +1131,7 @@ function loopFields(field, windows, running = null) {
       const end = new Date(`${date.value}T${time.value}`);
 
       if (!date.value || !time.value || Number.isNaN(end.getTime())) {
-        return { error: "Choose the date and time the loop ends." };
+        return { error: `Choose the date and time the ${noun} ends.` };
       }
 
       if (end.getTime() <= Date.now()) {
@@ -1121,7 +1139,7 @@ function loopFields(field, windows, running = null) {
       }
 
       if (end.getTime() - Date.now() > 24 * 86400000) {
-        return { error: "The loop must end within the next 24 days." };
+        return { error: `The ${noun} must end within the next 24 days.` };
       }
 
       loop.until = end.toISOString();
@@ -1130,13 +1148,13 @@ function loopFields(field, windows, running = null) {
       const seconds = kept ? running.durationSeconds : Math.round(Number(hours.value || 0) * 3600 + Number(minutes.value || 0) * 60);
 
       if (!(seconds > 0 && seconds <= 24 * 86400)) {
-        return { error: "The loop must run for a time between a minute and 24 days." };
+        return { error: `The ${noun} must run for a time between a minute and 24 days.` };
       }
 
       loop.durationSeconds = seconds;
     } else if (condition === "Runs") {
       if (!(Number(runs.value) >= 1)) {
-        return { error: "The loop needs at least one run." };
+        return { error: `The ${noun} needs at least one ${unit}.` };
       }
 
       loop.runs = Math.trunc(Number(runs.value));
@@ -1153,10 +1171,55 @@ function loopFields(field, windows, running = null) {
   };
 
   const element = h("div", { class: "stack tight" },
-    field("Minutes between runs", interval),
+    field(`Minutes between ${unit}s`, interval),
     field("Ends", kind),
     ...Object.values(boxes));
   return { element, build, setWindows };
+}
+
+// What a change is marked with, so it is completed and merged by itself.
+function changeMarks(values = {}) {
+  const check = (name, title, checked) => {
+    const box = h("input", { type: "checkbox", checked });
+    return { box, element: h("label", { class: "check", title }, box, h("span", {}, name)) };
+  };
+  const completes = check("Auto Complete", "Marks the change complete once its work is done", values.autoComplete === true);
+  const merges = check("Auto Merge", "Merges the change once it is marked complete", values.autoMerge === true);
+  return { element: h("div", { class: "checks" }, completes.element, merges.element), value: () => ({ autoComplete: completes.box.checked, autoMerge: merges.box.checked }) };
+}
+
+// What a change cycle does besides its prompt, for Send Options and the editor of a cycle.
+function cycleFields(field, windows, settings = null) {
+  const repeat = loopFields(field, windows, settings?.repeat ?? null, true);
+  const number = (value, placeholder) => h("input", { type: "number", min: "0", step: "1", value: value ?? "", placeholder });
+  const minWorking = number(settings?.minWorking || "", "0");
+  const maxWorking = number(settings ? settings.maxWorking : 1, "Any");
+  const minCompleted = number(settings?.minCompleted || "", "0");
+  const maxCompleted = number(settings?.maxCompleted, "Any");
+  const marks = changeMarks(settings ?? { autoComplete: true });
+  const range = (label, min, max) => field(label, h("div", { class: "pair range" }, field("Min", min), field("Max", max)));
+  const element = h("div", { class: "stack tight" }, repeat.element, range("Working changes", minWorking, maxWorking), range("Completed changes", minCompleted, maxCompleted), marks.element);
+
+  // The settings of the cycle, or what is missing for one.
+  const build = prompt => {
+    const built = repeat.build(prompt);
+
+    if (built.error) {
+      return built;
+    }
+
+    const boxes = [minWorking, maxWorking, minCompleted, maxCompleted];
+
+    if (boxes.some(box => box.validity.badInput || box.value !== "" && !(Number.isInteger(Number(box.value)) && Number(box.value) >= 0))) {
+      return { error: "The numbers of changes must be whole numbers of 0 or more." };
+    }
+
+    const read = box => box.value === "" ? null : Number(box.value);
+    const cycle = { repeat: built.loop, minWorking: read(minWorking) ?? 0, maxWorking: read(maxWorking) ?? undefined, minCompleted: read(minCompleted) ?? 0, maxCompleted: read(maxCompleted) ?? undefined, ...marks.value() };
+    return { cycle };
+  };
+
+  return { element, build, setWindows: repeat.setWindows };
 }
 
 // A menu that pops up where it was asked for and goes with the next click.
@@ -2379,7 +2442,7 @@ class Connection {
   addPreparedPrompt(workspaceId, changeId) { return this.request("AddPreparedPrompt", { workspaceId, changeId }).then(r => r.change); }
   editPreparedPrompt(workspaceId, changeId, promptId, revision, splice, editId) { return this.request("EditPreparedPrompt", { workspaceId, changeId, promptId, revision, splice, editId }); }
   removePreparedPrompt(workspaceId, changeId, promptId) { return this.request("RemovePreparedPrompt", { workspaceId, changeId, promptId }).then(r => r.change); }
-  sendPreparedPrompt(workspaceId, changeId, promptId, revision) { return this.request("SendPreparedPrompt", { workspaceId, changeId, promptId, revision }).then(r => r.change); }
+  sendPreparedPrompt(workspaceId, changeId, promptId, revision, loop) { return this.request("SendPreparedPrompt", { workspaceId, changeId, promptId, revision, loop }).then(r => r.change); }
   setPromptAccess(workspaceId, changeId, promptId, collaboratorId, enabled) { return this.request("SetPromptAccess", { workspaceId, changeId, promptId: promptId ?? undefined, collaboratorId, enabled }).then(r => r.change); }
   deleteChange(workspaceId, changeId) { return this.request("DeleteChange", { workspaceId, changeId }); }
   startLoop(workspaceId, loop) { return this.request("StartLoop", { workspaceId, loop }); }
@@ -2459,9 +2522,14 @@ class Connection {
   createSideSession(workspaceId, name, start, text, bringIn) { return this.request("CreateSideSession", { workspaceId, name, start, text: text || undefined, bringIn }).then(r => r.workspace); }
   renameSideSession(workspaceId, name) { return this.request("RenameSideSession", { workspaceId, name }); }
   setTracking(workspaceId, tracking) { return this.request("SetTracking", { workspaceId, tracking }).then(r => r.workspace ?? r); }
-  startChange(workspaceId, text) { return this.request("StartChange", { workspaceId, text }).then(r => r.workspace ?? r); }
+  startChange(workspaceId, text, options = {}) { return this.request("StartChange", { workspaceId, text, ...options }).then(r => r.workspace ?? r); }
+  setChangeAutoComplete(workspaceId, enabled, changeId) { return this.request("SetChangeAutoComplete", { workspaceId, enabled, changeId }); }
+  setChangeAutoMerge(workspaceId, enabled, changeId) { return this.request("SetChangeAutoMerge", { workspaceId, enabled, changeId }); }
+  saveCycle(workspaceId, cycleId, cycle) { return this.request("SaveCycle", { workspaceId, cycleId, cycle }); }
+  setCycleEnabled(workspaceId, cycleId, enabled) { return this.request("SetCycleEnabled", { workspaceId, cycleId, enabled }); }
+  deleteCycle(workspaceId, cycleId) { return this.request("DeleteCycle", { workspaceId, cycleId }); }
   mergeChange(workspaceId) { return this.request("MergeChange", { workspaceId }); }
-  setChangeComplete(workspaceId, enabled) { return this.request("SetChangeComplete", { workspaceId, enabled }).then(r => r.workspace ?? r); }
+  setChangeComplete(workspaceId, enabled, force) { return this.request("SetChangeComplete", { workspaceId, enabled, force: force || undefined }).then(r => r.workspace ?? r); }
   deleteSideSession(workspaceId) { return this.request("DeleteSideSession", { workspaceId }); }
   integrateSideSession(workspaceId) { return this.request("IntegrateSideSession", { workspaceId }); }
   cancelIntegration(workspaceId) { return this.request("CancelIntegration", { workspaceId }); }
@@ -3917,10 +3985,13 @@ class WorkspaceView {
     this.sideErrorBanner = h("div", { class: "side-error", hidden: true });
     this.changeTitleText = h("div", { class: "title-text" });
     this.completeButton = h("button", { class: "small", onclick: () => this.toggleComplete() });
-    this.changeBar = h("div", { class: "change-bar", hidden: true }, this.changeTitleText, this.completeButton);
+    this.autoCompleteButton = h("button", { class: "small", title: "Marks the change complete once its work is done", onclick: () => this.toggleMark("autoComplete") }, "Auto Complete");
+    this.autoMergeButton = h("button", { class: "small", title: "Merges the change once it is marked complete", onclick: () => this.toggleMark("autoMerge") }, "Auto Merge");
+    this.changeBar = h("div", { class: "change-bar", hidden: true }, this.changeTitleText, h("div", { class: "change-bar-actions" }, this.autoCompleteButton, this.autoMergeButton, this.completeButton));
+    this.cycleList = h("div", { class: "cycles", hidden: true });
     this.dirtyText = h("div", { style: "color:var(--warning)", hidden: true }, "The workspace has changes that are not part of a change.");
     this.discardButton = h("button", { class: "danger", hidden: true, onclick: () => this.beginGit("reset") }, "Discard Changes");
-    this.noChangeText = h("div", { class: "no-change", style: "flex-direction:column;gap:12px", hidden: true }, h("div", { class: "muted" }, "Prompt for a new change."), this.dirtyText, this.discardButton);
+    this.noChangeText = h("div", { class: "no-change", style: "flex-direction:column;gap:12px", hidden: true }, h("div", { class: "muted" }, "Prompt for a new change."), this.dirtyText, this.discardButton, this.cycleList);
     this.chatBody = h("div", { class: "pane-body chat" },
       this.changeBar,
       this.sideErrorBanner,
@@ -4545,8 +4616,17 @@ class WorkspaceView {
     const noChange = this.isNoChange();
     this.changeTitleText.textContent = title ?? "";
     this.changeBar.hidden = !title;
-    this.completeButton.hidden = !title || this.sideInfo.isMerging === true;
+    const settled = !title || this.sideInfo.isMerging === true || this.sideInfo.isClosed === true;
+    this.completeButton.hidden = this.autoCompleteButton.hidden = this.autoMergeButton.hidden = settled;
     this.completeButton.textContent = this.sideInfo?.isComplete ? "Mark Incomplete" : "Mark Complete";
+    for (const [button, on] of [[this.autoCompleteButton, this.sideInfo?.autoComplete === true], [this.autoMergeButton, this.sideInfo?.autoMerge === true]]) {
+      button.classList.toggle("toggled", on);
+      button.setAttribute("aria-pressed", String(on));
+    }
+
+    // A change that is complete, being merged or closed takes nothing.
+    this.input.placeholder = this.blockReason() ?? "Enter query...";
+    this.renderCycles(noChange);
     this.noChangeText.hidden = !noChange;
     this.scroller.hidden = noChange;
     this.previousInputButton.hidden = noChange;
@@ -4556,7 +4636,96 @@ class WorkspaceView {
   }
 
   async toggleComplete() {
-    await attempt(() => this.connection.setChangeComplete(this.info.id, !this.sideInfo?.isComplete), this.chatError);
+    const complete = !this.sideInfo?.isComplete;
+    const mark = force => attempt(() => this.connection.setChangeComplete(this.info.id, complete, force), this.chatError);
+
+    // A loop would go on working, so it has to be cancelled to complete the change.
+    if (complete && this.loop) {
+      this.home.dialog("Cancel the Loop and Mark Complete?", null, h("button", { class: "block primary", onclick: () => { this.home.closeDialog(); mark(true); } }, "Mark Complete"));
+      return;
+    }
+
+    await mark(false);
+  }
+
+  async toggleMark(name) {
+    const set = name === "autoComplete" ? "setChangeAutoComplete" : "setChangeAutoMerge";
+    await attempt(() => this.connection[set](this.info.id, !this.sideInfo?.[name]), this.chatError);
+  }
+
+  // The cycles of the workspace, which start changes by themselves.
+  renderCycles(noChange) {
+    const cycles = noChange ? this.info.cycles ?? [] : [];
+    this.cycleList.hidden = cycles.length === 0;
+
+    if (cycles.length === 0) {
+      this.cycleList.replaceChildren();
+      return;
+    }
+
+    const act = action => attempt(action, this.chatError);
+    this.cycleList.replaceChildren(h("h4", { class: "serif" }, "Cycles"), ...cycles.map(cycle => {
+      const made = this.home.sideSessions.filter(session => session.side.cycleId === cycle.id);
+      const working = made.filter(session => !session.side.isComplete && !session.side.isMerging && !session.side.isClosed).length;
+      const completed = made.filter(session => session.side.isComplete || session.side.isMerging).length;
+      const status = [
+        cycle.isPaused ? "Paused" : null,
+        `${working} working`,
+        `${completed} complete`,
+        cycle.settings.repeat.condition === "Runs" ? `${cycle.created ?? 0} of ${cycle.settings.repeat.runs} started` : `${cycle.created ?? 0} started`,
+        !cycle.isPaused && cycle.nextAt && Date.parse(cycle.nextAt) > Date.now() ? `next ${messageStamp(cycle.nextAt)}` : null,
+        cycle.endsAt ? `ends ${messageStamp(cycle.endsAt)}` : null
+      ].filter(Boolean).join(" · ");
+      const problem = cycle.error ?? cycle.holding;
+      return h("div", { class: "cycle" },
+        h("div", { class: "cycle-prompt" }, splitAttachments(cycle.settings.repeat.prompt).body),
+        h("div", { class: "muted small" }, status),
+        problem ? h("div", { class: "small", style: "color:var(--warning)" }, problem) : null,
+        h("div", { class: "cycle-actions" },
+          h("button", { class: "small", onclick: () => this.editCycle(cycle) }, "Edit"),
+          h("button", { class: "small", onclick: () => act(() => this.connection.setCycleEnabled(this.info.id, cycle.id, cycle.isPaused === true)) }, cycle.isPaused ? "Resume" : "Pause"),
+          h("button", { class: "small danger", onclick: () => this.home.dialog("Delete Cycle?", "The changes it started are kept.", h("button", { class: "block danger", onclick: () => { this.home.closeDialog(); act(() => this.connection.deleteCycle(this.info.id, cycle.id)); } }, "Delete")) }, "Delete")));
+    }));
+  }
+
+  async editCycle(cycle) {
+    const usage = await this.connection.getUsage(this.info.service).catch(() => null);
+
+    if (this.home.active !== this) {
+      return;
+    }
+
+    const field = (label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls);
+    const kept = splitAttachments(cycle.settings.repeat.prompt);
+    const prompt = h("textarea", { rows: 6, placeholder: "Prompt", ariaLabel: "Prompt", value: kept.body });
+    const fields = cycleFields(field, (usage?.windows ?? []).map(window => window.name), cycle.settings);
+    const save = h("button", { class: "primary block", onclick: async () => {
+      const unchanged = prompt.value === kept.body;
+      const text = prompt.value.trim();
+      const built = text ? fields.build(this.written(text, kept.files.map(file => file.path), kept.run)) : { error: "Describe the change." };
+
+      if (built.error) {
+        this.home.dialogError.set(built.error);
+        return;
+      }
+
+      // An untouched prompt stays as it was, with the files and saved prompts it takes in.
+      if (unchanged) {
+        built.cycle.repeat.prompt = cycle.settings.repeat.prompt;
+        built.cycle.repeat.parts = cycle.settings.repeat.parts;
+      }
+
+      save.disabled = true;
+
+      try {
+        await this.connection.saveCycle(this.info.id, cycle.id, built.cycle);
+        this.home.closeDialog();
+      } catch (exception) {
+        this.home.dialogError.set(exception.message);
+        save.disabled = false;
+      }
+    } }, "Save");
+    this.home.dialog("Edit Cycle", null, prompt, fields.element, save);
   }
 
   // Starts a change out of what is in the box, and shows it once it is set up.
@@ -5012,7 +5181,7 @@ class WorkspaceView {
 
   // The choices of how something is sent and what happens afterwards, also for a stored input, whose choices they start from.
   async openSendOptions({ parts = null, sent = null, edited = null, entry = null } = {}) {
-    if (this.openingOptions || this.isNoChange() && !entry) {
+    if (this.openingOptions || this.isNoChange() && !entry && !parts && !this.hasContent()) {
       return;
     }
 
@@ -5109,7 +5278,7 @@ class WorkspaceView {
       }
     });
 
-    const usual = () => startsChange || canSendNow() && !this.limitPause ? "Send" : "Queue";
+    const usual = () => startsChange || canSendNow() && !this.limitPause ? "Send" : this.changeRefusal() ? "Draft" : "Queue";
     // Only the main session makes the hidden session that answers.
     const choices = startsChange ? ["Send", "Draft"] : ["Send", "Queue", ...(this.info.side ? [] : ["Speculate"]), "Draft", "Fork"];
     const mode = segments(choices.map(choice => [choice, choice]), entry ? entry.isQueued && !startsChange ? "Queue" : "Draft" : usual(), () => {
@@ -5117,12 +5286,23 @@ class WorkspaceView {
       update();
     });
     const unavailable = h("div", { class: "note unavailable" });
-    const repeat = segments([["Once", "Once"], ["Repeat", "Repeat"]], entry?.repeat && !startsChange ? "Repeat" : "Once", () => {
+    // A change is repeated by a loop of its own, or a cycle starts a new one each time.
+    const repeat = segments([["Once", "Once"], ["Repeat", "Repeat"], ...(startsChange ? [["Cycle", "Cycle"]] : [])], entry?.repeat ? "Repeat" : "Once", () => {
       home.dialogError.set(null);
       update();
     });
+
+    if (startsChange) {
+      repeat.element.children[1].title = "Repeats the prompt in one change";
+      repeat.element.children[2].title = "Starts a new change with the prompt each time";
+    }
+
     const repeatField = field("Repeat", repeat.element);
-    const repeats = () => !startsChange && mode.value !== "Fork" && mode.value !== "Speculate" && repeat.value === "Repeat";
+    const offersRepeat = () => mode.value !== "Fork" && mode.value !== "Speculate" && !(startsChange && mode.value === "Draft");
+    const repeats = () => offersRepeat() && repeat.value === "Repeat";
+    const cycles = () => offersRepeat() && repeat.value === "Cycle";
+    const marks = changeMarks();
+    const cycle = startsChange ? cycleFields(field, windows) : null;
 
     // Kept apart for each choice.
     // A loop commits once when it ends ("Commit") or after each run ("Rounds").
@@ -5181,14 +5361,23 @@ class WorkspaceView {
       const speculating = mode.value === "Speculate";
       mode.enable("Send", sendable());
 
-      repeat.enable("Repeat", mode.value !== "Send" || canLoopNow());
+      if (!startsChange) {
+        mode.enable("Queue", this.changeRefusal() === null);
+      }
+
+      repeat.enable("Repeat", startsChange || mode.value !== "Send" || canLoopNow());
       const reason = this.blockReason();
       unavailable.textContent = startsChange ? "" : [
         reason ? `This chat cannot take it now: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}.` : null,
         this.loop !== null && !entry?.isLoop ? "A loop already runs, so a new one can only be queued." : null
       ].filter(Boolean).join("\n");
       unavailable.hidden = !unavailable.textContent;
-      repeatField.hidden = forking || speculating || startsChange;
+      repeatField.hidden = !offersRepeat();
+      marks.element.hidden = !startsChange || mode.value !== "Send" || cycles();
+
+      if (cycle) {
+        cycle.element.hidden = !cycles();
+      }
       doneField.hidden = !repo || forking || speculating || startsChange;
       done.show("Rounds", repeating);
       done.set(commits[commitChoice()] ?? "Keep");
@@ -5202,7 +5391,7 @@ class WorkspaceView {
       // A new session is brought in when it is done, unless the user says otherwise.
       afterwards.set(chosenAfterwards ?? "Bring");
       confirm.textContent = {
-        Send: startsChange ? "Start Change" : repeating ? "Start Loop" : "Send",
+        Send: startsChange ? cycles() ? "Start Cycle" : "Start Change" : repeating ? "Start Loop" : "Send",
         Queue: "Queue",
         Speculate: "Speculate",
         Draft: "Save Draft",
@@ -5217,7 +5406,7 @@ class WorkspaceView {
       }
 
       const nothing = !filed && !submitted();
-      confirm.disabled = running || nothing || mode.value === "Send" && !sendable();
+      confirm.disabled = running || nothing || mode.value === "Send" && !sendable() || mode.value === "Queue" && this.changeRefusal() !== null;
     };
     const fail = message => {
       if (home.dialogHost.firstChild === element) {
@@ -5297,16 +5486,42 @@ class WorkspaceView {
       close();
     };
 
-    const startChange = async () => {
+    const startChange = async loop => {
       if (hasFiles()) {
         return fail("Attached files cannot start a change.");
       }
 
+      const box = this.input.value;
+      const fromBox = usesBox();
       const used = taken();
-      const session = await this.connection.startChange(this.info.id, this.written(submitted(), [], chosenRun()));
+      const session = await this.connection.startChange(this.info.id, this.written(submitted(), [], chosenRun()), { loop, ...marks.value() });
+
+      if (fromBox) {
+        this.clearSent(box);
+      }
+
       close();
       used();
       home.awaitSession(session);
+    };
+
+    const startCycle = async settings => {
+      if (hasFiles()) {
+        return fail("Attached files cannot start a change.");
+      }
+
+      const box = this.input.value;
+      const fromBox = usesBox();
+      const used = taken();
+      requestNotifications();
+      await this.connection.saveCycle(this.info.id, undefined, settings);
+
+      if (fromBox) {
+        this.clearSent(box);
+      }
+
+      close();
+      used();
     };
 
     const startSession = async () => {
@@ -5402,7 +5617,19 @@ class WorkspaceView {
       }
 
       // Where only a draft can be kept, nothing shows how it repeats, which therefore stays as it was.
-      let loop = startsChange ? entry?.repeat ?? undefined : undefined;
+      let loop = startsChange && chosen === "Draft" ? entry?.repeat ?? undefined : undefined;
+      let cycled = undefined;
+
+      if (cycles()) {
+        const built = prompt() ? cycle.build(prompt()) : { error: "Describe the change." };
+
+        if (built.error) {
+          return fail(built.error);
+        }
+
+        built.cycle.repeat.parts = savedParts();
+        cycled = built.cycle;
+      }
 
       if (repeating) {
         const built = prompt() ? settings.build(prompt()) : { error: "There is nothing for the loop to send." };
@@ -5441,7 +5668,7 @@ class WorkspaceView {
         } else if (chosen === "Fork") {
           await startSession();
         } else {
-          await (startsChange ? startChange() : startLoop(loop));
+          await (cycled ? startCycle(cycled) : startsChange ? startChange(loop) : startLoop(loop));
         }
       } catch (exception) {
         fail(exception.message);
@@ -5452,7 +5679,7 @@ class WorkspaceView {
     });
 
     const focused = document.activeElement === this.input;
-    home.dialog("Send Options", null, made.element, files.element, mode.element, unavailable, repeatField, runField, doneField, settings.element, newBox, confirm);
+    home.dialog("Send Options", null, made.element, files.element, mode.element, unavailable, repeatField, runField, doneField, settings.element, ...(cycle ? [cycle.element] : []), marks.element, newBox, confirm);
     element = home.dialogHost.firstChild;
     element.dataset.view = this.info.id;
     // Enter starts what is chosen and Escape cancels it.
@@ -6809,13 +7036,24 @@ class WorkspaceView {
   }
 
   // Why the chat takes nothing at once, or null while it does.
+  // Why a change takes no work, or null for one that does and for anything else.
+  changeRefusal() {
+    const side = this.sideInfo;
+
+    if (!side?.title) {
+      return null;
+    }
+
+    return side.isMerging ? "The change is being merged" : side.isClosed ? "The change is closed" : side.isComplete ? "The change is complete" : null;
+  }
+
   blockReason() {
-    return { Managing: this.autoCommitState === "Committing" ? "Committing the changes, queue what comes next" : "Git is working, wait for it to finish", Stopping: "Stopping, wait for it to finish", Canceling: "Cancelling and reverting, wait for it to finish" }[this.state()] ?? null;
+    return this.changeRefusal() ?? { Managing: this.autoCommitState === "Committing" ? "Committing the changes, queue what comes next" : "Git is working, wait for it to finish", Stopping: "Stopping, wait for it to finish", Canceling: "Cancelling and reverting, wait for it to finish" }[this.state()] ?? null;
   }
 
   takesAiInput() {
     const state = this.state();
-    return state === "Ready" || state === "Working";
+    return this.changeRefusal() === null && (state === "Ready" || state === "Working");
   }
 
   updateSend() {
@@ -9786,6 +10024,10 @@ class Home {
       return "Waiting to Merge";
     }
 
+    if (!states[session.side?.state] && session.side?.isClosed) {
+      return "Closed";
+    }
+
     if (!states[session.side?.state] && session.side?.isComplete && session.side?.error && !this.busy.has(session.id)) {
       return "Merge Failed";
     }
@@ -12659,13 +12901,28 @@ class PreparedEditor {
     this.accessButton = h("button", { onclick: () => { this.access.hidden = !this.access.hidden; } }, "Access");
     this.removeButton = h("button", { onclick: () => this.page.removePrompt(this) }, "Remove");
     this.sendButton = h("button", { class: "primary", onclick: () => this.page.send(this) }, "Send");
+    this.repeatButton = h("button", { "aria-pressed": "false", onclick: () => this.setRepeat(this.settings.element.hidden) }, "Repeat");
+    this.settings = loopFields((label, ...controls) => h("div", { class: "stack tight" }, h("div", { class: "muted" }, label), ...controls), []);
+    this.settings.element.hidden = true;
     this.access = h("div", { class: "access", hidden: true });
     this.filesButton = h("button", { onclick: () => { this.fileList.hidden = !this.fileList.hidden; } }, "Files");
     this.fileList = h("div", { class: "access", hidden: true });
     this.element = h("div", { class: "prepared" }, this.area,
-      h("div", { class: "prepared-foot" }, this.typing, h("span", { class: "spacer" }), this.filesButton, this.accessButton, this.removeButton, this.sendButton),
+      h("div", { class: "prepared-foot" }, this.typing, h("span", { class: "spacer" }), this.filesButton, this.accessButton, this.removeButton, this.repeatButton, this.sendButton),
+      this.settings.element,
       this.fileList,
       this.access);
+  }
+
+  setRepeat(on) {
+    this.settings.element.hidden = !on;
+    this.repeatButton.classList.toggle("toggled", on);
+    this.repeatButton.setAttribute("aria-pressed", String(on));
+    this.sendButton.textContent = on ? "Start Loop" : "Send";
+  }
+
+  get repeats() {
+    return !this.settings.element.hidden;
   }
 
   resize() {
@@ -12680,7 +12937,14 @@ class PreparedEditor {
     this.adopt(prompt);
     this.area.readOnly = !prompt.canEdit;
     this.removeButton.hidden = !runs;
-    this.sendButton.hidden = !runs;
+    // A complete change takes no work, and one that is repeated has its loop already.
+    const takes = runs && !detail.summary.isComplete && detail.summary.status !== "Merging";
+    this.sendButton.hidden = !takes;
+    this.repeatButton.hidden = !takes || !!detail.loop;
+
+    if (this.repeatButton.hidden && this.repeats) {
+      this.setRepeat(false);
+    }
     const people = detail.collaborators.filter(someone => !someone.isAnonymous || someone.ownPromptId === prompt.id);
     this.accessButton.hidden = !runs || people.length === 0;
 
@@ -12954,6 +13218,7 @@ class ChangePage {
         h("h2", { class: "serif selectable" }, summary.title),
         h("div", { class: "muted small" }, h("span", { class: `status ${summary.status.toLowerCase()}` }, summary.status), " ", personChip(summary.reporter), ` · ${messageStamp(summary.createdAt)}`),
         closed ? this.closedNote(detail) : null,
+        detail.loop ? this.loopNote(detail) : null,
         this.view.fileChips(this.id, detail.files)));
     this.renderActions();
     this.failure.set(detail.error ?? null);
@@ -12989,6 +13254,19 @@ class ChangePage {
       covering ? detail.duplicateTitle ? h("button", { class: "small", onclick: () => this.view.open(covering) }, detail.duplicateTitle) : "a change that was deleted" : personChip(detail.closedBy),
       covering ? [", marked by ", personChip(detail.closedBy)] : null,
       detail.closeReason ? `: ${detail.closeReason}` : "");
+  }
+
+  // How far the loop of the change is.
+  loopNote(detail) {
+    const loop = detail.loop;
+    const settings = loop.settings;
+    const status = [
+      "Repeats",
+      settings.condition === "Runs" ? `${loop.runs ?? 0} of ${settings.runs} runs` : `${loop.runs ?? 0} ${loop.runs === 1 ? "run" : "runs"}`,
+      loop.isRunning ? "running" : loop.nextRunAt && Date.parse(loop.nextRunAt) > Date.now() ? `next ${messageStamp(loop.nextRunAt)}` : null
+    ].filter(Boolean).join(" · ");
+    return h("div", { class: "loop-note small muted" }, status,
+      this.runs ? h("button", { class: "small", onclick: () => this.run(async () => { await this.view.connection.cancelLoop(detail.sessionId, loop.startedAt); this.reload(); }) }, "Cancel Loop") : null);
   }
 
   // Managers and up block those without an account.
@@ -13126,8 +13404,14 @@ class ChangePage {
       });
     }
 
+    if (this.runs && status !== "Done" && status !== "Merging" && !closed) {
+      const mark = (label, on, set, title) => buttons.push(h("button", { class: on ? "toggled" : "", title, "aria-pressed": String(on), onclick: () => this.run(() => connection()[set](this.view.workspaceId, !on, this.id).then(r => r.change)) }, label));
+      mark("Auto Complete", this.detail.autoComplete === true, "setChangeAutoComplete", "Marks the change complete once its work is done");
+      mark("Auto Merge", this.detail.autoMerge === true, "setChangeAutoMerge", "Merges the change once it is marked complete");
+    }
+
     if (this.runs && sessionId && status !== "Done" && status !== "Merging" && !closed) {
-      if (status === "Working") {
+      if (status === "Working" || status === "Looping") {
         button("Pause", () => this.run(async () => { await connection().pauseWorkspace(sessionId); this.reload(); }));
       }
 
@@ -13135,14 +13419,18 @@ class ChangePage {
         button("Resume", () => this.run(async () => { await connection().resumeAutomation(sessionId); this.reload(); }));
       }
 
-      if (status === "Working" || status === "Paused") {
+      if (status === "Working" || status === "Looping" || status === "Paused") {
         button("Stop", () => this.run(async () => { await connection().stopWorkspace(sessionId); this.reload(); }));
       }
 
+      const loop = this.detail.loop;
+
       if (summary.isComplete) {
         button("Mark Incomplete", () => this.complete(false));
-      } else {
+      } else if (status === "Ready") {
         button("Mark Complete", () => this.unsent("Mark Complete", () => this.complete(true)));
+      } else if (status === "Looping" && loop && !loop.isRunning) {
+        button("Mark Complete", () => this.view.ask("Cancel the loop and mark complete?", "The loop runs no more.", "Mark Complete", () => this.complete(true, true)));
       }
 
       if (summary.isComplete && status !== "Working") {
@@ -13150,7 +13438,7 @@ class ChangePage {
       }
     }
 
-    if (this.runs && status !== "Done" && status !== "Merging" && status !== "Working") {
+    if (this.runs && status !== "Done" && status !== "Merging" && status !== "Working" && !(status === "Looping" && this.detail.loop?.isRunning)) {
       if (closed) {
         button("Reopen", async () => {
           if (await this.run(() => connection().reopenChange(this.view.workspaceId, this.id))) {
@@ -13187,9 +13475,9 @@ class ChangePage {
     this.actions.replaceChildren(...buttons);
   }
 
-  complete(complete) {
+  complete(complete, endsLoop = false) {
     return this.run(async () => {
-      await this.view.connection.setChangeComplete(this.detail.sessionId, complete);
+      await this.view.connection.setChangeComplete(this.detail.sessionId, complete, endsLoop);
       this.reload();
     });
   }
@@ -13207,7 +13495,23 @@ class ChangePage {
     editor.sendButton.disabled = true;
 
     if (await editor.settle()) {
-      await this.run(() => this.view.connection.sendPreparedPrompt(this.view.workspaceId, this.id, editor.id, editor.revision));
+      let loop = undefined;
+
+      if (editor.repeats) {
+        const built = editor.area.value.trim() ? editor.settings.build(editor.area.value.trim()) : { error: "The prompt is empty." };
+
+        if (built.error) {
+          this.error.set(built.error);
+          editor.sendButton.disabled = false;
+          return;
+        }
+
+        loop = { ...built.loop, autoCommit: false, commitAtEnd: false };
+      }
+
+      if (await this.run(() => this.view.connection.sendPreparedPrompt(this.view.workspaceId, this.id, editor.id, editor.revision, loop))) {
+        editor.setRepeat(false);
+      }
     } else {
       this.error.set("The prompt has not reached the server yet. Try again.");
     }

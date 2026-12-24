@@ -4,8 +4,8 @@ public sealed class ChangesTests
 {
     public ChangesTests()
     {
-        events.Setup(x => x.Subscribe(It.IsAny<Action<RemoteEvent>>())).Callback<Action<RemoteEvent>>(handler => heard = handler).Returns(Mock.Of<IDisposable>());
-        changes = new Changes(workspaces.Object, sideSessions.Object, repository.Object, git.Object, versioning.Object, activity.Object, events.Object);
+        gate.Setup(x => x.Enter(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(Mock.Of<IDisposable>());
+        changes = new Changes(workspaces.Object, sideSessions.Object, repository.Object, git.Object, versioning.Object, activity.Object, gate.Object);
     }
 
     private readonly Mock<IWorkspaceManager> workspaces = new();
@@ -20,15 +20,13 @@ public sealed class ChangesTests
 
     private readonly Mock<IWorkspaceActivity> activity = new();
 
-    private readonly Mock<IEventHub> events = new();
+    private readonly Mock<IChangeGate> gate = new();
 
     private readonly Guid mainId = Guid.NewGuid();
 
     private readonly Guid changeId = Guid.NewGuid();
 
     private readonly Changes changes;
-
-    private Action<RemoteEvent>? heard;
 
     private StoredSideSession Change(bool complete = false, bool merging = false) => new() { ParentId = mainId, Name = "change", Service = AiService.ClaudeCode, State = SideSessionState.Ready, StartedFrom = SideSessionStart.Commit, Root = "/sessions", Folder = "/sessions/change", Title = "Add login", IsComplete = complete, IsMerging = merging };
 
@@ -70,15 +68,6 @@ public sealed class ChangesTests
     }
 
     [Fact]
-    public async Task SetComplete_RefusesAChangeThatIsWorking()
-    {
-        workspaces.Setup(x => x.GetSide(changeId)).Returns(Change());
-        activity.Setup(x => x.Get(changeId)).Returns(WorkspaceState.Working);
-
-        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, true, true, CancellationToken.None));
-    }
-
-    [Fact]
     public async Task SetComplete_RefusesAChangeThatIsBeingMerged()
     {
         workspaces.Setup(x => x.GetSide(changeId)).Returns(Change(true, true));
@@ -86,20 +75,46 @@ public sealed class ChangesTests
         await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, false, true, CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetComplete_RefusesAClosedChange(bool complete)
+    {
+        workspaces.Setup(x => x.GetSide(changeId)).Returns(Change() with { IsClosed = true });
+
+        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, complete, true, CancellationToken.None));
+        workspaces.Verify(x => x.UpdateSide(changeId, It.IsAny<Func<StoredSideSession, StoredSideSession>>()), Times.Never);
+    }
+
     [Fact]
-    public async Task ACompleteChangeThatStartsWorkingIsMarkedIncomplete()
+    public async Task SetComplete_LeavesAChangeWithSomethingPendingAsItIs()
+    {
+        workspaces.Setup(x => x.GetSide(changeId)).Returns(Change());
+        gate.Setup(x => x.RequireSettled(changeId, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The change has a loop. Cancel it first."));
+
+        await Assert.ThrowsAsync<RequestException>(() => changes.SetComplete(changeId, true, true, CancellationToken.None));
+        workspaces.Verify(x => x.UpdateSide(changeId, It.IsAny<Func<StoredSideSession, StoredSideSession>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetComplete_MarksACompleteChangeIncompleteWithoutRequiringItToBeSettled()
     {
         workspaces.Setup(x => x.GetSide(changeId)).Returns(Change(true));
-        TaskCompletionSource updated = new();
-        workspaces.Setup(x => x.UpdateSide(changeId, It.IsAny<Func<StoredSideSession, StoredSideSession>>())).Callback<Guid, Func<StoredSideSession, StoredSideSession>>((_, change) =>
-        {
-            Assert.False(change(Change(true)).IsComplete);
-            updated.SetResult();
-        }).ReturnsAsync(Change());
 
-        heard!(new RemoteEvent { Kind = RemoteEventKind.StateChanged, WorkspaceId = changeId, State = WorkspaceState.Working });
+        await changes.SetComplete(changeId, false, true, CancellationToken.None);
 
-        await updated.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        workspaces.Verify(x => x.UpdateSide(changeId, It.Is<Func<StoredSideSession, StoredSideSession>>(change => !change(Change(true)).IsComplete)), Times.Once);
+        gate.Verify(x => x.RequireSettled(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Merge_RefusesAChangeWithSomethingPending()
+    {
+        workspaces.Setup(x => x.GetSide(changeId)).Returns(Change(true));
+        gate.Setup(x => x.RequireSettled(changeId, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The change is still being worked on."));
+
+        await Assert.ThrowsAsync<RequestException>(() => changes.Merge(changeId, CancellationToken.None));
+        workspaces.Verify(x => x.UpdateSide(changeId, It.IsAny<Func<StoredSideSession, StoredSideSession>>()), Times.Never);
     }
 
     [Theory]
@@ -117,8 +132,10 @@ public sealed class ChangesTests
         workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [], Sessions = [] });
         activity.Setup(x => x.Get(changeId)).Returns(WorkspaceState.Ready);
 
-        await changes.SetComplete(changeId, true, isOwner, CancellationToken.None);
+        await changes.SetComplete(changeId, true, isOwner, CancellationToken.None, true);
 
+        gate.Verify(x => x.RequireSettled(changeId, true, It.IsAny<CancellationToken>()), Times.Once);
+        gate.Verify(x => x.StopScripts(changeId), merged ? Times.Once() : Times.Never());
         workspaces.Verify(x => x.UpdateSide(changeId, It.Is<Func<StoredSideSession, StoredSideSession>>(change => change(Change(true)).IsMerging)), merged ? Times.Once() : Times.Never());
     }
 

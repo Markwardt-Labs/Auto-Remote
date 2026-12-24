@@ -10,6 +10,10 @@ public sealed class ChangeBoardTests
 
     private readonly Mock<IAgendaService> agenda = new();
 
+    private readonly Mock<IWorkspaceLoops> loops = new();
+
+    private readonly Mock<ISavedInputs> savedInputs = new();
+
     private readonly TestTime time = new(new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero));
 
     private readonly List<RemoteEvent> events = [];
@@ -32,7 +36,7 @@ public sealed class ChangeBoardTests
         accounts.Setup(x => x.Get(holder)).Returns(() => Rae);
         Mock<IEventHub> hub = new();
         hub.Setup(x => x.Publish(It.IsAny<RemoteEvent>())).Callback<RemoteEvent>(events.Add);
-        board = new ChangeBoard(workspaces.Object, prompts.Object, Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), agenda.Object, accounts.Object, hub.Object, time);
+        board = new ChangeBoard(workspaces.Object, prompts.Object, savedInputs.Object, Mock.Of<IWorkspaceActivity>(), agenda.Object, accounts.Object, hub.Object, time, loops.Object);
     }
 
     private Account Rae => new(holder, workspace, "Rae", "rae@example.com", GuestLevel.Reporter, false, false, true);
@@ -427,6 +431,65 @@ public sealed class ChangeBoardTests
 
         ChangeSummary kept = Assert.Single(await List(owner));
         Assert.Equal((ChangeStatus.Declined, null), (kept.Status, kept.SessionId));
+    }
+
+    private Guid Session(Func<StoredSideSession, StoredSideSession>? set = null)
+    {
+        Guid session = Guid.NewGuid();
+        StoredSideSession side = set?.Invoke(Side("Fix it")) ?? Side("Fix it");
+        workspaces.Setup(x => x.Sides(workspace)).Returns([(session, side)]);
+        workspaces.Setup(x => x.GetSide(session)).Returns(side);
+        agenda.Setup(x => x.Get(session, It.IsAny<CancellationToken>())).ReturnsAsync(new Agenda { Items = [] });
+        prompts.Setup(x => x.History(session, It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
+        savedInputs.Setup(x => x.List(session, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        return session;
+    }
+
+    [Fact]
+    public async Task AChangeWithALoopIsLoopingAndShowsIt()
+    {
+        Guid session = Session();
+        LoopInfo loop = new() { Settings = new LoopSettings { Prompt = "go on" }, StartedAt = time.GetUtcNow() };
+        agenda.Setup(x => x.Get(session, It.IsAny<CancellationToken>())).ReturnsAsync(new Agenda { Items = [new AgendaItem { Kind = AgendaKind.Loop, Title = "Loop: go on" }] });
+        loops.Setup(x => x.Get(session)).Returns(loop);
+        Guid change = Assert.Single(await List(owner)).Id;
+
+        ChangeDetail detail = await Read(change);
+
+        Assert.Equal((ChangeStatus.Looping, loop), (detail.Summary.Status, detail.Loop));
+    }
+
+    [Fact]
+    public async Task ACompleteChangeTakesNoPreparedPrompt()
+    {
+        Guid change = await Report(owner);
+        PreparedPrompt prompt = Assert.Single((await Read(change)).Prompts);
+        PreparedSend send = await board.Take(workspace, change, prompt.Id, prompt.Revision, CancellationToken.None);
+        Guid session = Session(side => side with { IsComplete = true });
+        board.Sent(workspace, change, prompt.Id, session);
+        await board.AddPrompt(workspace, change, CancellationToken.None);
+        PreparedPrompt next = Assert.Single((await Read(change)).Prompts);
+        await Edit(change, next.Id, next.Revision, 0, 0, "more");
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => board.Take(workspace, change, next.Id, next.Revision + 1, CancellationToken.None));
+
+        Assert.Null(send.SessionId);
+        Assert.Contains("incomplete", refused.Message);
+    }
+
+    [Fact]
+    public async Task CloseAndReopen_MarkTheSessionOfTheChange()
+    {
+        Guid session = Session();
+        List<StoredSideSession> marked = [];
+        workspaces.Setup(x => x.UpdateSide(session, It.IsAny<Func<StoredSideSession, StoredSideSession>>()))
+            .Callback<Guid, Func<StoredSideSession, StoredSideSession>>((_, set) => marked.Add(set(Side("Fix it") with { IsComplete = true })));
+        Guid change = Assert.Single(await List(owner)).Id;
+
+        await board.Close(workspace, change, "no", null, owner, CancellationToken.None);
+        await board.Reopen(workspace, change, owner, CancellationToken.None);
+
+        Assert.Equal([(true, false), (false, true)], marked.Select(side => (side.IsClosed, side.IsComplete)));
     }
 
     [Fact]

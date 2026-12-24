@@ -36,9 +36,29 @@ public sealed record RemoteRequest
     public Guid? InputId { get; init; }
 
     /// <summary>
-    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />, and how the input of <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" /> is repeated.
+    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />, and how the input of <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" />, the change of <see cref="RemoteCommand.StartChange" /> or the prompt of <see cref="RemoteCommand.SendPreparedPrompt" /> is repeated.
     /// </summary>
     public LoopSettings? Loop { get; init; }
+
+    /// <summary>
+    /// Gets what the change of <see cref="RemoteCommand.StartChange" /> is marked with: whether it is marked complete once its work is done.
+    /// </summary>
+    public bool? AutoComplete { get; init; }
+
+    /// <summary>
+    /// Gets what the change of <see cref="RemoteCommand.StartChange" /> is marked with: whether it is merged once it is marked complete.
+    /// </summary>
+    public bool? AutoMerge { get; init; }
+
+    /// <summary>
+    /// Gets what the change cycle is set to, for <see cref="RemoteCommand.SaveCycle" />.
+    /// </summary>
+    public CycleSettings? Cycle { get; init; }
+
+    /// <summary>
+    /// Gets the change cycle meant.
+    /// </summary>
+    public Guid? CycleId { get; init; }
 
     /// <summary>
     /// Gets when the loop that <see cref="RemoteCommand.UpdateLoop" /> or <see cref="RemoteCommand.CancelLoop" /> means started (<see cref="LoopInfo.StartedAt" />), so a loop that took its place meanwhile is left as it is, or <see langword="null" /> for whichever runs.
@@ -136,7 +156,7 @@ public sealed record RemoteRequest
     public string? Email { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether <see cref="RemoteCommand.GitCheckout" /> discards the changes that are not committed.
+    /// Gets a value indicating whether <see cref="RemoteCommand.GitCheckout" /> discards the changes that are not committed, and whether <see cref="RemoteCommand.SetChangeComplete" /> cancels the loop of the change first.
     /// </summary>
     public bool? Force { get; init; }
 

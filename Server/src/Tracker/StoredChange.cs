@@ -101,6 +101,21 @@ internal sealed class StoredChange
     public StoredPerson? ClosedBy { get; set; }
 
     /// <summary>
+    /// Gets or sets a value indicating whether the session made for it is marked complete once its work is done; the session holds this once there is one.
+    /// </summary>
+    public bool AutoComplete { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the owner of the server asked for that.
+    /// </summary>
+    public bool AutoCompleteByOwner { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the session made for it is merged once it is marked complete.
+    /// </summary>
+    public bool AutoMerge { get; set; }
+
+    /// <summary>
     /// Gets or sets why it was closed.
     /// </summary>
     public string? CloseReason { get; set; }

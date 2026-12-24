@@ -111,6 +111,12 @@ public sealed record WorkspaceInfo
     public SideSession? Side { get; init; }
 
     /// <summary>
+    /// Gets the cycles that start changes in the workspace, one that is tracked in managed mode.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChangeCycle>? Cycles { get; init; }
+
+    /// <summary>
     /// Gets the workspace's display name: the name of <see cref="Folder" />, or for a side session the main workspace's name and its own.
     /// </summary>
     [JsonIgnore]

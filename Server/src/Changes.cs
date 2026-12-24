@@ -22,10 +22,12 @@ internal interface IChanges
     /// <param name="request">What the user asked for.</param>
     /// <param name="author">Who asked, the author of the change.</param>
     /// <param name="cancellation">Cancels the work.</param>
+    /// <param name="loop">How the request is repeated, or <see langword="null" /> to send it once.</param>
+    /// <param name="marks">What the change is marked with, or <see langword="null" /> for nothing.</param>
     /// <param name="title">The title, which the AI writes from the request when omitted.</param>
     /// <returns>The session of the pending change.</returns>
     /// <exception cref="RequestException">The workspace is not tracked in managed mode, or the title or the session could not be made.</exception>
-    Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null);
+    Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null, LoopSettings? loop = null, ChangeMarks? marks = null);
 
     /// <summary>
     /// Marks a complete pending change to be merged. The integration of the workspace takes the marked changes one at a time: it squashes the branch of the change, rebases it onto the main line with the AI of the workspace resolving conflicts, fast-forwards the main line to it, deletes the branch and removes the session of the change.
@@ -33,7 +35,7 @@ internal interface IChanges
     /// <param name="id">The session of the change.</param>
     /// <param name="cancellation">Cancels the call.</param>
     /// <returns>A task that completes once the change is marked.</returns>
-    /// <exception cref="RequestException">The session is no change or is not complete.</exception>
+    /// <exception cref="RequestException">The session is no change, is not complete or has work under way or waiting.</exception>
     Task Merge(Guid id, CancellationToken cancellation);
 
     /// <summary>
@@ -43,9 +45,10 @@ internal interface IChanges
     /// <param name="complete">Whether it is complete.</param>
     /// <param name="isOwner">Whether the owner marks it, not a guest.</param>
     /// <param name="cancellation">Cancels the call.</param>
+    /// <param name="endsLoop">Whether a loop that waits for its next run is cancelled rather than refused.</param>
     /// <returns>The session as it now is.</returns>
-    /// <exception cref="RequestException">The session is no change, is working, or is being merged.</exception>
-    Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation);
+    /// <exception cref="RequestException">The session is no change, has work under way or waiting, is closed or is being merged.</exception>
+    Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation, bool endsLoop = false);
 
     /// <summary>
     /// Goes on with the changes that were marked to be merged before the server stopped.
@@ -68,7 +71,7 @@ internal interface IChanges
 /// <inheritdoc />
 internal sealed class Changes : IChanges
 {
-    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IEventHub events, IIsolation? isolation = null, ICommitCredits? credits = null, Func<Guid, Task>? merged = null)
+    public Changes(IWorkspaceManager workspaces, ISideSessions sideSessions, ISideSessionRepository repository, IGitService git, IWorkspaceVersioning versioning, IWorkspaceActivity activity, IChangeGate gate, IIsolation? isolation = null, ICommitCredits? credits = null, Func<Guid, Task>? merged = null)
     {
         this.workspaces = workspaces;
         this.sideSessions = sideSessions;
@@ -79,7 +82,7 @@ internal sealed class Changes : IChanges
         this.isolation = isolation;
         this.credits = credits;
         this.merged = merged;
-        events.Subscribe(Heard);
+        this.gate = gate;
     }
 
     private readonly IWorkspaceManager workspaces;
@@ -93,6 +96,8 @@ internal sealed class Changes : IChanges
     private readonly IWorkspaceVersioning versioning;
 
     private readonly IWorkspaceActivity activity;
+
+    private readonly IChangeGate gate;
 
     private readonly IIsolation? isolation;
 
@@ -131,11 +136,16 @@ internal sealed class Changes : IChanges
             }
         }
 
+        if (tracking != TrackingMode.Managed && workspaces.GetCycles(id) is { Count: > 0 })
+        {
+            throw new RequestException("Delete the change cycles of this workspace before changing how it is tracked.");
+        }
+
         return await workspaces.SetTracking(id, tracking, cancellation);
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null)
+    public async Task<WorkspaceInfo> Start(Guid mainId, string request, Contributor author, CancellationToken cancellation, string? title = null, LoopSettings? loop = null, ChangeMarks? marks = null)
     {
         WorkspaceInfo main = await workspaces.Get(mainId, cancellation);
         RequireManaged(main);
@@ -147,49 +157,62 @@ internal sealed class Changes : IChanges
 
         await Prepare(main, cancellation);
         string named = title ?? await versioning.ChangeTitle(main, PromptPart.Split(request).Body.Trim(), cancellation);
-        return await sideSessions.CreateChange(mainId, named, request.Trim(), author, cancellation);
+        return await sideSessions.CreateChange(mainId, named, request.Trim(), author, cancellation, loop, marks);
     }
 
     /// <inheritdoc />
     public async Task Merge(Guid id, CancellationToken cancellation)
     {
-        StoredSideSession side = workspaces.GetSide(id) is { Title: not null } found ? found : throw new RequestException("This is not a change.");
-
-        if (!side.IsComplete)
-        {
-            throw new RequestException("Mark the change complete before merging it.");
-        }
-
-        await RequireCleanMain(await workspaces.Get(side.ParentId, cancellation), cancellation);
-        await workspaces.UpdateSide(id, current => current with { IsMerging = true, Error = null });
-        Integrate(side.ParentId);
+        using IDisposable turn = await gate.Enter(id, cancellation);
+        await MarkToMerge(id, cancellation);
     }
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation)
+    public async Task<WorkspaceInfo> SetComplete(Guid id, bool complete, bool isOwner, CancellationToken cancellation, bool endsLoop = false)
     {
-        StoredSideSession side = workspaces.GetSide(id) is { Title: not null } found ? found : throw new RequestException("This is not a change.");
+        using IDisposable turn = await gate.Enter(id, cancellation);
+        StoredSideSession side = Change(id);
 
-        if (side.IsMerging)
+        if (side.Phase is ChangePhase.Merging or ChangePhase.Closed)
         {
-            throw new RequestException("The change is being merged.");
+            throw new RequestException(side.WorkRefusal!);
         }
 
-        if (complete && activity.Get(id) != WorkspaceState.Ready)
+        if (complete)
         {
-            throw new RequestException("The change is still being worked on.");
+            await gate.RequireSettled(id, endsLoop, cancellation);
         }
 
-        await workspaces.UpdateSide(id, current => current with { IsComplete = complete });
+        // Whatever work was done before is spent, so that a change marked incomplete is not at once marked complete again.
+        await workspaces.UpdateSide(id, current => current with { IsComplete = complete, CompletionDue = false });
 
         AutoMergeMode mode = complete ? (await workspaces.Get(side.ParentId, cancellation)).AutoMerge : AutoMergeMode.Off;
 
-        if (mode == AutoMergeMode.On || mode == AutoMergeMode.Owner && isOwner)
+        if (complete && side.AutoMerge || mode == AutoMergeMode.On || mode == AutoMergeMode.Owner && isOwner)
         {
-            await Merge(id, cancellation);
+            await MarkToMerge(id, cancellation);
         }
 
         return await workspaces.Get(id, cancellation);
+    }
+
+    private StoredSideSession Change(Guid id) => workspaces.GetSide(id) is { Title: not null } found ? found : throw new RequestException("This is not a change.");
+
+    // Called with the turn on the change held, so that nothing is given to it between the look at it and the mark.
+    private async Task MarkToMerge(Guid id, CancellationToken cancellation)
+    {
+        StoredSideSession side = Change(id);
+
+        if (side.Phase != ChangePhase.Complete)
+        {
+            throw new RequestException(side.Phase == ChangePhase.Open ? "Mark the change complete before merging it." : side.WorkRefusal!);
+        }
+
+        await gate.RequireSettled(id, false, cancellation);
+        await RequireCleanMain(await workspaces.Get(side.ParentId, cancellation), cancellation);
+        await gate.StopScripts(id);
+        await workspaces.UpdateSide(id, current => current with { IsMerging = true, Error = null });
+        Integrate(side.ParentId);
     }
 
     /// <inheritdoc />
@@ -200,15 +223,6 @@ internal sealed class Changes : IChanges
         foreach (Guid main in catalog.Sessions.Where(session => session.Side is { IsMerging: true }).Select(session => session.Side!.ParentId).Distinct())
         {
             Integrate(main);
-        }
-    }
-
-    private void Heard(RemoteEvent heard)
-    {
-        if (heard is { Kind: RemoteEventKind.StateChanged, State: WorkspaceState.Working } && workspaces.GetSide(heard.WorkspaceId) is { Title: not null, IsComplete: true, IsMerging: false })
-        {
-            Guid id = heard.WorkspaceId;
-            _ = Task.Run(() => workspaces.UpdateSide(id, current => current.IsMerging ? current : current with { IsComplete = false }));
         }
     }
 

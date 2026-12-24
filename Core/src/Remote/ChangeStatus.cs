@@ -17,6 +17,11 @@ public enum ChangeStatus
     Working,
 
     /// <summary>
+    /// A loop repeats work on it, whether a run is under way or the next one is waited for.
+    /// </summary>
+    Looping,
+
+    /// <summary>
     /// Its work was paused or stopped, or paused after an error.
     /// </summary>
     Paused,

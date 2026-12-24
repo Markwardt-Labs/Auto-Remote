@@ -37,7 +37,7 @@ internal interface IRequestHandler
 }
 
 /// <inheritdoc />
-internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null, IChangeBoard? board = null, IAccounts? accounts = null) : IRequestHandler
+internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowser folders, IWorkspaceFileBrowser files, IGitService git, IWorkspaceVersioning versioning, ISavedInputs savedInputs, IErrorHistory errors, IWindowGuard guard, IPromptService prompts, IDiagramService diagrams, IScriptRunner scripts, IUsageService usage, IWorkspaceActivity activity, IWorkspaceControl control, ISpeechService speech, IPrompterHost host, IWorkspaceLoops loops, IWorkspaceWatcher watcher, IServerUpdater updater, ILog log, IWorkQueue queue, ISideSessions sideSessions, ISideIntegrations integrations, ISideSessionRepository sideRepository, IResourceMonitor resources, IFollowUps followUps, IActivityLog journal, IAgendaService agenda, IFinishedWork finishedWork, IUpdatePause? updates = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IIsolation? isolation = null, IIsolationConfigurator? configurator = null, IChanges? changes = null, ICommitCredits? credits = null, ISenderScope? senders = null, IAgentCommits? agents = null, ISenderNames? names = null, IRequestRecords? records = null, IAttachmentCleanup? attachments = null, IDataRetention? retention = null, IWorkspaceTraces? traces = null, IChangeBoard? board = null, IAccounts? accounts = null, IChangeGate? changeGate = null, IChangeAutomation? changeMarks = null, IChangeCycles? changeCycles = null) : IRequestHandler
 {
     private readonly ConcurrentDictionary<object, IReadOnlyList<IDisposable>> watches = new();
 
@@ -58,8 +58,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         RemoteCommand.GitCommit, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag, RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync
     ];
 
+    // What gives a change work or ends its session, which waits its turn with the change being marked complete or merged.
+    private readonly HashSet<RemoteCommand> givesWork = [RemoteCommand.Prompt, RemoteCommand.QueueInput, RemoteCommand.StartLoop, RemoteCommand.UpdateLoop, RemoteCommand.ResumeAutomation, RemoteCommand.ContinueLimitPause, RemoteCommand.PauseWorkspace, RemoteCommand.RunScript, RemoteCommand.DeleteSideSession];
+
     // What only a workspace itself takes, which a side session is not.
-    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.SetLinkName,
+    private readonly HashSet<RemoteCommand> workspaceOnly = [RemoteCommand.RenameWorkspace, RemoteCommand.MoveWorkspaceToFolder, RemoteCommand.MoveWorkspace, RemoteCommand.DeleteWorkspace, RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.SetLinkName, RemoteCommand.SaveCycle, RemoteCommand.SetCycleEnabled, RemoteCommand.DeleteCycle,
         RemoteCommand.ListMembers, RemoteCommand.SetMemberLevel, RemoteCommand.SetMemberVerified, RemoteCommand.ApproveMember, RemoteCommand.SetMemberActive, RemoteCommand.DeleteMember, RemoteCommand.CreatePasswordReset, RemoteCommand.CreateInvite, RemoteCommand.UpdateInvite, RemoteCommand.RevokeInvite, RemoteCommand.SetAccountSettings, RemoteCommand.UpdateProfile, RemoteCommand.SignOut, RemoteCommand.BlockVisitor, RemoteCommand.UnblockVisitor];
 
     // A side session shares the main repository, where these would change branches, tags or remotes of the main workspace, or push the session's branch.
@@ -153,6 +156,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         {
             await changes.Resume(cancellation);
         }
+
+        changeMarks?.Open(cancellation);
+        changeCycles?.Open(cancellation);
     }
 
     /// <inheritdoc />
@@ -358,6 +364,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             throw new RequestException("The server is updating.");
         }
 
+        // Work is given to a change only in turn with its being marked complete or merged, so it cannot arrive in between.
+        using IDisposable? turn = changeGate is not null && givesWork.Contains(request.Command) && request.WorkspaceId is { } changeId && workspaces.GetSide(changeId) is { Title: not null }
+            ? await changeGate.Enter(changeId, cancellation)
+            : null;
+
         if (request.WorkspaceId is { } sessionId && workspaces.GetSide(sessionId) is { } side)
         {
             // A session that is being set up, integrated or removed is closed to everything but getting out of that.
@@ -392,9 +403,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0 };
             }
 
-            if (side.IsMerging && request.Command is RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop or RemoteCommand.DeleteSideSession)
+            if (side.Refusal(request.Command) is { } refusal)
             {
-                throw new RequestException("The change is being merged.");
+                throw new RequestException(refusal);
             }
 
             if (request.Command is RemoteCommand.Prompt or RemoteCommand.QueueInput or RemoteCommand.StartLoop)
@@ -466,13 +477,40 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 if (request.Tracking == TrackingMode.Managed)
                 {
                     await RequireIdle(request);
+
+                    // Queued prompts would go on to change the main line, which only changes do once it is managed.
+                    if ((await savedInputs.List(RequireWorkspace(request), cancellation)).Any(input => input.IsQueued))
+                    {
+                        throw new RequestException("Send or remove the queued prompts before tracking this workspace in managed mode.");
+                    }
                 }
 
                 WorkspaceInfo tracking = await RequireChanges().SetTracking(RequireWorkspace(request), request.Tracking ?? throw new RequestException("The request needs a tracking mode."), cancellation);
                 await Reconsider(tracking.Id, cancellation);
                 return new RemoteResponse { Id = 0, Workspace = tracking };
             case RemoteCommand.StartChange:
-                return new RemoteResponse { Id = 0, Workspace = await RequireChanges().Start(RequireWorkspace(request), Require(request.Text, "text"), Requester(owner), cancellation) };
+                string described = Require(request.Text, "text");
+
+                if (request.Loop is { } repeated)
+                {
+                    await loops.Check(RequireWorkspace(request), repeated with { Prompt = described }, cancellation);
+                }
+
+                ChangeMarks marks = new() { AutoComplete = request.AutoComplete == true, AutoCompleteByOwner = !admitted.ContainsKey(owner), AutoMerge = request.AutoMerge == true };
+                WorkspaceInfo startedChange = await RequireChanges().Start(RequireWorkspace(request), described, Requester(owner), cancellation, null, request.Loop, marks);
+                await CreditMerger(startedChange.Id, owner, marks.AutoComplete || marks.AutoMerge);
+                return new RemoteResponse { Id = 0, Workspace = startedChange };
+            case RemoteCommand.SetChangeAutoComplete:
+            case RemoteCommand.SetChangeAutoMerge:
+                return await Mark(request, owner, cancellation);
+            case RemoteCommand.SaveCycle:
+                CycleSettings cycled = request.Cycle ?? throw new RequestException("The request needs what the cycle does.");
+                RequireFiles(cycled.Repeat.Prompt);
+                return new RemoteResponse { Id = 0, Workspace = await RequireCycles().Save(RequireWorkspace(request), request.CycleId, cycled, Requester(owner), !admitted.ContainsKey(owner), cancellation) };
+            case RemoteCommand.SetCycleEnabled:
+                return new RemoteResponse { Id = 0, Workspace = await RequireCycles().SetEnabled(RequireWorkspace(request), RequireCycle(request), RequireEnabled(request)) };
+            case RemoteCommand.DeleteCycle:
+                return new RemoteResponse { Id = 0, Workspace = await RequireCycles().Delete(RequireWorkspace(request), RequireCycle(request)) };
             case RemoteCommand.MergeChange:
                 await AsMerger(request, owner, () => RequireChanges().Merge(RequireWorkspace(request), cancellation));
                 return new RemoteResponse { Id = 0 };
@@ -480,7 +518,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 bool complete = request.Enabled ?? throw new RequestException("The request needs enabled.");
                 WorkspaceInfo? marked = null;
                 // With auto merge, whoever marks a change complete is who has it merged.
-                await AsMerger(request, complete ? owner : null, async () => marked = await RequireChanges().SetComplete(RequireWorkspace(request), complete, !admitted.ContainsKey(owner), cancellation));
+                await AsMerger(request, complete ? owner : null, async () => marked = await RequireChanges().SetComplete(RequireWorkspace(request), complete, !admitted.ContainsKey(owner), cancellation, request.Force == true));
                 return new RemoteResponse { Id = 0, Workspace = marked };
             case RemoteCommand.CreateSideSession:
                 bool bringIn = request.BringIn ?? !string.IsNullOrWhiteSpace(request.Text);
@@ -553,6 +591,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CancelLoop:
+                await Interrupt(RequireWorkspace(request));
                 await loops.CancelShown(RequireWorkspace(request), request.LoopStartedAt);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GetLoop:
@@ -889,10 +928,15 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 await Tracker().See(RequireWorkspace(request), RequireChange(request), Actor(owner, request), cancellation);
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CloseChange:
-                if (await Tracker().Close(RequireWorkspace(request), RequireChange(request), request.Text, request.DuplicateOf, Actor(owner, request), cancellation) is { } waiting)
+                Guid? closing = await Tracker().SessionOf(RequireWorkspace(request), RequireChange(request), cancellation);
+
+                using (closing is { } session && changeGate is not null ? await changeGate.Enter(session, cancellation) : null)
                 {
-                    // Held as a pause by the user holds it, which nothing but a user ends.
-                    await followUps.PauseByUser(waiting, cancellation);
+                    if (await Tracker().Close(RequireWorkspace(request), RequireChange(request), request.Text, request.DuplicateOf, Actor(owner, request), cancellation) is { } waiting)
+                    {
+                        // Held as a pause by the user holds it, which nothing but a user ends.
+                        await followUps.PauseByUser(waiting, cancellation);
+                    }
                 }
 
                 return await Change(request, owner, RequireChange(request), cancellation);
@@ -1012,9 +1056,11 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                     return new RemoteResponse { Id = 0 };
                 }
 
+                await Interrupt(RequireWorkspace(request));
                 await control.Stop(RequireWorkspace(request));
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.CancelWorkspace:
+                await Interrupt(RequireWorkspace(request));
                 await control.Cancel(RequireWorkspace(request));
                 return new RemoteResponse { Id = 0 };
             case RemoteCommand.GetWorkspaceState:
@@ -1352,6 +1398,7 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
     private async Task CancelLoop(Guid id, object owner)
     {
         Action? record = records?.Prepare(new RemoteRequest { Id = 0, Command = RemoteCommand.CancelLoop, WorkspaceId = id }, Requester(owner));
+        await Interrupt(id);
         await loops.CancelShown(id, null);
         record?.Invoke();
     }
@@ -1642,15 +1689,21 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
             string text = PromptPart.Attach(send.Text, string.Join('\n', lines));
 
+            if (request.Loop is { } repeated)
+            {
+                await loops.Check(send.SessionId ?? main, repeated with { Prompt = text }, cancellation);
+            }
+
             if (send.SessionId is { } existing)
             {
                 session = existing;
                 // As a message typed in the chat would be, which waits its turn while the AI works.
-                await Dispatch(new() { Id = request.Id, Command = RemoteCommand.QueueInput, WorkspaceId = existing, Text = text }, owner, cancellation);
+                await Dispatch(new() { Id = request.Id, Command = RemoteCommand.QueueInput, WorkspaceId = existing, Text = text, Loop = request.Loop, AutoCommit = request.Loop is null ? null : false }, owner, cancellation);
             }
             else
             {
-                session = (await RequireChanges().Start(main, text, Requester(owner), cancellation, send.Title)).Id;
+                session = (await RequireChanges().Start(main, text, Requester(owner), cancellation, send.Title, request.Loop, send.Marks)).Id;
+                await CreditMerger(session, owner, send.Marks is { AutoComplete: true } or { AutoMerge: true });
             }
 
             if (credits is not null && send.Contributors.Count > 0)
@@ -1682,6 +1735,44 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
 
         await Tracker().Remove(main, change);
     }
+
+    // Marks the change of a session, or one of the tracker that has none yet.
+    private async Task<RemoteResponse> Mark(RemoteRequest request, object owner, CancellationToken cancellation)
+    {
+        bool enabled = RequireEnabled(request);
+        bool completes = request.Command == RemoteCommand.SetChangeAutoComplete;
+        bool byOwner = !admitted.ContainsKey(owner);
+        Guid? session = request.ChangeId is { } change
+            ? await Tracker().SetMarks(RequireWorkspace(request), change, completes ? enabled : null, completes ? null : enabled, byOwner, cancellation)
+            : RequireWorkspace(request);
+
+        if (session is { } marked)
+        {
+            IChangeAutomation automatic = changeMarks ?? throw new RequestException("Changes are not available.");
+
+            // Taken in turn with the change being marked complete or merged.
+            using IDisposable? turn = changeGate is null ? null : await changeGate.Enter(marked, cancellation);
+            await (completes ? automatic.SetAutoComplete(marked, enabled, byOwner, cancellation) : automatic.SetAutoMerge(marked, enabled, cancellation));
+            await CreditMerger(marked, owner, enabled);
+        }
+
+        return request.ChangeId is { } tracked ? await Change(request, owner, tracked, cancellation) : new RemoteResponse { Id = 0, Workspace = await workspaces.Get(RequireWorkspace(request), cancellation) };
+    }
+
+    // What happens by itself later is done for whoever asked for it now.
+    private async Task CreditMerger(Guid id, object owner, bool asked)
+    {
+        if (asked && credits is not null && workspaces.GetSide(id) is { IsMerging: false })
+        {
+            await credits.SetMerger(id, Requester(owner));
+        }
+    }
+
+    private Task Interrupt(Guid id) => changeMarks?.Interrupt(id) ?? Task.CompletedTask;
+
+    private IChangeCycles RequireCycles() => changeCycles ?? throw new RequestException("Change cycles are not available.");
+
+    private Guid RequireCycle(RemoteRequest request) => request.CycleId ?? throw new RequestException("The request needs a cycle.");
 
     private RemoteResponse Keys(RemoteRequest request, string? secret = null)
         => new() { Id = 0, GuestKey = secret, GuestKeys = Guests().List(RequireWorkspace(request)), PublicAddress = secret is null ? null : publicAddress };

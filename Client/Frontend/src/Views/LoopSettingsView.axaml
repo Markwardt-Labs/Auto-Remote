@@ -4,7 +4,7 @@
              x:Class="Markwardt.AutoRemote.Client.LoopSettingsView"
              x:CompileBindings="False">
   <StackPanel Spacing="8">
-    <TextBlock Text="Minutes between runs" Classes="muted" Margin="0,6,0,0" />
+    <TextBlock Text="{Binding IntervalLabel}" Classes="muted" Margin="0,6,0,0" />
     <NumericUpDown Value="{Binding IntervalMinutes}" Minimum="0" Maximum="1440" Increment="1" FormatString="0.##" HorizontalAlignment="Stretch" />
     <TextBlock Text="Ends" Classes="muted" Margin="0,6,0,0" />
     <ComboBox ItemsSource="{Binding Conditions}" SelectedItem="{Binding SelectedCondition}" HorizontalAlignment="Stretch">
@@ -27,7 +27,7 @@
       </Grid>
     </StackPanel>
     <StackPanel IsVisible="{Binding IsRuns}" Spacing="4">
-      <TextBlock Text="Runs" Classes="muted" />
+      <TextBlock Text="{Binding CountLabel}" Classes="muted" />
       <NumericUpDown Value="{Binding Runs}" Minimum="1" Maximum="100000" Increment="1" FormatString="0" HorizontalAlignment="Stretch" />
     </StackPanel>
     <StackPanel IsVisible="{Binding IsWindow}" Spacing="4">

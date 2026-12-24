@@ -25,7 +25,7 @@ The server refuses everything on it except deleting it, and clients list it but 
 
 ## Changes
 
-In a workspace tracked in Managed mode the sessions are pending changes the server manages: they have a title, are completed and merged by the integration, and are not renamed, brought in or compared by hand.
+In a workspace tracked in Managed mode the sessions are pending changes the server manages: they have a title, are completed and merged by the integration, and are not renamed, brought in or compared by hand. What a change is marked with (completing and merging by itself) and the cycle that started it are kept with the session.
 
 ## What the AI knows
 

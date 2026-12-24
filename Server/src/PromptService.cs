@@ -534,6 +534,12 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         try
         {
+            // Whatever sends it, a change that is not open takes no work.
+            if (workspaces.GetSide(id)?.WorkRefusal is { } refusal)
+            {
+                throw new RequestException(refusal);
+            }
+
             live.ShowWork = workspace.ShowWork;
             bool started = !live.Working;
 

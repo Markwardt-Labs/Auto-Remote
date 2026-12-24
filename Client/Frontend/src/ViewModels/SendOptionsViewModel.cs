@@ -25,6 +25,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         this.editor = editor;
         noChange = startsChange;
         Loop = new LoopViewModel(connection, workspace);
+        Cycle = new CycleViewModel(connection, workspace);
         selectedCapability = Capabilities[0];
         selectedEffort = Efforts[0];
         ConfirmCommand = new AsyncCommand(_ => Confirm(), CanConfirm);
@@ -104,6 +105,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     private SubmitMode mode;
 
     private bool repeats;
+
+    private bool cycles;
+
+    private bool autoComplete;
+
+    private bool autoMerge;
 
     // Whether what is sent from the panel as it was opened starts a change, which rules out every other choice but keeping a draft.
     private bool startsChange;
@@ -250,6 +257,11 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     public bool ShowQueue => !startsChange;
 
     /// <summary>
+    /// Gets a value indicating whether what is submitted can be queued, which a change that takes no work does not allow.
+    /// </summary>
+    public bool CanQueue => !chat.IsRefused;
+
+    /// <summary>
     /// Gets a value indicating whether a new session is offered at all.
     /// </summary>
     public bool ShowFork => !startsChange;
@@ -262,19 +274,19 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// <summary>
     /// Gets a value indicating whether it can be chosen whether it is repeated, which a new session is not.
     /// </summary>
-    public bool ShowRepeat => !startsChange && mode is not (SubmitMode.Fork or SubmitMode.Speculate);
+    public bool ShowRepeat => mode is not (SubmitMode.Fork or SubmitMode.Speculate) && !(startsChange && mode == SubmitMode.Draft);
 
     /// <summary>
     /// Gets a value indicating whether it can be repeated: not sent at once while a loop runs or this chat takes nothing for the AI, other than during a commit that follows work.
     /// </summary>
-    public bool CanRepeat => mode != SubmitMode.Send || !isLooping() && (CanSendNow || chat.IsCommitting);
+    public bool CanRepeat => startsChange || mode != SubmitMode.Send || !isLooping() && (CanSendNow || chat.IsCommitting);
 
     /// <summary>
     /// Gets or sets a value indicating whether it is sent once. Setting it to <see langword="false" /> changes nothing.
     /// </summary>
     public bool IsOnce
     {
-        get => !repeats;
+        get => !repeats && !IsCycling;
         set
         {
             if (value)
@@ -297,6 +309,67 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
                 SetRepeats(true);
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the settings of the cycle, for a change that is started time after time.
+    /// </summary>
+    public CycleViewModel Cycle { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether a cycle can be chosen, which where changes are started it can.
+    /// </summary>
+    public bool ShowCycle => startsChange;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a cycle starts a new change each time.
+    /// </summary>
+    public bool IsCycle
+    {
+        get => cycles;
+        set
+        {
+            if (value && ShowCycle && !cycles)
+            {
+                cycles = true;
+                repeats = false;
+                Error = null;
+                RaiseModes();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether a cycle is what is being made, whose settings show.
+    /// </summary>
+    public bool IsCycling => cycles && ShowCycle && ShowRepeat;
+
+    /// <summary>
+    /// Gets what choosing Repeat does, which only needs saying beside Cycle.
+    /// </summary>
+    public string? RepeatTip => startsChange ? "Repeats the prompt in one change" : null;
+
+    /// <summary>
+    /// Gets a value indicating whether the marks of the change that is started show.
+    /// </summary>
+    public bool ShowMarks => startsChange && mode == SubmitMode.Send && !IsCycling;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the change that is started is marked complete once its work is done.
+    /// </summary>
+    public bool AutoComplete
+    {
+        get => autoComplete;
+        set => Set(ref autoComplete, value);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the change that is started is merged once it is marked complete.
+    /// </summary>
+    public bool AutoMerge
+    {
+        get => autoMerge;
+        set => Set(ref autoMerge, value);
     }
 
     /// <summary>
@@ -535,7 +608,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         SubmitMode.Queue => "Queue",
         SubmitMode.Speculate => "Speculate",
         SubmitMode.Draft => "Save Draft",
-        _ => startsChange ? "Start Change" : IsRepeating ? "Start Loop" : "Send"
+        _ => startsChange ? IsCycling ? "Start Cycle" : "Start Change" : IsRepeating ? "Start Loop" : "Send"
     };
 
     /// <summary>
@@ -598,8 +671,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     {
         Reset(parts ?? [new PromptPart { Text = string.Empty }], parts is null, null, sent, edited);
         // While paused at the usage limit, what is queued waits for the AI to resume.
-        mode = startsChange || CanSendNow && !chat.HasLimitPause ? SubmitMode.Send : SubmitMode.Queue;
-        return Show(Loop.Prepare());
+        mode = startsChange || CanSendNow && !chat.HasLimitPause ? SubmitMode.Send : chat.IsRefused ? SubmitMode.Draft : SubmitMode.Queue;
+        return Show(startsChange ? Task.WhenAll(Loop.Prepare(), Cycle.Prepare()) : Loop.Prepare());
     }
 
     /// <summary>
@@ -625,7 +698,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         Name = body.ToSessionName(SessionNames?.Invoke() ?? []);
         SelectedCapability = Capabilities.First(choice => choice.Value == message.Run.Capability);
         SelectedEffort = Efforts.First(choice => choice.Value == message.Run.Effort);
-        return Show(input.Repeat is { } repeat ? Loop.Load(repeat) : Loop.Prepare());
+        Task settings = input.Repeat is { } repeat ? Loop.Load(repeat) : Loop.Prepare();
+        return Show(startsChange ? Task.WhenAll(settings, Cycle.Prepare()) : settings);
     }
 
     private void Reset(IReadOnlyList<PromptPart> parts, bool ofBox, SavedInput? input, Action<IReadOnlyList<PromptPart>>? sent, Action<IReadOnlyList<PromptPart>>? edited)
@@ -641,6 +715,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         taken = sent;
         changed = edited;
         repeats = false;
+        cycles = false;
+        AutoComplete = false;
+        AutoMerge = false;
         commitsNow = false;
         commitsQueued = true;
         commitsRuns = LoopCommit.Never;
@@ -666,7 +743,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         bool offered = wanted switch
         {
             SubmitMode.Send => CanSend,
-            SubmitMode.Queue => ShowQueue,
+            SubmitMode.Queue => ShowQueue && CanQueue,
             SubmitMode.Fork => ShowFork,
             SubmitMode.Speculate => ShowSpeculate,
             _ => true
@@ -684,9 +761,10 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
     private void SetRepeats(bool value)
     {
-        if (repeats != value)
+        if (repeats != value || !value && cycles)
         {
             repeats = value;
+            cycles = false;
             Error = null;
             RaiseModes();
         }
@@ -728,7 +806,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     {
         foreach (string property in (string[])
         [
-            nameof(IsSend), nameof(IsQueue), nameof(IsSpeculate), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(ShowFork), nameof(ShowSpeculate), nameof(ShowSessionPanel), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat),
+            nameof(IsSend), nameof(IsQueue), nameof(IsSpeculate), nameof(IsDraft), nameof(IsFork), nameof(CanSend), nameof(ShowQueue), nameof(CanQueue), nameof(ShowFork), nameof(ShowSpeculate), nameof(ShowSessionPanel), nameof(ShowRepeat), nameof(CanRepeat), nameof(IsOnce), nameof(IsRepeat), nameof(ShowCycle), nameof(IsCycle), nameof(IsCycling), nameof(ShowMarks), nameof(RepeatTip),
             nameof(UnavailableNote), nameof(HasUnavailableNote), nameof(ShowCommitChoice), nameof(ShowJoinsCommit), nameof(CommitsAfter), nameof(CommitsEachRound), nameof(KeepsChanges), nameof(ShowLoop), nameof(ShowSession),
             nameof(ConfirmText), nameof(ShowText), nameof(ShowParts), nameof(PromptText), nameof(Files), nameof(CanChooseRun), nameof(ShowRunNote)
         ])
@@ -777,7 +855,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         return mode switch
         {
             SubmitMode.Fork or SubmitMode.Draft => true,
-            SubmitMode.Queue => !boxed || chat.QueueCommand.CanExecute(null),
+            SubmitMode.Queue => CanQueue && (!boxed || chat.QueueCommand.CanExecute(null)),
             _ => IsRepeating || startsChange || !boxed ? CanSend : chat.SendCommand.CanExecute(null)
         };
     }
@@ -855,7 +933,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         // A prompt of the user's own that holds nothing is no part of what is stored.
         List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
         // Where only a draft can be kept, nothing shows how it repeats, which therefore stays as it was.
-        LoopSettings? repeat = startsChange ? stored?.Repeat : null;
+        LoopSettings? repeat = startsChange && !queue ? stored?.Repeat : null;
 
         if (IsRepeating && (repeat = Repetition()) is null)
         {
@@ -1027,8 +1105,31 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         string request = WithRun(SubmittedText);
         bool fromBox = UsesBox;
         Action? sent = Taken();
+        // A prompt of the user's own that holds nothing is no part of what is sent.
+        List<PromptPart> parts = [.. Parts.Where(part => part.Text.Length > 0)];
+
+        if (IsCycling)
+        {
+            await StartCycle(request, parts, typed, fromBox, sent);
+            return;
+        }
+
+        LoopSettings? repeat = null;
+
+        if (IsRepeating)
+        {
+            if (Repetition() is not { } settings)
+            {
+                return;
+            }
+
+            // A change is committed after each piece of work by itself.
+            repeat = settings with { Parts = PromptPart.Kept(settings.Prompt, parts) };
+            request = settings.Prompt;
+        }
+
         WorkspaceInfo? made = null;
-        await Request(async () => made = await connection.StartChange(MainId, request, CancellationToken.None), () =>
+        await Request(async () => made = await connection.StartChange(MainId, request, CancellationToken.None, repeat, autoComplete, autoMerge), () =>
         {
             if (fromBox)
             {
@@ -1037,6 +1138,32 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
 
             sent?.Invoke();
             SessionMade?.Invoke(made!);
+        });
+    }
+
+    private async Task StartCycle(string request, IReadOnlyList<PromptPart> parts, string typed, bool fromBox, Action? sent)
+    {
+        CycleSettings settings;
+
+        try
+        {
+            settings = Cycle.Build(DateTimeOffset.Now, request);
+        }
+        catch (InvalidOperationException exception)
+        {
+            Error = exception.Message;
+            return;
+        }
+
+        settings = settings with { Repeat = settings.Repeat with { Parts = PromptPart.Kept(request, parts) } };
+        await Request(async () => await connection.SaveCycle(MainId, null, settings, CancellationToken.None), () =>
+        {
+            if (fromBox)
+            {
+                Take(typed);
+            }
+
+            sent?.Invoke();
         });
     }
 

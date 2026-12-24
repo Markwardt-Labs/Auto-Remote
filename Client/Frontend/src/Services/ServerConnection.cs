@@ -107,8 +107,11 @@ internal interface IServerConnection : IAsyncDisposable
     /// <param name="id">The workspace.</param>
     /// <param name="request">What the change should do, which is also its first task.</param>
     /// <param name="cancellation">Cancels the request.</param>
+    /// <param name="loop">How the request is repeated, or <see langword="null" /> to send it once.</param>
+    /// <param name="autoComplete">Whether the change is marked complete once its work is done.</param>
+    /// <param name="autoMerge">Whether the change is merged once it is marked complete.</param>
     /// <returns>The session of the pending change.</returns>
-    Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation);
+    Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation, LoopSettings? loop = null, bool autoComplete = false, bool autoMerge = false);
 
     /// <summary>
     /// Marks a complete pending change to be merged into the history of the workspace, which the integration does in turn and then removes its session.
@@ -124,8 +127,61 @@ internal interface IServerConnection : IAsyncDisposable
     /// <param name="id">The session of the change.</param>
     /// <param name="complete">Whether it is complete.</param>
     /// <param name="cancellation">Cancels the request.</param>
+    /// <param name="endsLoop">Whether a loop that waits for its next run is cancelled rather than refused.</param>
     /// <returns>The session as it now is.</returns>
-    Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation);
+    Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation, bool endsLoop = false);
+
+    /// <summary>
+    /// Has a change marked complete once the work it does now, or the next it is given, is done, or not.
+    /// </summary>
+    /// <param name="id">The session of the change.</param>
+    /// <param name="enabled">Whether it is.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The session as it is now.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<WorkspaceInfo> SetChangeAutoComplete(Guid id, bool enabled, CancellationToken cancellation);
+
+    /// <summary>
+    /// Has a change merged once it is marked complete, or not.
+    /// </summary>
+    /// <param name="id">The session of the change.</param>
+    /// <param name="enabled">Whether it is.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The session as it is now.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<WorkspaceInfo> SetChangeAutoMerge(Guid id, bool enabled, CancellationToken cancellation);
+
+    /// <summary>
+    /// Makes a change cycle, or changes what one is set to do.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="cycleId">The cycle to change, or <see langword="null" /> to make one.</param>
+    /// <param name="settings">What it is set to do.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The workspace with its cycles.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<WorkspaceInfo> SaveCycle(Guid id, Guid? cycleId, CycleSettings settings, CancellationToken cancellation);
+
+    /// <summary>
+    /// Resumes a change cycle, or pauses it.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="cycleId">The cycle.</param>
+    /// <param name="enabled">Whether it starts changes.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The workspace with its cycles.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<WorkspaceInfo> SetCycleEnabled(Guid id, Guid cycleId, bool enabled, CancellationToken cancellation);
+
+    /// <summary>
+    /// Ends a change cycle, which leaves the changes it started.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="cycleId">The cycle.</param>
+    /// <param name="cancellation">Cancels the request.</param>
+    /// <returns>The workspace with the cycles that are left.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<WorkspaceInfo> DeleteCycle(Guid id, Guid cycleId, CancellationToken cancellation);
 
     /// <summary>
     /// Removes a side session for good.
@@ -1377,13 +1433,28 @@ internal sealed class ServerConnection : IServerConnection
     public async Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetTracking, WorkspaceId = id, Tracking = tracking }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.StartChange, WorkspaceId = id, Text = request }, cancellation)).Workspace ?? throw Malformed();
+    public async Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation, LoopSettings? loop = null, bool autoComplete = false, bool autoMerge = false) => (await Send(new() { Id = 0, Command = RemoteCommand.StartChange, WorkspaceId = id, Text = request, Loop = loop, AutoComplete = autoComplete ? true : null, AutoMerge = autoMerge ? true : null }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeComplete, WorkspaceId = id, Enabled = complete }, cancellation)).Workspace ?? throw Malformed();
+    public async Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation, bool endsLoop = false) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeComplete, WorkspaceId = id, Enabled = complete, Force = endsLoop ? true : null }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task MergeChange(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.MergeChange, WorkspaceId = id }, cancellation);
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetChangeAutoComplete(Guid id, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeAutoComplete, WorkspaceId = id, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetChangeAutoMerge(Guid id, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeAutoMerge, WorkspaceId = id, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SaveCycle(Guid id, Guid? cycleId, CycleSettings settings, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SaveCycle, WorkspaceId = id, CycleId = cycleId, Cycle = settings }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetCycleEnabled(Guid id, Guid cycleId, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetCycleEnabled, WorkspaceId = id, CycleId = cycleId, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> DeleteCycle(Guid id, Guid cycleId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.DeleteCycle, WorkspaceId = id, CycleId = cycleId }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task DeleteSideSession(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.DeleteSideSession, WorkspaceId = id }, cancellation);

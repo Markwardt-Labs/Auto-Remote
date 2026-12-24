@@ -21,6 +21,21 @@ public sealed record ChangeDetail
     public string? Error { get; init; }
 
     /// <summary>
+    /// Gets the loop that repeats work on the change, or <see langword="null" /> when none does.
+    /// </summary>
+    public LoopInfo? Loop { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change is marked complete once its work is done.
+    /// </summary>
+    public bool AutoComplete { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change is merged once it is marked complete.
+    /// </summary>
+    public bool AutoMerge { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether Reporters can no longer comment.
     /// </summary>
     public bool IsLocked { get; init; }

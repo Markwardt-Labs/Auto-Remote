@@ -50,7 +50,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         });
         ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, null, false);
         // What is typed can be queued whatever the workspace is doing, a commit included.
-        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => HasContent);
+        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => HasContent && !isRefused);
         ToggleAutoCommitCommand = new AsyncCommand(_ => ToggleAutoCommit());
         ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation());
         StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)));
@@ -127,6 +127,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     private bool isAiWorking;
 
     private string? blockReason;
+
+    private bool isRefused;
 
     private bool loaded;
 
@@ -222,6 +224,21 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
             if (Set(ref isAiWorking, value) && value)
             {
                 submitted.Clear();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether what is written can not even be queued, as with a change that is complete, being merged or closed.
+    /// </summary>
+    public bool IsRefused
+    {
+        get => isRefused;
+        set
+        {
+            if (Set(ref isRefused, value))
+            {
+                QueueCommand.Refresh();
             }
         }
     }

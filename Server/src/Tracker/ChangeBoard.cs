@@ -293,6 +293,19 @@ internal interface IChangeBoard
     void Release(Guid workspaceId, Guid changeId, Guid promptId);
 
     /// <summary>
+    /// Keeps what a change whose session is yet to be made is to be marked with.
+    /// </summary>
+    /// <param name="workspaceId">The workspace.</param>
+    /// <param name="changeId">The change.</param>
+    /// <param name="autoComplete">Whether it is marked complete once its work is done, or <see langword="null" /> to leave that.</param>
+    /// <param name="autoMerge">Whether it is merged once it is marked complete, or <see langword="null" /> to leave that.</param>
+    /// <param name="byOwner">Whether the owner of the server asks.</param>
+    /// <param name="cancellation">Cancels the change.</param>
+    /// <returns>The session of the change, which holds the marks and is left to the caller, or <see langword="null" /> once they are kept here.</returns>
+    /// <exception cref="RequestException">The change no longer exists or is merged or closed.</exception>
+    Task<Guid?> SetMarks(Guid workspaceId, Guid changeId, bool? autoComplete, bool? autoMerge, bool byOwner, CancellationToken cancellation);
+
+    /// <summary>
     /// Gets the session that has to be removed along with a change.
     /// </summary>
     /// <param name="workspaceId">The workspace.</param>
@@ -338,7 +351,8 @@ internal sealed class ChangeBoard : IChangeBoard
     /// <param name="accounts">The accounts, by which people are known.</param>
     /// <param name="events">Where changes are told.</param>
     /// <param name="time">The clock.</param>
-    public ChangeBoard(IWorkspaceManager workspaces, IPromptService prompts, ISavedInputs savedInputs, IWorkspaceActivity activity, IAgendaService agenda, IAccounts accounts, IEventHub events, TimeProvider time)
+    /// <param name="loops">The loops of the sessions.</param>
+    public ChangeBoard(IWorkspaceManager workspaces, IPromptService prompts, ISavedInputs savedInputs, IWorkspaceActivity activity, IAgendaService agenda, IAccounts accounts, IEventHub events, TimeProvider time, IWorkspaceLoops loops)
     {
         this.workspaces = workspaces;
         this.prompts = prompts;
@@ -348,6 +362,7 @@ internal sealed class ChangeBoard : IChangeBoard
         this.accounts = accounts;
         this.events = events;
         this.time = time;
+        this.loops = loops;
         events.Subscribe(Heard);
     }
 
@@ -366,6 +381,8 @@ internal sealed class ChangeBoard : IChangeBoard
     private readonly IEventHub events;
 
     private readonly TimeProvider time;
+
+    private readonly IWorkspaceLoops loops;
 
     private readonly Lock gate = new();
 
@@ -622,6 +639,9 @@ internal sealed class ChangeBoard : IChangeBoard
                 Summary = summary,
                 SessionId = side is null ? null : change.SessionId,
                 Error = error,
+                Loop = side is null ? null : loops.Get(change.SessionId!.Value),
+                AutoComplete = side?.AutoComplete ?? change.AutoComplete,
+                AutoMerge = side?.AutoMerge ?? change.AutoMerge,
                 IsLocked = change.IsLocked,
                 Comments = [.. change.Comments.Select(comment => new ChangeComment { Id = comment.Id, Author = Present(comment.Author), Text = comment.Text, Time = comment.Time, Files = Present(comment.Files) })],
                 Files = Present(change.Files),
@@ -841,18 +861,25 @@ internal sealed class ChangeBoard : IChangeBoard
         if (Side(change) is { } side)
         {
             Guid session = change.SessionId!.Value;
-            ChangeStatus status = await Status(session, side, cancellation);
+            if (side.IsMerging)
+            {
+                throw new RequestException("The change is being merged.");
+            }
 
-            if (status is ChangeStatus.Working or ChangeStatus.Merging)
+            if (side.State != SideSessionState.Ready || activity.Get(session) != WorkspaceState.Ready || prompts.IsBusy(session))
             {
                 throw new RequestException("The change is being worked on. Stop it first.");
             }
 
             // A loop or a queued prompt would otherwise go on with a change nobody wants.
-            if (status == ChangeStatus.Paused || (await agenda.Get(session, cancellation)).Items.Count > 0)
+            Agenda next = await agenda.Get(session, cancellation);
+
+            if (next.IsPaused || next.IsStopped || next.Items.Count > 0)
             {
                 held = session;
             }
+
+            await workspaces.UpdateSide(session, current => current with { IsClosed = true, IsComplete = false });
         }
 
         lock (gate)
@@ -875,12 +902,16 @@ internal sealed class ChangeBoard : IChangeBoard
     public async Task Reopen(Guid workspaceId, Guid changeId, BoardActor actor, CancellationToken cancellation)
     {
         await Main(workspaceId, cancellation);
+        Sync(workspaceId);
+        StoredChange reopened = Locked(workspaceId, changeId, found => found.ClosedAs is null ? throw new RequestException("The change is not closed.") : found);
+
+        if (Side(reopened) is not null)
+        {
+            await workspaces.UpdateSide(reopened.SessionId!.Value, current => current with { IsClosed = false });
+        }
+
         Locked(workspaceId, changeId, change =>
         {
-            if (change.ClosedAs is null)
-            {
-                throw new RequestException("The change is not closed.");
-            }
 
             DateTimeOffset now = time.GetUtcNow();
             Unclose(change);
@@ -1215,6 +1246,11 @@ internal sealed class ChangeBoard : IChangeBoard
             RequireOpen(change);
             StoredPrompt prompt = Prompt(change, promptId);
 
+            if (Side(change)?.WorkRefusal is { } refusal)
+            {
+                throw new RequestException(refusal);
+            }
+
             if (prompt.Revision != revision)
             {
                 throw new RequestException("This prompt changed since you saw it. Read it before sending.");
@@ -1243,7 +1279,7 @@ internal sealed class ChangeBoard : IChangeBoard
 
             prompt.IsSending = true;
             PromptFile[] files = [.. Files(change).Where(file => prompt.Files.Contains(file.Id)).Select(file => new PromptFile(file.Name, FilePath(changeId, file.Id)))];
-            taken = new PreparedSend(change.SessionId, change.Title, prompt.Text.Trim(), [.. prompt.Contributors.Select(Credit).OfType<Contributor>().Distinct()], files);
+            taken = new PreparedSend(change.SessionId, change.Title, prompt.Text.Trim(), [.. prompt.Contributors.Select(Credit).OfType<Contributor>().Distinct()], files, change.SessionId is null ? new ChangeMarks { AutoComplete = change.AutoComplete, AutoCompleteByOwner = change.AutoCompleteByOwner, AutoMerge = change.AutoMerge } : null);
             return change;
         });
 
@@ -1267,6 +1303,44 @@ internal sealed class ChangeBoard : IChangeBoard
             prompt.IsSending = false;
         }
     });
+
+    /// <inheritdoc />
+    public async Task<Guid?> SetMarks(Guid workspaceId, Guid changeId, bool? autoComplete, bool? autoMerge, bool byOwner, CancellationToken cancellation)
+    {
+        await Main(workspaceId, cancellation);
+        Sync(workspaceId);
+
+        Guid? session = Locked(workspaceId, changeId, change =>
+        {
+            RequireOpen(change);
+
+            if (change.SessionId is { } existing)
+            {
+                return existing;
+            }
+
+            if (change.IsStarting)
+            {
+                throw new RequestException("The change is being started. Mark it once it has.");
+            }
+
+            if (autoComplete is { } completes)
+            {
+                change.AutoComplete = completes;
+                change.AutoCompleteByOwner = byOwner;
+            }
+
+            change.AutoMerge = autoMerge ?? change.AutoMerge;
+            return (Guid?)null;
+        });
+
+        if (session is null)
+        {
+            Changed(workspaceId, changeId);
+        }
+
+        return session;
+    }
 
     /// <inheritdoc />
     public async Task<Guid?> SessionOf(Guid workspaceId, Guid changeId, CancellationToken cancellation)
@@ -1639,6 +1713,12 @@ internal sealed class ChangeBoard : IChangeBoard
             return ChangeStatus.Merging;
         }
 
+        // Nothing of a complete change is under way, since it is only marked so then and takes no work after.
+        if (side.IsComplete)
+        {
+            return ChangeStatus.Complete;
+        }
+
         if (side.State != SideSessionState.Ready)
         {
             return ChangeStatus.Working;
@@ -1652,22 +1732,20 @@ internal sealed class ChangeBoard : IChangeBoard
             return ChangeStatus.Paused;
         }
 
-        if (activity.Get(sessionId) != WorkspaceState.Ready || prompts.IsBusy(sessionId))
-        {
-            return ChangeStatus.Working;
-        }
+        bool busy = activity.Get(sessionId) != WorkspaceState.Ready || prompts.IsBusy(sessionId);
 
-        if (next.IsStopped && (next.Error is not null || next.Items.Count > 0))
+        if (!busy && next.IsStopped && (next.Error is not null || next.Items.Count > 0))
         {
             return ChangeStatus.Paused;
         }
 
-        if (next.Items.Any(item => item.Kind != AgendaKind.Loop))
+        // A change with a loop is looping, whether a run is under way or the next one is waited for.
+        if (next.Items.Any(item => item.Kind == AgendaKind.Loop))
         {
-            return ChangeStatus.Working;
+            return ChangeStatus.Looping;
         }
 
-        return side.IsComplete ? ChangeStatus.Complete : ChangeStatus.Ready;
+        return busy || next.Items.Count > 0 ? ChangeStatus.Working : ChangeStatus.Ready;
     }
 
     private async Task<IReadOnlyList<ChangeEntry>> Work(Guid sessionId, bool withQueued, CancellationToken cancellation)
@@ -1905,7 +1983,7 @@ internal sealed class ChangeBoard : IChangeBoard
             return;
         }
 
-        bool matters = heard.Kind is RemoteEventKind.StateChanged or RemoteEventKind.SavedInputsChanged or RemoteEventKind.AgendaChanged or RemoteEventKind.WorkingChanged
+        bool matters = heard.Kind is RemoteEventKind.StateChanged or RemoteEventKind.SavedInputsChanged or RemoteEventKind.AgendaChanged or RemoteEventKind.WorkingChanged or RemoteEventKind.LoopChanged
             || heard is { Kind: RemoteEventKind.MessageAdded, Message: { IsWork: false, IsThought: false } };
 
         if (matters && workspaces.GetSide(heard.WorkspaceId) is { Title: not null } side)

@@ -16,7 +16,7 @@ public sealed class ChangeFilesTests : IAsyncLifetime
     {
         workspaces.Setup(x => x.Get(workspace, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspace, Folder = "/work/app", Tracking = TrackingMode.Managed });
         workspaces.Setup(x => x.Sides(workspace)).Returns([]);
-        board = new ChangeBoard(workspaces.Object, Mock.Of<IPromptService>(), Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), Mock.Of<IAgendaService>(), Mock.Of<IAccounts>(), Mock.Of<IEventHub>(), TimeProvider.System);
+        board = new ChangeBoard(workspaces.Object, Mock.Of<IPromptService>(), Mock.Of<ISavedInputs>(), Mock.Of<IWorkspaceActivity>(), Mock.Of<IAgendaService>(), Mock.Of<IAccounts>(), Mock.Of<IEventHub>(), TimeProvider.System, Mock.Of<IWorkspaceLoops>());
     }
 
     public Task InitializeAsync() => board.Open(temp.Path, CancellationToken.None);

@@ -734,5 +734,30 @@ public enum RemoteCommand
     /// <summary>
     /// Lifts the block <c>blockId</c>; Manager and up.
     /// </summary>
-    UnblockVisitor
+    UnblockVisitor,
+
+    /// <summary>
+    /// Has a change marked complete once its work is done, or not, as <c>enabled</c> says: the change of the session <c>workspaceId</c>, or the change <c>changeId</c> of the workspace; Developer and up.
+    /// </summary>
+    SetChangeAutoComplete,
+
+    /// <summary>
+    /// Has a change merged once it is marked complete, or not, as <c>enabled</c> says, named as for <see cref="SetChangeAutoComplete" />; Developer and up.
+    /// </summary>
+    SetChangeAutoMerge,
+
+    /// <summary>
+    /// Makes a change cycle set to <c>cycle</c>, or sets the cycle <c>cycleId</c> to it; Developer and up.
+    /// </summary>
+    SaveCycle,
+
+    /// <summary>
+    /// Resumes the change cycle <c>cycleId</c>, or pauses it, as <c>enabled</c> says; Developer and up.
+    /// </summary>
+    SetCycleEnabled,
+
+    /// <summary>
+    /// Ends the change cycle <c>cycleId</c>, which leaves the changes it started; Developer and up.
+    /// </summary>
+    DeleteCycle
 }

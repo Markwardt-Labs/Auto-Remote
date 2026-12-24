@@ -213,6 +213,7 @@ internal sealed class AttachmentCleanup(IWorkspaceManager workspaces, IWorkspace
         {
             if (prompts.Holds(chat, name)
                 || loops.Get(chat)?.Settings.Prompt.Contains(name, StringComparison.Ordinal) == true
+                || workspaces.GetCycles(chat).Any(cycle => cycle.Cycle.Settings.Repeat.Prompt.Contains(name, StringComparison.Ordinal))
                 || workspaces.GetSide(chat)?.UnsentTask?.Contains(name, StringComparison.Ordinal) == true
                 || (await store.LoadInputs(chat, cancellation)).Any(input => input.Text.Contains(name, StringComparison.Ordinal)))
             {

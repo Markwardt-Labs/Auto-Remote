@@ -60,20 +60,52 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             }
         };
         SendOptions.SessionMade += made => SessionMade?.Invoke(made);
-        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), () => !IsNoChange, false);
+        Cycles = new CyclesViewModel(connection, workspace);
+        Cycles.Failed += reason => Chat.Show(reason);
+        Cycles.Show(workspace.Cycles ?? [], []);
+        // Where a change is still to be started, there is nothing to choose about until something is written.
+        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), () => !IsNoChange || Chat.HasContent, false);
         SubmitCommand = new AsyncCommand(_ => Submit(), () => Chat.HasContent && (IsNoChange || Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
         ToggleCompleteCommand = new AsyncCommand(async _ =>
         {
-            bool done = await Attempt(() => connection.SetChangeComplete(Workspace.Id, !IsChangeComplete, CancellationToken.None));
-            Chat.Show(done ? null : Error);
+            // A loop would go on working, so it has to be cancelled to complete the change.
+            if (!IsChangeComplete && IsLooping)
+            {
+                AsksToEndLoop = true;
+                return;
+            }
+
+            await Request(() => connection.SetChangeComplete(Workspace.Id, !IsChangeComplete, CancellationToken.None));
         }, () => CanToggleComplete, false);
+        EndLoopCommand = new AsyncCommand(async _ =>
+        {
+            AsksToEndLoop = false;
+            await Request(() => connection.SetChangeComplete(Workspace.Id, true, CancellationToken.None, true));
+        }, null, false);
+        KeepLoopCommand = new AsyncCommand(_ =>
+        {
+            AsksToEndLoop = false;
+            return Task.CompletedTask;
+        }, null, false);
+        ToggleAutoCompleteCommand = new AsyncCommand(async _ =>
+        {
+            await Request(() => connection.SetChangeAutoComplete(Workspace.Id, !IsAutoComplete, CancellationToken.None));
+            // The button turned itself over when it was pressed, so it is told what holds.
+            Raise(nameof(IsAutoComplete));
+        }, null, false);
+        ToggleAutoMergeCommand = new AsyncCommand(async _ =>
+        {
+            await Request(() => connection.SetChangeAutoMerge(Workspace.Id, !IsAutoMerge, CancellationToken.None));
+            Raise(nameof(IsAutoMerge));
+        }, null, false);
         OpenStoredCommand = new AsyncCommand(OpenStored, null, false);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.HasContent))
             {
+                OpenSendOptionsCommand.Refresh();
                 Raise(nameof(ShowHaltButtons));
                 Raise(nameof(ShowSendButton));
                 Raise(nameof(ShowPromptsButton));
@@ -238,6 +270,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     private bool wasNotifying;
 
     private SideSession? side;
+
+    private bool asksToEndLoop;
 
     private bool chatStarted;
 
@@ -685,7 +719,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the pending change can be marked complete or incomplete, which it cannot while it is being merged.
     /// </summary>
-    public bool CanToggleComplete => side is { Title: not null, IsMerging: false };
+    public bool CanToggleComplete => side is { Title: not null, IsMerging: false, IsClosed: false };
 
     /// <summary>
     /// Gets what the button that marks the pending change says.
@@ -696,6 +730,50 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets the command that marks the pending change complete or incomplete.
     /// </summary>
     public AsyncCommand ToggleCompleteCommand { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the question shows whether the loop is to be cancelled to complete the change.
+    /// </summary>
+    public bool AsksToEndLoop
+    {
+        get => asksToEndLoop;
+        private set => Set(ref asksToEndLoop, value);
+    }
+
+    /// <summary>
+    /// Gets the command that cancels the loop and marks the change complete.
+    /// </summary>
+    public AsyncCommand EndLoopCommand { get; }
+
+    /// <summary>
+    /// Gets the command that leaves the loop, and the change as it is.
+    /// </summary>
+    public AsyncCommand KeepLoopCommand { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change is marked complete once its work is done.
+    /// </summary>
+    public bool IsAutoComplete => side?.AutoComplete == true;
+
+    /// <summary>
+    /// Gets a value indicating whether the change is merged once it is marked complete.
+    /// </summary>
+    public bool IsAutoMerge => side?.AutoMerge == true;
+
+    /// <summary>
+    /// Gets the command that turns completing by itself on or off.
+    /// </summary>
+    public AsyncCommand ToggleAutoCompleteCommand { get; }
+
+    /// <summary>
+    /// Gets the command that turns merging by itself on or off.
+    /// </summary>
+    public AsyncCommand ToggleAutoMergeCommand { get; }
+
+    /// <summary>
+    /// Gets the change cycles of the workspace.
+    /// </summary>
+    public CyclesViewModel Cycles { get; }
 
     /// <summary>
     /// Gets a value indicating whether no change is focused in a workspace that tracks changes simply.
@@ -730,7 +808,13 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(IsChangeComplete));
         Raise(nameof(CanToggleComplete));
         Raise(nameof(CompleteText));
+        Raise(nameof(IsAutoComplete));
+        Raise(nameof(IsAutoMerge));
         ToggleCompleteCommand?.Refresh();
+        AsksToEndLoop &= !current.IsComplete;
+        // A change that is complete, being merged or closed takes nothing.
+        Chat.IsRefused = ChangeRefusal is not null;
+        UpdateState();
         Raise(nameof(SideError));
         Raise(nameof(HasSideError));
         KeepUnsentTask();
@@ -894,7 +978,20 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         return Task.CompletedTask;
     }
 
-    private string? BlockReason(WorkspaceState state) => state switch
+    // What the change refused is shown in the chat.
+    private async Task Request(Func<Task> action) => Chat.Show(await Attempt(action) ? null : Error);
+
+    // Why a change takes no work, or null for one that does and for anything else.
+    private string? ChangeRefusal => side switch
+    {
+        null or { Title: null } => null,
+        { IsMerging: true } => "The change is being merged",
+        { IsClosed: true } => "The change is closed",
+        { IsComplete: true } => "The change is complete",
+        _ => null
+    };
+
+    private string? BlockReason(WorkspaceState state) => ChangeRefusal ?? state switch
     {
         WorkspaceState.Managing => Chat.IsCommitting ? "Committing the changes, queue what comes next" : "Git is working, wait for it to finish",
         WorkspaceState.Stopping => "Stopping, wait for it to finish",

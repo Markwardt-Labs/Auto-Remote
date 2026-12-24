@@ -218,6 +218,22 @@ internal interface IWorkspaceManager
     RunChoice? GetOwnRun(Guid id);
 
     /// <summary>
+    /// Gets the change cycles of a workspace.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <returns>The cycles, the oldest first.</returns>
+    IReadOnlyList<StoredCycle> GetCycles(Guid id);
+
+    /// <summary>
+    /// Changes the change cycles of a workspace and tells the clients.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="change">Makes the new list from the one there is, or returns that one to leave it.</param>
+    /// <returns>The workspace with its cycles.</returns>
+    /// <exception cref="RequestException">The workspace does not exist.</exception>
+    Task<WorkspaceInfo> UpdateCycles(Guid id, Func<IReadOnlyList<StoredCycle>, IReadOnlyList<StoredCycle>> change);
+
+    /// <summary>
     /// Keeps or forgets what <see cref="GetOwnRun" /> tells.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -362,6 +378,8 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
 
     private readonly ConcurrentDictionary<Guid, RunChoice> ownRuns = new();
 
+    private readonly ConcurrentDictionary<Guid, IReadOnlyList<StoredCycle>> cycles = new();
+
     private volatile IReadOnlyList<(Guid Id, string Folder, GitPerson Person)> owners = [];
 
     // Read without the lock where the answer only has to be as new as the last change.
@@ -426,6 +444,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             adopting.Clear();
             credits.Clear();
             ownRuns.Clear();
+            cycles.Clear();
             groups.Clear();
             groups.AddRange(loaded.Groups);
 
@@ -439,6 +458,11 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 if (stored.OwnRun is { } own)
                 {
                     ownRuns[stored.Id] = own;
+                }
+
+                if (stored.Cycles is { Count: > 0 } repeated)
+                {
+                    cycles[stored.Id] = repeated;
                 }
 
                 // A side session is known by its own records, also when its AI session is lost, so that it can still be removed.
@@ -799,6 +823,37 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     public RunChoice? GetOwnRun(Guid id) => ownRuns.GetValueOrDefault(id);
 
     /// <inheritdoc />
+    public IReadOnlyList<StoredCycle> GetCycles(Guid id) => cycles.GetValueOrDefault(id) ?? [];
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> UpdateCycles(Guid id, Func<IReadOnlyList<StoredCycle>, IReadOnlyList<StoredCycle>> change)
+    {
+        using (await Lock(CancellationToken.None))
+        {
+            WorkspaceInfo workspace = Find(id);
+            IReadOnlyList<StoredCycle> before = GetCycles(id);
+            IReadOnlyList<StoredCycle> after = change(before);
+
+            if (ReferenceEquals(before, after))
+            {
+                return Present(workspace);
+            }
+
+            if (after.Count == 0)
+            {
+                cycles.TryRemove(id, out _);
+            }
+            else
+            {
+                cycles[id] = after;
+            }
+
+            await Save(CancellationToken.None);
+            return Present(workspace);
+        }
+    }
+
+    /// <inheritdoc />
     public async Task SetOwnRun(Guid id, RunChoice? own, CancellationToken cancellation)
     {
         using (await Lock(cancellation))
@@ -1089,6 +1144,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
             sides.TryRemove(id, out _);
             isolations.TryRemove(id, out _);
             ownRuns.TryRemove(id, out _);
+            cycles.TryRemove(id, out _);
             Order();
             await Save(cancellation);
             store.DeleteAttachments(id);
@@ -1197,12 +1253,12 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     // Called with the lock held, so that listing the side sessions needs none.
     private void Order() => Volatile.Write(ref ordered, [.. workspaces.Where(workspace => sides.ContainsKey(workspace.Id)).Select(workspace => (workspace.Id, sides[workspace.Id]))]);
 
-    private WorkspaceCatalog Snapshot() => new() { IsSandboxPartial = OperatingSystem.IsWindows(), Groups = [.. groups], Workspaces = [.. workspaces.Where(workspace => !sides.ContainsKey(workspace.Id))], Sessions = [.. workspaces.Where(workspace => sides.ContainsKey(workspace.Id)).Select(Present)] };
+    private WorkspaceCatalog Snapshot() => new() { IsSandboxPartial = OperatingSystem.IsWindows(), Groups = [.. groups], Workspaces = [.. workspaces.Where(workspace => !sides.ContainsKey(workspace.Id)).Select(Present)], Sessions = [.. workspaces.Where(workspace => sides.ContainsKey(workspace.Id)).Select(Present)] };
 
     private WorkspaceInfo Present(WorkspaceInfo workspace)
         => sides.TryGetValue(workspace.Id, out StoredSideSession? side)
-            ? workspace with { Side = new SideSession { ParentId = side.ParentId, ParentName = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Name ?? string.Empty, Name = side.Name, State = side.State, StartedFrom = side.StartedFrom, IntegrateWhenFinished = side.IntegrateWhenFinished, CommitBringIn = side.CommitBringIn, Error = side.Error, UnsentTask = side.UnsentTask, Title = side.Title, IsSpeculation = side.IsSpeculation, IsComplete = side.IsComplete, IsMerging = side.IsMerging }, Tracking = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Tracking ?? workspace.Tracking, IsIsolated = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.IsIsolated ?? workspace.IsIsolated }
-            : workspace;
+            ? workspace with { Side = new SideSession { ParentId = side.ParentId, ParentName = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Name ?? string.Empty, Name = side.Name, State = side.State, StartedFrom = side.StartedFrom, IntegrateWhenFinished = side.IntegrateWhenFinished, CommitBringIn = side.CommitBringIn, Error = side.Error, UnsentTask = side.UnsentTask, Title = side.Title, IsSpeculation = side.IsSpeculation, IsComplete = side.IsComplete, IsClosed = side.IsClosed, IsMerging = side.IsMerging, AutoComplete = side.AutoComplete, AutoMerge = side.AutoMerge, CycleId = side.CycleId }, Tracking = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.Tracking ?? workspace.Tracking, IsIsolated = workspaces.FirstOrDefault(parent => parent.Id == side.ParentId)?.IsIsolated ?? workspace.IsIsolated }
+            : cycles.TryGetValue(workspace.Id, out IReadOnlyList<StoredCycle>? kept) ? workspace with { Cycles = [.. kept.Select(cycle => cycle.Cycle)] } : workspace;
 
     private void Shift<T>(List<T> items, T item, int offset, Func<T, bool> isSibling)
     {
@@ -1238,7 +1294,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
         ReadOwners();
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), LinkName = workspace.LinkName, SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), LinkName = workspace.LinkName, SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsSandboxed = workspace.IsSandboxed, Tracking = workspace.Tracking, AutoMerge = workspace.AutoMerge, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, Credit = credits.GetValueOrDefault(workspace.Id), OwnRun = ownRuns.GetValueOrDefault(workspace.Id), Cycles = cycles.GetValueOrDefault(workspace.Id), Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

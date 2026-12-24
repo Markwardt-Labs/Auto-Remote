@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.CyclesView"
+             x:CompileBindings="False">
+  <StackPanel Spacing="8" IsVisible="{Binding HasRows, FallbackValue=False}" MaxWidth="560">
+    <TextBlock Text="Cycles" Classes="serif" FontSize="15" />
+    <ItemsControl Name="CycleList" ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate>
+          <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,4">
+            <StackPanel Spacing="6">
+              <TextBlock Name="CyclePrompt" Text="{Binding Prompt}" MaxLines="3" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" />
+              <TextBlock Name="CycleStatus" Text="{Binding Status}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+              <TextBlock Name="CycleProblem" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" Foreground="{DynamicResource Warning}" FontSize="12" TextWrapping="Wrap" />
+              <WrapPanel>
+                <local:TouchButton Name="CycleEdit" Content="Edit" FontSize="12" Padding="8,4" Margin="0,2,6,2" Command="{Binding $parent[local:CyclesView].DataContext.EditCommand}" CommandParameter="{Binding}" />
+                <local:TouchButton Name="CycleToggle" Content="{Binding ToggleText}" FontSize="12" Padding="8,4" Margin="0,2,6,2" Command="{Binding $parent[local:CyclesView].DataContext.ToggleCommand}" CommandParameter="{Binding}" />
+                <local:TouchButton Name="CycleDelete" Content="Delete" Classes="danger" FontSize="12" Padding="8,4" Margin="0,2,6,2" Command="{Binding $parent[local:CyclesView].DataContext.DeleteCommand}" CommandParameter="{Binding}" />
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
+</UserControl>

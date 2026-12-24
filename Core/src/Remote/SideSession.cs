@@ -61,12 +61,32 @@ public sealed record SideSession
     public string? Title { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the user marked this pending change complete, which ends when its AI starts working again.
+    /// Gets a value indicating whether the user marked this pending change complete, after which it takes no work until it is marked incomplete.
     /// </summary>
     public bool IsComplete { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether this change was declined or closed as a duplicate, which takes no work until it is reopened.
+    /// </summary>
+    public bool IsClosed { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether this complete change is marked to be merged, which the integration does one change at a time.
     /// </summary>
     public bool IsMerging { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change is marked complete once its work is done.
+    /// </summary>
+    public bool AutoComplete { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the change is merged once it is marked complete.
+    /// </summary>
+    public bool AutoMerge { get; init; }
+
+    /// <summary>
+    /// Gets the cycle that started the change.
+    /// </summary>
+    public Guid? CycleId { get; init; }
 }

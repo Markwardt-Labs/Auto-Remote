@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The settings of a loop of the AI in a workspace, as Send Options takes them for Repeat and the editor of a running loop changes them: how often the prompt is sent and when the loop ends by itself.
+/// The settings of a loop of the AI in a workspace, as Send Options takes them for Repeat and the editor of a running loop changes them: how often the prompt is sent and when the loop ends by itself. A change cycle repeats in the same way, with changes for runs.
 /// </summary>
 internal sealed class LoopViewModel : ViewModelBase
 {
@@ -10,16 +10,33 @@ internal sealed class LoopViewModel : ViewModelBase
     /// </summary>
     /// <param name="connection">The server connection.</param>
     /// <param name="workspace">The workspace.</param>
-    public LoopViewModel(IServerConnection connection, WorkspaceInfo workspace)
+    /// <param name="forCycle">Whether these are the settings of a change cycle rather than of a loop.</param>
+    public LoopViewModel(IServerConnection connection, WorkspaceInfo workspace, bool forCycle = false)
     {
         this.connection = connection;
         this.workspace = workspace;
+        noun = forCycle ? "cycle" : "loop";
+        unit = forCycle ? "change" : "run";
+        CountLabel = forCycle ? "Changes" : "Runs";
+        IntervalLabel = $"Minutes between {unit}s";
+        All =
+        [
+            new(LoopCondition.Forever, "Until I cancel it"),
+            new(LoopCondition.UntilTime, "Until a date and time"),
+            new(LoopCondition.ForDuration, "For a length of time"),
+            new(LoopCondition.Runs, $"For a number of {unit}s"),
+            new(LoopCondition.UntilWindow, "Until a usage limit reaches a share")
+        ];
         selectedCondition = All.First(choice => choice.Condition == LoopCondition.Forever);
     }
 
     private readonly IServerConnection connection;
 
     private readonly WorkspaceInfo workspace;
+
+    private readonly string noun;
+
+    private readonly string unit;
 
     private decimal? intervalMinutes = 15;
 
@@ -138,6 +155,16 @@ internal sealed class LoopViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Gets what the time between runs, or between the changes of a cycle, is called.
+    /// </summary>
+    public string IntervalLabel { get; }
+
+    /// <summary>
+    /// Gets what the number that ends it counts.
+    /// </summary>
+    public string CountLabel { get; }
+
+    /// <summary>
     /// Gets or sets how many runs the loop makes.
     /// </summary>
     public decimal? Runs
@@ -164,14 +191,7 @@ internal sealed class LoopViewModel : ViewModelBase
         set => Set(ref percent, value);
     }
 
-    private IReadOnlyList<LoopConditionChoice> All { get; } =
-    [
-        new(LoopCondition.Forever, "Until I cancel it"),
-        new(LoopCondition.UntilTime, "Until a date and time"),
-        new(LoopCondition.ForDuration, "For a length of time"),
-        new(LoopCondition.Runs, "For a number of runs"),
-        new(LoopCondition.UntilWindow, "Until a usage limit reaches a share")
-    ];
+    private IReadOnlyList<LoopConditionChoice> All { get; }
 
     /// <summary>
     /// Puts the settings back to what they start from, and reads which usage windows the AI service reports so the loop can watch one.
@@ -276,14 +296,14 @@ internal sealed class LoopViewModel : ViewModelBase
     {
         if (prompt.Length == 0)
         {
-            throw new InvalidOperationException("There is nothing for the loop to send.");
+            throw new InvalidOperationException($"There is nothing for the {noun} to send.");
         }
 
         decimal interval = intervalMinutes ?? 0;
 
         if (interval is < 0 or > 1440)
         {
-            throw new InvalidOperationException("The minutes between runs must be between 0 and 1440.");
+            throw new InvalidOperationException($"The minutes between {unit}s must be between 0 and 1440.");
         }
 
         LoopSettings settings = new() { Prompt = prompt, IntervalSeconds = (int)Math.Round(interval * 60), Condition = selectedCondition.Condition };
@@ -293,7 +313,7 @@ internal sealed class LoopViewModel : ViewModelBase
             case LoopCondition.UntilTime:
                 if (endDate is not { } date || endTime is not { } time)
                 {
-                    throw new InvalidOperationException("Choose the date and time the loop ends.");
+                    throw new InvalidOperationException($"Choose the date and time the {noun} ends.");
                 }
 
                 DateTime chosen = date.Date + time;
@@ -305,7 +325,7 @@ internal sealed class LoopViewModel : ViewModelBase
                     throw new InvalidOperationException("Choose a time ahead.");
                 }
 
-                return end - now > TimeSpan.FromDays(24) ? throw new InvalidOperationException("The loop must end within the next 24 days.") : settings with { Until = end };
+                return end - now > TimeSpan.FromDays(24) ? throw new InvalidOperationException($"The {noun} must end within the next 24 days.") : settings with { Until = end };
             case LoopCondition.ForDuration:
                 // The boxes hold whole minutes, so a length left alone keeps the seconds they do not show.
                 if (original is { Condition: LoopCondition.ForDuration, DurationSeconds: { } length } && hours == length / 3600 && minutes == length % 3600 / 60)
@@ -314,9 +334,9 @@ internal sealed class LoopViewModel : ViewModelBase
                 }
 
                 int seconds = (int)(((hours ?? 0) * 3600) + ((minutes ?? 0) * 60));
-                return seconds is > 0 and <= 24 * 86400 ? settings with { DurationSeconds = seconds } : throw new InvalidOperationException("The loop must run for a time between a minute and 24 days.");
+                return seconds is > 0 and <= 24 * 86400 ? settings with { DurationSeconds = seconds } : throw new InvalidOperationException($"The {noun} must run for a time between a minute and 24 days.");
             case LoopCondition.Runs:
-                return runs is >= 1 ? settings with { Runs = (int)runs.Value } : throw new InvalidOperationException("The loop needs at least one run.");
+                return runs is >= 1 ? settings with { Runs = (int)runs.Value } : throw new InvalidOperationException($"The {noun} needs at least one {unit}.");
             case LoopCondition.UntilWindow:
                 return selectedWindow is { } window && percent is >= 1 and <= 100 ? settings with { Window = window, Percent = (double)percent.Value } : throw new InvalidOperationException("Choose a usage window and a share between 1 and 100.");
             default:

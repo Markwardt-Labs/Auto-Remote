@@ -196,6 +196,56 @@ public sealed class TrackerEndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task APromptSentAsALoopKeepsTheChangeLoopingUntilItIsEnded()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        TrackerClient owner = await Owner();
+        ChangeDetail change = (await owner.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "Keep at it", Text = "look around" })).Change!;
+        LoopSettings repeated = new() { Prompt = string.Empty, Condition = LoopCondition.Runs, Runs = 3, IntervalSeconds = 3600 };
+
+        await owner.Ok(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id, PromptId = change.Prompts[0].Id, Revision = 0, Loop = repeated });
+        ChangeDetail looping = await Until(owner, workspace.Id, change.Summary.Id, found => found.Loop is { Runs: 1, IsRunning: false } && found.Work.Count >= 2);
+
+        Assert.Equal((ChangeStatus.Looping, "look around"), (looping.Summary.Status, looping.Loop!.Settings.Prompt));
+        Guid session = looping.SessionId!.Value;
+        await owner.Refused(RemoteCommand.SetChangeComplete, session, request => request with { Enabled = true }, "");
+
+        await owner.Ok(RemoteCommand.CancelLoop, session, request => request);
+        await Until(owner, workspace.Id, change.Summary.Id, found => found.Summary.Status == ChangeStatus.Ready && found.Loop is null);
+        await TestServer.Until(async () => await Connection.GetWorkspaceState(session, CancellationToken.None) == WorkspaceState.Ready);
+
+        await owner.Ok(RemoteCommand.CloseChange, workspace.Id, request => request with { ChangeId = change.Summary.Id, Text = "no" });
+        await owner.Refused(RemoteCommand.Prompt, session, request => request with { Text = "more" }, "closed");
+        await owner.Refused(RemoteCommand.SetChangeComplete, session, request => request with { Enabled = true }, "closed");
+        await owner.Ok(RemoteCommand.ReopenChange, workspace.Id, request => request with { ChangeId = change.Summary.Id });
+        await owner.Ok(RemoteCommand.SetChangeComplete, session, request => request with { Enabled = true });
+        await owner.Refused(RemoteCommand.Prompt, session, request => request with { Text = "more" }, "incomplete");
+
+        change = (await owner.Ok(RemoteCommand.AddPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id })).Change!;
+        change = await Write(owner, workspace.Id, change, 0, "and more");
+        await owner.Refused(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id, PromptId = change.Prompts[0].Id, Revision = change.Prompts[0].Revision }, "incomplete");
+    }
+
+    [Fact]
+    public async Task AChangeMarkedBeforeItsFirstPromptIsCompletedAndMergedByItself()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        TrackerClient owner = await Owner();
+        (TrackerClient reporter, _) = await Member(owner, workspace, "Rae", GuestLevel.Reporter);
+        ChangeDetail change = (await owner.Ok(RemoteCommand.CreateChange, workspace.Id, request => request with { Name = "By itself", Text = "look around" })).Change!;
+
+        await reporter.Refused(RemoteCommand.SetChangeAutoComplete, workspace.Id, request => request with { ChangeId = change.Summary.Id, Enabled = true }, "Reporter");
+        Assert.True((await owner.Ok(RemoteCommand.SetChangeAutoComplete, workspace.Id, request => request with { ChangeId = change.Summary.Id, Enabled = true })).Change!.AutoComplete);
+        ChangeDetail marked = (await owner.Ok(RemoteCommand.SetChangeAutoMerge, workspace.Id, request => request with { ChangeId = change.Summary.Id, Enabled = true })).Change!;
+        Assert.Equal((true, true, (Guid?)null), (marked.AutoComplete, marked.AutoMerge, marked.SessionId));
+
+        await owner.Ok(RemoteCommand.SendPreparedPrompt, workspace.Id, request => request with { ChangeId = change.Summary.Id, PromptId = change.Prompts[0].Id, Revision = 0 });
+
+        ChangeDetail done = await Until(owner, workspace.Id, change.Summary.Id, found => found.Summary.Status == ChangeStatus.Done);
+        Assert.Equal((true, true), (done.AutoComplete, done.AutoMerge));
+    }
+
+    [Fact]
     public async Task ChangesAreTrackedFollowedSearchedDeclinedAndModerated()
     {
         (WorkspaceInfo workspace, _) = await Project();

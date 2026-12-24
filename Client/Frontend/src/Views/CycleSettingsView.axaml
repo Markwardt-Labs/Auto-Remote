@@ -1,0 +1,35 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.CycleSettingsView"
+             x:CompileBindings="False">
+  <StackPanel Spacing="8">
+    <local:LoopSettingsView DataContext="{Binding Repeat}" />
+    <TextBlock Text="Working changes" Classes="muted" Margin="0,6,0,0" />
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Min" Classes="muted" />
+        <NumericUpDown Name="CycleMinWorking" Value="{Binding MinWorking}" Minimum="0" Increment="1" FormatString="0" PlaceholderText="0" HorizontalAlignment="Stretch" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="4">
+        <TextBlock Text="Max" Classes="muted" />
+        <NumericUpDown Name="CycleMaxWorking" Value="{Binding MaxWorking}" Minimum="1" Increment="1" FormatString="0" PlaceholderText="Any" HorizontalAlignment="Stretch" />
+      </StackPanel>
+    </Grid>
+    <TextBlock Text="Completed changes" Classes="muted" Margin="0,6,0,0" />
+    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+      <StackPanel Spacing="4">
+        <TextBlock Text="Min" Classes="muted" />
+        <NumericUpDown Name="CycleMinCompleted" Value="{Binding MinCompleted}" Minimum="0" Increment="1" FormatString="0" PlaceholderText="0" HorizontalAlignment="Stretch" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="4">
+        <TextBlock Text="Max" Classes="muted" />
+        <NumericUpDown Name="CycleMaxCompleted" Value="{Binding MaxCompleted}" Minimum="1" Increment="1" FormatString="0" PlaceholderText="Any" HorizontalAlignment="Stretch" />
+      </StackPanel>
+    </Grid>
+    <WrapPanel Margin="0,6,0,0">
+      <CheckBox Name="CycleAutoComplete" Content="Auto Complete" IsChecked="{Binding AutoComplete, Mode=TwoWay}" ToolTip.Tip="Marks each change complete once its work is done" Margin="0,0,16,0" />
+      <CheckBox Name="CycleAutoMerge" Content="Auto Merge" IsChecked="{Binding AutoMerge, Mode=TwoWay}" ToolTip.Tip="Merges each change once it is marked complete" />
+    </WrapPanel>
+  </StackPanel>
+</UserControl>

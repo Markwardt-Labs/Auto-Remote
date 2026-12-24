@@ -78,7 +78,9 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `apiKey` | string | no | `CreateWorkspace`, `CloneWorkspace`: an API key for just the new workspace's AI session (Claude Code and Codex), which Live AI stores with the session; the server keeps no copy. Refused for `Local`. |
 | `settings` | workspace settings | `SetWorkspaceSettings` | How the workspace's AI session is run. |
 | `aiEnvironment` | ai environment | `SetAiEnvironment` | The environment of the server's AI. |
-| `loop` | loop settings | `StartLoop`, `UpdateLoop`; `SaveInput` and `QueueInput` (optional) | What the loop sends, how often and when it ends; for a stored input, how it is repeated. |
+| `loop` | loop settings | `StartLoop`, `UpdateLoop`; `SaveInput`, `QueueInput`, `StartChange` and `SendPreparedPrompt` (optional) | What the loop sends, how often and when it ends; for a stored input, a change or a prepared prompt, how it is repeated. |
+| `autoComplete`, `autoMerge` | bool, optional | `StartChange` | What the change is marked with. |
+| `cycle`, `cycleId` | cycle settings, GUID | `SaveCycle` (`cycle`; `cycleId` to change one), `SetCycleEnabled`, `DeleteCycle` | What a change cycle does, and the cycle meant. |
 | `parts` | array of prompt part, optional | `SaveInput`, `QueueInput` | The parts the text is made of. |
 | `loopStartedAt` | timestamp, optional | `UpdateLoop`, `CancelLoop` | The `startedAt` of the loop meant, exactly as the server told it, so a loop that took its place is left as it is; omitted means whichever runs. |
 | `name` | string | per command | A folder name, a group name, a side session name, a branch or tag name, the git user name for `GitSetIdentity`, the name of the folder `CloneWorkspace` creates, or the file name for `UploadAttachment`. |
@@ -86,7 +88,7 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `path` | string | per command | A folder or file path; for `CloneWorkspace` the existing folder to clone into; for the script commands the `.cs` or `.task` file. |
 | `environment` | object, optional | `RunScript` | The client's `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY` and `XDG_SESSION_TYPE`, when it has them. |
 | `url` | string | `CloneWorkspace`, `GitSetRemote`, `ListLocalModels`, `ListImageModels` | A git repository URL; for the two list commands the optional address of the model server or image server to ask, the one of the environment when omitted. |
-| `enabled` | bool | `SetIntegrateWhenFinished`, `SetBringInCommit`, `SetAutoCommit`, `SetChangeComplete`, `SetCommentsLocked`, `SetPromptAccess`, `TrackChange`, `SetPromptFile`, `SetMemberVerified`, `SetMemberActive`, `ApproveMember` (optional: also verify) | What the command switches on or off (required for each). |
+| `enabled` | bool | `SetIntegrateWhenFinished`, `SetBringInCommit`, `SetAutoCommit`, `SetChangeComplete`, `SetChangeAutoComplete`, `SetChangeAutoMerge`, `SetCycleEnabled`, `SetCommentsLocked`, `SetPromptAccess`, `TrackChange`, `SetPromptFile`, `SetMemberVerified`, `SetMemberActive`, `ApproveMember` (optional: also verify) | What the command switches on or off (required for each). |
 | `changeId`, `promptId` | GUID | tracker commands | The change and the prepared prompt meant; `SetPromptAccess` without `promptId` means every prompt of the change. |
 | `revision`, `splice`, `editId` | number, object, string | `EditPreparedPrompt`, `SendPreparedPrompt` (`revision`) | The revision of the prompt the client has; the replaced stretch (`start`, `length` in UTF-16 code units, `text`); and the client's own name for the edit, told back with it. |
 | `collaboratorId` | string | `SetPromptAccess` | A collaborator of the change. |
@@ -189,8 +191,11 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `DeleteWorkspace` | `workspaceId`, optional `deleteFolder` | none | Also removes the workspace's waiting work and permanently deletes its side sessions and their branches and its AI conversations, even when the folder is kept. Refused unless the workspace is Ready. |
 | `CreateSideSession` | `workspaceId` (the main workspace), `name`, `start`, optional `text`, optional `bringIn` | `workspace` | Makes a side session, answering while it is still `Creating`; it turns `Ready` once its files are set up, and then `text` is sent to it as unattended work. Needs the workspace to be the top folder of a git repository with a commit, and the side session storage to be outside every workspace. Names are unique among the workspace's sessions ignoring case, at most 60 characters, and not `Main`. |
 | `SetTracking` | `workspaceId`, `tracking` (`None`, `Full` or `Managed`) | `workspace` | Sets how the workspace is tracked; Managed prepares the repository first. Refused for side sessions. The mode is also in `WorkspaceSettings` and the new workspace defaults. |
-| `StartChange` | `workspaceId`, `text` | `workspace` | Managed mode: titles the request, makes the session of a pending change with it as first task and returns the session. |
-| `SetChangeComplete` | `workspaceId` (the change), `enabled` | `workspace` | Marks a pending change complete or incomplete. Refused while it works or is being merged. |
+| `StartChange` | `workspaceId`, `text`, `loop`, `autoComplete`, `autoMerge` | `workspace` | Managed mode: titles the request, makes the session of a pending change with it as first task, repeated in a loop when `loop` is given, and returns the session. |
+| `SetChangeComplete` | `workspaceId` (the change), `enabled`, `force` | `workspace` | Marks a pending change complete or incomplete. Completing is refused while anything of the change runs or waits; `force` cancels a loop that waits for its next run. Refused while it is merged or closed. |
+| `SetChangeAutoComplete`, `SetChangeAutoMerge` | `workspaceId` (the change, or the workspace with `changeId`), `changeId`, `enabled` | `workspace`, or `change` with `changeId` | `Developer` up. Has the change completed once its work is done, or merged once it is completed. |
+| `SaveCycle` | `workspaceId`, `cycle`, `cycleId` | `workspace` | `Developer` up. Makes a change cycle, or changes the one given. |
+| `SetCycleEnabled`, `DeleteCycle` | `workspaceId`, `cycleId`, `enabled` | `workspace` | `Developer` up. Resumes or pauses a cycle, or ends it, leaving its changes. |
 | `MergeChange` | `workspaceId` (the change) | none | Marks a complete change to be merged by the integration of its workspace. |
 | `ListChanges` | `workspaceId` | `board` | The changes of the tracker of a managed workspace, those the caller tracks first and each part the last active first; the owner also gets `publicAddress`. |
 | `GetChange` | `workspaceId`, `changeId` | `change` | One change with what the caller may see of it. |
@@ -209,7 +214,7 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `SetCommentsLocked` | `workspaceId`, `changeId`, `enabled` | `change` | Locks or unlocks the comments. |
 | `AddPreparedPrompt`, `RemovePreparedPrompt` | `workspaceId`, `changeId` (`promptId` to remove) | `change` | Adds an empty prepared prompt, at most 20, or removes one. |
 | `EditPreparedPrompt` | `workspaceId`, `changeId`, `promptId`, `revision`, `splice`, optional `editId` | none | Applies an edit, restated over those made since `revision`, and tells `PreparedPromptEdited`. |
-| `SendPreparedPrompt` | `workspaceId`, `changeId`, `promptId`, `revision` | `change` | Sends a prompt to the AI, which starts the session of the change or queues it there; refused when the prompt has moved on from `revision`. |
+| `SendPreparedPrompt` | `workspaceId`, `changeId`, `promptId`, `revision`, `loop` | `change` | Sends a prompt to the AI, which starts the session of the change or queues it there, repeated in a loop when `loop` is given; refused when the prompt has moved on from `revision` or the change takes no work. |
 | `SetPromptAccess` | `workspaceId`, `changeId`, optional `promptId`, `collaboratorId`, `enabled` | `change` | Gives or takes a collaborator's right to edit; someone without an account can only be limited on the first prompt. |
 | `DeleteChange` | `workspaceId`, `changeId` | none | Removes the change and, when it is not merged, its session. |
 | `ListMembers` | `workspaceId` | `accounts` | `Manager` up. Accounts, invite links and settings of a managed workspace. |
@@ -335,6 +340,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `isSandboxed` | bool | Whether its AI is sandboxed; omitted when it is not. |
 | `statusMinutes` | number, optional | The status interval the workspace has of its own; omitted when it uses the environment's. |
 | `sessionFiles`, `sessionSetupScript` | string, optional | What is copied into new side sessions of the workspace (one relative path per line) and the script run in them. |
+| `cycles` | array of change cycle, optional | The change cycles of a managed workspace, the oldest first. |
 | `side` | side session, optional | What makes the workspace a side session of another; omitted for a workspace of its own. Clients show such a one as `parentName / name`. |
 
 **side session** (`workspace.side`)
@@ -349,7 +355,15 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `isSpeculation` | bool | Whether it only answers a question (`Speculate`): clients list it, show it as answering, and neither open nor manage it; only `DeleteSideSession` is taken. |
 | `commitBringIn` | bool | Whether the changes are committed after it was brought in (`SetBringInCommit`). |
 | `error` | string, optional | Why setting it up, or starting its integration, failed. |
+| `title` | string, optional | The title of a session that is a pending change, which the others below are about. |
+| `isComplete`, `isClosed`, `isMerging` | bool | Where the change stands. |
+| `autoComplete`, `autoMerge` | bool | Whether it is completed once its work is done, and merged once completed. |
+| `cycleId` | GUID, optional | The cycle that started it. |
 | `unsentTask` | string, optional | A first task that has not been sent: it waits for the setup while the session is `Creating`, and stays when the setup or sending it failed, or when the usage limit is reached. `error` and `unsentTask` are cleared when the session is prompted, an input is queued in it or a queued one is sent, a loop is started in it or its integration starts, and `unsentTask` when it is sent. |
+
+**change cycle** (`workspace.cycles`): `id`, `settings` (cycle settings), `created` (changes started), `nextAt` (when the interval is next over), `endsAt` (for one that ends at a time), `isPaused`, `error` (why it was paused) and `holding` (why it starts nothing although it is not paused).
+
+**cycle settings**: `repeat` (loop settings: the prompt, the interval and the condition), `minWorking`, `maxWorking`, `minCompleted`, `maxCompleted` (the maxima omitted when there is none), `autoComplete` and `autoMerge`.
 
 **catalog** (`ListWorkspaces`)
 
@@ -804,9 +818,9 @@ The server pushes events to every authenticated connection, as responses with `i
 
 `TrackerChanged` says the tracker of a workspace changed, so a client reads it again.
 
-**tracker board**: `name` and `linkName` (of the workspace) and `changes`, each a change summary: `id`, `sessionId` (the side session that holds the change's copy, omitted before it is started and after it is merged), `title`, `status` (`Open`, `Working`, `Paused`, `Ready`, `Complete`, `Merging`, `Done`, `Declined` or `Duplicate`), `isComplete`, `reporter` (a person), `createdAt`, `comments` (their number), `lastActivityAt`, `lastNewsAt` (the last comment, reply of the AI, merge, closing or reopening, omitted when there was none) and, for the caller, `isTracked`, `isMine` (reported or commented on) and `isUnread` (theirs or tracked, with news since they looked). A person has `name`, `isVerified` (the owner, or a verified account) and, without an account, `look`, a number from 0 to 119 from which clients draw a color and a shape.
+**tracker board**: `name` and `linkName` (of the workspace) and `changes`, each a change summary: `id`, `sessionId` (the side session that holds the change's copy, omitted before it is started and after it is merged), `title`, `status` (`Open`, `Working`, `Looping`, `Paused`, `Ready`, `Complete`, `Merging`, `Done`, `Declined` or `Duplicate`), `isComplete`, `reporter` (a person), `createdAt`, `comments` (their number), `lastActivityAt`, `lastNewsAt` (the last comment, reply of the AI, merge, closing or reopening, omitted when there was none) and, for the caller, `isTracked`, `isMine` (reported or commented on) and `isUnread` (theirs or tracked, with news since they looked). A person has `name`, `isVerified` (the owner, or a verified account) and, without an account, `look`, a number from 0 to 119 from which clients draw a color and a shape.
 
-**change detail**: `summary`, `sessionId` (of the change's session, omitted when it has none), `error`, `isLocked`, `files` (those of the report, each `id`, `name` and `size`), `closedBy` (a person), `closeReason`, `duplicateOf` and `duplicateTitle` (omitted when that change was deleted) of a closed change, `comments` (`id`, `author`, `text`, `time`, `files`), `work` (`role`, `text`, `time`, `sender`, `isQueued` and `inputId` of one still queued), `prompts` (`id`, `text`, `revision`, `canEdit` for the caller, `editors`, the collaborators who may edit it, and `files`, the identifiers of the files sent with it) and `collaborators` (`id`, `person`, `hasAll`, `isAnonymous`, `ownPromptId`), which only `Developer` and up are told of.
+**change detail**: `summary`, `sessionId` (of the change's session, omitted when it has none), `error`, `loop` (the loop of the change, when it has one), `autoComplete`, `autoMerge`, `isLocked`, `files` (those of the report, each `id`, `name` and `size`), `closedBy` (a person), `closeReason`, `duplicateOf` and `duplicateTitle` (omitted when that change was deleted) of a closed change, `comments` (`id`, `author`, `text`, `time`, `files`), `work` (`role`, `text`, `time`, `sender`, `isQueued` and `inputId` of one still queued), `prompts` (`id`, `text`, `revision`, `canEdit` for the caller, `editors`, the collaborators who may edit it, and `files`, the identifiers of the files sent with it) and `collaborators` (`id`, `person`, `hasAll`, `isAnonymous`, `ownPromptId`), which only `Developer` and up are told of.
 
 `ScriptChanged` is pushed when a run starts and each time its state changes, a task and each of its scripts separately; `ScriptOutput` carries what a running script wrote, batched about every 100 milliseconds, in order with the state events; `ScriptRemoved` says a run was forgotten or replaced by a new run of the same file. A client reads `GetScripts` after subscribing and applies the events it received meanwhile.
 

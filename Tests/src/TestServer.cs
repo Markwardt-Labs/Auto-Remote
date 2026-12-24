@@ -207,8 +207,12 @@ internal sealed class TestServer : IAsyncDisposable
             await finishedWork.Flush();
         };
         GuestPermissions guestPermissions = new(id => workspaces.GetSide(id)?.ParentId);
-        ChangeBoard board = new(workspaces, prompts, savedInputs, activity, agenda, accounts, events, TimeProvider.System);
-        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, new Changes(workspaces, sideSessions, sideRepository, git, versioning, activity, events, isolation, credits, board.Merged), credits, senders, Agents, names, new RequestRecords(journal, workspaces, activity, loops), null, null, null, board, accounts);
+        ChangeGate changeGate = new(activity, prompts, agenda, loops, guard, scripts);
+        ChangeBoard board = new(workspaces, prompts, savedInputs, activity, agenda, accounts, events, TimeProvider.System, loops);
+        Changes changes = new(workspaces, sideSessions, sideRepository, git, versioning, activity, changeGate, isolation, credits, board.Merged);
+        ChangeAutomation changeMarks = new(workspaces, changes, followUps);
+        ChangeCycles changeCycles = new(workspaces, changes, loops, usage, guard, credits);
+        RequestHandler handler = new(workspaces, folders, new WorkspaceFileBrowser(), git, versioning, savedInputs, new ErrorHistory(store, workspaces, events), guard, prompts, new DiagramService(), scripts, usage, activity, new WorkspaceControl(activity, prompts, versioning, snapshots), speech, host, loops, watcher, Mock.Of<IServerUpdater>(), Mock.Of<ILog>(), Queue, sideSessions, integrations, sideRepository, Mock.Of<IResourceMonitor>(), followUps, journal, agenda, finishedWork, null, guestKeys, guestPermissions, isolation, null, changes, credits, senders, Agents, names, new RequestRecords(journal, workspaces, activity, loops), null, null, null, board, accounts, changeGate, changeMarks, changeCycles);
         await handler.Open(config, stopping.Token);
         ConnectionServer server = new(new Handshake(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"), guestKeys, workspaces, null, board, accounts), new IMessageChannel.Factory(), new WebSocketUpgrade(new WebPage(Mock.Of<IAppInfo>(info => info.Version == "1.2.3"))), new CertificateProvider(), handler, events, Mock.Of<ILog>(), null, guestKeys, guestPermissions, board, accounts);
         TaskCompletionSource<int> listening = new();
