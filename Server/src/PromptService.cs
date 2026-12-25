@@ -493,7 +493,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
             if (live.Session is { } running)
             {
-                return running.Configuration.Model;
+                return running.Configuration.Model.Name;
             }
 
             await live.Gate.WaitAsync(cancellation);
@@ -510,7 +510,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     }
                 }
 
-                return session.Configuration.Model;
+                return session.Configuration.Model.Name;
             }
             finally
             {
@@ -1049,7 +1049,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 {
                     if (workspaces.GetOwnRun(id) is { } own)
                     {
-                        Run(fork.Configuration, own.For(workspace.Service));
+                        fork.Configuration.Run(own.For(workspace.Service));
                     }
 
                     try
@@ -1304,7 +1304,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         AiService service = Service(session);
         IPromptSessionConfiguration configuration = session.Configuration;
-        RunChoice current = new() { Model = configuration.Model, Version = configuration.ModelVersion, Effort = configuration.EffortLevel };
+        RunChoice current = configuration.Choice;
         RunChoice? kept = workspaces.GetOwnRun(id)?.For(service);
         RunChoice own = kept ?? current;
         RunChoice asked = choice.For(service);
@@ -1318,20 +1318,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         if (wanted != current)
         {
-            Run(configuration, wanted);
+            configuration.Run(wanted);
         }
 
         if (wanted == own && kept is not null)
         {
             await workspaces.SetOwnRun(id, null, cancellation);
         }
-    }
-
-    private void Run(IPromptSessionConfiguration configuration, RunChoice run)
-    {
-        configuration.Model = run.Model;
-        configuration.ModelVersion = run.Version;
-        configuration.EffortLevel = run.Effort;
     }
 
     private AiService Service(IPromptSession session) => session.Provider switch
@@ -1344,24 +1337,25 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     // A session an earlier release made was told a capability and an effort: it keeps running what they stood for.
     private void Name(IPromptSessionConfiguration configuration, AiService service)
     {
-        if (configuration.Model is not null)
+        if (configuration.Model.Name is not null)
         {
             return;
         }
 
         AiEnvironment environment = host.Get();
         CapabilityNames? slots = environment.LegacyLocalModels;
-        string? slot = configuration.Capability switch
+        PromptCapability capability = configuration.Model.Capability;
+        string? slot = capability switch
         {
             PromptCapability.Fast => slots?.Fast,
             PromptCapability.Strong => slots?.Strong,
             PromptCapability.Max => slots?.Max,
             _ => slots?.Balanced
         };
-        configuration.Model = service == AiService.Local
+        string? model = service == AiService.Local
             ? string.IsNullOrWhiteSpace(slot) ? environment.NewWorkspaces.LocalRun.Model : slot.Trim()
-            : service.ModelOf(configuration.Capability.ToString());
-        configuration.EffortLevel ??= configuration.Effort.ToString().ToLowerInvariant();
+            : service.ModelOf(capability.ToString());
+        configuration.Run(new() { Model = model, Effort = configuration.Effort.Level ?? $"{configuration.Effort.Effort}".ToLowerInvariant() });
     }
 
     private bool Starting(Live live)
@@ -1415,17 +1409,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     private void Apply(IPromptSessionConfiguration configuration, WorkspaceSettings settings, string? note, bool isolated)
     {
         // Settings without a model or an effort, as an earlier client sends them, leave those as they are.
-        if (settings.Model is not null)
-        {
-            configuration.Model = settings.Model;
-            configuration.ModelVersion = settings.ModelVersion;
-        }
-
-        if (settings.Effort is not null)
-        {
-            configuration.EffortLevel = settings.Effort;
-        }
-
+        RunChoice current = configuration.Choice;
+        configuration.Run(new() { Model = settings.Model ?? current.Model, Version = settings.Model is null ? current.Version : settings.ModelVersion, Effort = settings.Effort ?? current.Effort });
         Confine(configuration, settings.IsSandboxed, isolated);
         configuration.IsWebAllowed = settings.IsWebAllowed;
         configuration.IsImageGenerationAllowed = settings.IsImageGenerationAllowed;
@@ -1454,12 +1439,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     {
         AiEnvironment environment = host.Get();
         RunChoice? own = workspaces.GetOwnRun(workspace.Id)?.For(workspace.Service);
+        RunChoice current = session.Configuration.Choice;
         return new()
         {
             Service = workspace.Service,
-            Model = own?.Model ?? session.Configuration.Model,
-            ModelVersion = own is null ? session.Configuration.ModelVersion : own.Version,
-            Effort = own?.Effort ?? session.Configuration.EffortLevel,
+            Model = own?.Model ?? current.Model,
+            ModelVersion = own is null ? current.Version : own.Version,
+            Effort = own?.Effort ?? current.Effort,
             IsSandboxed = workspace.IsSandboxed,
             Tracking = workspace.Tracking,
             AutoMerge = workspace.AutoMerge,

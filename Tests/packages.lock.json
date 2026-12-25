@@ -157,8 +157,8 @@
       },
       "Markwardt.LiveAi": {
         "type": "Transitive",
-        "resolved": "2.3.0-dev.2",
-        "contentHash": "+JhkcR+2LVUxcHZ/qw17OJp9BRCOM8jULlHQ6rgNix4Xoy1zA2gMF7kcF2O+D6KNVa0Z2frgVUkqTAWeoCrqVw==",
+        "resolved": "2.3.0",
+        "contentHash": "WnzQOCFY05eUOVq6OGr6kYsyRB5Doqo/Zgr/IZjzyl16vlXLYT4Mua4earLjU9T7Kjmc5e8DyYfxegt08aB3oA==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
         }
@@ -382,7 +382,7 @@
         "type": "Project",
         "dependencies": {
           "Markwardt.AutoRemote": "[1.0.0, )",
-          "Markwardt.LiveAi": "[2.3.0-dev.2, )",
+          "Markwardt.LiveAi": "[2.3.0, )",
           "Mermaider": "[0.17.0, )",
           "Whisper.net": "[1.9.2-preview1, )",
           "Whisper.net.Runtime.Vulkan": "[1.9.2-preview1, )"

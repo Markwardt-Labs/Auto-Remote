@@ -726,7 +726,7 @@ public sealed class PrompterHostTests : IDisposable
         CodexSetup setup = Assert.IsType<CodexSetup>(Assert.Single(prompter.Created));
         Assert.Equal((folder, "sk-1"), (setup.WorkspacePath, setup.ApiKey));
         IPromptSessionConfiguration configuration = prompter.Sessions[0].Configuration;
-        Assert.Equal(("terra", null, "high"), (configuration.Model, configuration.ModelVersion, configuration.EffortLevel));
+        Assert.Equal(new RunChoice { Model = "terra", Effort = "high" }, configuration.Choice);
         Assert.Equal((true, true, true, false), (configuration.IsShellAllowed, configuration.IsSystemAccessAllowed, configuration.IsWebAllowed, configuration.IsImageGenerationAllowed));
         Assert.Equal(builtIn.Compose(null, 5), configuration.Instructions);
         Assert.Equal(prompter.Sessions[0].Id, id);
@@ -762,7 +762,7 @@ public sealed class PrompterHostTests : IDisposable
         await host.CreateSession(temp.Path, service, null, CancellationToken.None);
 
         IPromptSessionConfiguration configuration = prompter.Sessions.Single().Configuration;
-        Assert.Equal((model, version, effort, false, builtIn.Compose("be brief", 5)), (configuration.Model, configuration.ModelVersion, configuration.EffortLevel, configuration.IsShellAllowed, configuration.Instructions));
+        Assert.Equal((run, false, builtIn.Compose("be brief", 5)), (configuration.Choice, configuration.IsShellAllowed, configuration.Instructions));
     }
 
     [Fact]

@@ -1152,7 +1152,7 @@ public sealed class PromptServiceTests : IDisposable
         WorkspaceSettings saved = await service.SetSettings(workspace.Id, wanted, CancellationToken.None);
 
         IPromptSessionConfiguration configuration = Session.Configuration;
-        Assert.Equal(("opus", "5.5", "low"), (configuration.Model, configuration.ModelVersion, configuration.EffortLevel));
+        Assert.Equal(new RunChoice { Model = "opus", Version = "5.5", Effort = "low" }, configuration.Choice);
         Assert.Equal((false, false, false, true), (configuration.IsShellAllowed, configuration.IsSystemAccessAllowed, configuration.IsWebAllowed, configuration.IsImageGenerationAllowed));
         Assert.Equal(host.BuiltIn.Compose("be brief", 5), configuration.Instructions);
         Assert.Equal("be brief", saved.Instructions);
@@ -1195,7 +1195,7 @@ public sealed class PromptServiceTests : IDisposable
         RequestException refused = await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, settings with { Model = "fable", SavedPrompts = [Kept(name, prompt)] }, CancellationToken.None));
 
         Assert.Equal(reason, refused.Message);
-        Assert.NotEqual("fable", Session.Configuration.Model);
+        Assert.NotEqual("fable", Session.Configuration.Choice.Model);
         workspaces.Verify(x => x.SetOverrides(It.IsAny<Guid>(), It.IsAny<IReadOnlyList<SavedPrompt>>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1316,7 +1316,7 @@ public sealed class PromptServiceTests : IDisposable
 
         await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "the best" }, CancellationToken.None));
 
-        Assert.Equal("sonnet", Session.Configuration.Model);
+        Assert.Equal("sonnet", Session.Configuration.Choice.Model);
     }
 
     [Fact]
@@ -1339,7 +1339,7 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "hello", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
 
-        Assert.Equal(("haiku", "medium"), (Session.Prompts.Single().Model, Session.Prompts.Single().EffortLevel));
+        Assert.Equal((PromptModelTarget.Named("haiku"), PromptEffortTarget.Named("medium")), (Session.Prompts.Single().Model, Session.Prompts.Single().Effort));
     }
 
     [Fact]
@@ -1861,7 +1861,7 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Contains("no key", exception.Message);
     }
 
-    private (string?, string?) Running() => (Session.Configuration.Model, Session.Configuration.EffortLevel);
+    private (string?, string?) Running() => (Session.Configuration.Choice.Model, Session.Configuration.Choice.Effort);
 
     // The workspace manager keeps what a session has of its own while it runs with a choice.
     private void KeepOwnRuns()
@@ -1921,7 +1921,7 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "go on", CancellationToken.None);
         await Settled();
 
-        Assert.Equal("max", Session.Configuration.EffortLevel);
+        Assert.Equal("max", Session.Configuration.Choice.Effort);
     }
 
     [Fact]
@@ -1937,7 +1937,7 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "three", CancellationToken.None);
         await Settled();
 
-        Assert.Equal([("sonnet", null, "high"), ("opus", "5.1", "high"), ("opus", "5.5", "high")], Session.Prompts.Select(prompt => (prompt.Model, prompt.ModelVersion, prompt.EffortLevel)));
+        Assert.Equal([("sonnet", null, "high"), ("opus", "5.1", "high"), ("opus", "5.5", "high")], Session.Prompts.Select(prompt => (prompt.Model.Name, prompt.Model.Version, prompt.Effort.Level)));
     }
 
     [Fact]
@@ -1961,7 +1961,7 @@ public sealed class PromptServiceTests : IDisposable
     {
         prompter.OnCreate = session =>
         {
-            session.Configuration.Capability = Enum.Parse<PromptCapability>(capability);
+            session.Configuration.Model = Enum.Parse<PromptCapability>(capability);
             session.Configuration.Effort = PromptEffort.Low;
         };
 

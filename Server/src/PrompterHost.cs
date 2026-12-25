@@ -274,9 +274,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
         try
         {
             await using IPromptSession session = await Prompter.Create(setup, cancellation);
-            session.Configuration.Model = run.Model;
-            session.Configuration.ModelVersion = run.Version;
-            session.Configuration.EffortLevel = run.Effort;
+            session.Configuration.Run(run);
             return session.Id;
         }
         catch (Exception exception) when (exception is PromptSessionException or DirectoryNotFoundException or ArgumentException)
