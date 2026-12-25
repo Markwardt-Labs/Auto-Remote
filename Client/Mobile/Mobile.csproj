@@ -16,9 +16,14 @@
     <AndroidManifest>AndroidManifest.xml</AndroidManifest>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <!-- What the Android per-ABI builds add, which would compile the libraries again into the same folders while other projects read them. -->
+    <AndroidOnlyProperties>RuntimeIdentifier;SelfContained;DesignTimeBuild;AppendRuntimeIdentifierToOutputPath;ResolveAssemblyReferencesFindRelatedSatellites;SkipCompilerExecution;_ComputeFilesToPublishForRuntimeIdentifiers;_OuterIntermediateAssembly;_OuterIntermediateSatelliteAssembliesWithTargetPath;_OuterOutputPath;_OuterIntermediateOutputPath;_OuterCustomViewMapFile;_AndroidNdkDirectory</AndroidOnlyProperties>
+  </PropertyGroup>
+
   <ItemGroup>
-    <ProjectReference Include="..\..\Core\Core.csproj" GlobalPropertiesToRemove="RuntimeIdentifier" />
-    <ProjectReference Include="..\Frontend\Frontend.csproj" GlobalPropertiesToRemove="RuntimeIdentifier" />
+    <ProjectReference Include="..\..\Core\Core.csproj" GlobalPropertiesToRemove="$(AndroidOnlyProperties)" />
+    <ProjectReference Include="..\Frontend\Frontend.csproj" GlobalPropertiesToRemove="$(AndroidOnlyProperties)" />
   </ItemGroup>
 
   <ItemGroup>
