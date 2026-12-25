@@ -26,8 +26,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         noChange = startsChange;
         Loop = new LoopViewModel(connection, workspace);
         Cycle = new CycleViewModel(connection, workspace);
-        selectedCapability = Capabilities[0];
-        selectedEffort = Efforts[0];
         ConfirmCommand = new AsyncCommand(_ => Confirm(), CanConfirm);
         CancelCommand = new AsyncCommand(_ =>
         {
@@ -128,10 +126,6 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     private LoopCommit commitsRuns;
 
     private string name = string.Empty;
-
-    private Choice<AiCapability?> selectedCapability;
-
-    private Choice<AiEffort?> selectedEffort;
 
     private bool useCurrentFiles;
 
@@ -496,52 +490,17 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     /// <summary>
-    /// Gets the capabilities that can be chosen, the first leaving it to the workspace's settings.
+    /// Gets the pickers of the model, version and effort what is submitted is worked on with.
     /// </summary>
-    public IReadOnlyList<Choice<AiCapability?>> Capabilities { get; } = [new(null, "Default"), .. Enum.GetValues<AiCapability>().Select(value => new Choice<AiCapability?>(value, value.ToString()))];
+    public RunPickerViewModel Run { get; } = new(true);
 
     /// <summary>
-    /// Gets or sets the capability what is submitted is worked on with.
-    /// </summary>
-    public Choice<AiCapability?> SelectedCapability
-    {
-        get => selectedCapability;
-        set
-        {
-            if (value is not null)
-            {
-                Set(ref selectedCapability, value);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets the efforts that can be chosen, the first leaving it to the workspace's settings.
-    /// </summary>
-    public IReadOnlyList<Choice<AiEffort?>> Efforts { get; } = [new(null, "Default"), .. Enum.GetValues<AiEffort>().Select(value => new Choice<AiEffort?>(value, value.ToString()))];
-
-    /// <summary>
-    /// Gets or sets how hard what is submitted is worked on.
-    /// </summary>
-    public Choice<AiEffort?> SelectedEffort
-    {
-        get => selectedEffort;
-        set
-        {
-            if (value is not null)
-            {
-                Set(ref selectedEffort, value);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets whether the capability and effort can be chosen.
+    /// Gets whether the model and effort can be chosen.
     /// </summary>
     public bool CanChooseRun => !JoinsWork;
 
     /// <summary>
-    /// Gets whether it has to be said why the capability and effort cannot be chosen.
+    /// Gets whether it has to be said why the model and effort cannot be chosen.
     /// </summary>
     public bool ShowRunNote => JoinsWork;
 
@@ -696,8 +655,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         // What was chosen for work that runs once stays chosen under the same name if it is made a loop.
         commitsRuns = input.Repeat is { } loop ? (loop with { AutoCommit = input.AutoCommit }).Commit : input.AutoCommit ? LoopCommit.AtEnd : LoopCommit.Never;
         Name = body.ToSessionName(SessionNames?.Invoke() ?? []);
-        SelectedCapability = Capabilities.First(choice => choice.Value == message.Run.Capability);
-        SelectedEffort = Efforts.First(choice => choice.Value == message.Run.Effort);
+        Run.Show(message.Run.For(workspace.Service));
         Task settings = input.Repeat is { } repeat ? Loop.Load(repeat) : Loop.Prepare();
         return Show(startsChange ? Task.WhenAll(settings, Cycle.Prepare()) : settings);
     }
@@ -723,8 +681,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         commitsRuns = LoopCommit.Never;
         bringInChoice = null;
         Name = string.Empty;
-        SelectedCapability = Capabilities[0];
-        SelectedEffort = Efforts[0];
+        Run.Show(RunChoice.Default);
     }
 
     private Task Show(Task loop)
@@ -735,7 +692,24 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         ShowLabels();
         RaiseModes();
         IsOpen = true;
-        return loop;
+        return Task.WhenAll(loop, ListModels());
+    }
+
+    // Without the list the panel still offers leaving it to the workspace, and keeps what a stored message chose.
+    private async Task ListModels()
+    {
+        try
+        {
+            ModelCatalog? listed = await connection.ListModels(null, workspace.Id, CancellationToken.None);
+
+            if (listed is not null)
+            {
+                Run.List(listed);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
+        {
+        }
     }
 
     private void Choose(SubmitMode wanted, bool selected)
@@ -968,7 +942,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     }
 
     // The text with the lines that carry what was chosen for running it, which work it joins has no use for.
-    private string WithRun(string text) => PromptPart.Attach(text, JoinsWork ? string.Empty : new RunChoice { Capability = selectedCapability.Value, Effort = selectedEffort.Value }.Lines);
+    private string WithRun(string text) => PromptPart.Attach(text, JoinsWork ? string.Empty : Run.Choice.Lines);
 
     // The text with the lines that carry what was chosen for running it and name the attached files that are on the server.
     private string Written(string text) => PromptPart.Attach(WithRun(text), string.Join('\n', Files.Where(file => file.ServerPath is not null).Select(file => $"Attached file: {file.ServerPath}")));

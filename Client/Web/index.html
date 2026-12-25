@@ -594,7 +594,8 @@ button.res-line:focus-visible { outline-offset: 4px; }
 .segments button.on { background: var(--selection); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .segments button:disabled.on { opacity: .8; }
 .dialog .note { font-size: 12px; color: var(--muted); }
-.dialog .run-choice .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dialog .run-choice .pair { display: flex; flex-wrap: wrap; gap: 8px; }
+.dialog .run-choice .pair > * { flex: 1 1 130px; min-width: 0; }
 .dialog .run-choice select { width: 100%; min-width: 0; }
 .dialog .pair.range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .dialog .pair.range input { width: 100%; min-width: 0; }
@@ -1019,7 +1020,6 @@ const services = {
   Local: { label: "Local", takesKey: false }
 };
 const capabilities = ["Fast", "Balanced", "Strong", "Max"];
-const efforts = ["Low", "Medium", "High", "Max"];
 const trackings = ["None", "Full", "Managed"];
 const autoMerges = ["Off", "Owner", "On"];
 const imageKinds = { None: "None", OpenAi: "OpenAI", Local: "Local Stable Diffusion server" };
@@ -2453,6 +2453,7 @@ class Connection {
   setWorkspaceSettings(workspaceId, settings) { return this.request("SetWorkspaceSettings", { workspaceId, settings }).then(r => r.settings); }
   getAiEnvironment() { return this.request("GetAiEnvironment", {}).then(r => r.aiEnvironment); }
   setAiEnvironment(aiEnvironment) { return this.request("SetAiEnvironment", { aiEnvironment }).then(r => r.aiEnvironment); }
+  listModels(service, workspaceId) { return this.request("ListModels", { service: service ?? undefined, workspaceId: workspaceId ?? undefined }).then(r => r.models); }
   listLocalModels(url) { return this.request("ListLocalModels", { url: url || undefined }).then(r => r.names ?? []); }
   listImageModels(url) { return this.request("ListImageModels", { url: url || undefined }).then(r => r.names ?? []); }
   moveWorkspace(workspaceId, groupId) { return this.request("MoveWorkspace", { workspaceId, groupId: groupId ?? undefined }).then(r => r.workspace); }
@@ -2705,14 +2706,165 @@ async function requestNotifications() {
 
 const attachmentLines = paths => paths.map(path => `Attached file: ${path}`);
 
-// The capability and effort chosen for one message, which lines at its end carry. What is not chosen is what the workspace's settings say.
-const runLines = run => [run.capability ? `Run with capability: ${run.capability}` : null, run.effort ? `Run with effort: ${run.effort}` : null].filter(Boolean);
-const runLabel = run => [run.capability ? `${run.capability} capability` : null, run.effort ? `${run.effort} effort` : null].filter(Boolean).join(", ");
+// The model, version and effort chosen for one message, which lines at its end carry. What is not chosen is what the workspace's settings say.
+// A capability is what a message stored by an earlier release names.
+const runLines = run => [run.model ? `Run with model: ${run.model}` : run.capability ? `Run with capability: ${run.capability}` : null,
+  run.version ? `Run with version: ${run.version}` : null, run.effort ? `Run with effort: ${run.effort}` : null].filter(Boolean);
+const effortName = level => level === "xhigh" ? "Extra High" : level.charAt(0).toUpperCase() + level.slice(1);
+const modelName = model => /^[A-Za-z]+$/.test(model) ? model.charAt(0).toUpperCase() + model.slice(1) : model;
+const runLabel = run => [run.model ? [modelName(run.model), run.version].filter(Boolean).join(" ") : run.version ? `version ${run.version}` : null,
+  !run.model && run.capability ? `${run.capability} capability` : null, run.effort ? `${effortName(run.effort)} effort` : null].filter(Boolean).join(", ");
+
+// The model a capability of an earlier release stood for on a provider.
+const capabilityModels = { ClaudeCode: { Fast: "haiku", Balanced: "sonnet", Strong: "opus", Max: "fable" }, Codex: { Fast: "luna", Balanced: "terra", Strong: "sol", Max: "sol" } };
+const runFor = (run, service) => run.capability ? { model: run.model ?? capabilityModels[service]?.[run.capability], version: run.version, effort: run.effort } : run;
+
+// Every effort level a provider is known to name, the weakest first.
+const effortOrder = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+// The wanted level where it is offered, else the next one down, else the weakest; nothing for a level no order is known of.
+function nearestEffort(offered, wanted) {
+  if (!wanted || offered.includes(wanted)) {
+    return wanted;
+  }
+
+  const rank = effortOrder.indexOf(wanted);
+
+  if (rank < 0) {
+    return undefined;
+  }
+
+  const ranked = offered.filter(level => effortOrder.includes(level)).sort((first, second) => effortOrder.indexOf(first) - effortOrder.indexOf(second));
+  return ranked.filter(level => effortOrder.indexOf(level) < rank).pop() ?? ranked[0];
+}
+
+// A local model may be named without the provider it is served by.
+function modelNamed(models, name) {
+  if (!name) {
+    return undefined;
+  }
+
+  const wanted = name.toLowerCase();
+  return models.find(model => model.id.toLowerCase() === wanted) ?? models.find(model => model.name.toLowerCase() === wanted || model.id.toLowerCase().endsWith(`/${wanted}`));
+}
 
 // What one line chooses, or null where it is no such line.
 function runOf(line) {
-  const match = /^Run with (capability|effort): (\w+)$/.exec(line);
-  return match && (match[1] === "capability" ? capabilities : efforts).includes(match[2]) ? { [match[1]]: match[2] } : null;
+  const match = /^Run with (model|version|effort|capability): (.+)$/.exec(line);
+
+  if (!match) {
+    return null;
+  }
+
+  const [, kind, value] = match;
+  const fits = {
+    model: /^[A-Za-z0-9][A-Za-z0-9._:\/@+\[\]-]*$/.test(value),
+    version: /^\d+(\.\d+)*$/.test(value),
+    effort: /^([a-z][a-z0-9_-]*|Low|Medium|High|Max)$/.test(value),
+    capability: capabilities.includes(value)
+  }[kind];
+  return fits ? { [kind]: kind === "effort" ? value.toLowerCase() : value } : null;
+}
+
+// The pickers of a model, its version and its effort, which follow the models a provider offers: the version only shows for a model that has several,
+// the effort only for one that has levels, another model starts at its latest version and keeps the effort, or takes the next one down.
+class RunPicker {
+  constructor(hasDefault, field, changed = () => {}) {
+    this.hasDefault = hasDefault;
+    this.changed = changed;
+    this.choice = {};
+    this.catalog = null;
+    this.model = h("select", { class: "run-model", onchange: () => this.pickModel(this.model.value || undefined) });
+    this.version = h("select", { class: "run-version", onchange: () => this.pickVersion(this.version.value || undefined) });
+    this.effort = h("select", { class: "run-effort", onchange: () => this.pick({ ...this.choice, effort: this.effort.value || undefined }) });
+    this.fields = [field("Model", this.model), field("Version", this.version), field("Effort", this.effort)];
+    this.refresh();
+  }
+
+  set disabled(value) {
+    this.model.disabled = this.version.disabled = this.effort.disabled = value;
+  }
+
+  show(choice) {
+    this.choice = { model: choice.model || undefined, version: choice.version || undefined, effort: choice.effort || undefined };
+    this.refresh();
+  }
+
+  list(catalog) {
+    this.catalog = catalog;
+    this.refresh();
+  }
+
+  // What runs for a model and version: with no model picked, what the workspace runs.
+  versionOf(model, version) {
+    const found = modelNamed(this.catalog?.models ?? [], model ?? this.catalog?.workspace?.model);
+    const number = model ? version : this.catalog?.workspace?.version;
+    return found && ((number && found.versions?.find(item => item.number === number)) || found.latest);
+  }
+
+  pickModel(model) {
+    const levels = this.versionOf(model)?.efforts ?? [];
+    const effort = this.choice.effort;
+    this.pick({ model, version: undefined, effort: levels.length > 0 ? nearestEffort(levels, effort) ?? (this.hasDefault ? undefined : effort) : effort });
+  }
+
+  pickVersion(version) {
+    const levels = this.versionOf(this.choice.model, version)?.efforts ?? [];
+    const effort = this.choice.effort;
+    this.pick({ ...this.choice, version, effort: levels.length > 0 ? nearestEffort(levels, effort) ?? effort : effort });
+  }
+
+  pick(next) {
+    this.choice = next;
+    this.refresh();
+    this.changed();
+  }
+
+  refresh() {
+    const { model: chosen, version, effort } = this.choice;
+    const model = modelNamed(this.catalog?.models ?? [], chosen);
+    const models = (this.catalog?.models ?? []).map(item => [item.id, item.name]);
+
+    if (chosen && !model) {
+      models.push([chosen, modelName(chosen)]);
+    }
+
+    const versions = [];
+
+    if (chosen && ((model?.versions?.length ?? 0) > 1 || version)) {
+      versions.push(["", model?.latest?.number ? `Latest (${model.latest.number})` : "Latest"]);
+      versions.push(...(model?.versions ?? []).filter(item => item.number).map(item => [item.number, item.number]));
+
+      if (version && !versions.some(([value]) => value === version)) {
+        versions.push([version, version]);
+      }
+    }
+
+    const levels = (this.versionOf(chosen, version)?.efforts ?? []).map(level => [level, effortName(level)]);
+
+    if (effort && !levels.some(([value]) => value === effort)) {
+      levels.push([effort, effortName(effort)]);
+    }
+
+    const leave = this.hasDefault ? [["", "Default"]] : [];
+    this.fill(this.model, [...leave, ...models], model?.id ?? chosen ?? "");
+    this.fill(this.version, versions, version ?? "");
+    this.fill(this.effort, [...leave, ...levels], effort ?? "");
+    this.fields[1].hidden = versions.length === 0;
+    this.fields[2].hidden = levels.length === 0;
+  }
+
+  // Options that are the same stay, so that an open list is not replaced under the finger.
+  fill(select, options, value) {
+    const key = JSON.stringify(options);
+
+    if (select.dataset.options !== key) {
+      select.dataset.options = key;
+      select.replaceChildren(...options.map(([option, name]) => h("option", { value: option }, name)));
+    }
+
+    select.value = value;
+  }
 }
 
 // The files attached to what a dialog holds, each with a button to remove it, and the button that attaches more.
@@ -2765,6 +2917,11 @@ function splitAttachments(text) {
     } else {
       break;
     }
+  }
+
+  // A model says what a capability of an earlier release would have.
+  if (run.model) {
+    delete run.capability;
   }
 
   return { body: lines.join("\n").trimEnd(), files, run };
@@ -4147,8 +4304,7 @@ class WorkspaceView {
       this.chatPane);
 
     this.providerLabel = h("div", {});
-    this.capabilitySelect = h("select", {}, capabilities.map(name => h("option", { value: name }, name)));
-    this.effortSelect = h("select", {}, efforts.map(name => h("option", { value: name }, name)));
+    this.runPicker = new RunPicker(false, settingsField);
     this.switches = {};
     const switchRow = (key, label, title = "") => {
       const box = h("input", { type: "checkbox" });
@@ -4196,10 +4352,15 @@ class WorkspaceView {
     this.formShown = false;
     this.settingsEdits = 0;
     this.syncSettings();
+
+    // Without the list the model is still shown by the name it is chosen by.
+    if (!this.connection.guest) {
+      this.connection.listModels(null, this.info.id).then(catalog => catalog && this.runPicker.list(catalog), () => {});
+    }
+
     const aiFields = h("div", { class: "stack tight" },
       settingsField("AI provider", this.providerLabel),
-      settingsField("Capability", this.capabilitySelect),
-      settingsField("Effort", this.effortSelect),
+      ...this.runPicker.fields,
       settingsField("Status interval (minutes)", h("div", { style: "display:flex;gap:6px;align-items:flex-start" }, this.statusBox, h("button", { class: "flat icon", title: "Use the status interval of the global settings", onclick: () => { this.statusBox.value = ""; this.settingsEdits++; } }, icon("close")))),
       this.trackingField,
       this.commitFields,
@@ -4362,8 +4523,7 @@ class WorkspaceView {
   showSettings(settings) {
     this.formShown = true;
     this.current = settings;
-    this.capabilitySelect.value = settings.capability;
-    this.effortSelect.value = settings.effort;
+    this.runPicker.show({ model: settings.model, version: settings.modelVersion, effort: settings.effort });
     this.trackingSelect.value = settings.tracking ?? "Full";
     this.autoMergeSelect.value = settings.autoMerge ?? "Off";
     this.commitName.value = settings.commitName ?? "";
@@ -4408,8 +4568,9 @@ class WorkspaceView {
   editedSettings() {
     return {
       ...this.current,
-      capability: this.capabilitySelect.value,
-      effort: this.effortSelect.value,
+      model: this.runPicker.choice.model,
+      modelVersion: this.runPicker.choice.version,
+      effort: this.runPicker.choice.effort,
       tracking: this.trackingSelect.value,
       autoMerge: this.autoMergeSelect.value,
       commitName: this.commitName.value.trim() || undefined,
@@ -4430,8 +4591,9 @@ class WorkspaceView {
     }
 
     const edited = this.editedSettings();
-    return edited.capability !== this.current.capability
-      || edited.effort !== this.current.effort
+    return (edited.model ?? "") !== (this.current.model ?? "")
+      || (edited.modelVersion ?? "") !== (this.current.modelVersion ?? "")
+      || (edited.effort ?? "") !== (this.current.effort ?? "")
       || edited.tracking !== (this.current.tracking ?? "Full")
       || edited.autoMerge !== (this.current.autoMerge ?? "Off")
       || (edited.commitName ?? "") !== (this.current.commitName ?? "")
@@ -5328,18 +5490,15 @@ class WorkspaceView {
     const starting = segments([["Commit", "Current Commit"], ["Files", "Current Files"]], working ? "Commit" : "Files");
     const startingField = field("Starting files", starting.element);
     const stored = entry ? splitAttachments(entry.text).run : {};
-    const chooser = (values, value) => {
-      const select = h("select", {}, h("option", { value: "" }, "Default"), ...values.map(name => h("option", { value: name }, name)));
-      select.value = value ?? "";
-      return select;
-    };
-    const capability = chooser(capabilities, stored.capability);
-    const effort = chooser(efforts, stored.effort);
-    const runNote = note("The running work keeps its capability and effort.");
-    const runField = h("div", { class: "stack tight run-choice" }, h("div", { class: "pair" }, field("Capability", capability), field("Effort", effort)), runNote);
+    const run = new RunPicker(true, field);
+    run.show(runFor(stored, this.info.service));
+    // Without the list the model is still shown by the name it is chosen by.
+    this.connection.listModels(null, this.info.id).then(catalog => catalog && run.list(catalog), () => {});
+    const runNote = note("The running work keeps its model and effort.");
+    const runField = h("div", { class: "stack tight run-choice" }, h("div", { class: "pair" }, ...run.fields), runNote);
     // What is sent into work that is under way joins it, which keeps what it was started with.
     const joinsWork = () => !startsChange && mode.value === "Send" && !repeats() && this.state() === "Working" && this.autoCommitState !== "Committing";
-    const chosenRun = () => joinsWork() ? {} : { capability: capability.value || undefined, effort: effort.value || undefined };
+    const chosenRun = () => joinsWork() ? {} : run.choice;
     let chosenAfterwards = null;
     const afterwards = segments([["Bring", "Bring Into Main"], ["Keep", "Keep Separate"]], "Keep", value => { chosenAfterwards = value; });
     const sessionFields = field("Name", name);
@@ -5383,7 +5542,7 @@ class WorkspaceView {
       done.set(commits[commitChoice()] ?? "Keep");
       joinsCommit.hidden = !(mode.value === "Send" && !repeating && this.state() === "Working" && this.autoCommitState === "On");
       settings.element.hidden = !repeating;
-      capability.disabled = effort.disabled = joinsWork();
+      run.disabled = joinsWork();
       runNote.hidden = !joinsWork();
       newBox.hidden = !forking && !speculating;
       sessionFields.hidden = speculating;
@@ -11818,8 +11977,20 @@ class AiEnvironmentScreen {
 
   build() {
     this.defaultSelect = h("select", {}, Object.entries(services).map(([key, service]) => h("option", { value: key }, service.label)));
-    this.newCapability = h("select", {}, capabilities.map(name => h("option", { value: name }, name)));
-    this.newEffort = h("select", {}, efforts.map(name => h("option", { value: name }, name)));
+    const pickers = () => new RunPicker(false, (label, control) => this.field(label, control));
+    this.claudeRun = pickers();
+    this.codexRun = pickers();
+    this.localRun = pickers();
+    // Shown once the server has said which version of the tool it has.
+    const installedVersion = () => {
+      const value = h("span", { class: "installed-version" });
+      const row = this.field("Installed version", value);
+      row.hidden = true;
+      return { value, row };
+    };
+    this.claudeInstalled = installedVersion();
+    this.codexInstalled = installedVersion();
+    this.localInstalled = installedVersion();
     this.newTracking = h("select", {}, trackings.map(name => h("option", { value: name }, name)));
     this.newSwitches = {};
     const newSwitch = (key, label, title = "") => {
@@ -11846,7 +12017,11 @@ class AiEnvironmentScreen {
     this.ollamaCommand = this.text();
     this.workMode = h("select", { title: "Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side." }, h("option", { value: "Yield" }, "Yield: one at a time"), h("option", { value: "Simultaneous" }, "Simultaneous: side by side"));
     this.localNote = h("div", { class: "muted small", hidden: true });
-    this.localRows = this.rows("local-model-names");
+    // The model is typed or picked by name, so of its pickers only the effort shows.
+    this.localModel = h("input", { type: "text", autocomplete: "off", autocapitalize: "off", spellcheck: false, oninput: () => {
+      this.localRun.show({ ...this.localRun.choice, model: this.localModel.value.trim() || undefined, version: undefined });
+    } });
+    this.localModel.setAttribute("list", "local-model-names");
     this.imageSelect = h("select", { onchange: () => this.syncImage() }, Object.entries(imageKinds).map(([key, label]) => h("option", { value: key }, label)));
     this.openAiKey = this.keyField("OpenAI API key");
     this.imageServer = this.text();
@@ -11866,18 +12041,18 @@ class AiEnvironmentScreen {
     const instructions = this.field("Instructions", this.newInstructions);
     access.classList.add("top");
     instructions.classList.add("top");
-    const providerTool = (name, command, folder, key, max) => this.providerTabs.panel(name,
+    const providerTool = (name, installed, command, folder, key, max, run) => this.providerTabs.panel(name,
+      installed.row,
       this.field("Command", command),
       this.field("Configuration folder (optional)", folder),
       key.element,
-      this.field("Max usage window limit (%)", max));
+      this.field("Max usage window limit (%)", max),
+      settingsGroup("New workspaces", ...run.fields));
     this.sections = h("div", { class: "settings", style: "flex:1;min-height:0;overflow-y:auto" },
       h("div", { class: "inner stack tight", style: "padding:12px 0" },
         this.tabs.panel("General",
           settingsGroup("New workspaces",
             this.field("Default provider for new workspaces", this.defaultSelect),
-            this.field("Capability", this.newCapability),
-            this.field("Effort", this.newEffort),
             this.field("Tracking", this.newTracking),
             access,
             instructions),
@@ -11888,16 +12063,17 @@ class AiEnvironmentScreen {
         this.tabs.panel("Prompts",
           settingsGroup("Saved prompts", this.promptEditor.element)),
         this.tabs.panel("Providers",
-          providerTool("Claude", this.claudeCommand, this.claudeFolder, this.claudeKey, this.claudeMax),
-          providerTool("Codex", this.codexCommand, this.codexFolder, this.codexKey, this.codexMax),
+          providerTool("Claude", this.claudeInstalled, this.claudeCommand, this.claudeFolder, this.claudeKey, this.claudeMax, this.claudeRun),
+          providerTool("Codex", this.codexInstalled, this.codexCommand, this.codexFolder, this.codexKey, this.codexMax, this.codexRun),
           this.providerTabs.panel("Local",
+            this.localInstalled.row,
             this.field("When busy", this.workMode),
             this.field("OpenCode command", this.localCommand),
             this.field("Model server address", this.localServer),
             this.field("Ollama command", this.ollamaCommand),
             this.localNote,
             h("div", { class: "actions-row" }, h("button", { onclick: () => this.refreshLocal() }, "Refresh Models")),
-            ...this.localRows.map(row => row.element)),
+            settingsGroup("New workspaces", this.field("Default Model", this.localModel), this.localRun.fields[2])),
           this.providerTabs.panel("Images",
             this.field("Service", this.imageSelect),
             this.openAiBox,
@@ -11940,8 +12116,10 @@ class AiEnvironmentScreen {
     this.imageSelect.value = environment.imageGeneration ?? "None";
     this.imageServer.value = environment.localImageServer ?? "";
     const defaults = environment.newWorkspaces ?? {};
-    this.newCapability.value = defaults.capability ?? "Balanced";
-    this.newEffort.value = defaults.effort ?? "High";
+    this.claudeRun.show(defaults.claudeRun ?? {});
+    this.codexRun.show(defaults.codexRun ?? {});
+    this.localRun.show(defaults.localRun ?? {});
+    this.localModel.value = defaults.localRun?.model ?? "";
     this.newTracking.value = defaults.tracking ?? "Full";
     this.newInstructions.value = defaults.instructions ?? "";
     this.statusMinutes.value = environment.statusMinutes ?? 5;
@@ -11961,10 +12139,6 @@ class AiEnvironmentScreen {
       key.clearRow.hidden = !has;
     }
 
-    this.localRows.forEach((row, index) => {
-      const name = capabilities[index].toLowerCase();
-      row.model.value = environment.localModels?.[name] ?? "";
-    });
     this.imageRows.forEach((row, index) => { row.model.value = environment.localImageModels?.[capabilities[index].toLowerCase()] ?? ""; });
     this.syncImage();
     this.baseline = JSON.stringify(this.collect());
@@ -11995,14 +12169,14 @@ class AiEnvironmentScreen {
       localServer: this.localServer.value.trim(),
       ollamaCommand: this.ollamaCommand.value.trim(),
       localWorkMode: this.workMode.value,
-      localModels: this.names(this.localRows),
       imageGeneration: this.imageSelect.value,
       openAiApiKey: this.keyUpdate(this.openAiKey),
       localImageServer: this.imageServer.value.trim(),
       localImageModels: this.names(this.imageRows),
       newWorkspaces: {
-        capability: this.newCapability.value,
-        effort: this.newEffort.value,
+        claudeRun: this.claudeRun.choice,
+        codexRun: this.codexRun.choice,
+        localRun: this.localRun.choice,
         tracking: this.newTracking.value,
         ...Object.fromEntries(Object.entries(this.newSwitches).map(([key, box]) => [key, box.checked])),
         instructions: this.newInstructions.value.trim()
@@ -12016,8 +12190,33 @@ class AiEnvironmentScreen {
     };
   }
 
+  // The list of one provider is no part of the settings, so one that cannot be read leaves the rest of the screen as it is.
+  async offerModels(service) {
+    const [run, installed] = { ClaudeCode: [this.claudeRun, this.claudeInstalled], Codex: [this.codexRun, this.codexInstalled], Local: [this.localRun, this.localInstalled] }[service];
+    let catalog;
+
+    try {
+      catalog = await this.connection.listModels(service);
+    } catch (exception) {
+      return;
+    }
+
+    if (!catalog) {
+      return;
+    }
+
+    run.list(catalog);
+    installed.value.textContent = catalog.toolVersion ?? "";
+    installed.row.hidden = !catalog.toolVersion;
+
+    if (service === "Local" && this.localNames.children.length === 0) {
+      this.fill(this.localNames, (catalog.models ?? []).map(model => model.id));
+    }
+  }
+
   async load() {
     this.isolationSetup.load();
+    ["ClaudeCode", "Codex", "Local"].forEach(service => this.offerModels(service));
     const result = await attempt(() => this.connection.getAiEnvironment(), this.error);
 
     if (result.ok) {
@@ -13579,8 +13778,7 @@ class TrackerSettingsPage {
     this.current = null;
     this.error = new ErrorLine();
     const choice = names => h("select", {}, names.map(name => h("option", { value: name }, name)));
-    this.capability = choice(capabilities);
-    this.effort = choice(efforts);
+    this.runPicker = new RunPicker(false, settingsField);
     this.autoMerge = choice(autoMerges);
     this.autoMerge.title = "Merges a change once it is marked complete. Owner: only when the owner marks it. On: also when a guest does.";
     this.status = h("input", { type: "number", min: "1", max: "1440", step: "1" });
@@ -13596,8 +13794,7 @@ class TrackerSettingsPage {
       h("div", { class: "change-head" }, h("button", { class: "flat back", title: "Back to the changes", onclick: () => view.close() }, "‹"), h("div", { class: "change-title" }, h("h2", { class: "serif" }, "Settings"))),
       h("div", { class: "change-scroll" }, h("div", { class: "change-inner settings" },
         this.linkPanel?.section,
-        settingsField("Capability", this.capability),
-        settingsField("Effort", this.effort),
+        this.runPicker.fields,
         settingsField("Auto Merge", this.autoMerge),
         settingsField("Status interval (minutes)", this.status),
         settingsField("Instructions", this.instructions),
@@ -13608,6 +13805,7 @@ class TrackerSettingsPage {
         this.error.element,
         h("div", { class: "actions-row" }, this.save))));
     this.load();
+    view.connection.listModels(null, view.workspaceId).then(catalog => catalog && this.runPicker.list(catalog), () => {});
   }
 
   async load() {
@@ -13620,8 +13818,7 @@ class TrackerSettingsPage {
 
   show(settings) {
     this.current = settings;
-    this.capability.value = settings.capability;
-    this.effort.value = settings.effort;
+    this.runPicker.show({ model: settings.model, version: settings.modelVersion, effort: settings.effort });
     this.autoMerge.value = settings.autoMerge ?? "Off";
     this.status.value = settings.statusMinutes ?? "";
     this.status.placeholder = settings.globalStatusMinutes ?? "";
@@ -13639,8 +13836,9 @@ class TrackerSettingsPage {
     this.save.disabled = true;
     const result = await attempt(() => this.view.connection.setWorkspaceSettings(this.view.workspaceId, {
       ...this.current,
-      capability: this.capability.value,
-      effort: this.effort.value,
+      model: this.runPicker.choice.model,
+      modelVersion: this.runPicker.choice.version,
+      effort: this.runPicker.choice.effort,
       autoMerge: this.autoMerge.value,
       statusMinutes: this.status.value.trim() === "" ? undefined : Math.min(1440, Math.max(1, Math.round(Number(this.status.value)))),
       instructions: this.instructions.value.trim(),

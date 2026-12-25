@@ -45,6 +45,15 @@ internal interface IPromptService
     void NoteNotice(Guid id, string text);
 
     /// <summary>
+    /// Tells which model the AI of a workspace runs.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="next"><see langword="true" /> for the model a message that chooses none would run on, <see langword="false" /> for the one the work under way runs on.</param>
+    /// <param name="cancellation">Cancels the read.</param>
+    /// <returns>The model, or <see langword="null" /> when it cannot be told.</returns>
+    Task<string?> Model(Guid id, bool next, CancellationToken cancellation);
+
+    /// <summary>
     /// Adds the answer to a question asked with Speculate to the chat of a workspace and tells the clients of it.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -469,6 +478,52 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     public void NoteCommit(Guid id, string message) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = message, Time = DateTimeOffset.UtcNow, IsCommit = true });
 
     /// <inheritdoc />
+    public async Task<string?> Model(Guid id, bool next, CancellationToken cancellation)
+    {
+        try
+        {
+            WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
+
+            if (next && workspaces.GetOwnRun(id)?.For(workspace.Service).Model is { } own)
+            {
+                return own;
+            }
+
+            Live live = lives.GetOrAdd(id, _ => new Live());
+
+            if (live.Session is { } running)
+            {
+                return running.Configuration.Model;
+            }
+
+            await live.Gate.WaitAsync(cancellation);
+
+            try
+            {
+                IPromptSession session = await Session(id, workspace, live, cancellation);
+
+                if (!live.Working)
+                {
+                    lock (live.Sync)
+                    {
+                        Expire(id, live);
+                    }
+                }
+
+                return session.Configuration.Model;
+            }
+            finally
+            {
+                live.Gate.Release();
+            }
+        }
+        catch (Exception exception) when (exception is RequestException or PromptSessionException or ObjectDisposedException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
     public void NoteNotice(Guid id, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true });
 
     /// <inheritdoc />
@@ -832,9 +887,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     /// <inheritdoc />
     public async Task<WorkspaceSettings> SetSettings(Guid id, WorkspaceSettings settings, CancellationToken cancellation)
     {
-        if (!Enum.IsDefined(settings.Capability) || !Enum.IsDefined(settings.Effort))
+        if (new RunChoice { Model = settings.Model, Version = settings.ModelVersion, Effort = settings.Effort }.Problem is { } wrong)
         {
-            throw new RequestException("The capability or the effort is not one the AI knows.");
+            throw new RequestException(wrong);
         }
 
         if (settings.StatusMinutes is < 1 or > 1440)
@@ -994,7 +1049,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 {
                     if (workspaces.GetOwnRun(id) is { } own)
                     {
-                        Run(fork.Configuration, own);
+                        Run(fork.Configuration, own.For(workspace.Service));
                     }
 
                     try
@@ -1247,11 +1302,14 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             return;
         }
 
+        AiService service = Service(session);
         IPromptSessionConfiguration configuration = session.Configuration;
-        RunChoice current = new() { Capability = Enum.Parse<AiCapability>(configuration.Capability.ToString()), Effort = Enum.Parse<AiEffort>(configuration.Effort.ToString()) };
-        RunChoice? kept = workspaces.GetOwnRun(id);
+        RunChoice current = new() { Model = configuration.Model, Version = configuration.ModelVersion, Effort = configuration.EffortLevel };
+        RunChoice? kept = workspaces.GetOwnRun(id)?.For(service);
         RunChoice own = kept ?? current;
-        RunChoice wanted = new() { Capability = choice.Capability ?? own.Capability, Effort = choice.Effort ?? own.Effort };
+        RunChoice asked = choice.For(service);
+        // A model chosen without a version runs its latest, not the version the workspace stays on for its own model.
+        RunChoice wanted = new() { Model = asked.Model ?? own.Model, Version = asked.Model is not null ? asked.Version : asked.Version ?? own.Version, Effort = asked.Effort ?? own.Effort };
 
         if (wanted != own && kept is null)
         {
@@ -1271,8 +1329,39 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private void Run(IPromptSessionConfiguration configuration, RunChoice run)
     {
-        configuration.Capability = Enum.Parse<PromptCapability>(run.Capability.ToString()!);
-        configuration.Effort = Enum.Parse<PromptEffort>(run.Effort.ToString()!);
+        configuration.Model = run.Model;
+        configuration.ModelVersion = run.Version;
+        configuration.EffortLevel = run.Effort;
+    }
+
+    private AiService Service(IPromptSession session) => session.Provider switch
+    {
+        PromptProvider.Codex => AiService.Codex,
+        PromptProvider.Local => AiService.Local,
+        _ => AiService.ClaudeCode
+    };
+
+    // A session an earlier release made was told a capability and an effort: it keeps running what they stood for.
+    private void Name(IPromptSessionConfiguration configuration, AiService service)
+    {
+        if (configuration.Model is not null)
+        {
+            return;
+        }
+
+        AiEnvironment environment = host.Get();
+        CapabilityNames? slots = environment.LegacyLocalModels;
+        string? slot = configuration.Capability switch
+        {
+            PromptCapability.Fast => slots?.Fast,
+            PromptCapability.Strong => slots?.Strong,
+            PromptCapability.Max => slots?.Max,
+            _ => slots?.Balanced
+        };
+        configuration.Model = service == AiService.Local
+            ? string.IsNullOrWhiteSpace(slot) ? environment.NewWorkspaces.LocalRun.Model : slot.Trim()
+            : service.ModelOf(configuration.Capability.ToString());
+        configuration.EffortLevel ??= configuration.Effort.ToString().ToLowerInvariant();
     }
 
     private bool Starting(Live live)
@@ -1325,8 +1414,18 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private void Apply(IPromptSessionConfiguration configuration, WorkspaceSettings settings, string? note, bool isolated)
     {
-        configuration.Capability = Enum.Parse<PromptCapability>(settings.Capability.ToString());
-        configuration.Effort = Enum.Parse<PromptEffort>(settings.Effort.ToString());
+        // Settings without a model or an effort, as an earlier client sends them, leave those as they are.
+        if (settings.Model is not null)
+        {
+            configuration.Model = settings.Model;
+            configuration.ModelVersion = settings.ModelVersion;
+        }
+
+        if (settings.Effort is not null)
+        {
+            configuration.EffortLevel = settings.Effort;
+        }
+
         Confine(configuration, settings.IsSandboxed, isolated);
         configuration.IsWebAllowed = settings.IsWebAllowed;
         configuration.IsImageGenerationAllowed = settings.IsImageGenerationAllowed;
@@ -1354,12 +1453,13 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     private WorkspaceSettings Describe(WorkspaceInfo workspace, IPromptSession session)
     {
         AiEnvironment environment = host.Get();
-        RunChoice? own = workspaces.GetOwnRun(workspace.Id);
+        RunChoice? own = workspaces.GetOwnRun(workspace.Id)?.For(workspace.Service);
         return new()
         {
             Service = workspace.Service,
-            Capability = own?.Capability ?? Enum.Parse<AiCapability>(session.Configuration.Capability.ToString()),
-            Effort = own?.Effort ?? Enum.Parse<AiEffort>(session.Configuration.Effort.ToString()),
+            Model = own?.Model ?? session.Configuration.Model,
+            ModelVersion = own is null ? session.Configuration.ModelVersion : own.Version,
+            Effort = own?.Effort ?? session.Configuration.EffortLevel,
             IsSandboxed = workspace.IsSandboxed,
             Tracking = workspace.Tracking,
             AutoMerge = workspace.AutoMerge,
@@ -1515,6 +1615,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             string? note = await SideNote(workspace, cancellation);
             session = await Obtain(workspace, cancellation);
+            Name(session.Configuration, workspace.Service);
             Confine(session.Configuration, workspace.IsSandboxed, workspace.IsIsolated);
             string wanted = host.ComposeInstructions(host.UserInstructions(session.Configuration.Instructions), workspace.StatusMinutes, note);
 
@@ -1785,6 +1886,10 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     Stream(id, live, thought, true);
                 }
 
+                break;
+            // That another model runs than was asked for is said whether or not the work is shown.
+            case PromptNoticeEvent { Text: { Length: > 0 } notice, IsModelChange: true }:
+                NoteNotice(id, notice);
                 break;
             case PromptNoticeEvent { Text: { Length: > 0 } notice }:
                 Say(id, live, Work(notice));

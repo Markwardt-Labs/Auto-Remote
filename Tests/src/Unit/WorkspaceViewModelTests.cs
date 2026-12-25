@@ -164,21 +164,21 @@ public sealed class WorkspaceViewModelTests
     [Fact]
     public async Task Settings_ShowHowTheAiSessionRuns()
     {
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Capability = AiCapability.Max, Effort = AiEffort.Low });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "fable", Effort = "low" });
 
         WorkspaceViewModel model = new(connection.Object, workspace);
-        for (int attempt = 0; attempt < 100 && model.Settings.SelectedCapability.Value != AiCapability.Max; attempt++)
+        for (int attempt = 0; attempt < 100 && model.Settings.Run.SelectedEffort?.Value != "low"; attempt++)
         {
             await Task.Delay(20);
         }
 
-        Assert.Equal(AiCapability.Max, model.Settings.SelectedCapability.Value);
-        Assert.Equal(AiEffort.Low, model.Settings.SelectedEffort.Value);
+        Assert.Equal(("Fable", "Low"), (model.Settings.Run.SelectedModel?.Name, model.Settings.Run.SelectedEffort?.Name));
     }
 
     private async Task<WorkspaceViewModel> OpenSettings(Func<WorkspaceSettings, Task>? onSet = null)
     {
-        WorkspaceSettings stored = new() { Capability = AiCapability.Balanced, Effort = AiEffort.High };
+        WorkspaceSettings stored = new() { Model = "sonnet", Effort = "high" };
+        connection.Setup(x => x.ListModels(null, workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode));
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(stored);
         connection.Setup(x => x.SetWorkspaceSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).Returns(async (Guid _, WorkspaceSettings given, CancellationToken _) =>
         {
@@ -190,7 +190,7 @@ public sealed class WorkspaceViewModelTests
             return given;
         });
         WorkspaceViewModel model = new(connection.Object, workspace);
-        for (int attempt = 0; attempt < 100 && model.Settings.SelectedEffort.Value != AiEffort.High; attempt++)
+        for (int attempt = 0; attempt < 100 && model.Settings.Run.SelectedEffort?.Value != "high"; attempt++)
         {
             await Task.Delay(20);
         }
@@ -213,14 +213,14 @@ public sealed class WorkspaceViewModelTests
     public async Task ClosingTheSettings_SendsWhatWasEditedOnceAndGoesBackToTheTabItCameFrom()
     {
         WorkspaceViewModel model = await OpenSettings();
-        model.Settings.SelectedEffort = model.Settings.Efforts.Single(choice => choice.Value == AiEffort.Low);
+        model.Settings.Run.SelectedEffort = model.Settings.Run.Efforts.Single(choice => choice.Value == "low");
         model.Settings.IsSandboxed = true;
         connection.Invocations.Clear();
 
         model.ToggleSettingsCommand.Execute(null);
         await Until(() => !model.ShowSettings);
 
-        connection.Verify(x => x.SetWorkspaceSettings(workspace.Id, It.Is<WorkspaceSettings>(sent => sent.Effort == AiEffort.Low && sent.IsSandboxed), It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.SetWorkspaceSettings(workspace.Id, It.Is<WorkspaceSettings>(sent => sent.Effort == "low" && sent.IsSandboxed), It.IsAny<CancellationToken>()), Times.Once);
         Assert.False(model.Settings.HasPending);
     }
 

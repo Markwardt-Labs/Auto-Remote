@@ -128,7 +128,7 @@ public sealed class LoopCancelRaceTests
     {
         TaskCompletionSource<bool> checking = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int checks = 0;
-        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(() =>
+        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>(), It.IsAny<string?>())).Returns(() =>
         {
             Interlocked.Increment(ref checks);
             return checking.Task;

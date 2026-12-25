@@ -1,0 +1,38 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Markwardt.AutoRemote.Client"
+             x:Class="Markwardt.AutoRemote.Client.RunFields"
+             x:CompileBindings="False">
+  <StackPanel Spacing="8">
+    <local:FieldRow>
+      <TextBlock Text="Model" Classes="muted" />
+      <ComboBox Name="RunModel" ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}" HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Name}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </local:FieldRow>
+    <local:FieldRow IsVisible="{Binding ShowVersion}">
+      <TextBlock Text="Version" Classes="muted" />
+      <ComboBox Name="RunVersion" ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedVersion}" HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Name}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </local:FieldRow>
+    <local:FieldRow IsVisible="{Binding ShowEffort}">
+      <TextBlock Text="Effort" Classes="muted" />
+      <ComboBox Name="RunEffort" ItemsSource="{Binding Efforts}" SelectedItem="{Binding SelectedEffort}" HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Name}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </local:FieldRow>
+  </StackPanel>
+</UserControl>

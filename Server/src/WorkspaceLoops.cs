@@ -491,7 +491,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     return;
                 }
 
-                if (guard is not null && await guard.Hold(id, run.Service, CancellationToken.None))
+                if (guard is not null && await guard.Hold(id, run.Service, CancellationToken.None, run.Settings.Prompt))
                 {
                     await Task.Delay(poll);
                     continue;

@@ -121,10 +121,18 @@ internal interface IPrompterHost : IAsyncDisposable
     /// <returns>The names of the checkpoints.</returns>
     /// <exception cref="RequestException">The address is not valid or the server could not be asked.</exception>
     Task<IReadOnlyList<string>> ListImageModels(string? server, CancellationToken cancellation);
+
+    /// <summary>
+    /// Lists the models a provider offers in the environment, with their versions and effort levels, and reads the version of its tool.
+    /// </summary>
+    /// <param name="service">The provider.</param>
+    /// <param name="cancellation">Cancels the calls.</param>
+    /// <returns>The models, which are none when the provider cannot be asked and Live AI knows none.</returns>
+    Task<ModelCatalog> ListModels(AiService service, CancellationToken cancellation);
 }
 
 /// <inheritdoc />
-internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listLocalModels = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listImageModels = null, IOllamaService? ollama = null, IToolProcessStarter? toolProcesses = null) : IPrompterHost
+internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listLocalModels = null, Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>>? listImageModels = null, IOllamaService? ollama = null, IToolProcessStarter? toolProcesses = null, IToolVersions? toolVersions = null) : IPrompterHost
 {
     private readonly Func<string, IPrompter> create = createPrompter ?? (folder => new Prompter(folder));
 
@@ -136,11 +144,13 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
     private readonly IOllamaService local = ollama ?? new OllamaService();
 
+    private readonly IToolVersions versions = toolVersions ?? new ToolVersions();
+
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly IBuiltInInstructions builtIn = new BuiltInInstructions();
 
-    private readonly IStoredFile stored = new StoredFile([UpgradeToSavedPrompts, RenameSimpleTracking], true);
+    private readonly IStoredFile stored = new StoredFile([UpgradeToSavedPrompts, RenameSimpleTracking, UpgradeToModelChoices], true);
 
     private IPrompter? prompter;
 
@@ -208,7 +218,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
                 LocalServer = environment.LocalServer ?? string.Empty,
                 OllamaCommand = environment.OllamaCommand ?? string.Empty,
                 LocalImageServer = environment.LocalImageServer ?? string.Empty,
-                LocalModels = environment.LocalModels ?? new CapabilityNames(),
                 LocalImageModels = environment.LocalImageModels ?? new CapabilityNames(),
                 NewWorkspaces = environment.NewWorkspaces ?? new WorkspaceDefaults()
             };
@@ -219,7 +228,8 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
                 OpenAiApiKey = Merge(environment.OpenAiApiKey, kept.OpenAiApiKey),
                 ClaudeConfigFolder = Blank(environment.ClaudeConfigFolder),
                 CodexConfigFolder = Blank(environment.CodexConfigFolder),
-                NewWorkspaces = given.NewWorkspaces with { Instructions = (given.NewWorkspaces.Instructions ?? string.Empty).Trim() },
+                NewWorkspaces = Cleaned(given.NewWorkspaces),
+                LegacyLocalModels = kept.LegacyLocalModels,
                 // A request that leaves the list out reads as holding the very list a new server starts with, which is not to replace the one kept.
                 SavedPrompts = (environment.SavedPrompts is null || ReferenceEquals(environment.SavedPrompts, SavedPrompt.Defaults) ? kept.SavedPrompts : environment.SavedPrompts).Checked(),
                 ClaudeCommand = given.ClaudeCommand.Trim(),
@@ -237,7 +247,7 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
             kept = next;
             await Write(next, cancellation);
 
-            if (new[] { next.LocalModels.Fast, next.LocalModels.Balanced, next.LocalModels.Strong, next.LocalModels.Max }.Any(model => !string.IsNullOrWhiteSpace(model)))
+            if (next.NewWorkspaces.LocalRun.Model is not null)
             {
                 await local.Ensure(next, cancellation);
             }
@@ -254,10 +264,19 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
     public async Task<string> CreateSession(string folder, AiService service, string? apiKey, CancellationToken cancellation)
     {
         PromptSetup setup = Setup(service, apiKey) with { WorkspacePath = folder };
+        RunChoice run = kept.NewWorkspaces.Of(service);
+
+        if (service == AiService.Local && run.Model is null)
+        {
+            throw new RequestException("Local needs a default model.");
+        }
 
         try
         {
             await using IPromptSession session = await Prompter.Create(setup, cancellation);
+            session.Configuration.Model = run.Model;
+            session.Configuration.ModelVersion = run.Version;
+            session.Configuration.EffortLevel = run.Effort;
             return session.Id;
         }
         catch (Exception exception) when (exception is PromptSessionException or DirectoryNotFoundException or ArgumentException)
@@ -322,6 +341,44 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
     /// <inheritdoc />
     public Task<IReadOnlyList<string>> ListImageModels(string? server, CancellationToken cancellation) => List(imageModels, server ?? kept.LocalImageServer, cancellation);
 
+    /// <inheritdoc />
+    public async Task<ModelCatalog> ListModels(AiService service, CancellationToken cancellation)
+    {
+        AiEnvironment environment = kept;
+        await Prepare(service, cancellation);
+        Task<string?> version = versions.Read(service switch { AiService.Codex => environment.CodexCommand, AiService.Local => environment.LocalCommand, _ => environment.ClaudeCommand }, cancellation);
+        IReadOnlyList<PromptModelChoice> choices;
+
+        try
+        {
+            choices = await Prompter.ListModels(Setup(service), cancellation);
+        }
+        catch (Exception exception) when (exception is PromptSessionException or ArgumentException or IOException or HttpRequestException)
+        {
+            choices = [];
+        }
+
+        return new ModelCatalog { Service = service, ToolVersion = await version, Models = [.. choices.Select(choice => new AiModel { Id = choice.Id, Name = choice.Name, Latest = Version(choice.Latest), Versions = [.. choice.Versions.Select(Version)] })] };
+    }
+
+    private AiModelVersion Version(PromptModelVersion version) => new() { Number = version.Number, Efforts = version.Efforts, DefaultEffort = version.DefaultEffort };
+
+    // A blank model is none, and a client of an earlier release sends none of them at all.
+    private WorkspaceDefaults Cleaned(WorkspaceDefaults given)
+    {
+        WorkspaceDefaults standard = new();
+
+        RunChoice Clean(RunChoice? run, RunChoice otherwise, bool needsModel) => new() { Model = Blank(run?.Model) ?? (needsModel ? otherwise.Model : null), Version = Blank(run?.Version), Effort = Blank(run?.Effort) ?? otherwise.Effort };
+
+        return given with
+        {
+            Instructions = (given.Instructions ?? string.Empty).Trim(),
+            ClaudeRun = Clean(given.ClaudeRun, standard.ClaudeRun, true),
+            CodexRun = Clean(given.CodexRun, standard.CodexRun, true),
+            LocalRun = Clean(given.LocalRun, standard.LocalRun, false)
+        };
+    }
+
     private async Task<IReadOnlyList<string>> List(Func<Uri?, CancellationToken, Task<IReadOnlyList<string>>> list, string server, CancellationToken cancellation)
     {
         Uri address = Address(server, "The address of the server");
@@ -370,9 +427,12 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
             }
         }
 
-        if (!Enum.IsDefined(environment.NewWorkspaces.Capability) || !Enum.IsDefined(environment.NewWorkspaces.Effort))
+        foreach (RunChoice run in Enum.GetValues<AiService>().Select(environment.NewWorkspaces.Of))
         {
-            throw new RequestException("The capability or the effort of new workspaces is not one the AI knows.");
+            if (run.Problem is { } wrong)
+            {
+                throw new RequestException(wrong);
+            }
         }
 
         if (!Enum.IsDefined(environment.DefaultService) || !Enum.IsDefined(environment.ImageGeneration))
@@ -390,11 +450,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
 
         Address(environment.LocalServer, "The address of the model server");
 
-        if (Partial(environment.LocalModels))
-        {
-            throw new RequestException("Local needs a model for every capability, or none at all.");
-        }
-
         if (environment.ImageGeneration == ImageGenerationKind.OpenAi && string.IsNullOrEmpty(environment.OpenAiApiKey))
         {
             throw new RequestException("Image generation with OpenAI needs an API key.");
@@ -411,13 +466,12 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
         }
     }
 
-    private bool Partial(CapabilityNames names) => Blanks(names) && new[] { names.Fast, names.Balanced, names.Strong, names.Max }.Any(name => !string.IsNullOrWhiteSpace(name));
-
     private bool Blanks(CapabilityNames names) => new[] { names.Fast, names.Balanced, names.Strong, names.Max }.Any(string.IsNullOrWhiteSpace);
 
     private void Apply(AiEnvironment environment)
     {
-        PromptCapabilityModels? models = Blanks(environment.LocalModels) ? null : new PromptCapabilityModels { Fast = environment.LocalModels.Fast.Trim(), Balanced = environment.LocalModels.Balanced.Trim(), Strong = environment.LocalModels.Strong.Trim(), Max = environment.LocalModels.Max.Trim() };
+        // Live AI asks for a model for every capability, which is only what a model that is gone falls back to.
+        PromptCapabilityModels? models = environment.NewWorkspaces.LocalRun.Model is { } model ? PromptCapabilityModels.All(model) : null;
         PromptImageSetup? images = environment.ImageGeneration switch
         {
             ImageGenerationKind.OpenAi => new OpenAiImageSetup { ApiKey = environment.OpenAiApiKey! },
@@ -436,8 +490,6 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
             LocalSettings = new PromptServerSettings { Server = Address(environment.LocalServer, "The address of the model server"), Models = models },
             ImageGeneration = images,
             ToolProcesses = toolProcesses,
-            Capability = Enum.Parse<PromptCapability>(environment.NewWorkspaces.Capability.ToString()),
-            Effort = Enum.Parse<PromptEffort>(environment.NewWorkspaces.Effort.ToString()),
             IsShellAllowed = !environment.NewWorkspaces.IsSandboxed,
             IsSystemAccessAllowed = !environment.NewWorkspaces.IsSandboxed,
             IsWebAllowed = environment.NewWorkspaces.IsWebAllowed,
@@ -478,6 +530,53 @@ internal sealed class PrompterHost(Func<string, IPrompter>? createPrompter = nul
         }
 
         content["savedPrompts"] = prompts;
+    }
+
+    // A capability and an effort give way to a model and an effort level for each provider, and the four local models to one default, the balanced one.
+    private static void UpgradeToModelChoices(JsonObject content)
+    {
+        string Text(JsonObject? from, string name) => from?[name] is JsonValue value && value.TryGetValue(out string? text) ? text?.Trim() ?? string.Empty : string.Empty;
+
+        JsonObject? slots = content["localModels"] as JsonObject;
+        content.Remove("localModels");
+        JsonObject? defaults = content["newWorkspaces"] as JsonObject;
+        string capability = Text(defaults, "capability");
+        string effort = Text(defaults, "effort").ToLowerInvariant();
+        string local = new[] { "balanced", "strong", "max", "fast" }.Select(slot => Text(slots, slot)).FirstOrDefault(name => name.Length > 0) ?? string.Empty;
+
+        if (local.Length > 0)
+        {
+            content["legacyLocalModels"] = slots!.DeepClone();
+        }
+
+        if (defaults is null)
+        {
+            if (local.Length == 0)
+            {
+                return;
+            }
+
+            content["newWorkspaces"] = defaults = [];
+        }
+
+        defaults.Remove("capability");
+        defaults.Remove("effort");
+        JsonObject Run(string? model)
+        {
+            JsonObject run = new() { ["effort"] = effort.Length > 0 ? effort : "high" };
+
+            if (!string.IsNullOrEmpty(model))
+            {
+                run["model"] = model;
+            }
+
+            return run;
+        }
+
+        string chosen = capability.Length > 0 ? capability : "Balanced";
+        defaults["claudeRun"] = Run(AiService.ClaudeCode.ModelOf(chosen));
+        defaults["codexRun"] = Run(AiService.Codex.ModelOf(chosen));
+        defaults["localRun"] = Run(local);
     }
 
     // The managed tracking mode was saved as Simple.

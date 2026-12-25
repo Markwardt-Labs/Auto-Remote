@@ -1138,7 +1138,7 @@ public sealed class PromptServiceTests : IDisposable
     {
         WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
 
-        Assert.Equal((AiService.ClaudeCode, AiCapability.Balanced), (settings.Service, settings.Capability));
+        Assert.Equal((AiService.ClaudeCode, "sonnet", "high"), (settings.Service, settings.Model, settings.Effort));
         Assert.Equal("Fake", settings.Descriptors["Provider"]);
         Assert.Equal(Session.Id, workspace.SessionId);
         workspaces.Verify(x => x.AttachSession(workspace.Id, Session.Id, It.IsAny<CancellationToken>()), Times.Once);
@@ -1147,16 +1147,16 @@ public sealed class PromptServiceTests : IDisposable
     [Fact]
     public async Task SetSettings_GivesTheSessionEveryValueAndAnswersHowItNowRuns()
     {
-        WorkspaceSettings wanted = new() { Service = AiService.Codex, Capability = AiCapability.Max, Effort = AiEffort.Low, IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "  be brief  " };
+        WorkspaceSettings wanted = new() { Service = AiService.Codex, Model = "opus", ModelVersion = "5.5", Effort = "low", IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "  be brief  " };
 
         WorkspaceSettings saved = await service.SetSettings(workspace.Id, wanted, CancellationToken.None);
 
         IPromptSessionConfiguration configuration = Session.Configuration;
-        Assert.Equal((PromptCapability.Max, PromptEffort.Low), (configuration.Capability, configuration.Effort));
+        Assert.Equal(("opus", "5.5", "low"), (configuration.Model, configuration.ModelVersion, configuration.EffortLevel));
         Assert.Equal((false, false, false, true), (configuration.IsShellAllowed, configuration.IsSystemAccessAllowed, configuration.IsWebAllowed, configuration.IsImageGenerationAllowed));
         Assert.Equal(host.BuiltIn.Compose("be brief", 5), configuration.Instructions);
         Assert.Equal("be brief", saved.Instructions);
-        Assert.Equal((AiService.ClaudeCode, AiCapability.Max, AiEffort.Low), (saved.Service, saved.Capability, saved.Effort));
+        Assert.Equal((AiService.ClaudeCode, "opus", "5.5", "low"), (saved.Service, saved.Model, saved.ModelVersion, saved.Effort));
     }
 
     private SavedPrompt Kept(string name, string prompt) => new() { Id = Guid.NewGuid(), Name = name, Prompt = prompt };
@@ -1192,10 +1192,10 @@ public sealed class PromptServiceTests : IDisposable
     {
         WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
 
-        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, settings with { Capability = AiCapability.Max, SavedPrompts = [Kept(name, prompt)] }, CancellationToken.None));
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, settings with { Model = "fable", SavedPrompts = [Kept(name, prompt)] }, CancellationToken.None));
 
         Assert.Equal(reason, refused.Message);
-        Assert.NotEqual(PromptCapability.Max, Session.Configuration.Capability);
+        Assert.NotEqual("fable", Session.Configuration.Model);
         workspaces.Verify(x => x.SetOverrides(It.IsAny<Guid>(), It.IsAny<IReadOnlyList<SavedPrompt>>(), It.IsAny<IReadOnlyList<Guid>>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1314,19 +1314,19 @@ public sealed class PromptServiceTests : IDisposable
     {
         await service.GetSettings(workspace.Id, CancellationToken.None);
 
-        await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, new WorkspaceSettings { Capability = (AiCapability)99 }, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "the best" }, CancellationToken.None));
 
-        Assert.Equal(PromptCapability.Balanced, Session.Configuration.Capability);
+        Assert.Equal("sonnet", Session.Configuration.Model);
     }
 
     [Fact]
     public async Task SetSettings_ReachesTheSessionAgainWhenTheIdleSessionIsClosedAndOpenedAgain()
     {
-        await service.SetSettings(workspace.Id, new WorkspaceSettings { Capability = AiCapability.Strong, Effort = AiEffort.Max }, CancellationToken.None);
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus", Effort = "max" }, CancellationToken.None);
 
         WorkspaceSettings again = await service.GetSettings(workspace.Id, CancellationToken.None);
 
-        Assert.Equal((AiCapability.Strong, AiEffort.Max), (again.Capability, again.Effort));
+        Assert.Equal(("opus", "max"), (again.Model, again.Effort));
         Assert.Single(prompter.Sessions);
     }
 
@@ -1334,12 +1334,12 @@ public sealed class PromptServiceTests : IDisposable
     public async Task SetSettings_AppliesToTheNextPromptOfTheSession()
     {
         prompter.OnCreate = session => session.Reply("ok");
-        await service.SetSettings(workspace.Id, new WorkspaceSettings { Capability = AiCapability.Fast, Effort = AiEffort.Medium }, CancellationToken.None);
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "haiku", Effort = "medium" }, CancellationToken.None);
 
         await service.Prompt(workspace.Id, "hello", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
 
-        Assert.Equal((PromptCapability.Fast, PromptEffort.Medium), (Session.Prompts.Single().Capability, Session.Prompts.Single().Effort));
+        Assert.Equal(("haiku", "medium"), (Session.Prompts.Single().Model, Session.Prompts.Single().EffortLevel));
     }
 
     [Fact]
@@ -1861,7 +1861,7 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Contains("no key", exception.Message);
     }
 
-    private (PromptCapability, PromptEffort) Running() => (Session.Configuration.Capability, Session.Configuration.Effort);
+    private (string?, string?) Running() => (Session.Configuration.Model, Session.Configuration.EffortLevel);
 
     // The workspace manager keeps what a session has of its own while it runs with a choice.
     private void KeepOwnRuns()
@@ -1876,14 +1876,14 @@ public sealed class PromptServiceTests : IDisposable
     {
         KeepOwnRuns();
         WorkspaceSettings set = await service.GetSettings(workspace.Id, CancellationToken.None);
-        (PromptCapability, PromptEffort) usual = Running();
+        (string?, string?) usual = Running();
 
         await service.Prompt(workspace.Id, "one\nRun with capability: Max\nRun with effort: Low", CancellationToken.None);
         await Settled();
 
-        Assert.Equal((PromptCapability.Max, PromptEffort.Low), Running());
+        Assert.Equal(("fable", "low"), Running());
         WorkspaceSettings during = await service.GetSettings(workspace.Id, CancellationToken.None);
-        Assert.Equal((set.Capability, set.Effort), (during.Capability, during.Effort));
+        Assert.Equal((set.Model, set.Effort), (during.Model, during.Effort));
 
         await service.Prompt(workspace.Id, "two", CancellationToken.None);
         await Settled();
@@ -1899,7 +1899,7 @@ public sealed class PromptServiceTests : IDisposable
         prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply" }]);
         await service.Prompt(workspace.Id, "one", CancellationToken.None);
         await Until(() => Session.Prompts.Count == 1);
-        (PromptCapability, PromptEffort) usual = Running();
+        (string?, string?) usual = Running();
 
         await service.Prompt(workspace.Id, "two\nRun with capability: Max", CancellationToken.None);
         await Until(() => Session.Prompts[0].Steered.Count == 1);
@@ -1921,6 +1921,65 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "go on", CancellationToken.None);
         await Settled();
 
-        Assert.Equal(PromptEffort.Max, Session.Configuration.Effort);
+        Assert.Equal("max", Session.Configuration.EffortLevel);
+    }
+
+    [Fact]
+    public async Task Prompt_WithAModelRunsItsLatestVersionAndWithOnlyAVersionKeepsTheModel()
+    {
+        KeepOwnRuns();
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus", ModelVersion = "5.5", Effort = "high" }, CancellationToken.None);
+
+        await service.Prompt(workspace.Id, "one\nRun with model: sonnet", CancellationToken.None);
+        await Settled();
+        await service.Prompt(workspace.Id, "two\nRun with version: 5.1", CancellationToken.None);
+        await Settled();
+        await service.Prompt(workspace.Id, "three", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal([("sonnet", null, "high"), ("opus", "5.1", "high"), ("opus", "5.5", "high")], Session.Prompts.Select(prompt => (prompt.Model, prompt.ModelVersion, prompt.EffortLevel)));
+    }
+
+    [Fact]
+    public async Task Model_SaysWhatRunsNowAndWhatTheNextWorkWillRun()
+    {
+        KeepOwnRuns();
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus" }, CancellationToken.None);
+
+        Assert.Equal("opus", await service.Model(workspace.Id, false, CancellationToken.None));
+
+        await workspaces.Object.SetOwnRun(workspace.Id, new RunChoice { Model = "haiku" }, CancellationToken.None);
+
+        Assert.Equal("haiku", await service.Model(workspace.Id, true, CancellationToken.None));
+        Assert.Equal("opus", await service.Model(workspace.Id, false, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("Max", "fable")]
+    [InlineData("Fast", "haiku")]
+    public async Task ASessionOfAnEarlierReleaseKeepsRunningWhatItsCapabilityStoodFor(string capability, string model)
+    {
+        prompter.OnCreate = session =>
+        {
+            session.Configuration.Capability = Enum.Parse<PromptCapability>(capability);
+            session.Configuration.Effort = PromptEffort.Low;
+        };
+
+        WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
+
+        Assert.Equal((model, "low"), (settings.Model, settings.Effort));
+    }
+
+    [Fact]
+    public async Task ThatAModelMovedToANewerVersionIsSaidInTheChat()
+    {
+        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptNoticeEvent { Text = "Opus now runs version 5.7, up from 5.6.", IsModelChange = true }, new PromptMessageEvent { Text = "done" }]);
+
+        await service.Prompt(workspace.Id, "hello", CancellationToken.None);
+        await Settled();
+
+        ChatHistory history = await service.History(workspace.Id, null, null, null, CancellationToken.None);
+        ChatMessage notice = Assert.Single(history.Messages, message => message.IsNotice);
+        Assert.Equal(("Opus now runs version 5.7, up from 5.6.", false), (notice.Text, notice.IsWork));
     }
 }

@@ -15,17 +15,17 @@ public sealed class EnvironmentViewModelTests
         CodexCommand = "codex",
         LocalCommand = "opencode",
         LocalServer = "http://localhost:11434/v1",
-        LocalModels = new CapabilityNames { Fast = "small", Balanced = "mid", Strong = "big", Max = "huge" },
         ImageGeneration = ImageGenerationKind.Local,
         LocalImageServer = "http://localhost:7860",
         LocalImageModels = new CapabilityNames { Fast = "a", Balanced = "b", Strong = "c", Max = "d" },
-        NewWorkspaces = new WorkspaceDefaults { Capability = AiCapability.Strong, Effort = AiEffort.Low, IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "be brief" },
+        NewWorkspaces = new WorkspaceDefaults { ClaudeRun = new RunChoice { Model = "opus", Effort = "low" }, CodexRun = new RunChoice { Model = "sol", Effort = "ultra" }, LocalRun = new RunChoice { Model = "ollama/gemma4:26b", Effort = "low" }, IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "be brief" },
         SavedPrompts = [new SavedPrompt { Id = new Guid("22222222-2222-2222-2222-222222222222"), Name = "Check", Prompt = "check everything" }, new SavedPrompt { Id = new Guid("33333333-3333-3333-3333-333333333333"), Name = "Write", Prompt = "write more" }]
     };
 
     public EnvironmentViewModelTests()
     {
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
+        connection.Setup(x => x.ListModels(It.IsAny<AiService?>(), null, It.IsAny<CancellationToken>())).ReturnsAsync((AiService? service, Guid? _, CancellationToken _) => new TestModels().Of(service!.Value) with { ToolVersion = $"{(int)service + 1}.0" });
     }
 
     private async Task Until(Func<bool> condition)
@@ -77,7 +77,9 @@ public sealed class EnvironmentViewModelTests
         Assert.Equal(("claude", "/home/me/.claude-work", true), (model.ClaudeCommand, model.ClaudeConfigFolder, model.HasClaudeApiKey));
         Assert.Equal(string.Empty, model.ClaudeApiKey);
         Assert.Equal(("opencode", "http://localhost:11434/v1"), (model.LocalCommand, model.LocalServer));
-        Assert.Equal(["small", "mid", "big", "huge"], model.LocalRows.Select(row => row.Model));
+        Assert.Equal("ollama/gemma4:26b", model.LocalModel);
+        Assert.Equal(["ollama/gemma4:26b", "ollama/qwen3:8b"], model.LocalModelNames);
+        Assert.Equal(("1.0", "2.0", "3.0"), (model.ClaudeVersion, model.CodexVersion, model.LocalVersion));
         Assert.Equal(ImageGenerationKind.Local, model.SelectedImage.Value);
         Assert.True(model.UsesLocalImages);
         Assert.False(model.UsesOpenAi);
@@ -108,10 +110,11 @@ public sealed class EnvironmentViewModelTests
 
         await model.Load();
 
-        Assert.Equal((AiCapability.Strong, AiEffort.Low), (model.NewCapability.Value, model.NewEffort.Value));
+        Assert.Equal(("opus", "low", "sol", "ultra"), (model.ClaudeRun.SelectedModel!.Value, model.ClaudeRun.SelectedEffort!.Value, model.CodexRun.SelectedModel!.Value, model.CodexRun.SelectedEffort!.Value));
         Assert.Equal((true, false, true, "be brief"), (model.NewIsSandboxed, model.NewIsWebAllowed, model.NewIsImageGenerationAllowed, model.NewInstructions));
-        Assert.Equal(["Fast", "Balanced", "Strong", "Max"], model.Capabilities.Select(choice => choice.Name));
-        Assert.Equal(["Low", "Medium", "High", "Max"], model.Efforts.Select(choice => choice.Name));
+        Assert.Equal(["Fable", "Opus", "Sonnet", "Haiku"], model.ClaudeRun.Models.Select(choice => choice.Name));
+        Assert.Equal(["Latest (5.6)", "5.6", "5.5"], model.ClaudeRun.Versions.Select(choice => choice.Name));
+        Assert.Equal(["Low", "Medium", "High", "Extra High", "Max", "Ultra"], model.CodexRun.Efforts.Select(choice => choice.Name));
     }
 
     [Fact]
@@ -119,8 +122,10 @@ public sealed class EnvironmentViewModelTests
     {
         EnvironmentViewModel model = Open();
         await model.Load();
-        model.NewCapability = model.Capabilities.Single(choice => choice.Value == AiCapability.Max);
-        model.NewEffort = model.Efforts.Single(choice => choice.Value == AiEffort.High);
+        model.ClaudeRun.SelectedModel = model.ClaudeRun.Models.Single(choice => choice.Value == "fable");
+        model.ClaudeRun.SelectedVersion = model.ClaudeRun.Versions.Single(choice => choice.Value == "5.1");
+        model.CodexRun.SelectedEffort = model.CodexRun.Efforts.Single(choice => choice.Value == "high");
+        model.LocalModel = " ollama/qwen3:8b ";
         model.NewIsSandboxed = false;
         model.NewIsWebAllowed = true;
         model.NewIsImageGenerationAllowed = false;
@@ -129,7 +134,7 @@ public sealed class EnvironmentViewModelTests
         model.CloseCommand.Execute(null);
         await Until(() => saved.Count == 1);
 
-        Assert.Equal(new WorkspaceDefaults { Capability = AiCapability.Max, Effort = AiEffort.High, IsSandboxed = false, IsWebAllowed = true, IsImageGenerationAllowed = false, Instructions = string.Empty }, saved[0].NewWorkspaces);
+        Assert.Equal(new WorkspaceDefaults { ClaudeRun = new RunChoice { Model = "fable", Version = "5.1", Effort = "low" }, CodexRun = new RunChoice { Model = "sol", Effort = "high" }, LocalRun = new RunChoice { Model = "ollama/qwen3:8b", Effort = "low" }, IsSandboxed = false, IsWebAllowed = true, IsImageGenerationAllowed = false, Instructions = string.Empty }, saved[0].NewWorkspaces);
     }
 
     [Fact]
@@ -272,7 +277,7 @@ public sealed class EnvironmentViewModelTests
         await model.Load();
         model.SelectedDefault = model.Services.Single(choice => choice.Service == AiService.Local);
         model.ClaudeCommand = " /opt/claude ";
-        model.LocalRows[0].Model = "tiny";
+        model.LocalModel = "tiny";
 
         model.CloseCommand.Execute(null);
         await Until(() => saved.Count == 1);
@@ -284,7 +289,7 @@ public sealed class EnvironmentViewModelTests
         Assert.Null(sent.CodexApiKey);
         Assert.Equal("/home/me/.claude-work", sent.ClaudeConfigFolder);
         Assert.Null(sent.CodexConfigFolder);
-        Assert.Equal(new CapabilityNames { Fast = "tiny", Balanced = "mid", Strong = "big", Max = "huge" }, sent.LocalModels);
+        Assert.Equal("tiny", sent.NewWorkspaces.LocalRun.Model);
         await Until(() => closed);
     }
 
@@ -387,7 +392,7 @@ public sealed class EnvironmentViewModelTests
         await Until(() => model.HasError);
 
         Assert.Equal("The model server could not be reached.", model.Error);
-        Assert.Empty(model.LocalModelNames);
+        Assert.Equal(["ollama/gemma4:26b", "ollama/qwen3:8b"], model.LocalModelNames);
     }
 
     [Fact]

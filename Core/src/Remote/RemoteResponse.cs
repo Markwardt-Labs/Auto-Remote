@@ -86,6 +86,11 @@ public sealed record RemoteResponse
     public IReadOnlyList<string>? Names { get; init; }
 
     /// <summary>
+    /// Gets the models answering <see cref="RemoteCommand.ListModels" />.
+    /// </summary>
+    public ModelCatalog? Models { get; init; }
+
+    /// <summary>
     /// Gets the git state answering <see cref="RemoteCommand.GetGitStatus" />.
     /// </summary>
     public GitStatus? Git { get; init; }

@@ -1,27 +1,27 @@
 namespace Markwardt.AutoRemote;
 
 /// <summary>
-/// A name for each capability, such as the local model to run for it.
+/// A name for each capability of an image the AI asks for, such as the checkpoint of a Stable Diffusion server that makes it.
 /// </summary>
 public sealed record CapabilityNames
 {
     /// <summary>
-    /// Gets the name for <see cref="AiCapability.Fast" />.
+    /// Gets the name for a quick sketch.
     /// </summary>
     public string Fast { get; init; } = string.Empty;
 
     /// <summary>
-    /// Gets the name for <see cref="AiCapability.Balanced" />.
+    /// Gets the name for an everyday image.
     /// </summary>
     public string Balanced { get; init; } = string.Empty;
 
     /// <summary>
-    /// Gets the name for <see cref="AiCapability.Strong" />.
+    /// Gets the name for a fine image.
     /// </summary>
     public string Strong { get; init; } = string.Empty;
 
     /// <summary>
-    /// Gets the name for <see cref="AiCapability.Max" />.
+    /// Gets the name for the best image.
     /// </summary>
     public string Max { get; init; } = string.Empty;
 }

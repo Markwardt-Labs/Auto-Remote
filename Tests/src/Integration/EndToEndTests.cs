@@ -1515,7 +1515,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         await connection.Prompt(workspace.Id, "hello", CancellationToken.None);
         await Received(events => events.Count(remoteEvent => remoteEvent.Kind == RemoteEventKind.MessageAdded) == 2 && Latest(events).Kind == RemoteEventKind.WorkingChanged);
-        await connection.SetWorkspaceSettings(workspace.Id, new WorkspaceSettings { Capability = AiCapability.Fast, Effort = AiEffort.Low }, CancellationToken.None);
+        await connection.SetWorkspaceSettings(workspace.Id, new WorkspaceSettings { Model = "haiku", Effort = "low" }, CancellationToken.None);
         await connection.Prompt(workspace.Id, "again", CancellationToken.None);
         List<RemoteEvent> events = await Received(events => events.Count(remoteEvent => remoteEvent.Kind == RemoteEventKind.MessageAdded) == 4 && Latest(events).Kind == RemoteEventKind.WorkingChanged);
 
@@ -1971,14 +1971,14 @@ public sealed class EndToEndTests : IAsyncLifetime
         WorkspaceGroup group = await connection.CreateGroup("Clients", null, CancellationToken.None);
 
         await connection.MoveWorkspace(workspace.Id, group.Id, CancellationToken.None);
-        await connection.SetWorkspaceSettings(workspace.Id, new WorkspaceSettings { Capability = AiCapability.Strong, Effort = AiEffort.Low }, CancellationToken.None);
+        await connection.SetWorkspaceSettings(workspace.Id, new WorkspaceSettings { Model = "opus", Effort = "low" }, CancellationToken.None);
         WorkspaceCatalog catalog = await connection.ListWorkspaces(CancellationToken.None);
 
         Assert.Equal("Clients", Assert.Single(catalog.Groups).Name);
         WorkspaceInfo listed = Assert.Single(catalog.Workspaces);
         Assert.Equal(group.Id, listed.GroupId);
         WorkspaceSettings settings = await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
-        Assert.Equal((AiCapability.Strong, AiEffort.Low), (settings.Capability, settings.Effort));
+        Assert.Equal(("opus", "low"), (settings.Model, settings.Effort));
 
         WorkspaceGroup nested = await connection.CreateGroup("Acme", group.Id, CancellationToken.None);
         WorkspaceGroup other = await connection.CreateGroup("Archive", null, CancellationToken.None);
@@ -2033,10 +2033,10 @@ public sealed class EndToEndTests : IAsyncLifetime
         FolderListing folder = await connection.CreateFolder(temp.Path, "settings", CancellationToken.None);
         WorkspaceInfo workspace = await connection.CreateWorkspace(folder.Path, null, null, null, CancellationToken.None);
 
-        WorkspaceSettings saved = await connection.SetWorkspaceSettings(workspace.Id, new WorkspaceSettings { Capability = AiCapability.Max, Effort = AiEffort.Medium, IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = false, Instructions = "be brief" }, CancellationToken.None);
+        WorkspaceSettings saved = await connection.SetWorkspaceSettings(workspace.Id, new WorkspaceSettings { Model = "opus", ModelVersion = "5.5", Effort = "medium", IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = false, Instructions = "be brief" }, CancellationToken.None);
         WorkspaceSettings read = await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
 
-        Assert.Equal((AiCapability.Max, AiEffort.Medium, true, false, "be brief"), (read.Capability, read.Effort, read.IsSandboxed, read.IsWebAllowed, read.Instructions));
+        Assert.Equal(("opus", "5.5", "medium", true, false, "be brief"), (read.Model, read.ModelVersion, read.Effort, read.IsSandboxed, read.IsWebAllowed, read.Instructions));
         Assert.Equal((false, false), (prompterOf.Sessions.Last().Configuration.IsShellAllowed, prompterOf.Sessions.Last().Configuration.IsSystemAccessAllowed));
         Assert.True(Assert.Single((await connection.ListWorkspaces(CancellationToken.None)).Workspaces).IsSandboxed);
 
@@ -2044,7 +2044,7 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         Assert.False((await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None)).IsSandboxed);
         Assert.Equal((true, true), (prompterOf.Sessions.Last().Configuration.IsShellAllowed, prompterOf.Sessions.Last().Configuration.IsSystemAccessAllowed));
-        Assert.Equal(saved.Capability, read.Capability);
+        Assert.Equal((saved.Model, saved.ModelVersion), (read.Model, read.ModelVersion));
         Assert.Equal("Fake", read.Descriptors["Provider"]);
     }
 
@@ -2078,7 +2078,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Equal(new WorkspaceDefaults(), first.NewWorkspaces);
         Assert.Equal((false, false, true, string.Empty), (first.NewWorkspaces.IsSandboxed, first.NewWorkspaces.IsImageGenerationAllowed, first.NewWorkspaces.IsWebAllowed, first.NewWorkspaces.Instructions));
 
-        AiEnvironment saved = await connection.SetAiEnvironment(first with { NewWorkspaces = new WorkspaceDefaults { Capability = AiCapability.Strong, Effort = AiEffort.Low, IsSandboxed = true, IsWebAllowed = true, IsImageGenerationAllowed = false, Instructions = string.Empty } }, CancellationToken.None);
+        AiEnvironment saved = await connection.SetAiEnvironment(first with { NewWorkspaces = new WorkspaceDefaults { ClaudeRun = new RunChoice { Model = "opus", Effort = "low" }, IsSandboxed = true, IsWebAllowed = true, IsImageGenerationAllowed = false, Instructions = string.Empty } }, CancellationToken.None);
         FolderListing folder = await connection.CreateFolder(temp.Path, "defaults", CancellationToken.None);
         WorkspaceInfo workspace = await connection.CreateWorkspace(folder.Path, null, null, null, CancellationToken.None);
         WorkspaceSettings settings = await connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
@@ -2087,7 +2087,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         AiEnvironment again = await connection.GetAiEnvironment(CancellationToken.None);
         Assert.Equal(saved with { SavedPrompts = again.SavedPrompts }, again);
         Assert.Equal(saved.SavedPrompts, again.SavedPrompts);
-        Assert.Equal((AiCapability.Strong, AiEffort.Low, true, true, false), (settings.Capability, settings.Effort, settings.IsSandboxed, settings.IsWebAllowed, settings.IsImageGenerationAllowed));
+        Assert.Equal(("opus", "low", true, true, false), (settings.Model, settings.Effort, settings.IsSandboxed, settings.IsWebAllowed, settings.IsImageGenerationAllowed));
         Assert.Equal((false, false), (prompterOf.Sessions.Last().Configuration.IsShellAllowed, prompterOf.Sessions.Last().Configuration.IsSystemAccessAllowed));
         Assert.True(string.IsNullOrEmpty(settings.Instructions));
     }

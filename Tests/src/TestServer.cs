@@ -162,7 +162,7 @@ internal sealed class TestServer : IAsyncDisposable
         Mock<IOllamaService> ollama = new();
         CommandRunner runner = new();
         isolation = IncusCommand is null ? null : new Isolation(settings => new Incus(runner, new IsolationLimits { Cpus = 1, Memory = "2GiB", Disk = "10GiB" }, settings.IncusCommand), runner, Mock.Of<ILog>());
-        host = new PrompterHost(_ => Prompter, null, null, ollama.Object, isolation);
+        host = new PrompterHost(_ => Prompter, null, null, ollama.Object, isolation, Mock.Of<IToolVersions>());
         FolderBrowser folders = new();
         WorkspaceStore store = new();
         CommitScope commitScope = new(folder => known!.OwnerAt(folder) ?? host.Get().Owner);
@@ -221,6 +221,6 @@ internal sealed class TestServer : IAsyncDisposable
         Port = await listening.Task;
         Connection = await new IServerConnection.Factory(new IMessageChannel.Factory(), Mock.Of<ILog>()).Connect(new ConnectionSettings { Host = "127.0.0.1", Port = Port, AccessKey = "secret" }, CancellationToken.None);
         AiEnvironment environment = await Connection.GetAiEnvironment(CancellationToken.None);
-        await Connection.SetAiEnvironment(environment with { LocalModels = new CapabilityNames { Fast = "small", Balanced = "medium", Strong = "large", Max = "huge" } }, CancellationToken.None);
+        await Connection.SetAiEnvironment(environment with { NewWorkspaces = environment.NewWorkspaces with { LocalRun = new RunChoice { Model = "medium", Effort = "high" } } }, CancellationToken.None);
     }
 }

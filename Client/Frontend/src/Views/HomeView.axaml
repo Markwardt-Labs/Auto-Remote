@@ -1057,26 +1057,7 @@
                     <TextBlock Text="AI provider" Classes="muted" />
                     <TextBlock Text="{Binding ProviderName}" VerticalAlignment="Center" />
                   </local:FieldRow>
-                  <local:FieldRow>
-                    <TextBlock Text="Capability" Classes="muted" />
-                    <ComboBox ItemsSource="{Binding Capabilities}" SelectedItem="{Binding SelectedCapability}" HorizontalAlignment="Stretch">
-                      <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                          <TextBlock Text="{Binding Name}" />
-                        </DataTemplate>
-                      </ComboBox.ItemTemplate>
-                    </ComboBox>
-                  </local:FieldRow>
-                  <local:FieldRow>
-                    <TextBlock Text="Effort" Classes="muted" />
-                    <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding SelectedEffort}" HorizontalAlignment="Stretch">
-                      <ComboBox.ItemTemplate>
-                        <DataTemplate>
-                          <TextBlock Text="{Binding Name}" />
-                        </DataTemplate>
-                      </ComboBox.ItemTemplate>
-                    </ComboBox>
-                  </local:FieldRow>
+                  <local:RunFields DataContext="{Binding Run}" />
                   <local:FieldRow>
                     <TextBlock Text="Status interval (minutes)" Classes="muted" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
@@ -1436,10 +1417,10 @@
               </WrapPanel>
             </StackPanel>
             <StackPanel Name="SendOptionsRun" Spacing="4">
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,6,0,0">
+              <local:EvenRowsPanel MinItemWidth="130" Spacing="8" Margin="0,6,0,0" DataContext="{Binding Run}" IsEnabled="{Binding $parent[StackPanel].DataContext.CanChooseRun}">
                 <StackPanel Spacing="4">
-                  <TextBlock Text="Capability" Classes="muted" />
-                  <ComboBox Name="SendOptionsCapability" ItemsSource="{Binding Capabilities}" SelectedItem="{Binding SelectedCapability}" IsEnabled="{Binding CanChooseRun}" HorizontalAlignment="Stretch">
+                  <TextBlock Text="Model" Classes="muted" />
+                  <ComboBox Name="SendOptionsModel" ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}" HorizontalAlignment="Stretch">
                     <ComboBox.ItemTemplate>
                       <DataTemplate>
                         <TextBlock Text="{Binding Name}" />
@@ -1447,9 +1428,19 @@
                     </ComboBox.ItemTemplate>
                   </ComboBox>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Spacing="4">
+                <StackPanel Spacing="4" IsVisible="{Binding ShowVersion}">
+                  <TextBlock Text="Version" Classes="muted" />
+                  <ComboBox Name="SendOptionsVersion" ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedVersion}" HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate>
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Spacing="4" IsVisible="{Binding ShowEffort}">
                   <TextBlock Text="Effort" Classes="muted" />
-                  <ComboBox Name="SendOptionsEffort" ItemsSource="{Binding Efforts}" SelectedItem="{Binding SelectedEffort}" IsEnabled="{Binding CanChooseRun}" HorizontalAlignment="Stretch">
+                  <ComboBox Name="SendOptionsEffort" ItemsSource="{Binding Efforts}" SelectedItem="{Binding SelectedEffort}" HorizontalAlignment="Stretch">
                     <ComboBox.ItemTemplate>
                       <DataTemplate>
                         <TextBlock Text="{Binding Name}" />
@@ -1457,8 +1448,8 @@
                     </ComboBox.ItemTemplate>
                   </ComboBox>
                 </StackPanel>
-              </Grid>
-              <TextBlock Name="SendOptionsRunNote" Text="The running work keeps its capability and effort." IsVisible="{Binding ShowRunNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
+              </local:EvenRowsPanel>
+              <TextBlock Name="SendOptionsRunNote" Text="The running work keeps its model and effort." IsVisible="{Binding ShowRunNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowCommitChoice}" Spacing="4">
               <TextBlock Name="SendOptionsCommitHeading" Text="When Done" Classes="muted" Margin="0,6,0,0" />

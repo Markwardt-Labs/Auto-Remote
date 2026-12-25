@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The environment settings of the server's AI: the default provider for new workspaces, where the tools are and the keys they sign in with, the models the local provider runs for each capability and the image generation service. The server keeps them and applies them to every workspace; API keys are only ever written, the server says whether one is set.
+/// The environment settings of the server's AI: the default provider for new workspaces, where the tools are and the keys they sign in with, the model new workspaces of each provider start with and the image generation service. The server keeps them and applies them to every workspace; API keys are only ever written, the server says whether one is set.
 /// </summary>
 internal sealed class EnvironmentViewModel : ViewModelBase
 {
@@ -56,6 +56,12 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     private bool hasCodexApiKey;
 
     private bool clearCodexApiKey;
+
+    private string? claudeVersion;
+
+    private string? codexVersion;
+
+    private string? localVersion;
 
     private string localCommand = string.Empty;
 
@@ -160,24 +166,58 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets the capabilities to choose from for new workspaces.
+    /// Gets the pickers of the model new workspaces of Claude Code start with.
     /// </summary>
-    public IReadOnlyList<Choice<AiCapability>> Capabilities { get; } = [.. Enum.GetValues<AiCapability>().Select(value => new Choice<AiCapability>(value, value.ToString()))];
+    public RunPickerViewModel ClaudeRun { get; } = new(false);
 
     /// <summary>
-    /// Gets the efforts to choose from for new workspaces.
+    /// Gets the pickers of the model new workspaces of Codex start with.
     /// </summary>
-    public IReadOnlyList<Choice<AiEffort>> Efforts { get; } = [.. Enum.GetValues<AiEffort>().Select(value => new Choice<AiEffort>(value, value.ToString()))];
+    public RunPickerViewModel CodexRun { get; } = new(false);
 
     /// <summary>
-    /// Gets the rows for the model of the local provider for each capability.
+    /// Gets the pickers of the local models, of which only the effort shows, since the model is typed or picked by name.
     /// </summary>
-    public IReadOnlyList<CapabilityRowViewModel> LocalRows { get; } = [.. Enum.GetValues<AiCapability>().Select(capability => new CapabilityRowViewModel(capability.ToString()))];
+    public RunPickerViewModel LocalRun { get; } = new(false);
+
+    /// <summary>
+    /// Gets or sets the model new local workspaces start with; empty when none is chosen, without which there is no local workspace.
+    /// </summary>
+    public string LocalModel
+    {
+        get => LocalRun.Choice.Model ?? string.Empty;
+        set
+        {
+            string? model = Blank(value ?? string.Empty);
+
+            // The box writes back nothing while the list of names changes.
+            if (value is not null && model != LocalRun.Choice.Model)
+            {
+                LocalRun.Show(LocalRun.Choice with { Model = model, Version = null });
+                Raise(nameof(LocalModel));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the version of Claude Code on the server, or <see langword="null" /> when it is not known.
+    /// </summary>
+    public string? ClaudeVersion => claudeVersion;
+
+    /// <summary>
+    /// Gets the version of Codex on the server, or <see langword="null" /> when it is not known.
+    /// </summary>
+    public string? CodexVersion => codexVersion;
+
+    /// <summary>
+    /// Gets the version of OpenCode on the server, or <see langword="null" /> when it is not known.
+    /// </summary>
+    public string? LocalVersion => localVersion;
 
     /// <summary>
     /// Gets the rows for the checkpoint of the local image server for each capability.
     /// </summary>
-    public IReadOnlyList<CapabilityRowViewModel> ImageRows { get; } = [.. Enum.GetValues<AiCapability>().Select(capability => new CapabilityRowViewModel(capability.ToString()))];
+    public IReadOnlyList<CapabilityRowViewModel> ImageRows { get; } = [new("Fast"), new("Balanced"), new("Strong"), new("Max")];
 
     /// <summary>
     /// Gets the command that closes the screen, which first sends what was changed to the server; the screen stays open, showing why, when the server refuses it.
@@ -235,38 +275,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
             if (value is not null)
             {
                 Set(ref selectedDefault, value);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets the capability new workspaces start with.
-    /// </summary>
-    public Choice<AiCapability> NewCapability
-    {
-        get => Capabilities.First(choice => choice.Value == defaults.Capability);
-        set
-        {
-            if (value is not null)
-            {
-                defaults = defaults with { Capability = value.Value };
-                Raise(nameof(NewCapability));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets the effort new workspaces start with.
-    /// </summary>
-    public Choice<AiEffort> NewEffort
-    {
-        get => Efforts.First(choice => choice.Value == defaults.Effort);
-        set
-        {
-            if (value is not null)
-            {
-                defaults = defaults with { Effort = value.Value };
-                Raise(nameof(NewEffort));
             }
         }
     }
@@ -603,13 +611,59 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     /// Reads the environment from the server.
     /// </summary>
     /// <returns>A task that completes once the read has finished.</returns>
-    public Task Load() => Task.WhenAll(Read(), IsolationSetup.Load());
+    public Task Load() => Task.WhenAll(Read(), IsolationSetup.Load(), ListModels(AiService.ClaudeCode), ListModels(AiService.Codex), ListModels(AiService.Local));
 
     /// <summary>
     /// Sends the edits still pending, as is done before the screen gives way to another.
     /// </summary>
     /// <returns><see langword="true" /> if there were none or the server took them; <see langword="false" /> when the screen should stay to show why not.</returns>
     public Task<bool> Leave() => Apply();
+
+    // The list of one provider is no part of the settings, so one that cannot be read leaves the rest of the screen as it is.
+    private async Task ListModels(AiService service)
+    {
+        ModelCatalog? listed;
+
+        try
+        {
+            listed = await connection.ListModels(service, null, CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (listed is null)
+        {
+            return;
+        }
+
+        switch (service)
+        {
+            case AiService.ClaudeCode:
+                claudeVersion = listed.ToolVersion;
+                ClaudeRun.List(listed);
+                Raise(nameof(ClaudeVersion));
+                break;
+            case AiService.Codex:
+                codexVersion = listed.ToolVersion;
+                CodexRun.List(listed);
+                Raise(nameof(CodexVersion));
+                break;
+            default:
+                localVersion = listed.ToolVersion;
+                LocalRun.List(listed);
+                Raise(nameof(LocalVersion));
+
+                if (localModelNames.Count == 0)
+                {
+                    localModelNames = [.. listed.Models.Select(model => model.Id)];
+                    Raise(nameof(LocalModelNames));
+                }
+
+                break;
+        }
+    }
 
     private async Task Read()
     {
@@ -649,12 +703,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase
             LocalCommand = localCommand.Trim(),
             LocalServer = localServer.Trim(),
             OllamaCommand = ollamaCommand.Trim(),
-            LocalModels = Names(LocalRows),
             ImageGeneration = selectedImage.Value,
             OpenAiApiKey = KeyUpdate(openAiApiKey, clearOpenAiApiKey),
             LocalImageServer = localImageServer.Trim(),
             LocalImageModels = Names(ImageRows),
-            NewWorkspaces = defaults with { Instructions = defaults.Instructions.Trim() },
+            NewWorkspaces = defaults with { Instructions = defaults.Instructions.Trim(), ClaudeRun = ClaudeRun.Choice, CodexRun = CodexRun.Choice, LocalRun = LocalRun.Choice },
             StatusMinutes = statusMinutes is { } minutes ? (int)Math.Clamp(Math.Round(minutes), 1, 1440) : 5,
             LocalWorkMode = selectedWorkMode.Value,
             ClaudeMaxWindowPercent = Percent(claudeMaxWindowPercent),
@@ -695,12 +748,13 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         codexMaxWindowPercent = (decimal)environment.CodexMaxWindowPercent;
         SavedPrompts.Show(environment.SavedPrompts);
         defaults = environment.NewWorkspaces;
-        string[] local = [environment.LocalModels.Fast, environment.LocalModels.Balanced, environment.LocalModels.Strong, environment.LocalModels.Max];
+        ClaudeRun.Show(defaults.ClaudeRun);
+        CodexRun.Show(defaults.CodexRun);
+        LocalRun.Show(defaults.LocalRun);
         string[] images = [environment.LocalImageModels.Fast, environment.LocalImageModels.Balanced, environment.LocalImageModels.Strong, environment.LocalImageModels.Max];
 
-        for (int index = 0; index < LocalRows.Count; index++)
+        for (int index = 0; index < ImageRows.Count; index++)
         {
-            LocalRows[index].Model = local[index];
             ImageRows[index].Model = images[index];
         }
 

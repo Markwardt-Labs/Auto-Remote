@@ -667,7 +667,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
     {
         bool limited = false;
         int confirmed = 0;
-        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(() =>
+        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>(), It.IsAny<string?>())).Returns(() =>
         {
             bool holds = limited;
             limited = false;

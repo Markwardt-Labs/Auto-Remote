@@ -759,5 +759,10 @@ public enum RemoteCommand
     /// <summary>
     /// Ends the change cycle <c>cycleId</c>, which leaves the changes it started; Developer and up.
     /// </summary>
-    DeleteCycle
+    DeleteCycle,
+
+    /// <summary>
+    /// Lists the models a provider offers: the one <c>service</c> names, or that of the workspace <c>workspaceId</c>; answered in <c>models</c>.
+    /// </summary>
+    ListModels
 }

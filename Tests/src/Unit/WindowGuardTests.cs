@@ -142,6 +142,22 @@ public sealed class WindowGuardTests : IDisposable
         Assert.Equal(80d, guard.Get(codex.Id)!.MaxPercent);
     }
 
+    [Theory]
+    [InlineData("opus", "go", true)]
+    [InlineData("claude-opus-5-5", "go", true)]
+    [InlineData("sonnet", "go", false)]
+    [InlineData("sonnet", "go\nRun with model: opus", true)]
+    [InlineData("opus", "go\nRun with model: haiku", false)]
+    [InlineData(null, "go", true)]
+    public async Task Hold_CountsTheWindowOfAModelOnlyForThatModel(string? model, string text, bool holds)
+    {
+        busy = false;
+        prompts.Setup(x => x.Model(workspace.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(model);
+        reading = new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Week (Opus)", PercentUsed = 99, WindowMinutes = 10080, ResetsAt = time.GetUtcNow().AddDays(1) }] };
+
+        Assert.Equal(holds, await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None, text));
+    }
+
     [Fact]
     public async Task AWorkspaceOfAProviderThatReportsNoUsageIsNeverReadOrHeld()
     {

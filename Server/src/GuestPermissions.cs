@@ -105,7 +105,7 @@ internal sealed class GuestPermissions(Func<Guid, Guid?>? sessionOf = null) : IG
         RemoteCommand.GetErrors, RemoteCommand.GetActivity, RemoteCommand.GetAgenda, RemoteCommand.MarkOpened,
         RemoteCommand.GetGitHistory, RemoteCommand.GetGitCommitChanges, RemoteCommand.GetGitDiff, RemoteCommand.GetGitBranchState, RemoteCommand.GitCommit, RemoteCommand.GenerateCommitMessage, RemoteCommand.GitReset, RemoteCommand.GitCreateBranch, RemoteCommand.GitCreateTag, RemoteCommand.GitSetRemote, RemoteCommand.GitCheckout, RemoteCommand.GitDeleteBranch, RemoteCommand.GitDeleteTag,
         RemoteCommand.GitSquash, RemoteCommand.GitRebase, RemoteCommand.GitMerge, RemoteCommand.GitFetch, RemoteCommand.GitSync, RemoteCommand.GitCancel,
-        RemoteCommand.StartLoop, RemoteCommand.CancelLoop, RemoteCommand.UpdateLoop,
+        RemoteCommand.StartLoop, RemoteCommand.CancelLoop, RemoteCommand.UpdateLoop, RemoteCommand.ListModels,
         RemoteCommand.CreateSideSession, RemoteCommand.Speculate, RemoteCommand.RenameSideSession, RemoteCommand.DeleteSideSession, RemoteCommand.IntegrateSideSession, RemoteCommand.CancelIntegration, RemoteCommand.SetIntegrateWhenFinished, RemoteCommand.GetSessionChanges, RemoteCommand.GetSessionDiff,
         RemoteCommand.StartChange, RemoteCommand.SetChangeComplete, RemoteCommand.MergeChange, RemoteCommand.SetChangeAutoComplete, RemoteCommand.SetChangeAutoMerge, RemoteCommand.SaveCycle, RemoteCommand.SetCycleEnabled, RemoteCommand.DeleteCycle,
         RemoteCommand.SetCommentsLocked, RemoteCommand.AddPreparedPrompt, RemoteCommand.RemovePreparedPrompt, RemoteCommand.SendPreparedPrompt, RemoteCommand.SetPromptAccess, RemoteCommand.DeleteChange,

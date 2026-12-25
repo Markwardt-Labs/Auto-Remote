@@ -41,26 +41,6 @@
             </ComboBox>
           </local:FieldRow>
           <local:FieldRow>
-            <TextBlock Text="Capability" Classes="muted" />
-            <ComboBox ItemsSource="{Binding Capabilities}" SelectedItem="{Binding NewCapability}" HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="Effort" Classes="muted" />
-            <ComboBox ItemsSource="{Binding Efforts}" SelectedItem="{Binding NewEffort}" HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </local:FieldRow>
-          <local:FieldRow>
             <TextBlock Text="Tracking" Classes="muted" />
             <ComboBox ItemsSource="{Binding Trackings}" SelectedItem="{Binding NewTracking}" HorizontalAlignment="Stretch">
               <ComboBox.ItemTemplate>
@@ -111,6 +91,10 @@
         </StackPanel>
         <StackPanel Name="ProvidersSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
           <StackPanel Name="ClaudeProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Claude}">
+            <local:FieldRow IsVisible="{Binding ClaudeVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock Text="Installed version" Classes="muted" />
+              <TextBlock Name="ClaudeInstalledVersion" Text="{Binding ClaudeVersion}" VerticalAlignment="Center" />
+            </local:FieldRow>
             <local:FieldRow>
               <TextBlock Text="Command" Classes="muted" />
               <TextBox Text="{Binding ClaudeCommand}" TextInputOptions.AutoCapitalization="False" />
@@ -128,8 +112,14 @@
               <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
               <NumericUpDown Value="{Binding ClaudeMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
             </local:FieldRow>
+            <TextBlock Text="New workspaces" Classes="group" />
+            <local:RunFields Name="ClaudeDefaults" DataContext="{Binding ClaudeRun}" />
           </StackPanel>
           <StackPanel Name="CodexProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Codex}">
+            <local:FieldRow IsVisible="{Binding CodexVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock Text="Installed version" Classes="muted" />
+              <TextBlock Name="CodexInstalledVersion" Text="{Binding CodexVersion}" VerticalAlignment="Center" />
+            </local:FieldRow>
             <local:FieldRow>
               <TextBlock Text="Command" Classes="muted" />
               <TextBox Text="{Binding CodexCommand}" TextInputOptions.AutoCapitalization="False" />
@@ -147,8 +137,14 @@
               <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
               <NumericUpDown Value="{Binding CodexMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
             </local:FieldRow>
+            <TextBlock Text="New workspaces" Classes="group" />
+            <local:RunFields Name="CodexDefaults" DataContext="{Binding CodexRun}" />
           </StackPanel>
           <StackPanel Name="LocalProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Local}">
+            <local:FieldRow IsVisible="{Binding LocalVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock Text="Installed version" Classes="muted" />
+              <TextBlock Name="LocalInstalledVersion" Text="{Binding LocalVersion}" VerticalAlignment="Center" />
+            </local:FieldRow>
             <local:FieldRow>
               <TextBlock Text="When busy" Classes="muted" />
               <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side.">
@@ -173,16 +169,21 @@
             </local:FieldRow>
             <TextBlock Text="{Binding LocalServerNote}" IsVisible="{Binding HasLocalServerNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             <local:TouchButton Content="Refresh Models" Command="{Binding RefreshLocalModelsCommand}" HorizontalAlignment="Left" />
-            <ItemsControl ItemsSource="{Binding LocalRows}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <local:FieldRow Margin="0,4">
-                    <TextBlock Text="{Binding Name}" Classes="muted" />
-                    <ComboBox IsEditable="True" Text="{Binding Model}" ItemsSource="{Binding $parent[UserControl].DataContext.LocalModelNames}" HorizontalAlignment="Stretch" />
-                  </local:FieldRow>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <TextBlock Text="New workspaces" Classes="group" />
+            <local:FieldRow>
+              <TextBlock Text="Default Model" Classes="muted" />
+              <ComboBox Name="LocalDefaultModel" IsEditable="True" Text="{Binding LocalModel}" ItemsSource="{Binding LocalModelNames}" HorizontalAlignment="Stretch" />
+            </local:FieldRow>
+            <local:FieldRow DataContext="{Binding LocalRun}" IsVisible="{Binding ShowEffort}">
+              <TextBlock Text="Effort" Classes="muted" />
+              <ComboBox Name="LocalDefaultEffort" ItemsSource="{Binding Efforts}" SelectedItem="{Binding SelectedEffort}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+            </local:FieldRow>
           </StackPanel>
           <StackPanel Name="ImagesProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Images}">
             <local:FieldRow>

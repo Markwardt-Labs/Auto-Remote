@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The settings of one workspace's AI session: how capable it is, how hard it thinks, what it may do and its standing instructions, plus the saved prompts the workspace has of its own and which of the global ones it offers. The provider is fixed when the workspace is created and only shown. Edits are pending and are sent to the server together by <see cref="Apply" /> when the settings are closed; the server reads the values from the session and writes them back to it, so nothing is kept here beyond what is on screen.
+/// The settings of one workspace's AI session: the model it runs, how hard it thinks, what it may do and its standing instructions, plus the saved prompts the workspace has of its own and which of the global ones it offers. The provider is fixed when the workspace is created and only shown. Edits are pending and are sent to the server together by <see cref="Apply" /> when the settings are closed; the server reads the values from the session and writes them back to it, so nothing is kept here beyond what is on screen.
 /// </summary>
 internal sealed class SettingsViewModel : ViewModelBase
 {
@@ -26,7 +26,14 @@ internal sealed class SettingsViewModel : ViewModelBase
             StatusMinutes = null;
             return Task.CompletedTask;
         });
+        Run.Changed += () =>
+        {
+            RunChoice picked = Run.Choice;
+            // What is picked before the settings were read leaves the rest of them as the server has them.
+            Edit(settings => settings with { Model = picked.Model ?? settings.Model, ModelVersion = picked.Model is null ? settings.ModelVersion : picked.Version, Effort = picked.Effort ?? settings.Effort });
+        };
         _ = Load();
+        _ = ListModels();
     }
 
     private readonly IServerConnection connection;
@@ -53,14 +60,9 @@ internal sealed class SettingsViewModel : ViewModelBase
     public string ProviderName { get; }
 
     /// <summary>
-    /// Gets the capabilities to choose from.
+    /// Gets the pickers of the model of the workspace, its version and its effort.
     /// </summary>
-    public IReadOnlyList<Choice<AiCapability>> Capabilities { get; } = [.. Enum.GetValues<AiCapability>().Select(value => new Choice<AiCapability>(value, value.ToString()))];
-
-    /// <summary>
-    /// Gets the efforts to choose from.
-    /// </summary>
-    public IReadOnlyList<Choice<AiEffort>> Efforts { get; } = [.. Enum.GetValues<AiEffort>().Select(value => new Choice<AiEffort>(value, value.ToString()))];
+    public RunPickerViewModel Run { get; } = new(false);
 
     /// <summary>
     /// Gets what the session says about how it runs (the model it chose and the settings it runs that model with).
@@ -76,37 +78,6 @@ internal sealed class SettingsViewModel : ViewModelBase
     /// Gets a value indicating whether something was changed that <see cref="Apply" /> has not sent yet.
     /// </summary>
     public bool HasPending => Differs(pending, current);
-
-    /// <summary>
-    /// Gets or sets the capability, which decides the model.
-    /// </summary>
-    // A combo box writes back what it shows, a default before the settings were read, which as an edit would replace what the server has.
-    public Choice<AiCapability> SelectedCapability
-    {
-        get => Capabilities.First(choice => choice.Value == pending.Capability);
-        set
-        {
-            if (value is not null && value.Value != pending.Capability)
-            {
-                Edit(settings => settings with { Capability = value.Value });
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets the effort.
-    /// </summary>
-    public Choice<AiEffort> SelectedEffort
-    {
-        get => Efforts.First(choice => choice.Value == pending.Effort);
-        set
-        {
-            if (value is not null && value.Value != pending.Effort)
-            {
-                Edit(settings => settings with { Effort = value.Value });
-            }
-        }
-    }
 
     /// <summary>
     /// Gets the ways a workspace can track its history.
@@ -360,7 +331,7 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     private bool Differs(WorkspaceSettings first, WorkspaceSettings second)
-        => (first.Capability, first.Effort, first.Tracking, first.AutoMerge, Blank(first.CommitName), Blank(first.CommitEmail), first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Capability, second.Effort, second.Tracking, second.AutoMerge, Blank(second.CommitName), Blank(second.CommitEmail), second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
+        => (first.Model, first.ModelVersion, first.Effort, first.Tracking, first.AutoMerge, Blank(first.CommitName), Blank(first.CommitEmail), first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Model, second.ModelVersion, second.Effort, second.Tracking, second.AutoMerge, Blank(second.CommitName), Blank(second.CommitEmail), second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
             || !first.SavedPrompts.SequenceEqual(second.SavedPrompts)
             || !first.DisabledPrompts.ToHashSet().SetEquals(second.DisabledPrompts);
 
@@ -403,6 +374,28 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     private void Offer(Guid prompt, bool isOn) => Edit(settings => settings with { DisabledPrompts = isOn ? [.. settings.DisabledPrompts.Where(id => id != prompt)] : [.. settings.DisabledPrompts.Where(id => id != prompt), prompt] });
+
+    // Without the list the model is still shown by the name it is chosen by.
+    private async Task ListModels()
+    {
+        if (connection.Guest is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            ModelCatalog? listed = await connection.ListModels(null, workspaceId, CancellationToken.None);
+
+            if (listed is not null)
+            {
+                Run.List(listed);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
+        {
+        }
+    }
 
     private async Task Load()
     {
@@ -448,8 +441,7 @@ internal sealed class SettingsViewModel : ViewModelBase
 
     private void RaiseValues()
     {
-        Raise(nameof(SelectedCapability));
-        Raise(nameof(SelectedEffort));
+        Run.Show(new RunChoice { Model = pending.Model, Version = pending.ModelVersion, Effort = pending.Effort });
         Raise(nameof(SelectedTracking));
         Raise(nameof(IsManaged));
         Raise(nameof(HasGuests));

@@ -615,6 +615,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 return new RemoteResponse { Id = 0, Resources = await resources.Read(cancellation) };
             case RemoteCommand.ListLocalModels:
                 return new RemoteResponse { Id = 0, Names = await host.ListLocalModels(request.Url, cancellation) };
+            case RemoteCommand.ListModels:
+                return new RemoteResponse { Id = 0, Models = await ListModels(request, admitted.ContainsKey(owner), cancellation) };
             case RemoteCommand.ListImageModels:
                 return new RemoteResponse { Id = 0, Names = await host.ListImageModels(request.Url, cancellation) };
             case RemoteCommand.MoveWorkspace:
@@ -1538,7 +1540,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
             }
         }
 
-        Note("capability", before.Capability, after.Capability);
+        Note("model", before.Model, after.Model);
+        Note("model version", before.ModelVersion ?? "latest", after.ModelVersion ?? "latest");
         Note("effort", before.Effort, after.Effort);
         Note("tracking", before.Tracking, after.Tracking);
         Note("auto merge", before.AutoMerge, after.AutoMerge);
@@ -1888,6 +1891,28 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         }
     }
 
+    // A guest is told what the workspace's provider offers, and not what is installed on the server.
+    private async Task<ModelCatalog> ListModels(RemoteRequest request, bool guest, CancellationToken cancellation)
+    {
+        AiService service = request.WorkspaceId is { } id ? (await workspaces.Get(id, cancellation)).Service : request.Service ?? throw new RequestException("The request needs a service or a workspace.");
+        ModelCatalog catalog = await host.ListModels(service, cancellation);
+        RunChoice? current = null;
+
+        if (request.WorkspaceId is { } workspace)
+        {
+            try
+            {
+                WorkspaceSettings settings = await prompts.GetSettings(workspace, cancellation);
+                current = new RunChoice { Model = settings.Model, Version = settings.ModelVersion, Effort = settings.Effort };
+            }
+            catch (RequestException)
+            {
+            }
+        }
+
+        return catalog with { Workspace = current, ToolVersion = guest ? null : catalog.ToolVersion };
+    }
+
     private WorkspaceSettings ShownTo(object owner, WorkspaceSettings settings) => admitted.ContainsKey(owner) ? settings with { GlobalCommitName = null, GlobalCommitEmail = null } : settings;
 
     // An Admin edits what stays within the workspace. What reaches beyond it, or decides how it is tracked, is the owner's.
@@ -1900,7 +1925,8 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
         {
             Settings = current with
             {
-                Capability = wanted.Capability,
+                Model = wanted.Model,
+                ModelVersion = wanted.ModelVersion,
                 Effort = wanted.Effort,
                 StatusMinutes = wanted.StatusMinutes,
                 Instructions = wanted.Instructions,

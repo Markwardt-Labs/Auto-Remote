@@ -11,14 +11,19 @@ public sealed record WorkspaceSettings
     public AiService Service { get; init; }
 
     /// <summary>
-    /// Gets how capable the model should be.
+    /// Gets the model, by the name its provider takes (<see cref="AiModel.Id" />), or <see langword="null" /> when setting to leave the model and its version as they are.
     /// </summary>
-    public AiCapability Capability { get; init; } = AiCapability.Balanced;
+    public string? Model { get; init; }
 
     /// <summary>
-    /// Gets how hard the model should work.
+    /// Gets the version of the model the workspace stays on, or <see langword="null" /> for the latest.
     /// </summary>
-    public AiEffort Effort { get; init; } = AiEffort.Medium;
+    public string? ModelVersion { get; init; }
+
+    /// <summary>
+    /// Gets the effort level, by the name the provider has for it, or <see langword="null" /> when setting to leave it as it is.
+    /// </summary>
+    public string? Effort { get; init; }
 
     /// <summary>
     /// Gets a value indicating whether the AI is sandboxed: it has no shell and its file tools reach nothing outside the workspace but what the server shares with it. Off unless turned on.

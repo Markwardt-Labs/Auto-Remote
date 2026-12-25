@@ -32,7 +32,7 @@ public sealed class ConversationScenarios
         await server.Ask(workspace, "Remember the code word TANGERINE. Reply with just OK.");
         Assert.Contains("TANGERINE", await server.Ask(workspace, "What was the code word? Reply with just the word."), StringComparison.OrdinalIgnoreCase);
 
-        await server.Economize(workspace, AiEffort.Medium);
+        await server.Economize(workspace, "medium");
         Assert.Contains("TANGERINE", await server.Ask(workspace, "What was the code word? Reply with just the word."), StringComparison.OrdinalIgnoreCase);
 
         await server.Stop();
@@ -57,7 +57,7 @@ public sealed class ConversationScenarios
         await server.Launch();
         WorkspaceSettings settings = await server.Connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None);
 
-        Assert.Equal((AiCapability.Fast, AiEffort.Low), (settings.Capability, settings.Effort));
+        Assert.Equal((workspace.Service.ModelOf("Fast"), "low"), (settings.Model, settings.Effort));
         Assert.Empty(server.Failures(workspace));
     }
 
@@ -73,7 +73,7 @@ public sealed class ConversationScenarios
         server.Track(renamed);
         WorkspaceSettings settings = await server.Connection.GetWorkspaceSettings(renamed.Id, CancellationToken.None);
 
-        Assert.Equal((AiCapability.Fast, AiEffort.Low), (settings.Capability, settings.Effort));
+        Assert.Equal((workspace.Service.ModelOf("Fast"), "low"), (settings.Model, settings.Effort));
     }
 
     [RealAiTheory]

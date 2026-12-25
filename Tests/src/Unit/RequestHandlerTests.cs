@@ -665,7 +665,7 @@ public sealed class RequestHandlerTests
     [Fact]
     public async Task Handle_GetAndSetWorkspaceSettings_ReadAndChangeHowTheAiSessionRuns()
     {
-        WorkspaceSettings settings = new() { Capability = AiCapability.Strong, Effort = AiEffort.Max, IsSandboxed = true };
+        WorkspaceSettings settings = new() { Model = "opus", Effort = "max", IsSandboxed = true };
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
         prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(settings);
         prompts.Setup(x => x.SetSettings(workspace.Id, settings, It.IsAny<CancellationToken>())).ReturnsAsync(settings with { Instructions = "kept" });
@@ -1378,8 +1378,8 @@ public sealed class RequestHandlerTests
     public async Task Handle_SetWorkspaceSettings_LogsWhatChangedAndWhoChangedItButNothingWhenNothingChanged()
     {
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
-        WorkspaceSettings before = new() { Effort = AiEffort.High, IsSandboxed = true, IsWebAllowed = true, IsImageGenerationAllowed = true, SavedPrompts = [new SavedPrompt { Id = new Guid("11111111-1111-1111-1111-111111111111"), Name = "Mine", Prompt = "a long prompt" }] };
-        WorkspaceSettings defaults = new();
+        WorkspaceSettings before = new() { Model = "opus", ModelVersion = "5.5", Effort = "high", IsSandboxed = true, IsWebAllowed = true, IsImageGenerationAllowed = true, SavedPrompts = [new SavedPrompt { Id = new Guid("11111111-1111-1111-1111-111111111111"), Name = "Mine", Prompt = "a long prompt" }] };
+        WorkspaceSettings defaults = new() { Model = "sonnet", Effort = "medium" };
         List<string> written = [];
         log.Setup(x => x.Write(It.IsAny<string>())).Callback<string>(written.Add);
         prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(before);
@@ -1394,12 +1394,44 @@ public sealed class RequestHandlerTests
 
         string line = Assert.Single(written);
         Assert.StartsWith("Settings of app changed by a client: ", line);
-        Assert.Contains("effort High -> Medium", line);
+        Assert.Contains("model opus -> sonnet", line);
+        Assert.Contains("model version 5.5 -> latest", line);
+        Assert.Contains("effort high -> medium", line);
         Assert.Contains("sandbox True -> False", line);
         Assert.Contains("web True -> False", line);
         Assert.Contains("images True -> False", line);
         Assert.Contains("saved prompts [Mine] -> []", line);
         Assert.DoesNotContain("a long prompt", line);
         Assert.DoesNotContain("capability", line);
+    }
+
+    [Fact]
+    public async Task Handle_ListModels_GivesTheModelsOfAProviderOrOfAWorkspaceWithWhatItRuns()
+    {
+        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { Service = AiService.Codex });
+        prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "sol", ModelVersion = "5.5", Effort = "ultra" });
+        host.Setup(x => x.ListModels(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync((AiService service, CancellationToken _) => new TestModels().Of(service) with { ToolVersion = "1.2.3" });
+
+        RemoteResponse provider = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.ListModels, Service = AiService.Local }, owner, CancellationToken.None);
+        RemoteResponse workspaced = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.ListModels, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        RemoteResponse neither = await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.ListModels }, owner, CancellationToken.None);
+
+        Assert.Equal((AiService.Local, null, "1.2.3"), (provider.Models!.Service, provider.Models.Workspace, provider.Models.ToolVersion));
+        Assert.Equal((AiService.Codex, new RunChoice { Model = "sol", Version = "5.5", Effort = "ultra" }), (workspaced.Models!.Service, workspaced.Models.Workspace));
+        Assert.NotNull(neither.Error);
+    }
+
+    [Fact]
+    public async Task Handle_ListModels_StillListsThemWhenTheWorkspacesAiCannotBeRead()
+    {
+        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
+        prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("no AI"));
+        host.Setup(x => x.ListModels(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode));
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.ListModels, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+
+        Assert.Null(response.Error);
+        Assert.Null(response.Models!.Workspace);
+        Assert.NotEmpty(response.Models.Models);
     }
 }

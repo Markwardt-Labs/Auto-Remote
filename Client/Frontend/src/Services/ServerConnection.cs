@@ -1146,6 +1146,16 @@ internal interface IServerConnection : IAsyncDisposable
     Task<IReadOnlyList<string>> ListImageModels(string? server, CancellationToken cancellation);
 
     /// <summary>
+    /// Lists the models a provider offers, with their versions and effort levels.
+    /// </summary>
+    /// <param name="service">The provider, or <see langword="null" /> for that of the workspace.</param>
+    /// <param name="workspaceId">The workspace, whose own model is then told too, or <see langword="null" />.</param>
+    /// <param name="cancellation">Cancels the wait.</param>
+    /// <returns>The models.</returns>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task<ModelCatalog> ListModels(AiService? service, Guid? workspaceId, CancellationToken cancellation);
+
+    /// <summary>
     /// Lists the script and task runs the server holds for a workspace.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1758,6 +1768,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<AiEnvironment> SetAiEnvironment(AiEnvironment environment, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetAiEnvironment, AiEnvironment = environment }, cancellation)).AiEnvironment ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<ModelCatalog> ListModels(AiService? service, Guid? workspaceId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ListModels, Service = service, WorkspaceId = workspaceId }, cancellation)).Models ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<string>> ListLocalModels(string? server, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ListLocalModels, Url = server }, cancellation)).Names ?? throw Malformed();

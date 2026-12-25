@@ -6,14 +6,19 @@ namespace Markwardt.AutoRemote;
 public sealed record WorkspaceDefaults
 {
     /// <summary>
-    /// Gets how capable the model of a new session is.
+    /// Gets the model, version and effort a new workspace of Claude Code starts with.
     /// </summary>
-    public AiCapability Capability { get; init; } = AiCapability.Balanced;
+    public RunChoice ClaudeRun { get; init; } = new() { Model = "sonnet", Effort = "high" };
 
     /// <summary>
-    /// Gets how hard the model of a new session works.
+    /// Gets the model, version and effort a new workspace of Codex starts with.
     /// </summary>
-    public AiEffort Effort { get; init; } = AiEffort.High;
+    public RunChoice CodexRun { get; init; } = new() { Model = "terra", Effort = "high" };
+
+    /// <summary>
+    /// Gets the model and effort a new workspace of the local models starts with. There is no local workspace without a model here, since which to run is the one thing that cannot be known about a model server.
+    /// </summary>
+    public RunChoice LocalRun { get; init; } = new() { Effort = "high" };
 
     /// <summary>
     /// Gets a value indicating whether the AI is sandboxed: it has no shell and its file tools reach nothing outside the workspace but what the server shares with it. Off unless turned on.
@@ -44,4 +49,16 @@ public sealed record WorkspaceDefaults
     /// Gets a value indicating whether the chat of a new workspace shows the AI's work (tool calls and their results, dimmed); each workspace can change it afterwards.
     /// </summary>
     public bool ShowWork { get; init; }
+
+    /// <summary>
+    /// Gets what a new workspace of a provider starts with.
+    /// </summary>
+    /// <param name="service">The provider.</param>
+    /// <returns>The model, version and effort.</returns>
+    public RunChoice Of(AiService service) => service switch
+    {
+        AiService.Codex => CodexRun,
+        AiService.Local => LocalRun,
+        _ => ClaudeRun
+    };
 }

@@ -206,7 +206,7 @@ public sealed class UpdatePauseTests : IDisposable
         steps[limited.Id] = new WorkStep { Source = ActivitySource.Queue, Text = "job", Started = true, IsSuspended = true };
         bool held = true;
         guard.Setup(x => x.IsSuspended(limited.Id)).Returns(true);
-        guard.Setup(x => x.Hold(limited.Id, AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(() => held);
+        guard.Setup(x => x.Hold(limited.Id, AiService.ClaudeCode, It.IsAny<CancellationToken>(), It.IsAny<string?>())).ReturnsAsync(() => held);
         await (await Open()).Pause();
 
         UpdatePause restarted = await Open();

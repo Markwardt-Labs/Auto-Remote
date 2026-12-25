@@ -61,7 +61,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [InlineData(1000)]
     public async Task EnvironmentView_OffersNoContextSettingsForLocalModelsSinceOllamaIsConfiguredOnTheSystem(int width)
     {
-        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { LocalModels = new CapabilityNames { Fast = "a", Balanced = "b", Strong = "c", Max = "d" }, LocalServerNote = "Auto Remote started Ollama." });
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Model = "a" } }, LocalServerNote = "Auto Remote started Ollama." });
 
         (string[] models, string[] words, bool note, bool password, string[] problems) = await fixture.Run(() =>
         {
@@ -84,7 +84,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (models, words, note, password, problems);
         });
 
-        Assert.Equal(["a", "b", "c", "d"], models.Take(4));
+        Assert.Contains("a", models);
         Assert.DoesNotContain(words, word => word.Contains("context", StringComparison.OrdinalIgnoreCase));
         Assert.True(note);
         Assert.False(password);
@@ -628,9 +628,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         TaskCompletionSource<WorkspaceSettings> slow = new();
         connection.Setup(x => x.GetWorkspaceSettings(managed.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
-        connection.Setup(x => x.GetWorkspaceSettings(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.None, Effort = AiEffort.Low, Capability = AiCapability.Fast });
+        connection.Setup(x => x.GetWorkspaceSettings(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.None, Effort = "low", Model = "luna" });
 
-        (bool pending, TrackingMode tracking, AiEffort effort, string merges) = await fixture.Run(() =>
+        (bool pending, TrackingMode tracking, string? effort, string merges) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object);
             model.Start(other.Id).GetAwaiter().GetResult();
@@ -650,7 +650,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == managed.Id);
             Expand(window);
-            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.Managed, Effort = AiEffort.High, Capability = AiCapability.Strong });
+            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.Managed, Effort = "high", Model = "sol" });
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
             foreach (Guid next in new[] { other.Id, managed.Id, other.Id, managed.Id })
@@ -662,10 +662,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
             ComboBox box = window.GetVisualDescendants().OfType<ComboBox>().Single(item => item.Name == "AutoMergeBox" && item.IsEffectivelyVisible);
             string merges = string.Join(' ', box.Items.OfType<Choice<AutoMergeMode>>().Select(choice => choice.Name));
             window.Close();
-            return (first.Settings.HasPending || second.Settings.HasPending, second.Settings.SelectedTracking.Value, second.Settings.SelectedEffort.Value, merges);
+            return (first.Settings.HasPending || second.Settings.HasPending, second.Settings.SelectedTracking.Value, second.Settings.Run.SelectedEffort?.Value, merges);
         });
 
-        Assert.Equal((false, TrackingMode.Managed, AiEffort.High, "Off Owner On"), (pending, tracking, effort, merges));
+        Assert.Equal((false, TrackingMode.Managed, "high", "Off Owner On"), (pending, tracking, effort, merges));
     }
 
     [Theory]
@@ -721,7 +721,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Capability = AiCapability.Strong, Effort = AiEffort.Low, IsSandboxed = true, Instructions = "be brief", Descriptors = new Dictionary<string, string> { ["Model"] = "GPT 5.6" } });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Model = "sol", Effort = "low", IsSandboxed = true, Instructions = "be brief", Descriptors = new Dictionary<string, string> { ["Model"] = "GPT 5.6" } });
 
         (int choiceBoxes, int toggles, int numbers, bool providerShown, bool instructionsShown, bool detailShown, string capability) = await fixture.Run(() =>
         {
@@ -747,7 +747,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool providerShown = texts.Any(block => block.Text == "OpenAI Codex");
             bool instructionsShown = window.GetVisualDescendants().OfType<TextBox>().Any(box => box.IsEffectivelyVisible && box.Text == "be brief");
             bool detailShown = texts.Any(block => block.Text == "GPT 5.6");
-            string capability = model.Active.Settings.SelectedCapability.Name;
+            string capability = model.Active.Settings.Run.SelectedModel!.Name;
             window.Close();
             return (choiceBoxes, toggles, numbers, providerShown, instructionsShown, detailShown, capability);
         });
@@ -758,7 +758,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.True(providerShown);
         Assert.True(instructionsShown);
         Assert.True(detailShown);
-        Assert.Equal("Strong", capability);
+        Assert.Equal("Sol", capability);
     }
 
     private (bool Header, string[] Messages) ErrorPanel(WorkspaceInfo workspace, int expected)
@@ -1049,9 +1049,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Theory]
     [InlineData(360)]
     [InlineData(1200)]
-    public async Task SendOptions_OffersCapabilityAndEffortStartingAtDefaultAndAMessageShowsWhatWasChosen(int width)
+    public async Task SendOptions_OffersModelAndEffortStartingAtDefaultAndAMessageShowsWhatWasChosen(int width)
     {
         Guid id = Repository().Id;
+        connection.Setup(x => x.ListModels(null, id, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode, new RunChoice { Model = "sonnet", Effort = "high" }));
 
         (string[] offered, bool[] enabled, string[] problems, string shown) = await fixture.Run(() =>
         {
@@ -1059,17 +1060,22 @@ public sealed class ViewTests(HeadlessFixture fixture)
             screen.Model.Active!.Chat.Input = "go";
             screen.Model.Active.OpenSendOptionsCommand.Execute(null);
             screen.Settle();
-            ComboBox capability = Within<ComboBox>(screen, "SendOptionsPanel", "SendOptionsCapability");
+            ComboBox model = Within<ComboBox>(screen, "SendOptionsPanel", "SendOptionsModel");
             ComboBox effort = Within<ComboBox>(screen, "SendOptionsPanel", "SendOptionsEffort");
-            string[] offered = [((Choice<AiCapability?>)capability.SelectedItem!).Name, ((Choice<AiEffort?>)effort.SelectedItem!).Name];
+            string[] offered = [((Choice<string?>)model.SelectedItem!).Name, ((Choice<string?>)effort.SelectedItem!).Name];
             TextBlock note = Within<TextBlock>(screen, "SendOptionsPanel", "SendOptionsRunNote");
-            List<bool> enabled = [capability.IsEffectivelyEnabled, effort.IsEffectivelyEnabled, note.IsEffectivelyVisible];
+            List<bool> enabled = [model.IsEffectivelyEnabled, effort.IsEffectivelyEnabled, note.IsEffectivelyVisible];
+            RunPickerViewModel run = screen.Model.Active.SendOptions.Run;
+            run.SelectedModel = run.Models.Single(choice => choice.Value == "opus");
+            screen.Settle();
+            ComboBox version = Within<ComboBox>(screen, "SendOptionsPanel", "SendOptionsVersion");
             string[] problems = screen.Misplaced(screen.Named<Border>("SendOptionsCard"));
+            Assert.Equal((true, "Latest (5.6)"), (version.IsEffectivelyVisible, ((Choice<string?>)version.SelectedItem!).Name));
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = id, Working = true });
             screen.Settle();
-            enabled.AddRange([capability.IsEffectivelyEnabled, effort.IsEffectivelyEnabled, note.IsEffectivelyVisible]);
+            enabled.AddRange([model.IsEffectivelyEnabled, effort.IsEffectivelyEnabled, note.IsEffectivelyVisible]);
             screen.Model.Active.SendOptions.CancelCommand.Execute(null);
-            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = id, Message = new ChatMessage { Role = MessageRole.User, Text = "look\nRun with capability: Strong\nRun with effort: Low", Time = DateTimeOffset.UtcNow } });
+            connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = id, Message = new ChatMessage { Role = MessageRole.User, Text = "look\nRun with model: opus\nRun with version: 5.5\nRun with effort: xhigh", Time = DateTimeOffset.UtcNow } });
             screen.Settle();
             string shown = screen.Named<TextBlock>("MessageRun").Text!;
             return (offered, enabled.ToArray(), problems, shown);
@@ -1078,7 +1084,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(["Default", "Default"], offered);
         Assert.Equal([true, true, false, false, false, true], enabled);
         Assert.Empty(problems);
-        Assert.Equal("Strong capability, Low effort", shown);
+        Assert.Equal("Opus 5.5, Extra High effort", shown);
     }
 
     [Fact]
@@ -1464,7 +1470,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         Assert.Equal(2, refreshWithLocal);
         Assert.Equal(4, switchesAndDefaults);
         Assert.True(defaultsShown);
-        Assert.Equal(8, rowBoxes);
+        Assert.Equal(5, rowBoxes);
         Assert.Equal(1, clearBoxes);
     }
 
@@ -3134,7 +3140,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 case "enter in an open list":
                     panel.IsRepeat = true;
                     screen.Settle();
-                    ComboBox ends = card.GetVisualDescendants().OfType<ComboBox>().First(item => item.IsEffectivelyVisible);
+                    ComboBox ends = card.GetVisualDescendants().OfType<ComboBox>().First(item => item.IsEffectivelyVisible && item.ItemCount > 1);
                     ends.Focus();
                     ends.IsDropDownOpen = true;
                     screen.Settle();

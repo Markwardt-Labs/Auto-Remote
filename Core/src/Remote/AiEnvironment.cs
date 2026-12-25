@@ -71,9 +71,10 @@ public sealed record AiEnvironment
     public string? LocalServerNote { get; init; }
 
     /// <summary>
-    /// Gets the model to run for each capability. Local cannot run without one for every capability.
+    /// Gets the local model an earlier release named for each capability, which the workspaces it made are still moved over from, or <see langword="null" />. Ignored when setting.
     /// </summary>
-    public CapabilityNames LocalModels { get; init; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CapabilityNames? LegacyLocalModels { get; init; }
 
     /// <summary>
     /// Gets the service that makes the images the AI asks for.

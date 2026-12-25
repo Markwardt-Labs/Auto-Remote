@@ -11,8 +11,8 @@ public sealed class SettingsViewModelTests
     private WorkspaceSettings Current => new()
     {
         Service = AiService.Codex,
-        Capability = AiCapability.Balanced,
-        Effort = AiEffort.High,
+        Model = "terra",
+        Effort = "high",
         IsSandboxed = true,
         IsWebAllowed = true,
         Instructions = "work in the foreground",
@@ -37,7 +37,13 @@ public sealed class SettingsViewModelTests
         return given;
     });
 
-    private SettingsViewModel Settings() => new(connection.Object, workspace);
+    private SettingsViewModel Settings()
+    {
+        Listed();
+        return new(connection.Object, workspace);
+    }
+
+    private void Listed() => connection.Setup(x => x.ListModels(null, workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.Codex));
 
     [Fact]
     public async Task Opening_ShowsTheProviderOfTheWorkspaceAndTheSettingsOfItsAiSession()
@@ -48,8 +54,7 @@ public sealed class SettingsViewModelTests
         await Until(() => settings.Instructions.Length > 0);
 
         Assert.Equal("OpenAI Codex", settings.ProviderName);
-        Assert.Equal(AiCapability.Balanced, settings.SelectedCapability.Value);
-        Assert.Equal(AiEffort.High, settings.SelectedEffort.Value);
+        Assert.Equal(("Terra", "High", false), (settings.Run.SelectedModel!.Name, settings.Run.SelectedEffort!.Name, settings.Run.ShowVersion));
         Assert.Equal((true, true, false), (settings.IsSandboxed, settings.IsWebAllowed, settings.IsImageGenerationAllowed));
         Assert.Equal("work in the foreground", settings.Instructions);
         Assert.False(settings.HasPending);
@@ -58,15 +63,15 @@ public sealed class SettingsViewModelTests
     }
 
     [Fact]
-    public async Task Choices_ListEveryCapabilityAndEffort()
+    public async Task Choices_ListTheModelsOfTheProviderAndTheEffortsOfTheChosenOne()
     {
         Session(Current);
 
         SettingsViewModel settings = Settings();
-
-        Assert.Equal(["Fast", "Balanced", "Strong", "Max"], settings.Capabilities.Select(choice => choice.Name));
-        Assert.Equal(["Low", "Medium", "High", "Max"], settings.Efforts.Select(choice => choice.Name));
         await Until(() => settings.HasDetails);
+
+        Assert.Equal(["Sol", "Terra", "Luna"], settings.Run.Models.Select(choice => choice.Name));
+        Assert.Equal(["Low", "Medium", "High", "Extra High", "Max"], settings.Run.Efforts.Select(choice => choice.Name));
     }
 
     [Fact]
@@ -74,12 +79,12 @@ public sealed class SettingsViewModelTests
     {
         Session(Current);
         SettingsViewModel settings = Settings();
-        await Until(() => settings.SelectedEffort.Value == AiEffort.High);
-        Session(Current with { Effort = AiEffort.Low, Capability = AiCapability.Max });
+        await Until(() => settings.Run.SelectedEffort?.Value == "high");
+        Session(Current with { Effort = "low", Model = "sol" });
 
         await settings.Reload();
 
-        Assert.Equal((AiCapability.Max, AiEffort.Low), (settings.SelectedCapability.Value, settings.SelectedEffort.Value));
+        Assert.Equal(("sol", "low"), (settings.Run.SelectedModel!.Value, settings.Run.SelectedEffort!.Value));
     }
 
     [Fact]
@@ -90,8 +95,8 @@ public sealed class SettingsViewModelTests
         SettingsViewModel settings = Settings();
         await Until(() => settings.HasDetails);
 
-        settings.SelectedCapability = settings.Capabilities.Single(choice => choice.Value == AiCapability.Strong);
-        settings.SelectedEffort = settings.Efforts.Single(choice => choice.Value == AiEffort.Max);
+        settings.Run.SelectedModel = settings.Run.Models.Single(choice => choice.Value == "sol");
+        settings.Run.SelectedEffort = settings.Run.Efforts.Single(choice => choice.Value == "max");
         settings.IsSandboxed = false;
         settings.IsWebAllowed = false;
         settings.IsImageGenerationAllowed = true;
@@ -99,7 +104,7 @@ public sealed class SettingsViewModelTests
 
         Assert.True(settings.HasPending);
         Assert.Empty(saved);
-        Assert.Equal((AiCapability.Strong, AiEffort.Max, false, false, true, "be brief"), (settings.SelectedCapability.Value, settings.SelectedEffort.Value, settings.IsSandboxed, settings.IsWebAllowed, settings.IsImageGenerationAllowed, settings.Instructions));
+        Assert.Equal(("sol", "max", false, false, true, "be brief"), (settings.Run.SelectedModel!.Value, settings.Run.SelectedEffort!.Value, settings.IsSandboxed, settings.IsWebAllowed, settings.IsImageGenerationAllowed, settings.Instructions));
     }
 
     [Fact]
@@ -109,7 +114,7 @@ public sealed class SettingsViewModelTests
         Accept();
         SettingsViewModel settings = Settings();
         await Until(() => settings.HasDetails);
-        settings.SelectedCapability = settings.Capabilities.Single(choice => choice.Value == AiCapability.Strong);
+        settings.Run.SelectedModel = settings.Run.Models.Single(choice => choice.Value == "sol");
         settings.IsSandboxed = false;
         settings.Instructions = "  be brief  ";
 
@@ -117,7 +122,7 @@ public sealed class SettingsViewModelTests
 
         Assert.True(applied);
         WorkspaceSettings sent = Assert.Single(saved);
-        Assert.Equal((AiCapability.Strong, AiEffort.High, false, true, "be brief"), (sent.Capability, sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.Instructions));
+        Assert.Equal(("sol", "high", false, true, "be brief"), (sent.Model, sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.Instructions));
         Assert.False(settings.HasPending);
         Assert.Equal("be brief", settings.Instructions);
     }
@@ -345,16 +350,16 @@ public sealed class SettingsViewModelTests
         Session(Current);
         SettingsViewModel settings = Settings();
         await Until(() => settings.HasDetails);
-        Session(Current with { Effort = AiEffort.Low });
+        Session(Current with { Effort = "low" });
 
         await settings.Reload();
-        Assert.Equal(AiEffort.Low, settings.SelectedEffort.Value);
+        Assert.Equal("low", settings.Run.SelectedEffort!.Value);
 
         settings.IsSandboxed = false;
-        Session(Current with { Effort = AiEffort.Max });
+        Session(Current with { Effort = "max" });
         await settings.Reload();
 
-        Assert.Equal((AiEffort.Low, false), (settings.SelectedEffort.Value, settings.IsSandboxed));
+        Assert.Equal(("low", false), (settings.Run.SelectedEffort!.Value, settings.IsSandboxed));
     }
 
     [Fact]
@@ -390,17 +395,18 @@ public sealed class SettingsViewModelTests
         TaskCompletionSource<WorkspaceSettings> read = new();
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).Returns(read.Task);
         Accept();
+        Listed();
         SettingsViewModel settings = new(connection.Object, workspace);
 
-        settings.SelectedEffort = settings.Efforts.Single(choice => choice.Value == AiEffort.Low);
+        settings.Run.SelectedModel = settings.Run.Models.Single(choice => choice.Value == "luna");
         read.SetResult(Current);
         await Until(() => settings.IsSandboxed);
 
         Assert.True(settings.HasPending);
-        Assert.Equal((AiEffort.Low, true, true, "work in the foreground"), (settings.SelectedEffort.Value, settings.IsSandboxed, settings.IsWebAllowed, settings.Instructions));
+        Assert.Equal(("luna", "high", true, true, "work in the foreground"), (settings.Run.SelectedModel!.Value, settings.Run.SelectedEffort!.Value, settings.IsSandboxed, settings.IsWebAllowed, settings.Instructions));
         Assert.True(await settings.Apply());
         WorkspaceSettings sent = Assert.Single(saved);
-        Assert.Equal((AiEffort.Low, true, true, "work in the foreground"), (sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.Instructions));
+        Assert.Equal(("luna", "high", true, true, "work in the foreground"), (sent.Model, sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.Instructions));
     }
 
     [Fact]
@@ -415,7 +421,7 @@ public sealed class SettingsViewModelTests
 
         Assert.True(await settings.Apply());
         WorkspaceSettings sent = Assert.Single(saved);
-        Assert.Equal((AiEffort.High, true, true, true), (sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.IsImageGenerationAllowed));
+        Assert.Equal(("high", true, true, true), (sent.Effort, sent.IsSandboxed, sent.IsWebAllowed, sent.IsImageGenerationAllowed));
     }
 
     [Fact]

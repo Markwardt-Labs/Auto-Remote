@@ -330,7 +330,7 @@ public sealed class WorkspaceManagerTests
     {
         string session = await Session("/work/a");
         Guid id = Guid.NewGuid();
-        RunChoice own = new() { Capability = AiCapability.Fast, Effort = AiEffort.Low };
+        RunChoice own = new() { Model = "haiku", Effort = "low" };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session }] });
         List<StoredCatalog> saved = [];
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);

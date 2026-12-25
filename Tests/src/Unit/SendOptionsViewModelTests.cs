@@ -10,6 +10,7 @@ public sealed class SendOptionsViewModelTests
         connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings());
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.ClaudeCode, Windows = [] });
         connection.Setup(x => x.GetGitChanges(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        connection.Setup(x => x.ListModels(null, workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode, new RunChoice { Model = "sonnet", Effort = "high" }));
     }
 
     private readonly Mock<IServerConnection> connection = new();
@@ -389,12 +390,12 @@ public sealed class SendOptionsViewModelTests
 
         Assert.Equal((true, false, false, false, false, true, "Speculate"), (options.IsSpeculate, options.ShowRepeat, options.ShowLoop, options.ShowCommitChoice, options.ShowSession, options.ShowSessionPanel, options.ConfirmText));
         Assert.True(options.UseCurrentFiles);
-        options.SelectedCapability = options.Capabilities.First(choice => choice.Value == AiCapability.Strong);
+        options.Run.SelectedModel = options.Run.Models.First(choice => choice.Value == "opus");
         options.UseCurrentCommit = true;
         Confirm(options);
         await Task.Delay(20);
 
-        connection.Verify(x => x.Speculate(workspace.Id, SideSessionStart.Commit, "why is it slow\nRun with capability: Strong", It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.Speculate(workspace.Id, SideSessionStart.Commit, "why is it slow\nRun with model: opus", It.IsAny<CancellationToken>()), Times.Once);
         connection.Verify(x => x.CreateSideSession(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<SideSessionStart>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Equal((false, string.Empty), (options.IsOpen, view.Chat.Input));
     }
@@ -1068,12 +1069,12 @@ public sealed class SendOptionsViewModelTests
     }
 
     [Fact]
-    public async Task TheCapabilityAndEffortStartAtDefaultAndAddNothingToWhatIsSubmitted()
+    public async Task TheModelAndEffortStartAtDefaultAndAddNothingToWhatIsSubmitted()
     {
         (_, SendOptionsViewModel options) = await Opened("later");
         List<InputOptions> stored = Stored(true, null);
 
-        Assert.Equal(("Default", "Default", true, false), (options.SelectedCapability.Name, options.SelectedEffort.Name, options.CanChooseRun, options.ShowRunNote));
+        Assert.Equal(("Default", "Default", false, true, false), (options.Run.SelectedModel!.Name, options.Run.SelectedEffort!.Name, options.Run.ShowVersion, options.CanChooseRun, options.ShowRunNote));
         options.IsQueue = true;
         Confirm(options);
 
@@ -1087,8 +1088,9 @@ public sealed class SendOptionsViewModelTests
     {
         (_, SendOptionsViewModel options) = await Opened("later");
         List<InputOptions> stored = Stored(queue, null);
-        options.SelectedCapability = options.Capabilities.Single(choice => choice.Value == AiCapability.Max);
-        options.SelectedEffort = options.Efforts.Single(choice => choice.Value == AiEffort.Low);
+        options.Run.SelectedModel = options.Run.Models.Single(choice => choice.Value == "fable");
+        options.Run.SelectedVersion = options.Run.Versions.Single(choice => choice.Value == "5.1");
+        options.Run.SelectedEffort = options.Run.Efforts.Single(choice => choice.Value == "low");
 
         if (queue)
         {
@@ -1101,14 +1103,14 @@ public sealed class SendOptionsViewModelTests
 
         Confirm(options);
 
-        Assert.Equal("later\nRun with capability: Max\nRun with effort: Low", Assert.Single(stored).Text);
+        Assert.Equal("later\nRun with model: fable\nRun with version: 5.1\nRun with effort: low", Assert.Single(stored).Text);
     }
 
     [Fact]
     public async Task WhatIsSentIntoWorkUnderWayKeepsWhatThatWasStartedWith()
     {
         (_, SendOptionsViewModel options) = await Opened("also this");
-        options.SelectedEffort = options.Efforts.Single(choice => choice.Value == AiEffort.Max);
+        options.Run.SelectedEffort = options.Run.Efforts.Single(choice => choice.Value == "max");
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspace.Id, Working = true });
 
@@ -1124,6 +1126,6 @@ public sealed class SendOptionsViewModelTests
     {
         (_, SendOptionsViewModel options) = await OpenedStored(Input("later\nRun with capability: Fast\nRun with effort: High"));
 
-        Assert.Equal((AiCapability.Fast, AiEffort.High), (options.SelectedCapability.Value, options.SelectedEffort.Value));
+        Assert.Equal(("haiku", "high"), (options.Run.SelectedModel!.Value, options.Run.SelectedEffort!.Value));
     }
 }

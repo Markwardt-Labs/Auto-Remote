@@ -41,6 +41,23 @@ public static class AiServiceExtensions
         };
 
         /// <summary>
+        /// Gets the model that a capability of an earlier release stood for on the provider.
+        /// </summary>
+        /// <param name="capability">The capability: <c>Fast</c>, <c>Balanced</c>, <c>Strong</c> or <c>Max</c>.</param>
+        /// <returns>The model, or <see langword="null" /> for local models, which were named for each capability by the user.</returns>
+        public string? ModelOf(string capability) => (service, capability) switch
+        {
+            (AiService.ClaudeCode, "Fast") => "haiku",
+            (AiService.ClaudeCode, "Balanced") => "sonnet",
+            (AiService.ClaudeCode, "Strong") => "opus",
+            (AiService.ClaudeCode, "Max") => "fable",
+            (AiService.Codex, "Fast") => "luna",
+            (AiService.Codex, "Balanced") => "terra",
+            (AiService.Codex, "Strong" or "Max") => "sol",
+            _ => null
+        };
+
+        /// <summary>
         /// Gets a value indicating whether a session of the service can run on an API key of its own.
         /// </summary>
         /// <returns><see langword="true" /> for Claude Code and Codex.</returns>

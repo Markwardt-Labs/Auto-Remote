@@ -64,7 +64,7 @@ public sealed class WorkScenarios
     {
         await using RealServer server = await RealServer.Start();
         string model = LocalModelFactAttribute.Model!;
-        await server.Environment(environment => environment with { LocalModels = new CapabilityNames { Fast = model, Balanced = model, Strong = model, Max = model } });
+        await server.Environment(environment => environment with { NewWorkspaces = environment.NewWorkspaces with { LocalRun = new RunChoice { Model = model } } });
         WorkspaceInfo workspace = await server.Workspace("local", AiService.Local);
 
         string reply = await server.Ask(workspace, "Create a file named hello.txt containing exactly the word banana, then tell me you did.", 900);
@@ -82,7 +82,7 @@ public sealed class WorkScenarios
     public async Task ALocalWorkspaceWhoseToolCannotBeStartedIsReportedAsAFailureAndReturnsToReady()
     {
         await using RealServer server = await RealServer.Start();
-        await server.Environment(environment => environment with { LocalCommand = "/nonexistent/opencode", LocalModels = new CapabilityNames { Fast = "ollama/gemma4:26b", Balanced = "ollama/gemma4:26b", Strong = "ollama/gemma4:26b", Max = "ollama/gemma4:26b" } });
+        await server.Environment(environment => environment with { LocalCommand = "/nonexistent/opencode", NewWorkspaces = environment.NewWorkspaces with { LocalRun = new RunChoice { Model = "ollama/gemma4:26b" } } });
         WorkspaceInfo workspace = await server.Workspace("local-missing", AiService.Local);
         int mark = server.Mark();
 

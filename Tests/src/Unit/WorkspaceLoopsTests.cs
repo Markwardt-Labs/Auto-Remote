@@ -155,7 +155,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
     {
         bool hold = true;
         Mock<IWindowGuard> guard = new();
-        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => hold);
+        guard.Setup(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>(), It.IsAny<string?>())).ReturnsAsync(() => hold);
         WorkspaceLoops loops = Create(guard: guard.Object);
 
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "again", Condition = LoopCondition.Runs, Runs = 2 }, CancellationToken.None);
@@ -167,7 +167,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         await Until(() => loops.Get(workspace.Id) is null);
 
         Assert.Equal(["again", "again"], Session.Prompts.Select(prompt => prompt.Text).ToList());
-        guard.Verify(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>()), Times.AtLeast(3));
+        guard.Verify(x => x.Hold(workspace.Id, It.IsAny<AiService>(), It.IsAny<CancellationToken>(), "again"), Times.AtLeast(3));
     }
 
     [Fact]

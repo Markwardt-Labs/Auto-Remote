@@ -48,6 +48,7 @@ public sealed class GuestPermissionsTests
     [InlineData(RemoteCommand.ReadFile)]
     [InlineData(RemoteCommand.RunScript)]
     [InlineData(RemoteCommand.GetGitStatus)]
+    [InlineData(RemoteCommand.ListModels)]
     public void ThePromptingStoppingQueueDraftFileScriptAndGitStatusCommandsAreAllowedForTheGuestsWorkspaceOnly(RemoteCommand command)
     {
         Assert.Null(permissions.Refusal(new RemoteRequest { Id = 1, Command = command, WorkspaceId = workspaceId }, workspaceId));

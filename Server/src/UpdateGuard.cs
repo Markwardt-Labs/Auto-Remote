@@ -11,8 +11,8 @@ internal sealed class UpdateGuard(IWindowGuard guard, IUpdatePause updates) : IW
     public void Open(CancellationToken cancellation) => guard.Open(cancellation);
 
     /// <inheritdoc />
-    public async Task<bool> Hold(Guid id, AiService service, CancellationToken cancellation)
-        => updates.IsHolding || updates.IsSuspended(id) || await guard.Hold(id, service, cancellation);
+    public async Task<bool> Hold(Guid id, AiService service, CancellationToken cancellation, string? text = null)
+        => updates.IsHolding || updates.IsSuspended(id) || await guard.Hold(id, service, cancellation, text);
 
     /// <inheritdoc />
     public Task<LimitPause?> Over(Guid id, AiService service, string text, CancellationToken cancellation) => guard.Over(id, service, text, cancellation);
