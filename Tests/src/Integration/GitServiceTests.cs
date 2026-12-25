@@ -46,9 +46,9 @@ public sealed class GitServiceTests
         return output.Trim();
     }
 
-    private void Hook(TempFolder temp, string script)
+    private void Hook(TempFolder temp, string script, string name = "pre-commit")
     {
-        string path = temp.Combine(".git/hooks/pre-commit");
+        string path = temp.Combine($".git/hooks/{name}");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, $"#!/bin/sh\n{script}\n");
 
@@ -72,6 +72,62 @@ public sealed class GitServiceTests
         Write(temp, "src/b.txt", "b\n");
         await git.Commit(temp.Path, "first", CancellationToken.None);
         return temp;
+    }
+
+    [Theory]
+    [InlineData("push origin main", 60)]
+    [InlineData("fetch origin", 60)]
+    [InlineData("pull", 60)]
+    [InlineData("clone -- url folder", 60)]
+    [InlineData("add -A", 15)]
+    [InlineData("commit -m Message", 15)]
+    [InlineData("checkout main --", 15)]
+    [InlineData("-c rebase.updateRefs=false -c rebase.autoStash=false rebase main", 15)]
+    [InlineData("status --porcelain", 2)]
+    [InlineData("rev-parse HEAD", 2)]
+    public void Limit_GivesEachCommandTimeForWhatItDoes(string command, int minutes)
+        => Assert.Equal(TimeSpan.FromMinutes(minutes), git.Limit(command.Split(' ')));
+
+    [Fact]
+    public async Task Commit_KeepsTheCommit_WhenThePushRunsOutOfTime()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using TempFolder temp = new();
+        using TempFolder remote = new();
+        Run(remote.Path, "init", "--bare", "-b", "main");
+        Run(temp.Path, "init", "-b", "main");
+        Run(temp.Path, "remote", "add", "origin", remote.Path);
+        Hook(temp, "exec sleep 60", "pre-push");
+        File.WriteAllText(temp.Combine("a.txt"), "a");
+        GitService hurried = new() { TransferLimit = TimeSpan.FromSeconds(1) };
+
+        Assert.True(await hurried.Commit(temp.Path, "Add a", CancellationToken.None));
+
+        Assert.Equal("Add a", Output(temp.Path, "log", "-1", "--format=%s"));
+        Assert.False(await hurried.IsPushed(temp.Path, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Run_NamesTheCommandThatTookTooLong()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using TempFolder temp = new();
+        Run(temp.Path, "init", "-b", "main");
+        Hook(temp, "exec sleep 60");
+        File.WriteAllText(temp.Combine("a.txt"), "a");
+        GitService hurried = new() { WriteLimit = TimeSpan.FromSeconds(1) };
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => hurried.CommitAlways(temp.Path, "Add a", CancellationToken.None));
+
+        Assert.Equal("Git commit took too long.", refused.Message);
     }
 
     [Fact]

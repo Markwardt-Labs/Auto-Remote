@@ -18,7 +18,9 @@ Clients get the whole file with its changes marked rather than hunks, so the ser
 
 ## Acting
 
-Commit stages everything (`add -A`), refuses when nothing is staged, commits and then pushes the branch to `origin` when one is set; the push is best effort so a failing remote never turns a made commit into an error. Reset is `reset --hard` plus `clean -fd`. Branch is `checkout -b`, tag is an annotated tag at the head. Failures return git's own message, for example the missing identity ("Please tell me who you are"), since the server runs as a user who is expected to have git set up.
+Commit stages everything (`add -A`), refuses when nothing is staged, commits and then pushes the branch to `origin` when one is set; the push is best effort, so one that fails or runs out of time never turns a made commit into an error: the commit stays and shows as not pushed. Reset is `reset --hard` plus `clean -fd`. Branch is `checkout -b`, tag is an annotated tag at the head. Failures return git's own message, for example the missing identity ("Please tell me who you are"), since the server runs as a user who is expected to have git set up.
+
+A git command that runs too long is killed and reported by name. One that talks to a remote (clone, fetch, pull, push) may take an hour, since how long it needs grows with what is moved and how slow the connection is: a couple of hundred megabytes of new files can take minutes to push. One that writes files or objects (such as add, commit, checkout, merge or rebase) may take 15 minutes, and any other two.
 
 Auto Commit is two calls from the client: `GenerateCommitMessage`, then the ordinary `GitCommit` with the answer. In a Local workspace both calls to the AI wait their turn for it: the question below, and the resolving of conflicts further down (cancelling either while it waits fails the request, or undoes the git action). The question goes to the workspace's AI as a fork request, so it runs in a throwaway copy of the conversation, which stays as it was and does not count as the AI working. The first line of the answer is used, stripped of quotes and a trailing full stop. The AI is told to describe only what the diff itself shows and to ignore the conversation it forks from, so a message does not name the tasks or requests that led to the changes. It is asked for about six words. A message is never cut off to fit: an answer of eight words or less is used, and one of nine or more makes the server ask once more, with the too long answer and its word count. The second answer, if it is not empty, replaces the first and is used whole (the first stays when the second is empty), and the call fails with an error when the message it ends with has twelve words or more.
 
@@ -71,7 +73,7 @@ The names reach the server's own git commands as `GIT_AUTHOR_*` and `GIT_COMMITT
 
 ## Cloning
 
-`CloneWorkspace` creates the clone's folder inside an existing folder, named by the request or after the repository, and refuses an existing folder. The clone is made in a temporary folder inside the parent and renamed once it succeeded, so a clone that fails, runs out of time or is cancelled leaves nothing and never removes what something else made under the name. It runs for as long as the clone takes (up to 30 minutes), unlike every other git command, which is cut off after two minutes.
+`CloneWorkspace` creates the clone's folder inside an existing folder, named by the request or after the repository, and refuses an existing folder. The clone is made in a temporary folder inside the parent and renamed once it succeeded, so a clone that fails, runs out of time or is cancelled leaves nothing and never removes what something else made under the name.
 
 ## Safety
 

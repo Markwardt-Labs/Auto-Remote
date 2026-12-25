@@ -159,7 +159,7 @@ internal interface IGitService
     /// <param name="folder">The folder git runs in.</param>
     /// <param name="arguments">The arguments, passed without a shell.</param>
     /// <param name="cancellation">Cancels the run and ends the process.</param>
-    /// <param name="timeout">How long it may run, or <see langword="null" /> for the default of two minutes.</param>
+    /// <param name="timeout">How long it may run, or <see langword="null" /> for the default of its command: an hour for one that talks to a remote, 15 minutes for one that writes files and two minutes for any other.</param>
     /// <returns>The outcome.</returns>
     /// <exception cref="RequestException">Git is not installed, the folder is missing or git ran too long.</exception>
     Task<GitOutput> Run(string folder, IReadOnlyList<string> arguments, CancellationToken cancellation, TimeSpan? timeout = null);
@@ -171,7 +171,7 @@ internal interface IGitService
     /// <param name="arguments">The arguments, passed without a shell.</param>
     /// <param name="environment">The environment variables to set for the process.</param>
     /// <param name="cancellation">Cancels the run and ends the process.</param>
-    /// <param name="timeout">How long it may run, or <see langword="null" /> for the default of two minutes.</param>
+    /// <param name="timeout">How long it may run, or <see langword="null" /> for the default of its command: an hour for one that talks to a remote, 15 minutes for one that writes files and two minutes for any other.</param>
     /// <returns>The outcome.</returns>
     /// <exception cref="RequestException">Git is not installed, the folder is missing or git ran too long.</exception>
     Task<GitOutput> Run(string folder, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, CancellationToken cancellation, TimeSpan? timeout = null);
@@ -220,10 +220,6 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 {
     private readonly int pendingLimit = 30000;
 
-    private readonly TimeSpan timeout = TimeSpan.FromMinutes(2);
-
-    private readonly TimeSpan cloneTimeout = TimeSpan.FromMinutes(30);
-
     private readonly int maxDiffLines = 5000;
 
     private readonly Regex hash = new("^[0-9a-fA-F]{4,64}$");
@@ -231,6 +227,21 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
     private readonly Regex hunk = new(@"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@");
 
     private bool? installed;
+
+    /// <summary>
+    /// How long a command that only reads may run.
+    /// </summary>
+    internal TimeSpan ReadLimit { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// How long a command that writes files or objects may run, which takes long where many or large ones change.
+    /// </summary>
+    internal TimeSpan WriteLimit { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How long a command that talks to a remote may run, which takes as long as what is moved and the connection make it.
+    /// </summary>
+    internal TimeSpan TransferLimit { get; init; } = TimeSpan.FromHours(1);
 
     /// <inheritdoc />
     public async Task<GitStatus> Status(string folder, CancellationToken cancellation)
@@ -482,7 +493,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
         // A side session's branch is only ever here: its work reaches others through the main workspace.
         if (await Optional(folder, ["remote", "get-url", "origin"], cancellation) is not null && await Optional(folder, ["symbolic-ref", "--short", "-q", "HEAD"], cancellation) is { } branch && !branch.StartsWith("auto-remote/session/", StringComparison.Ordinal))
         {
-            await Run(folder, ["push", "origin", branch], cancellation);
+            await TryPush(folder, [branch], cancellation);
         }
 
         return true;
@@ -520,7 +531,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 
         if (await Optional(folder, ["remote", "get-url", "origin"], cancellation) is not null)
         {
-            await Run(folder, ["push", "origin", name, "--set-upstream"], cancellation);
+            await TryPush(folder, [name, "--set-upstream"], cancellation);
         }
     }
 
@@ -548,7 +559,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 
         if (await Optional(folder, ["remote", "get-url", "origin"], cancellation) is not null)
         {
-            await Run(folder, ["push", "origin", $"refs/tags/{name}"], cancellation);
+            await TryPush(folder, [$"refs/tags/{name}"], cancellation);
         }
     }
 
@@ -608,7 +619,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 
         try
         {
-            GitOutput result = await Run(parent, ["clone", "--", url, staging], cancellation, cloneTimeout);
+            GitOutput result = await Run(parent, ["clone", "--", url, staging], cancellation);
 
             if (result.ExitCode != 0)
             {
@@ -894,6 +905,43 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
         return result.ExitCode == 0 && result.Output.Trim() is { Length: > 0 } text ? text : null;
     }
 
+    /// <summary>
+    /// Tells how long a command may run when its caller names no limit.
+    /// </summary>
+    /// <param name="arguments">The arguments git is run with.</param>
+    /// <returns>The limit.</returns>
+    internal TimeSpan Limit(IReadOnlyList<string> arguments) => Command(arguments) switch
+    {
+        "clone" or "fetch" or "pull" or "push" => TransferLimit,
+        "add" or "checkout" or "cherry-pick" or "clean" or "commit" or "merge" or "rebase" or "reset" or "restore" or "revert" or "stash" or "switch" or "worktree" => WriteLimit,
+        _ => ReadLimit
+    };
+
+    // What git is asked to do, which follows the settings given for the one run.
+    private string Command(IReadOnlyList<string> arguments)
+    {
+        int index = 0;
+
+        while (index < arguments.Count && arguments[index] == "-c")
+        {
+            index += 2;
+        }
+
+        return index < arguments.Count ? arguments[index] : string.Empty;
+    }
+
+    // A push that fails or runs out of time leaves what was made here as it is, which shows as not pushed.
+    private async Task TryPush(string folder, IReadOnlyList<string> what, CancellationToken cancellation)
+    {
+        try
+        {
+            await Run(folder, ["push", "origin", .. what], cancellation);
+        }
+        catch (RequestException)
+        {
+        }
+    }
+
     private GitOutput Check(GitOutput result) => result.ExitCode == 0 ? result : throw new RequestException(Message(result));
 
     private string Message(GitOutput result) => (result.Error.Trim().Length > 0 ? result.Error : result.Output).Trim() is { Length: > 0 } text ? text : "Git failed.";
@@ -993,7 +1041,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 
         process.StandardInput.Close();
         using CancellationTokenSource timer = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timer.CancelAfter(limit ?? timeout);
+        timer.CancelAfter(limit ?? Limit(arguments));
         Task<string> output = process.StandardOutput.ReadToEndAsync(timer.Token);
         Task<string> error = process.StandardError.ReadToEndAsync(timer.Token);
 
@@ -1006,7 +1054,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
         {
             process.Kill(true);
             cancellation.ThrowIfCancellationRequested();
-            throw new RequestException("Git took too long.");
+            throw new RequestException($"Git {Command(arguments)} took too long.");
         }
     }
 }
