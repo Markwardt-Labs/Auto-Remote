@@ -403,7 +403,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
             start.WorkingDirectory = workingFolder;
         }
 
-        Process process = new() { StartInfo = start };
+        Process process = new() { StartInfo = start.Apart() };
 
         try
         {

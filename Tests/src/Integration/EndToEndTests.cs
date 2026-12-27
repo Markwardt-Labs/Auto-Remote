@@ -1728,7 +1728,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         await connection.RunScript(workspace.Id, "slow.cs", CancellationToken.None);
         ResourceReport report = await connection.GetResources(CancellationToken.None);
 
-        for (int attempt = 0; attempt < 100 && report.Workspaces.FirstOrDefault(item => item.Id == workspace.Id)?.Total.Processes is not 2; attempt++)
+        for (int attempt = 0; attempt < 100 && report.Workspaces.FirstOrDefault(item => item.Id == workspace.Id)?.Total.Processes is not 3; attempt++)
         {
             await Task.Delay(100);
             report = await connection.GetResources(CancellationToken.None);
@@ -1741,7 +1741,8 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.True(report.Server.Memory > 0);
         WorkspaceResources measured = report.Workspaces.Single(item => item.Id == workspace.Id);
         Assert.True(measured.IsWorking);
-        Assert.Equal(("measured", 2), (measured.Name, measured.Total.Processes));
+        // The script, what it started and the shell that keeps them apart from the server.
+        Assert.Equal(("measured", 3), (measured.Name, measured.Total.Processes));
         Assert.True(measured.Total.Memory > 0);
         Assert.Contains(measured.Total.Heaviest, process => process.Command.StartsWith("sleep 30", StringComparison.Ordinal));
         Assert.Equal("Main", Assert.Single(measured.Sessions).Name);

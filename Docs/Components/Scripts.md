@@ -8,6 +8,10 @@ A workspace's `.cs` files can be run as single-file C# scripts and `.task` files
 
 A `.task` file lists one script path per line. A line with only `-` is a wait: the scripts before it must all succeed before the ones after it start, and the scripts between waits run together. Blank lines are ignored, and a path listed twice runs once, at its first place. The whole task is validated before it starts, so a missing or non-`.cs` entry refuses the run instead of failing halfway. A failing or stopped batch ends the task, and the scripts that never ran are marked skipped.
 
+## Apart from the server
+
+Scripts, the AI's shell commands and git (for its hooks) run code that an AI or a user wrote, so on Linux each starts in a session of its own below a waiting shell. A command that signals its process group (`kill 0`, common in cleanup traps) or its parent therefore reaches only itself, not the server. This does not stop one that names the server, such as `pkill` by its name, since it runs as the same user; an isolated workspace does. The AI's tools themselves (Claude Code, Codex, OpenCode) are started apart by Live AI. The processes that only wait for one of these are counted in the resources but not listed among them.
+
 ## Beside everything else
 
 A script is a process of its own, so running one never locks the workspace: scripts are not a workspace state and need none. Any number of scripts and tasks run at once, beside each other, beside AI work (the AI can be prompted while scripts run and scripts can start while it works) and beside git actions, and the header stays as it is for the AI and git alone. A running script does not stop loops from sending their next prompt either, and the Stop button of a workspace ends the AI's work or the git action, never a script: a script is stopped from the Script tab. The exception is a side session while it is set up, integrated or removed, which refuses to run scripts.

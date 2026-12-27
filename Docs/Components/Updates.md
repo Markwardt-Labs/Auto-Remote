@@ -18,7 +18,7 @@ The split exists because a single-file program loads assemblies lazily from its 
 
 A client sends `UpdateServer`; the server compares its version with the newest release itself, stages the download, pauses the AI work and then asks `IServerRestart` to shut it down after a second, so the response gets out first. Once its sessions and listener are closed it applies the update. Where it comes back depends on who started it:
 
-- Under a service manager (systemd sets `INVOCATION_ID`) the server exits with code 75 and relies on the manager restarting it on failure, because the manager would stop a process the server started itself. A unit with `Restart=on-failure` or `Restart=always` works; one without a restart policy leaves the server down.
+- Under a service manager (systemd sets `INVOCATION_ID`) the server exits with code 75 and relies on the manager restarting it on failure, because the manager would stop a process the server started itself. A unit needs `Restart=always` (`on-failure` covers updates, but not a shutdown by a stray signal); one without a restart policy leaves the server down.
 - Otherwise it starts the new executable with the same command line once its own sessions and listener are closed.
 
 Only one update runs at a time. If the update cannot be applied the old version starts again.

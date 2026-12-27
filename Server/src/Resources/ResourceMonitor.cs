@@ -244,7 +244,7 @@ internal sealed class ResourceMonitor(IProcessSource processes, IShellCommandLog
     {
         string? folder = processes.Folder(item.Process.Id);
 
-        if (processes.Arguments(item.Process.Id) is ["/bin/sh", "-c", string command])
+        if (processes.Arguments(item.Process.Id) is [.., "/bin/sh", "-c", string command])
         {
             List<WorkspaceInfo> ran = [.. commands.Find(command).Select(id => placement.Sessions.FirstOrDefault(session => session.Id == id)).OfType<WorkspaceInfo>()];
 
@@ -341,7 +341,8 @@ internal sealed class ResourceMonitor(IProcessSource processes, IShellCommandLog
     {
         List<ProcessUsage> all = [.. usages.OrderByDescending(usage => usage.Memory)];
         // What keeps the processor busy is listed too, however little memory it takes.
-        HashSet<ProcessUsage> heaviest = [.. all.Take(listedProcesses), .. all.Where(usage => usage.Cpu >= busyShare).OrderByDescending(usage => usage.Cpu).Take(listedBusyProcesses)];
+        List<ProcessUsage> listed = [.. all.Where(usage => !Waits(processes.Arguments(usage.Id)))];
+        HashSet<ProcessUsage> heaviest = [.. listed.Take(listedProcesses), .. listed.Where(usage => usage.Cpu >= busyShare).OrderByDescending(usage => usage.Cpu).Take(listedBusyProcesses)];
         return new ResourceUsage
         {
             Memory = all.Sum(usage => usage.Memory),
@@ -350,6 +351,11 @@ internal sealed class ResourceMonitor(IProcessSource processes, IShellCommandLog
             Heaviest = [.. all.Where(heaviest.Contains)],
         };
     }
+
+    // What only waits for a program it keeps apart from the server, a shell of this server or the Perl of Live AI, is counted but says nothing in a list.
+    private bool Waits(IReadOnlyList<string> arguments)
+        => (arguments is [_, "-c", string shell, "sh", ..] && shell == ProcessStartInfoExtensions.Waiting)
+            || (arguments is [string program, "-e", string script, "--", ..] && Path.GetFileName(program) == "perl" && script.Contains("POSIX::setsid", StringComparison.Ordinal));
 
     private sealed record Owner(Guid Session, Guid Workspace, string Name);
 

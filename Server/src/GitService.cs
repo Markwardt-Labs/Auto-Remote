@@ -1028,7 +1028,7 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
             start.Environment["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes";
         }
 
-        using Process process = new() { StartInfo = isolation?.Place(start) ?? start };
+        using Process process = new() { StartInfo = (isolation?.Place(start) ?? start).Apart() };
 
         try
         {

@@ -16,12 +16,14 @@ internal static class Program
         Console.CancelKeyPress += (_, eventArgs) =>
         {
             eventArgs.Cancel = true;
+            Console.WriteLine($"Shutting down: received {(eventArgs.SpecialKey == ConsoleSpecialKey.ControlC ? "SIGINT" : "SIGQUIT")}");
             cancellation.Cancel();
         };
 
         using PosixSignalRegistration terminated = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
         {
             context.Cancel = true;
+            Console.WriteLine("Shutting down: received SIGTERM");
             cancellation.Cancel();
         });
 

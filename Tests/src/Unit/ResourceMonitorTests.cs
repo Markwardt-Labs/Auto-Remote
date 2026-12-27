@@ -95,6 +95,22 @@ public sealed class ResourceMonitorTests
     }
 
     [Fact]
+    public async Task Read_CountsWhatOnlyWaitsForAProgramButDoesNotListIt()
+    {
+        Start(200, server, 30, "/work/orchard", "/usr/bin/perl", "-e", "use POSIX ();\nPOSIX::setsid();", "--", "1", "/usr/bin/claude");
+        Start(201, 200, 300, "/work/orchard", "/usr/bin/claude", "--verbose");
+        Start(202, server, 20, "/work/orchard", "/bin/sh", "-c", "setsid \"$@\"; exit $?", "sh", "/bin/sh", "-c", "make");
+        Start(203, 202, 10, "/work/orchard", "/bin/sh", "-c", "make");
+        Start(204, 203, 5, "/work/orchard", "/usr/bin/perl", "-e", "print 1");
+
+        ResourceReport report = await Read();
+
+        WorkspaceResources found = Assert.Single(report.Workspaces);
+        Assert.Equal((365L, 5), (found.Total.Memory, found.Total.Processes));
+        Assert.Equal([201, 203, 204], found.Total.Heaviest.Select(item => item.Id));
+    }
+
+    [Fact]
     public async Task Read_GivesAProcessInAWorkspaceFolderAndEverythingItStartsToTheWorkspace()
     {
         Start(200, server, 300, "/work/orchard", "/usr/bin/claude", "--verbose");
@@ -169,6 +185,19 @@ public sealed class ResourceMonitorTests
 
         Assert.Equal(160, Assert.Single(report.Workspaces).Total.Memory);
         Assert.Equal(harbor.Id, report.Workspaces[0].Id);
+    }
+
+    [Fact]
+    public async Task Read_KnowsAShellCommandBelowTheShellThatKeepsItApartFromTheServer()
+    {
+        commands.Setup(x => x.Find("make")).Returns([harbor.Id]);
+        Start(200, server, 100, "/work/orchard", "/bin/sh", "-c", "setsid \"$@\"; exit $?", "sh", "/bin/sh", "-c", "make");
+        Start(201, 200, 60, "/work/orchard", "/bin/sh", "-c", "make");
+
+        ResourceReport report = await Read();
+
+        Assert.Equal(harbor.Id, Assert.Single(report.Workspaces).Id);
+        Assert.Equal(160, report.Workspaces[0].Total.Memory);
     }
 
     [Fact]

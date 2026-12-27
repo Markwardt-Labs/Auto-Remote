@@ -1,4 +1,4 @@
-namespace Markwardt.AutoRemote;
+namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
 /// Reads and sets the model, version and effort of a session as Auto Remote names them.
