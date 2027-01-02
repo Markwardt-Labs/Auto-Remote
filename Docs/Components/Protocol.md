@@ -77,6 +77,7 @@ Every message is one line of JSON. Property names are camelCase, enums are strin
 | `text` | string | `CreateSideSession` (optional first task), `Speculate` (the question), `Prompt`, `GitCommit`, `SaveInput`, `QueueInput`, `SendScriptInput`, `SearchFiles`, `RenderDiagram`, `GitSquash`, `GitRebase`, `GitMerge` | The prompt text, the commit message (of the squashed commit for the last three, optional for `GitRebase` and `GitMerge`), the input to store, the line written to a script, the text to search for or the Mermaid source. |
 | `deleteFolder` | bool | no | `DeleteWorkspace` only; defaults to `true` when omitted. |
 | `showWork` | bool | `SetShowWork` | Whether the chat of the workspace shows the AI's work (required for that command). |
+| `planning` | bool | `SetPlanning` | Whether what is written in the chat of the workspace is planned rather than done (required for that command). |
 | `ignoreLimit` | bool | no | `Prompt` only: the user confirmed that the work starts although a usage window is at or past the maximum; the workspace then ignores the maximum until the work is done. |
 | `knownVersion` | string | no | `ReadFile`: the `version` of the image the client has of the file, whose bytes are then left out of the answer while they are the same. |
 | `showHidden` | bool | no | `ListFiles` and `SearchFiles`; includes the entries a `.filehide` file hides. |
@@ -97,7 +98,7 @@ Exactly one payload property is set on success (commands whose response column b
 | `id` | number | Always; the request's `id`. |
 | `error` | string | Failure only. |
 | `catalog` | catalog | `ListWorkspaces` |
-| `workspace` | workspace | `CreateWorkspace`, `CloneWorkspace`, `RenameWorkspace`, `MoveWorkspace`, `MoveWorkspaceToFolder`, `SetShowWork`, `SetTracking`, `SetLinkName`, `MakeIsolated`, `CreateSideSession`, `RenameSideSession` |
+| `workspace` | workspace | `CreateWorkspace`, `CloneWorkspace`, `RenameWorkspace`, `MoveWorkspace`, `MoveWorkspaceToFolder`, `SetShowWork`, `SetPlanning`, `SetTracking`, `SetLinkName`, `MakeIsolated`, `CreateSideSession`, `RenameSideSession` |
 | `group` | group | `CreateGroup`, `RenameGroup`, `MoveGroup` |
 | `listing` | listing | `ListFolders`, `CreateFolder` |
 | `history` | history | `GetHistory` |
@@ -208,6 +209,7 @@ A side session is a workspace to every command that takes a `workspaceId`, with 
 | `SetAutoCommit` | `workspaceId`, `enabled` | none | Turns the commit of the work under way on or off, loop runs included; every client gets `AutoCommitChanged`. Turning it on is refused unless the AI works, its work is paused at the usage limit, or work waits to be done again; once the commit is under way, turning it off is refused (turning it on changes nothing), since only stopping the workspace ends it. |
 | `SaveInput` | `workspaceId`, `text`, optional `autoCommit`, `parts`, `loop`, `inputId` | `savedInputs` | Stores the text exactly as it is, with what was chosen, as the newest draft, or with `inputId` in place of a stored input, which then is a draft (a loop whose next run it was is cancelled); beyond 200 entries the oldest drafts are dropped, never a queued one or the one just stored. Refused for an empty text, one longer than 100000 characters, or when the input to replace is gone. Every client gets a `SavedInputsChanged` event. |
 | `SetShowWork` | `workspaceId`, `showWork` | `workspace` | Sets whether the chat of the workspace shows the AI's work, for every client: the server keeps it with the workspace (it starts as the `showWork` of `newWorkspaces`) and sends a `ShowWorkChanged` event when it changed. Nothing happens when it already is so. |
+| `SetPlanning` | `workspaceId`, `planning` | `workspace` | Sets whether what is written in the chat of the workspace is planned rather than done, for every client: the server keeps it with the workspace (a side session starts with that of its main workspace) and sends a `PlanningChanged` event when it changed. The server does not read it: clients mark the prompts they send. |
 | `GetErrors` | `workspaceId` | `errors` | The errors the AI of the workspace ended with in the last 30 days, the newest first. Entries older than that are removed by the server, when it starts, every 12 hours and whenever the list is read or an error is added. Only the errors of the workspace named are listed. |
 | `GetIsolation` | optional `workspaceId` | `isolation` | Whether the server can isolate (`available`, else a `notice` saying what is missing), and for the workspace `isIsolated` and its `snapshots`. |
 | `GetIsolationSetup` | none | `isolationSetup` | Checks the server's computer for isolated workspaces: `isSupported`, `isReady`, the distribution `family` and the `checks`, each met or not with a `detail`. |
@@ -272,6 +274,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `service` | string | The provider the workspace's prompts run on, chosen when the workspace is created and never changed; `ClaudeCode`, `Codex`, `Copilot` or `Local`. |
 | `account` | string, optional | The account of the provider it works with, fixed when it is created; omitted for the sign-in of the server's computer. |
 | `showWork` | bool | Whether the chat of the workspace shows the AI's work (see `SetShowWork`). |
+| `isPlanning` | bool | Whether what is written in its chat is planned rather than done (see `SetPlanning`). |
 | `isSandboxed` | bool | Whether its AI is sandboxed; omitted when it is not. |
 | `isIsolated` | bool | Whether it runs in a virtual machine of its own. |
 | `isTracked` | bool | Whether its git side is on (`SetTracking`); `true` when omitted. |
@@ -340,6 +343,7 @@ Nested objects are shown after the table of the object that contains them. Optio
 | `autoCommit` | string, optional | `Off` (also when omitted), `On` while the changes are to be committed once the work is over, or `Committing` while they are being committed. |
 | `limitPause` | limit pause, optional | The automatic pause the workspace is in because of a usage window; omitted when it is in none. A client takes it from here when it opens the workspace, reconnects or reads the history again, and follows it with `LimitPauseChanged` events. |
 | `showWork` | bool | `true` when the workspace shows the AI's work: then `messages` include the work messages (`isWork`) and the chunks count them; otherwise they leave them out and the chunks count only what was said. Also the way a client learns the state, after it opens the workspace, reconnects or reads the history again on `ShowWorkChanged` or `MessageDelta`. |
+| `isPlanning` | bool | Whether the workspace plans what is written in its chat (see `SetPlanning`). |
 
 **limit pause** (`limitPause` of the history and of `LimitPauseChanged`)
 
@@ -750,7 +754,7 @@ The server pushes events to every authenticated connection, as responses with `i
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `kind` | string | `MessageAdded`, `WorkingChanged`, `FilesChanged`, `GitChanged`, `Failed`, `ScriptChanged`, `ScriptOutput`, `ScriptRemoved`, `StateChanged`, `WorkspacesChanged`, `LoopChanged`, `SavedInputsChanged`, `ErrorsChanged`, `ShowWorkChanged`, `LimitPauseChanged`, `MessageDelta`, `QueueChanged`, `AutoCommitChanged`, `AgendaChanged`, `ActivityChanged` or `FinishedChanged`. |
+| `kind` | string | `MessageAdded`, `WorkingChanged`, `FilesChanged`, `GitChanged`, `Failed`, `ScriptChanged`, `ScriptOutput`, `ScriptRemoved`, `StateChanged`, `WorkspacesChanged`, `LoopChanged`, `SavedInputsChanged`, `ErrorsChanged`, `ShowWorkChanged`, `LimitPauseChanged`, `MessageDelta`, `QueueChanged`, `AutoCommitChanged`, `AgendaChanged`, `ActivityChanged`, `FinishedChanged` or `PlanningChanged`. |
 | `workspaceId` | GUID | The workspace concerned; the empty GUID for `WorkspacesChanged`, which is about all of them. |
 | `message` | message | `MessageAdded`: the message, from the user or the AI. |
 | `working` | bool | `WorkingChanged`: whether the AI is working now, which it also is while its work waits for the local AI. |
@@ -764,6 +768,7 @@ The server pushes events to every authenticated connection, as responses with `i
 | `activityEntry` | activity entry | `ActivityChanged`: the entry that is new or changed. |
 | `autoCommit` | string | `AutoCommitChanged`: `Off`, `On` or `Committing`. `Committing` is sent before the `WorkingChanged` that says the AI stopped, and the workspace goes from `Working` to `Managing` without being `Ready` in between, so a client counts a committing workspace as git working. |
 | `showWork` | bool | `ShowWorkChanged`: whether the workspace shows the AI's work now; a client reads the history again, which includes or leaves out the work messages. |
+| `planning` | bool | `PlanningChanged`: whether the workspace plans what is written in its chat now. |
 | `errors` | array of error | `ErrorsChanged`: the errors of the workspace now, the newest first; sent right after the `Failed` event of the same workspace, and only for that workspace. |
 | `text` | string | `FilesChanged`: `all` when too much changed to say where, so everything is read again. `ScriptOutput`: what the run wrote since the last event. `LoopChanged`: why a loop ended by itself. `MessageDelta`: the next piece of the message the AI is writing, in order; only sent for a workspace that shows the AI's work, about every 100 milliseconds with what was written meanwhile. The finished message follows as `MessageAdded` (for the reasoning, the message with `isThought`), and a client puts it in the place of the pieces; pieces of a message that never finishes (the AI stopped or failed) are dropped, and nothing of them is stored. |
 | `thought` | bool, optional | `MessageDelta`: `true` when the piece is the reasoning of the AI and not its answer; omitted for the answer. |

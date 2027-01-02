@@ -5171,7 +5171,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (shown, problems, box, above, across);
         });
 
-        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "SavedPromptsButton"];
+        string[] expected = typed.Length > 0 ? ["CancelLoopButton", "AddButton", "PlanButton", "SendButton"] : working ? ["StoredInputsButton", "CancelLoopButton", "AddButton", "PlanButton", "SavedPromptsButton", "Pause", "Stop"] : ["StoredInputsButton", "CancelLoopButton", "AddButton", "PlanButton", "SavedPromptsButton"];
         Assert.Equal(expected, shown);
         Assert.Empty(problems);
         Assert.True(box >= 70, $"The message box is {box} wide.");

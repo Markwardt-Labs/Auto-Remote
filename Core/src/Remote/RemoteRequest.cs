@@ -182,6 +182,11 @@ public sealed record RemoteRequest
     public bool? ShowWork { get; init; }
 
     /// <summary>
+    /// Gets whether the workspace plans what is written in its chat, for <see cref="RemoteCommand.SetPlanning" />.
+    /// </summary>
+    public bool? Planning { get; init; }
+
+    /// <summary>
     /// Gets whether a <see cref="RemoteCommand.Prompt" /> goes ahead although a usage window is at or past the maximum, which the user confirmed; the workspace then ignores the maximum until the work this prompt starts is done.
     /// </summary>
     public bool? IgnoreLimit { get; init; }

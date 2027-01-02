@@ -52,6 +52,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         // What is typed can be queued whatever the workspace is doing, a commit included.
         QueueCommand = new AsyncCommand(_ => QueueTyped(), () => HasContent);
         ToggleAutoCommitCommand = new AsyncCommand(_ => ToggleAutoCommit());
+        TogglePlanningCommand = new AsyncCommand(_ => SetPlanning(!isPlanning), null, false);
+        ImplementPlanCommand = new AsyncCommand(_ => ImplementPlan());
         ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation(null));
         StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)));
         AskDeleteSavedInputCommand = new AsyncCommand(parameter =>
@@ -137,6 +139,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     private bool loadingOlder;
 
     private bool showWork;
+    private bool isPlanning;
+    private bool hasPlan;
+    private int planSearch;
 
     private LimitPause? limitPause;
 
@@ -246,9 +251,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     public string RecordingTime => recording ? $"{(int)(DateTime.UtcNow - recordingStarted).TotalMinutes}:{(DateTime.UtcNow - recordingStarted).Seconds:00}" : "0:00";
 
     /// <summary>
-    /// Gets the tooltip of the voice input button.
+    /// Gets the tooltip of the button that offers attaching and speaking.
     /// </summary>
-    public string DictateTip => sending ? "Sending the recording" : "Voice input";
+    public string AddTip => sending ? "Sending the recording" : CanDictate ? "Attach or Speak" : "Attach";
 
     /// <summary>
     /// Gets the command that starts recording speech and shows the recording screen; it is unavailable while the message box is blocked or a finished recording is still being sent.
@@ -718,6 +723,59 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
             }
         }
     }
+
+    /// <summary>
+    /// Gets a value indicating whether what is written is planned rather than done (<see cref="PlanMode" />). The server keeps it for the workspace and tells every client.
+    /// </summary>
+    public bool IsPlanning
+    {
+        get => isPlanning;
+        private set
+        {
+            if (isPlanning != value)
+            {
+                isPlanning = value;
+                Raise(nameof(IsPlanning));
+                Raise(nameof(PlanningLabel));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets what the switch between planning and doing shows: the mode that is on.
+    /// </summary>
+    public string PlanningLabel => isPlanning ? "Plan" : "Act";
+
+    /// <summary>
+    /// Gets a value indicating whether the workspace has a plan to implement.
+    /// </summary>
+    public bool HasPlan
+    {
+        get => hasPlan;
+        private set
+        {
+            if (hasPlan != value)
+            {
+                hasPlan = value;
+                Raise(nameof(HasPlan));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether implementing the plan is already queued.
+    /// </summary>
+    public bool IsImplementQueued => SavedInputs.Any(entry => entry.IsQueued && PlanMode.IsImplement(entry.Text));
+
+    /// <summary>
+    /// Gets the command that switches between planning and doing.
+    /// </summary>
+    public ICommand TogglePlanningCommand { get; }
+
+    /// <summary>
+    /// Gets the command that has the AI implement the plan.
+    /// </summary>
+    public AsyncCommand ImplementPlanCommand { get; }
 
     /// <inheritdoc />
     public int MaxAttachment { get; } = 20 * 1024 * 1024;
@@ -1218,6 +1276,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
             ShowWorkState(history.AutoCommit, history.Working);
             LimitPause = history.LimitPause;
+            IsPlanning = history.IsPlanning;
+            _ = FindPlan();
 
             if (showWork != history.ShowWork)
             {
@@ -1317,6 +1377,13 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
                 Stream(piece, remoteEvent.Thought == true);
                 OutputArrived?.Invoke();
                 break;
+            case RemoteEventKind.PlanningChanged:
+                IsPlanning = remoteEvent.Planning == true;
+                break;
+            case RemoteEventKind.FilesChanged when remoteEvent.Path is { Length: 0 }:
+            case RemoteEventKind.GitChanged:
+                _ = FindPlan();
+                break;
             case RemoteEventKind.ShowWorkChanged:
                 _ = Reload();
                 break;
@@ -1326,6 +1393,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
                 if (!IsAiWorking)
                 {
                     Unstream();
+                    _ = FindPlan();
                 }
 
                 break;
@@ -1492,6 +1560,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
         Raise(nameof(QueuedCount));
         Raise(nameof(HasQueuedInputs));
+        Raise(nameof(IsImplementQueued));
         Raise(nameof(StoredInputsTip));
     }
 
@@ -1557,7 +1626,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         sending = isSending;
         Raise(nameof(IsRecording));
         Raise(nameof(RecordingTime));
-        Raise(nameof(DictateTip));
+        Raise(nameof(AddTip));
         DictateCommand.Refresh();
         CompleteDictationCommand.Refresh();
         CancelDictationCommand.Refresh();
@@ -1718,7 +1787,12 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     /// Queues what is typed and attached, to be committed after its work.
     /// </summary>
     /// <returns>A task that completes once it is queued, or has come back to the message box with the failure shown.</returns>
-    public Task QueueTyped() => StoreTyped(true, text => new InputOptions { Text = text });
+    public Task QueueTyped()
+    {
+        // What is only planned changes nothing worth committing by itself: it goes in with its implementation.
+        bool planning = isPlanning;
+        return StoreTyped(true, text => new InputOptions { Text = PlanMode.Mark(text, planning), AutoCommit = !planning });
+    }
 
     /// <summary>
     /// Stores what is typed and attached, in the queue or as a draft.
@@ -1823,6 +1897,52 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     /// <returns>A task that completes once the server has it, or it has come back to the message box with the failure shown.</returns>
     public Task SendTyped(bool commit, Func<string, string>? compose = null) => Send(commit, compose);
 
+    // Doing it switches to acting, so that what is said next is done as well.
+    private async Task ImplementPlan()
+    {
+        await SetPlanning(false);
+        await Deliver(PlanMode.Implement, [], null, false);
+    }
+
+    /// <summary>
+    /// Switches between planning and doing.
+    /// </summary>
+    /// <param name="planning">Whether what is written is to be planned.</param>
+    /// <returns>A task that completes once the server has it, or the failure is shown and it is switched back.</returns>
+    public async Task SetPlanning(bool planning)
+    {
+        if (isPlanning == planning)
+        {
+            return;
+        }
+
+        IsPlanning = planning;
+
+        if (!await Attempt(() => connection.SetPlanning(workspaceId, planning, CancellationToken.None)))
+        {
+            IsPlanning = !planning;
+        }
+    }
+
+    // Whether there is a plan is asked of the files, which also a person or a git action changes. It is not worth an error.
+    private async Task FindPlan()
+    {
+        int mine = ++planSearch;
+
+        try
+        {
+            WorkspaceFiles root = await connection.ListFiles(workspaceId, string.Empty, false, CancellationToken.None);
+
+            if (mine == planSearch)
+            {
+                HasPlan = root?.Entries.Any(entry => !entry.IsFolder && entry.Name == PlanMode.FileName) == true;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or SocketException or RemoteException or UnauthorizedAccessException or InvalidDataException or ObjectDisposedException)
+        {
+        }
+    }
+
     // The list is left to what the server tells, since it may send a queued input meanwhile.
     private async Task MoveQueued(object? parameter, int offset)
     {
@@ -1839,7 +1959,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         Input = string.Empty;
         Attachments.Clear();
 
-        if (!await Deliver(compose?.Invoke(text) ?? text, sending, text, commit))
+        // What is composed was marked by whoever composes it.
+        if (!await Deliver(compose?.Invoke(text) ?? PlanMode.Mark(text, isPlanning), sending, text, commit))
         {
             PutBack(text, sending);
         }

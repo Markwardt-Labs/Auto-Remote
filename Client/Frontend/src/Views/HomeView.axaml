@@ -483,6 +483,8 @@
                   <TextBlock Name="AutoCommitLabel" Text="{Binding AutoCommitText}" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
               </local:TouchButton>
+              <local:TouchButton Name="ImplementPlanButton" Classes="action" Content="Implement Plan" Command="{Binding ImplementPlanCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.OpenImplementCommand}" Padding="8,4" FontSize="12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowImplementPlanButton, FallbackValue=False}" />
               <TextBlock Text="{Binding Notice}" IsVisible="{Binding HasNotice}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
               <Border Background="{DynamicResource Elevated}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="4" Padding="10,6" Margin="0"
                     IsVisible="{Binding $parent[local:HomeView].DataContext.Active.Git.IsWorking, FallbackValue=False}">
@@ -513,14 +515,6 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             <local:AdaptiveRow Name="ChatInputRow" Grid.Row="2" MinFillWidth="70">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-                <local:TouchButton Classes="icon" ToolTip.Tip="Attach files" Click="OnAttachClick" VerticalAlignment="Center">
-                  <Path Classes="lineIcon" Data="{StaticResource AttachIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                </local:TouchButton>
-                <local:TouchButton Classes="icon" Classes.recording="{Binding IsRecording}" ToolTip.Tip="{Binding DictateTip}" Command="{Binding DictateCommand}" IsVisible="{Binding CanDictate}" VerticalAlignment="Center">
-                  <Path Classes="lineIcon" Data="{StaticResource MicIconGeometry}" MaxWidth="14" MaxHeight="14" />
-                </local:TouchButton>
-              </StackPanel>
               <TextBox Name="ChatInput" Classes="bare spacedLines" Text="{Binding Input}" PlaceholderText="{Binding Placeholder}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140" />
               <WrapPanel Name="ChatButtons" Classes="messageButtons" Margin="4,0,-2,0" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <local:TouchButton Name="StoredInputsButton" Classes="action" Command="{Binding ToggleStoredInputsCommand}" ToolTip.Tip="{Binding StoredInputsTip}" ToolTip.Placement="Top"
@@ -540,6 +534,20 @@
                         VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                   <Path Classes="lineIcon" Data="{StaticResource LoopCancelIconGeometry}" MaxWidth="14" MaxHeight="14" />
                 </local:TouchButton>
+                <local:TouchButton Name="AddButton" Classes="action" ToolTip.Tip="{Binding AddTip}" ToolTip.Placement="Top"
+                        Width="34" Height="34" CornerRadius="4" Padding="0"
+                        VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                  <Path Classes="lineIcon" Data="{StaticResource AddIconGeometry}" MaxWidth="14" MaxHeight="14" />
+                  <Button.Flyout>
+                    <MenuFlyout Placement="TopEdgeAlignedRight">
+                      <MenuItem Header="Attach" Click="OnAttachClick" />
+                      <MenuItem Header="Speak" Command="{Binding DictateCommand}" IsVisible="{Binding CanDictate}" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </local:TouchButton>
+                <local:TouchButton Name="PlanButton" Classes="action" Classes.toggled="{Binding IsPlanning}" Content="{Binding PlanningLabel}" Command="{Binding TogglePlanningCommand}" ToolTip.Tip="Plan: what you send is worked into PLAN.md. Act: it is done" ToolTip.Placement="Top"
+                        MinWidth="34" Height="34" CornerRadius="4" Padding="7,0" FontSize="12"
+                        VerticalAlignment="Center" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
                 <local:TouchButton Name="SavedPromptsButton" Classes="primary" DataContext="{Binding $parent[local:HomeView].DataContext.Active.PromptPicker}" Command="{Binding LoadCommand}" OptionsCommand="{Binding $parent[local:HomeView].DataContext.Active.PromptCombiner.OpenCommand}" ToolTip.Tip="Saved Prompts. Right-click or hold to combine several" ToolTip.Placement="Top"
                         Width="34" Height="34" CornerRadius="4" Padding="0"
                         IsVisible="{Binding $parent[local:HomeView].DataContext.Active.ShowPromptsButton, FallbackValue=False}"

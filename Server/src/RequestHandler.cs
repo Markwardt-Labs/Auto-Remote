@@ -685,6 +685,9 @@ internal sealed class RequestHandler(IWorkspaceManager workspaces, IFolderBrowse
                 RequireReady(request);
                 await Commit(request, cancellation);
                 return new RemoteResponse { Id = 0 };
+            case RemoteCommand.SetPlanning:
+                return new RemoteResponse { Id = 0, Workspace = await workspaces.SetPlanning(RequireWorkspace(request), request.Planning ?? throw new RequestException("The request needs Planning."), cancellation) };
+
             case RemoteCommand.SetShowWork:
                 return new RemoteResponse { Id = 0, Workspace = await workspaces.SetShowWork(RequireWorkspace(request), request.ShowWork ?? throw new RequestException("The request needs ShowWork."), cancellation) };
             case RemoteCommand.RenderDiagram:

@@ -557,6 +557,15 @@ internal interface IServerConnection : IAsyncDisposable
     Task SetShowWork(Guid id, bool show, CancellationToken cancellation);
 
     /// <summary>
+    /// Sets whether what is written in the chat of a workspace is planned rather than done, for every client of the server.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <param name="planning">Whether it is planned.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <exception cref="RemoteException">The server refused.</exception>
+    Task SetPlanning(Guid id, bool planning, CancellationToken cancellation);
+
+    /// <summary>
     /// Discards every change of a workspace that is not committed.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1476,6 +1485,9 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task SetShowWork(Guid id, bool show, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.SetShowWork, WorkspaceId = id, ShowWork = show }, cancellation);
+
+    /// <inheritdoc />
+    public async Task SetPlanning(Guid id, bool planning, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.SetPlanning, WorkspaceId = id, Planning = planning }, cancellation);
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedInput>> SaveInput(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SaveInput, WorkspaceId = id, InputId = replaced, Text = input.Text, AutoCommit = input.AutoCommit, Parts = input.Parts, Loop = input.Repeat }, cancellation)).SavedInputs ?? throw Malformed();

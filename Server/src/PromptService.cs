@@ -412,7 +412,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     // The AI of a side session knows what main's knew before it was made, which is not part of its chat.
                     if (workspace.Side is not null || live.Session is null && workspace.SessionId is null)
                     {
-                        return new ChatHistory { Messages = [], Working = live.Working, ShowWork = workspace.ShowWork };
+                        return new ChatHistory { Messages = [], Working = live.Working, ShowWork = workspace.ShowWork, IsPlanning = workspace.IsPlanning };
                     }
 
                     IPromptSession session = await Session(id, workspace, live, cancellation);
@@ -440,7 +440,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             start--;
         }
 
-        return new ChatHistory { Messages = [.. shown.Skip(start).Take(end - start)], Older = start > 0 ? start.ToString(CultureInfo.InvariantCulture) : null, Working = live.Working, ShowWork = workspace.ShowWork };
+        return new ChatHistory { Messages = [.. shown.Skip(start).Take(end - start)], Older = start > 0 ? start.ToString(CultureInfo.InvariantCulture) : null, Working = live.Working, ShowWork = workspace.ShowWork, IsPlanning = workspace.IsPlanning };
     }
 
     /// <inheritdoc />

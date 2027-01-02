@@ -26,6 +26,11 @@ public sealed record ChatHistory
     public bool ShowWork { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the workspace plans what is written in its chat rather than doing it (<see cref="PlanMode" />).
+    /// </summary>
+    public bool IsPlanning { get; init; }
+
+    /// <summary>
     /// Gets the automatic pause the workspace is in because of a usage window, or <see langword="null" /> when it is in none.
     /// </summary>
     public LimitPause? LimitPause { get; init; }

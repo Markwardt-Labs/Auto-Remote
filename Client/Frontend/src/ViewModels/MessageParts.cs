@@ -6,7 +6,7 @@ namespace Markwardt.AutoRemote.Client;
 internal sealed record MessageParts
 {
     /// <summary>
-    /// Splits a prompt into its text and the trailing <c>Attached file: path</c> lines the clients add for each attachment and the lines that carry what was chosen for running it.
+    /// Splits a prompt into its text and the trailing <c>Attached file: path</c> lines the clients add for each attachment the lines that carry what was chosen for running it and that of plan mode.
     /// </summary>
     /// <param name="text">The stored prompt.</param>
     /// <returns>The parts of the prompt.</returns>
@@ -28,7 +28,7 @@ internal sealed record MessageParts
             lines.RemoveAt(lines.Count - 1);
         }
 
-        return new MessageParts { Body = string.Join('\n', lines).TrimEnd(), Files = files, Run = RunChoice.Of(text) };
+        return new MessageParts { Body = string.Join('\n', lines).TrimEnd(), Files = files, Run = RunChoice.Of(text), IsPlan = PlanMode.Of(text) };
     }
 
     /// <summary>
@@ -45,4 +45,14 @@ internal sealed record MessageParts
     /// Gets the capability and effort chosen for running it.
     /// </summary>
     public required RunChoice Run { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether it was written to be planned rather than done.
+    /// </summary>
+    public required bool IsPlan { get; init; }
+
+    /// <summary>
+    /// Gets what is said beside the message about how it is dealt with, such as "Plan" or the chosen model, or an empty text when nothing is.
+    /// </summary>
+    public string Chip => string.Join(", ", new[] { IsPlan ? "Plan" : string.Empty, Run.Label }.Where(part => part.Length > 0));
 }

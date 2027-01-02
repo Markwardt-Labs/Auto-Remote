@@ -153,12 +153,12 @@ public sealed class ChatDictationTests
 
         Assert.False(chat.IsRecording);
         Assert.False(chat.DictateCommand.CanExecute(null));
-        Assert.Equal("Sending the recording", chat.DictateTip);
+        Assert.Equal("Sending the recording", chat.AddTip);
 
         pending.SetResult([Converting()]);
 
         Assert.True(chat.DictateCommand.CanExecute(null));
-        Assert.Equal("Voice input", chat.DictateTip);
+        Assert.Equal("Attach or Speak", chat.AddTip);
     }
 
     [Fact]

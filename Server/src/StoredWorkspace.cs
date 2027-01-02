@@ -51,6 +51,12 @@ internal sealed record StoredWorkspace
     public bool ShowWork { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether what is written in the chat of the workspace is planned rather than done.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsPlanning { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the AI of the workspace is sandboxed. Off unless set, also for workspaces an older server stored.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

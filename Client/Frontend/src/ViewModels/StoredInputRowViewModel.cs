@@ -29,12 +29,12 @@ internal sealed record StoredInputRowViewModel(SavedInput Input, string Detail =
     public bool HasAttachments => Attachments.Length > 0;
 
     /// <summary>
-    /// Gets the capability and effort chosen for running it, or an empty text when both are left to the workspace.
+    /// Gets what is said about how it is dealt with, plan mode and what was chosen for running it, or an empty text when there is nothing to say.
     /// </summary>
-    public string Run => MessageParts.Parse(Input.Text).Run.Label;
+    public string Run => MessageParts.Parse(Input.Text).Chip;
 
     /// <summary>
-    /// Gets a value indicating whether a capability or effort was chosen for running it.
+    /// Gets a value indicating whether there is something to say about how it is dealt with.
     /// </summary>
     public bool HasRun => Run.Length > 0;
 

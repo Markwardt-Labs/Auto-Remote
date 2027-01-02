@@ -78,6 +78,11 @@ public sealed record WorkspaceInfo
     public bool ShowWork { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether what is written in the chat of the workspace is planned rather than done (<see cref="PlanMode" />); every client of the server shares it.
+    /// </summary>
+    public bool IsPlanning { get; init; }
+
+    /// <summary>
     /// Gets a value indicating whether the AI of the workspace is sandboxed.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

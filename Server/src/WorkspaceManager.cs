@@ -164,6 +164,16 @@ internal interface IWorkspaceManager
     Task<WorkspaceInfo> SetShowWork(Guid id, bool show, CancellationToken cancellation);
 
     /// <summary>
+    /// Sets whether what is written in the chat of a workspace is planned rather than done.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    /// <param name="planning">Whether it is planned.</param>
+    /// <param name="cancellation">A token to cancel the operation.</param>
+    /// <returns>The workspace as it is now.</returns>
+    /// <exception cref="RequestException">No workspace has the identifier.</exception>
+    Task<WorkspaceInfo> SetPlanning(Guid id, bool planning, CancellationToken cancellation);
+
+    /// <summary>
     /// Sets whether the changes of a workspace are tracked with git.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -433,11 +443,11 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 if (stored.Side is { } side)
                 {
                     sides[stored.Id] = side;
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsSandboxed = stored.IsSandboxed, IsTracked = stored.IsTracked, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, Folder = side.Folder, Service = side.Service, SessionId = stored.SessionId, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsPlanning = stored.IsPlanning, IsSandboxed = stored.IsSandboxed, IsTracked = stored.IsTracked, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, LastUpdated = sessions.GetValueOrDefault(stored.SessionId ?? string.Empty)?.LastLoaded });
                 }
                 else if (stored.SessionId is { } sessionId && sessions.TryGetValue(sessionId, out PromptSessionInfo? info) && info.WorkspacePath is { } folder)
                 {
-                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, LinkName = stored.LinkName, Folder = folder, Service = ServiceOf(info.Provider), Account = stored.Account, SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsSandboxed = stored.IsSandboxed, IsTracked = stored.IsTracked, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
+                    workspaces.Add(new WorkspaceInfo { Id = stored.Id, LinkName = stored.LinkName, Folder = folder, Service = ServiceOf(info.Provider), Account = stored.Account, SessionId = sessionId, GroupId = stored.GroupId, LastUpdated = info.LastLoaded, SavedPrompts = stored.SavedPrompts ?? [], DisabledPrompts = stored.DisabledPrompts ?? [], StatusMinutes = stored.StatusMinutes, ShowWork = stored.ShowWork, IsPlanning = stored.IsPlanning, IsSandboxed = stored.IsSandboxed, IsTracked = stored.IsTracked, CommitName = stored.CommitName, CommitEmail = stored.CommitEmail, IsIsolated = stored.Isolation is not null, SessionFiles = stored.SessionFiles, SessionSetupScript = stored.SessionSetupScript });
 
                     if (stored.Isolation is { } isolated)
                     {
@@ -692,6 +702,24 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     }
 
     /// <inheritdoc />
+    public async Task<WorkspaceInfo> SetPlanning(Guid id, bool planning, CancellationToken cancellation)
+    {
+        using (await Lock(cancellation))
+        {
+            WorkspaceInfo workspace = Find(id);
+
+            if (workspace.IsPlanning == planning)
+            {
+                return Present(workspace);
+            }
+
+            WorkspaceInfo updated = await Replace(workspace with { IsPlanning = planning }, cancellation, false);
+            events.Publish(new RemoteEvent { Kind = RemoteEventKind.PlanningChanged, WorkspaceId = id, Planning = planning });
+            return updated;
+        }
+    }
+
+    /// <inheritdoc />
     public async Task<WorkspaceInfo> SetIsolated(Guid id, IsolatedWorkspace isolated, CancellationToken cancellation)
     {
         using (await Lock(cancellation))
@@ -838,7 +866,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
                 throw new RequestException("A side session cannot have side sessions of its own.");
             }
 
-            WorkspaceInfo created = new() { Id = id, Folder = side.Folder, Service = side.Service, Account = parent.Account, LastUpdated = DateTimeOffset.UtcNow, ShowWork = parent.ShowWork, IsSandboxed = parent.IsSandboxed, IsIsolated = parent.IsIsolated, IsTracked = parent.IsTracked, SavedPrompts = parent.SavedPrompts, DisabledPrompts = parent.DisabledPrompts, StatusMinutes = parent.StatusMinutes };
+            WorkspaceInfo created = new() { Id = id, Folder = side.Folder, Service = side.Service, Account = parent.Account, LastUpdated = DateTimeOffset.UtcNow, ShowWork = parent.ShowWork, IsPlanning = parent.IsPlanning, IsSandboxed = parent.IsSandboxed, IsIsolated = parent.IsIsolated, IsTracked = parent.IsTracked, SavedPrompts = parent.SavedPrompts, DisabledPrompts = parent.DisabledPrompts, StatusMinutes = parent.StatusMinutes };
             sides[id] = side;
             workspaces.Add(created);
             Order();
@@ -1198,7 +1226,7 @@ internal sealed class WorkspaceManager(IWorkspaceStore store, IFolderBrowser fol
     private async Task Save(CancellationToken cancellation, bool announce = true)
     {
         ReadOwners();
-        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), LinkName = workspace.LinkName, SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsSandboxed = workspace.IsSandboxed, IsTracked = workspace.IsTracked, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, OwnRun = ownRuns.GetValueOrDefault(workspace.Id), LastRun = lastRuns.GetValueOrDefault(workspace.Id), Account = workspace.Account, Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
+        await store.Save(new StoredCatalog { Groups = [.. groups], Workspaces = [.. workspaces.Select(workspace => new StoredWorkspace { Side = sides.GetValueOrDefault(workspace.Id), LinkName = workspace.LinkName, SessionFiles = workspace.SessionFiles, SessionSetupScript = workspace.SessionSetupScript, Id = workspace.Id, SessionId = workspace.SessionId, GroupId = workspace.GroupId, SavedPrompts = workspace.SavedPrompts.Count > 0 ? workspace.SavedPrompts : null, DisabledPrompts = workspace.DisabledPrompts.Count > 0 ? workspace.DisabledPrompts : null, StatusMinutes = workspace.StatusMinutes, ShowWork = workspace.ShowWork, IsPlanning = workspace.IsPlanning, IsSandboxed = workspace.IsSandboxed, IsTracked = workspace.IsTracked, CommitName = workspace.CommitName, CommitEmail = workspace.CommitEmail, OwnRun = ownRuns.GetValueOrDefault(workspace.Id), LastRun = lastRuns.GetValueOrDefault(workspace.Id), Account = workspace.Account, Isolation = isolations.GetValueOrDefault(workspace.Id), Adopt = adopting.Contains(workspace.Id) }), .. unresolved] }, cancellation);
 
         if (announce)
         {

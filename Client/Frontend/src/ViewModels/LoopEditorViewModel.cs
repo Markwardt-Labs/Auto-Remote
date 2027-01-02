@@ -73,6 +73,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
 
     // The lines that carry what was chosen for running the prompt, which editing it leaves as they are.
     private string run = string.Empty;
+    private bool planned;
 
     private LoopCommit commits;
 
@@ -195,6 +196,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
         editor.IsOpen = false;
         (string body, string files) = PromptPart.Split(loop.Settings.Prompt);
         run = RunChoice.Of(loop.Settings.Prompt).Lines;
+        planned = PlanMode.Of(loop.Settings.Prompt);
         Files.Clear();
 
         foreach (AttachedFile file in MessageParts.Parse(files).Files)
@@ -293,7 +295,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
 
         try
         {
-            string prompt = PromptPart.Attach(PromptPart.Attach(PromptPart.Join(parts).Trim(), run), string.Join('\n', Files.Select(file => $"Attached file: {file.ServerPath}")));
+            string prompt = PlanMode.Mark(PromptPart.Attach(PromptPart.Attach(PromptPart.Join(parts).Trim(), run), string.Join('\n', Files.Select(file => $"Attached file: {file.ServerPath}"))), planned);
             settings = Loop.Build(DateTimeOffset.Now, prompt) with { Parts = PromptPart.Kept(prompt, parts) };
         }
         catch (InvalidOperationException exception)

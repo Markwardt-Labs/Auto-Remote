@@ -20,7 +20,7 @@ public sealed record PromptPart
     public static string Join(IEnumerable<PromptPart> parts) => string.Join("\n\n", parts.Select(part => part.Text).Where(text => text.Length > 0));
 
     /// <summary>
-    /// Splits a prompt into its text and the lines at its end that go along with it: those that name attached files and those that carry a <see cref="RunChoice" />.
+    /// Splits a prompt into its text and the lines at its end that go along with it: those that name attached files, those that carry a <see cref="RunChoice" /> and that of <see cref="PlanMode" />.
     /// </summary>
     /// <param name="prompt">The prompt.</param>
     /// <returns>The text, and the lines.</returns>

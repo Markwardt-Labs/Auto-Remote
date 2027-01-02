@@ -423,12 +423,6 @@
     <Style Selector="Button.icon:disabled Path.lineIcon">
       <Setter Property="Opacity" Value="0.4" />
     </Style>
-    <Style Selector="Button.icon.recording Path.lineIcon">
-      <Setter Property="Stroke" Value="{DynamicResource Danger}" />
-    </Style>
-    <Style Selector="Button.icon.recording /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Selection}" />
-    </Style>
     <!-- A row of a section above the workspace list looks like the working row of the same workspace in the list. -->
     <Style Selector="Button.topRow">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -651,6 +645,7 @@
       <Geometry x:Key="ScriptFileIconGeometry">M4,1 L10,1 L13,4 L13,15 L4,15 Z M10,1 L10,4 L13,4 M6.5,7.5 L6.5,11.5 L10,9.5 Z</Geometry>
       <Geometry x:Key="TaskFileIconGeometry">M4,1 L10,1 L13,4 L13,15 L4,15 Z M10,1 L10,4 L13,4 M6,6 L6,8.5 L8.5,7.25 Z M6,9.5 L6,12 L8.5,10.75 Z</Geometry>
       <Geometry x:Key="OpenExternalIconGeometry">M5,1 L12,1 L12,8 M12,1 L6,7 M9,4 L2,4 L2,12 L10,12 L10,7</Geometry>
+      <Geometry x:Key="AddIconGeometry">M7,1.5 L7,12.5 M1.5,7 L12.5,7</Geometry>
       <Geometry x:Key="AttachIconGeometry">M12,6.5 L6.8,11.7 A2.4,2.4 0 0 1 3.4,8.3 L8.9,2.8 A1.6,1.6 0 0 1 11.2,5.1 L5.8,10.5</Geometry>
       <Geometry x:Key="CopyIconGeometry">M5,1 L12,1 L12,10 L9,10 M2,4 L9,4 L9,13 L2,13 Z</Geometry>
       <Geometry x:Key="WorkIconGeometry">M1.5,3 L6.5,7 L1.5,11 M8,12 L13,12</Geometry>

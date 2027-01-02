@@ -415,6 +415,31 @@ public sealed class WorkspaceManagerTests : IDisposable
     }
 
     [Fact]
+    public async Task SetPlanning_StoresTheModeWithTheWorkspaceTellsEveryClientOnceAndReadsItBackOnTheNextStart()
+    {
+        string session = await Session(At("/work/a"));
+        Guid id = Guid.NewGuid();
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LinkName = "a" }] });
+        List<StoredCatalog> saved = [];
+        store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
+        await manager.Open("workspaces.json", CancellationToken.None);
+
+        WorkspaceInfo planning = await manager.SetPlanning(id, true, CancellationToken.None);
+        WorkspaceInfo again = await manager.SetPlanning(id, true, CancellationToken.None);
+
+        Assert.True(planning.IsPlanning);
+        Assert.Equal(planning, again);
+        Assert.True(Assert.Single(Assert.Single(saved).Workspaces).IsPlanning);
+        events.Verify(x => x.Publish(It.Is<RemoteEvent>(remoteEvent => remoteEvent.Kind == RemoteEventKind.PlanningChanged && remoteEvent.WorkspaceId == id && remoteEvent.Planning == true)), Times.Once);
+
+        WorkspaceManager restarted = new(store.Object, folders.Object, events.Object, host.Object);
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved[^1]);
+        await restarted.Open("workspaces.json", CancellationToken.None);
+
+        Assert.True((await restarted.Get(id, CancellationToken.None)).IsPlanning);
+    }
+
+    [Fact]
     public async Task SetShowWork_RefusesAWorkspaceThatDoesNotExist()
     {
         await manager.Open("workspaces.json", CancellationToken.None);

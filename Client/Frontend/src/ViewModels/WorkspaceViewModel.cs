@@ -58,6 +58,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
         OpenStoredCommand = new AsyncCommand(OpenStored, null, false);
+        OpenImplementCommand = new AsyncCommand(_ => OpenImplement(), null, false);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.HasContent))
@@ -67,6 +68,11 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 Raise(nameof(ShowPromptsButton));
                 Raise(nameof(ShowPauseButton));
                 Raise(nameof(ShowResumeButton));
+            }
+
+            if (args.PropertyName is nameof(ChatViewModel.HasPlan) or nameof(ChatViewModel.IsImplementQueued))
+            {
+                Raise(nameof(ShowImplementPlanButton));
             }
 
             if (args.PropertyName == nameof(ChatViewModel.Agenda))
@@ -339,6 +345,16 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether the button that turns committing the current work on and off shows: the workspace is a git repository, and the AI works, runs of a loop included, or auto commit is still on while the work goes on by other means, such as waiting to be resumed.
     /// </summary>
     public bool ShowAutoCommitButton => Git.IsRepo && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
+
+    /// <summary>
+    /// Gets a value indicating whether the button that has the plan implemented is shown: there is a plan, nothing else is going on and it is not queued already.
+    /// </summary>
+    public bool ShowImplementPlanButton => Chat.HasPlan && State == WorkspaceState.Ready && !Chat.IsImplementQueued;
+
+    /// <summary>
+    /// Gets the command that opens Send Options on implementing the plan.
+    /// </summary>
+    public ICommand OpenImplementCommand { get; }
 
     /// <summary>
     /// Gets a value indicating whether the work of the workspace is not over although it may be ready, since more is to come by itself: the agenda holds work that is not stopped, or a loop runs that is not.
@@ -766,6 +782,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Raise(nameof(ShowHaltButtons));
         Raise(nameof(ShowPauseButton));
         Raise(nameof(ShowResumeButton));
+        Raise(nameof(ShowImplementPlanButton));
         RaiseFollowUps();
         Raise(nameof(LoopNext));
         Raise(nameof(IsWorking));
@@ -780,7 +797,10 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     private Task OpenStored(object? parameter) => parameter is SavedInput { IsReady: true } input ? SendOptions.OpenStored(input) : Task.CompletedTask;
 
     // As the send button does with what is typed: at once where the chat takes it, joining work under way, and otherwise with the choices of Send Options.
-    private Task SubmitSaved(SavedPrompt prompt) => Chat.BlockReason is not null ? OpenSaved(prompt) : Chat.SendPrompt(prompt.Prompt, false);
+    private Task SubmitSaved(SavedPrompt prompt) => Chat.BlockReason is not null ? OpenSaved(prompt) : Chat.SendPrompt(PlanMode.Mark(prompt.Prompt, Chat.IsPlanning), false);
+
+    // What is sent from the panel implements the plan, which is not to be planned again, and switches to acting as the button does.
+    private Task OpenImplement() => SendOptions.Open([new PromptPart { Text = PlanMode.Implement }], used => _ = Chat.SetPlanning(false), null, false);
 
     private Task OpenSaved(SavedPrompt prompt) => SendOptions.Open([PromptPart.From(prompt)]);
 

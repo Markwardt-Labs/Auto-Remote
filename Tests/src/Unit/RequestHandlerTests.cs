@@ -1381,6 +1381,19 @@ public sealed class RequestHandlerTests
     }
 
     [Fact]
+    public async Task Handle_SetPlanning_SetsItForTheWorkspaceItNamesAndNeedsTheChoice()
+    {
+        workspaces.Setup(x => x.SetPlanning(workspace.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { IsPlanning = true });
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.SetPlanning, WorkspaceId = workspace.Id, Planning = true }, owner, CancellationToken.None);
+        RemoteResponse missing = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.SetPlanning, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+
+        Assert.True(response.Workspace!.IsPlanning);
+        Assert.NotNull(missing.Error);
+        workspaces.Verify(x => x.SetPlanning(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task Handle_GetErrors_ListsTheErrorsOfTheWorkspaceItNamesAndOpenStartsTheHistory()
     {
         ErrorEntry entry = new() { Time = DateTimeOffset.UtcNow, Message = "boom" };

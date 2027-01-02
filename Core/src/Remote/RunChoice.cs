@@ -30,11 +30,11 @@ public sealed record RunChoice
     public static RunChoice Default { get; } = new();
 
     /// <summary>
-    /// Checks whether a line is one of those that carry a choice.
+    /// Checks whether a line is one of those that go along with the text of a message and say how it is to be dealt with: a choice, or <see cref="PlanMode" />.
     /// </summary>
     /// <param name="line">The line.</param>
     /// <returns><see langword="true" /> if it is.</returns>
-    public static bool IsLine(string line) => Of(line) != Default;
+    public static bool IsLine(string line) => PlanMode.IsLine(line) || Of(line) != Default;
 
     /// <summary>
     /// Reads the choice from the lines at the end of a message, the later of two for the same thing winning.
@@ -66,7 +66,7 @@ public sealed record RunChoice
             {
                 capability ??= chosenCapability;
             }
-            else if (!line.StartsWith("Attached file: ", StringComparison.Ordinal))
+            else if (!PlanMode.IsLine(line) && !line.StartsWith("Attached file: ", StringComparison.Ordinal))
             {
                 break;
             }

@@ -28,12 +28,12 @@ public static class MessageConverters
     /// <summary>
     /// Gets the converter from a stored prompt to what was chosen for running it.
     /// </summary>
-    public static readonly IValueConverter Run = new FuncValueConverter<string?, string>(text => RunChoice.Of(text ?? string.Empty).Label);
+    public static readonly IValueConverter Run = new FuncValueConverter<string?, string>(text => MessageParts.Parse(text ?? string.Empty).Chip);
 
     /// <summary>
     /// Gets the converter from a stored prompt to whether anything was chosen for running it.
     /// </summary>
-    public static readonly IValueConverter HasRun = new FuncValueConverter<string?, bool>(text => RunChoice.Of(text ?? string.Empty) != RunChoice.Default);
+    public static readonly IValueConverter HasRun = new FuncValueConverter<string?, bool>(text => MessageParts.Parse(text ?? string.Empty).Chip.Length > 0);
 
     /// <summary>
     /// Gets the converter from the time of a message to the short text shown under it, in the local time zone.

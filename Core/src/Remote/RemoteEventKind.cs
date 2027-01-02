@@ -109,5 +109,10 @@ public enum RemoteEventKind
     /// <summary>
     /// A workspace, <see cref="RemoteEvent.WorkspaceId" />, started or stopped counting as finished and not yet opened: it does since <see cref="RemoteEvent.Time" />, or no longer when that is <see langword="null" />.
     /// </summary>
-    FinishedChanged
+    FinishedChanged,
+
+    /// <summary>
+    /// The workspace was set to plan what is written in its chat or to do it, as <see cref="RemoteEvent.Planning" /> says.
+    /// </summary>
+    PlanningChanged
 }

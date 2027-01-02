@@ -106,6 +106,7 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     private readonly ObservableCollection<ChatAttachment> ownFiles = [];
 
     private bool commitsNow;
+    private bool planning;
 
     private bool commitsQueued = true;
 
@@ -535,10 +536,12 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     /// <param name="parts">The parts of the saved or combined prompt it submits, or <see langword="null" /> for what is in the message box.</param>
     /// <param name="sent">Run with the parts once what they make was sent, queued, kept, made a loop or given to a new session, if anything is to be.</param>
     /// <param name="edited">Run with the parts when they were edited, if anything is to be.</param>
+    /// <param name="planned">Whether what is submitted is planned rather than done, or <see langword="null" /> for what the chat is set to.</param>
     /// <returns>A task that completes once what the panel shows and offers is read.</returns>
-    public Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null)
+    public Task Open(IReadOnlyList<PromptPart>? parts = null, Action<IReadOnlyList<PromptPart>>? sent = null, Action<IReadOnlyList<PromptPart>>? edited = null, bool? planned = null)
     {
         Reset(parts ?? [new PromptPart { Text = string.Empty }], parts is null, null, sent, edited);
+        SetPlanned(planned ?? chat.IsPlanning);
         // While paused at the usage limit, what is queued waits for the AI to resume.
         mode = CanSendNow && !chat.HasLimitPause ? SubmitMode.Send : SubmitMode.Queue;
         return Show(Loop.Prepare());
@@ -560,6 +563,8 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         }
 
         mode = input.IsQueued ? SubmitMode.Queue : SubmitMode.Draft;
+        // It stays as it was written, and so does what was chosen about committing it.
+        planning = message.IsPlan;
         repeats = input.Repeat is not null;
         commitsNow = commitsQueued = input.AutoCommit;
         // What was chosen for work that runs once stays chosen under the same name if it is made a loop.
@@ -584,9 +589,17 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
         commitsNow = false;
         commitsQueued = true;
         commitsRuns = LoopCommit.Never;
+        planning = false;
         bringInChoice = null;
         Name = string.Empty;
         Run.Show(RunChoice.Default);
+    }
+
+    // A plan is not committed by itself: it goes in with its implementation.
+    private void SetPlanned(bool value)
+    {
+        planning = value;
+        commitsQueued = !value;
     }
 
     private Task Show(Task loop)
@@ -841,7 +854,10 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     private string WithRun(string text) => PromptPart.Attach(text, JoinsWork ? string.Empty : Run.Choice.Lines);
 
     // The text with the lines that carry what was chosen for running it and name the attached files that are on the server.
-    private string Written(string text) => PromptPart.Attach(WithRun(text), string.Join('\n', Files.Where(file => file.ServerPath is not null).Select(file => $"Attached file: {file.ServerPath}")));
+    private string Written(string text) => Planned(PromptPart.Attach(WithRun(text), string.Join('\n', Files.Where(file => file.ServerPath is not null).Select(file => $"Attached file: {file.ServerPath}"))), planning && !IsSpeculate, Files.Count > 0);
+
+    // The line of plan mode goes only with something to plan, also into work it joins. A question is only answered anyway.
+    private string Planned(string prompt, bool planned, bool hasFiles) => PlanMode.Mark(prompt, planned && (hasFiles || PromptPart.Split(prompt).Body.Length > 0));
 
     // The loop as it is chosen, or null when that is not enough for one, which the panel then says.
     private LoopSettings? Repetition()
@@ -862,7 +878,9 @@ internal sealed class SendOptionsViewModel : ViewModelBase, IAttaching
     {
         IReadOnlyList<PromptPart> parts = chosen;
         string run = WithRun(string.Empty);
-        return typed => PromptPart.Attach(PromptPart.Join(parts.Select(part => part.IsCustom ? part with { Text = typed } : part)), run);
+        bool planned = planning;
+        bool hasFiles = Files.Count > 0;
+        return typed => Planned(PromptPart.Attach(PromptPart.Join(parts.Select(part => part.IsCustom ? part with { Text = typed } : part)), run), planned, hasFiles);
     }
 
     // What to run once what is submitted now was taken, which the panel may be about something else by then.

@@ -61,6 +61,11 @@ public sealed record RemoteEvent
     public bool? ShowWork { get; init; }
 
     /// <summary>
+    /// Gets whether the workspace now plans what is written in its chat, for <see cref="RemoteEventKind.PlanningChanged" />.
+    /// </summary>
+    public bool? Planning { get; init; }
+
+    /// <summary>
     /// Gets the automatic pause the workspace is in, for <see cref="RemoteEventKind.LimitPauseChanged" />; <see langword="null" /> when the pause ended.
     /// </summary>
     public LimitPause? LimitPause { get; init; }

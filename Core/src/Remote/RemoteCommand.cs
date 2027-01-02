@@ -579,5 +579,10 @@ public enum RemoteCommand
     /// <summary>
     /// Sets which linked services, named in <c>names</c>, the workspaces of the account are given, answered in <c>aiEnvironment</c>.
     /// </summary>
-    SetConnectors
+    SetConnectors,
+
+    /// <summary>
+    /// Sets whether what is written in the chat of <see cref="RemoteRequest.WorkspaceId" /> is planned rather than done, <see cref="RemoteRequest.Planning" />, for every client, and announces it with <see cref="RemoteEventKind.PlanningChanged" />.
+    /// </summary>
+    SetPlanning
 }

@@ -748,7 +748,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         Resume(id);
     }
 
-    // The work without what it says about how it is to run.
+    // The work without what it says about how it is to run. Whether it is to be planned is what it asks for, which stays.
     private WorkStep AsSet(WorkStep step)
     {
         if (RunChoice.Of(step.Text) == RunChoice.Default)
@@ -757,7 +757,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
 
         (string body, string lines) = PromptPart.Split(step.Text);
-        return step with { Text = PromptPart.Attach(body, string.Join('\n', lines.Split('\n').Where(line => !RunChoice.IsLine(line.TrimEnd('\r'))))) };
+        return step with { Text = PromptPart.Attach(body, string.Join('\n', lines.Split('\n').Where(line => PlanMode.IsLine(line) || !RunChoice.IsLine(line.TrimEnd('\r'))))) };
     }
 
     private void MarkUser(Guid id, bool resumed, string text)
