@@ -79,9 +79,4 @@ public sealed record SavedInput
     /// </summary>
     [JsonIgnore]
     public bool HasError => Error is not null;
-
-    /// <summary>
-    /// Gets the guest who queued it, or <see langword="null" /> for the owner.
-    /// </summary>
-    public GitPerson? Sender { get; init; }
 }

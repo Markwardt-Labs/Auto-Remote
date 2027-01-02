@@ -61,9 +61,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [InlineData(1000)]
     public async Task EnvironmentView_OffersNoContextSettingsForLocalModelsSinceOllamaIsConfiguredOnTheSystem(int width)
     {
-        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Model = "a" } }, LocalServerNote = "Auto Remote started Ollama." });
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Model = "a" } } });
 
-        (string[] models, string[] words, bool note, bool password, string[] problems) = await fixture.Run(() =>
+        (string[] models, string[] words, bool password, string[] problems) = await fixture.Run(() =>
         {
             EnvironmentViewModel model = new(connection.Object);
             model.Load().GetAwaiter().GetResult();
@@ -77,30 +77,28 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 .. window.GetVisualDescendants().OfType<CheckBox>().Where(box => box.IsEffectivelyVisible).Select(box => box.Content?.ToString() ?? string.Empty),
                 .. window.GetVisualDescendants().OfType<NumericUpDown>().Where(field => field.IsEffectivelyVisible).Select(field => field.PlaceholderText ?? string.Empty)
             ];
-            bool note = window.GetVisualDescendants().OfType<TextBlock>().Any(block => block.IsEffectivelyVisible && block.Text == "Auto Remote started Ollama.");
             bool password = window.GetVisualDescendants().OfType<TextBox>().Any(box => box.PlaceholderText == "Password");
             string[] problems = [.. window.GetVisualDescendants().OfType<ComboBox>().Where(box => box.IsEffectivelyVisible && box.IsEditable && box.Bounds.Width < 150).Select(box => $"{box.Text} is {box.Bounds.Width} wide")];
             window.Close();
-            return (models, words, note, password, problems);
+            return (models, words, password, problems);
         });
 
         Assert.Contains("a", models);
         Assert.DoesNotContain(words, word => word.Contains("context", StringComparison.OrdinalIgnoreCase));
-        Assert.True(note);
         Assert.False(password);
         Assert.Empty(problems);
     }
 
     [Fact]
-    public async Task HomeView_ShowsWorkWaitingForTheLocalAiInTheStatusLineWithAButtonThatCancelsItUntilNothingWaits()
+    public async Task HomeView_ShowsWorkWaitingForTheLocalAiInTheStatusLineUntilNothingWaits()
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Local };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace], Queued = [workspace.Id] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        connection.Setup(x => x.GetQueuedWork(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new QueueStatus { Position = 1, Text = "fix the build", Running = ["web"] });
+        connection.Setup(x => x.GetQueuedWork(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new QueueStatus { Position = 1 });
 
-        (bool shown, bool button, bool marked, bool gone) = await fixture.Run(() =>
+        (bool shown, bool marked, bool gone) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object);
             model.Start(workspace.Id).GetAwaiter().GetResult();
@@ -111,18 +109,16 @@ public sealed class ViewTests(HeadlessFixture fixture)
             window.UpdateLayout();
             Border Banner() => window.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "StatusLine");
             bool shown = Banner().IsEffectivelyVisible && Banner().GetVisualDescendants().OfType<TextBlock>().Any(block => block.Text == "Waiting for Local AI, position 1");
-            bool button = Banner().GetVisualDescendants().OfType<Button>().Any(candidate => candidate.IsEffectivelyVisible && Equals(candidate.Content, "Cancel Waiting Work"));
             bool marked = model.Entries.Any(entry => entry.IsQueued && entry.Detail.StartsWith("Waiting for Local AI", StringComparison.Ordinal));
             connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspace.Id });
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             bool gone = !Banner().IsEffectivelyVisible;
             window.Close();
-            return (shown, button, marked, gone);
+            return (shown, marked, gone);
         });
 
         Assert.True(shown);
-        Assert.True(button);
         Assert.True(marked);
         Assert.True(gone);
     }
@@ -394,8 +390,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
         model.Stop();
         await watching;
 
-        Assert.Equal(["Connect to Local Server", "Connect", "Cancel"], withLocal);
-        Assert.Equal(["Connect", "Cancel"], without);
+        Assert.Equal(["Connect to Local Server", "Connect"], withLocal);
+        Assert.Equal(["Connect"], without);
     }
 
     private string[] ConnectButtons(ConnectViewModel model)
@@ -409,75 +405,29 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task OfflineView_ShowsTheSidebarWithTheServerDropdownOrAnEmptyTitleAndTheButtonsThatApply()
+    public async Task OfflineView_OffersToRetryUnlessItIsConnectingAndToChangeTheServer()
     {
-        (string[] none, string[] failed, string[] connecting) = await fixture.Run(() =>
+        (string[] failed, string[] connecting) = await fixture.Run(() =>
         {
-            ServerSwitcherViewModel switcher = new();
-            string[] Buttons(OfflineViewModel model, bool addServer)
+            string[] Buttons(OfflineViewModel model)
             {
-                if (addServer)
-                {
-                    switcher.Servers.Add(new ServerSession(new SavedServer { Id = Guid.NewGuid(), Name = "Work", Connection = new ConnectionSettings { Host = "work", Port = 1, AccessKey = "k" } }, new ClientServices { Info = new Mock<IAppInfo>().Object, Factory = new Mock<IServerConnection.IFactory>().Object, Store = new Mock<ISettingsStore>().Object }, switcher));
-                }
-
-                OfflineView view = new() { DataContext = model };
-                Window window = new() { Width = 900, Height = 700, Content = view };
+                Window window = new() { Width = 360, Height = 700, Content = new OfflineView { DataContext = model } };
                 window.Show();
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                 string[] buttons = [.. window.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).Select(button => $"{button.Content}")];
-                bool dropdown = window.GetVisualDescendants().OfType<ComboBox>().Any(box => box.IsEffectivelyVisible);
                 window.Close();
-                return [.. buttons, dropdown ? "dropdown" : "no dropdown"];
+                return buttons;
             }
 
-            OfflineViewModel none = new(switcher, false, ClientLayout.Panels);
-            OfflineViewModel failed = new(switcher, true, ClientLayout.Panels);
+            OfflineViewModel failed = new();
             failed.Fail("refused");
-            OfflineViewModel connecting = new(switcher, true, ClientLayout.Panels);
+            OfflineViewModel connecting = new();
             connecting.Begin();
-            return (Buttons(none, false), Buttons(failed, true), Buttons(connecting, false));
+            return (Buttons(failed), Buttons(connecting));
         });
 
-        Assert.Equal(["Add Server", "no dropdown"], none);
-        Assert.Equal(["Retry", "Edit Server", "Add Server", "dropdown"], failed);
-        Assert.Equal(["Edit Server", "Add Server", "dropdown"], connecting);
-    }
-
-    [Fact]
-    public async Task HomeView_ListsTheServersInTheDrawerDropdownInPlaceOfTheTitle()
-    {
-        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
-
-        (bool titleWithout, bool dropdownWith, string[] items) = await fixture.Run(() =>
-        {
-            ServerSwitcherViewModel switcher = new();
-            ClientServices services = new() { Info = new Mock<IAppInfo>().Object, Factory = new Mock<IServerConnection.IFactory>().Object, Store = new Mock<ISettingsStore>().Object };
-            switcher.Servers.Add(new ServerSession(new SavedServer { Id = Guid.NewGuid(), Name = "Work", Connection = new ConnectionSettings { Host = "w", Port = 1, AccessKey = "k" } }, services, switcher));
-            switcher.Servers.Add(new ServerSession(new SavedServer { Id = Guid.NewGuid(), Name = "Home", Connection = new ConnectionSettings { Host = "h", Port = 2, AccessKey = "k" } }, services, switcher));
-            (bool, bool, string[]) Check(HomeViewModel model)
-            {
-                model.Start(focusFirst: false).GetAwaiter().GetResult();
-                HomeView view = new() { DataContext = model };
-                Window window = new() { Width = 900, Height = 900, Content = view };
-                window.Show();
-                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                bool title = window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == "Workspaces" && text.IsEffectivelyVisible);
-                ComboBox? box = window.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault(candidate => candidate.IsEffectivelyVisible && ReferenceEquals(candidate.ItemsSource, switcher.Servers));
-                string[] items = box is null ? [] : [.. box.Items.OfType<ServerSession>().Select(server => server.Name)];
-                window.Close();
-                return (title, box is not null, items);
-            }
-
-            (bool titleWithout, _, _) = Check(new HomeViewModel(connection.Object));
-            (_, bool dropdownWith, string[] items) = Check(new HomeViewModel(connection.Object) { Switcher = switcher });
-            return (titleWithout, dropdownWith, items);
-        });
-
-        Assert.True(titleWithout);
-        Assert.True(dropdownWith);
-        Assert.Equal(["Work", "Home"], items);
+        Assert.Equal(["Retry", "Change Server"], failed);
+        Assert.Equal(["Change Server"], connecting);
     }
 
     [Fact]
@@ -621,16 +571,16 @@ public sealed class ViewTests(HeadlessFixture fixture)
     [Fact]
     public async Task HomeView_SwitchingWorkspacesWithSettingsOpenChangesNeithersSettings()
     {
-        WorkspaceInfo managed = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, Tracking = TrackingMode.Managed };
-        WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/two", Service = AiService.Codex, Tracking = TrackingMode.None };
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [managed, other] });
+        WorkspaceInfo tracked = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, IsTracked = true };
+        WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/two", Service = AiService.Codex, IsTracked = false };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [tracked, other] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         TaskCompletionSource<WorkspaceSettings> slow = new();
-        connection.Setup(x => x.GetWorkspaceSettings(managed.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
-        connection.Setup(x => x.GetWorkspaceSettings(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.None, Effort = "low", Model = "luna" });
+        connection.Setup(x => x.GetWorkspaceSettings(tracked.Id, It.IsAny<CancellationToken>())).Returns(slow.Task);
+        connection.Setup(x => x.GetWorkspaceSettings(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Service = AiService.Codex, IsTracked = false, Effort = "low", Model = "luna" });
 
-        (bool pending, TrackingMode tracking, string? effort, string merges) = await fixture.Run(() =>
+        (bool pending, bool tracking, string? effort, bool? shown) = await fixture.Run(() =>
         {
             HomeViewModel model = new(connection.Object);
             model.Start(other.Id).GetAwaiter().GetResult();
@@ -640,78 +590,31 @@ public sealed class ViewTests(HeadlessFixture fixture)
             model.Active!.ToggleSettingsCommand.Execute(null);
             Expand(window);
             WorkspaceViewModel first = model.Active;
-            model.Start(managed.Id).GetAwaiter().GetResult();
-            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == managed.Id);
+            model.Start(tracked.Id).GetAwaiter().GetResult();
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == tracked.Id);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             model.Active!.ToggleSettingsCommand.Execute(null);
             Expand(window);
             WorkspaceViewModel second = model.Active;
             model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == other.Id);
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == managed.Id);
+            model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == tracked.Id);
             Expand(window);
-            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, Tracking = TrackingMode.Managed, Effort = "high", Model = "sol" });
+            slow.SetResult(new WorkspaceSettings { Service = AiService.Codex, IsTracked = true, Effort = "high", Model = "sol" });
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
-            foreach (Guid next in new[] { other.Id, managed.Id, other.Id, managed.Id })
+            foreach (Guid next in new[] { other.Id, tracked.Id, other.Id, tracked.Id })
             {
                 model.SelectedEntry = model.Entries.First(entry => entry.Workspace?.Id == next);
                 Expand(window);
             }
 
-            ComboBox box = window.GetVisualDescendants().OfType<ComboBox>().Single(item => item.Name == "AutoMergeBox" && item.IsEffectivelyVisible);
-            string merges = string.Join(' ', box.Items.OfType<Choice<AutoMergeMode>>().Select(choice => choice.Name));
+            bool? shown = window.GetVisualDescendants().OfType<CheckBox>().Single(item => item.Name == "TrackingBox" && item.IsEffectivelyVisible).IsChecked;
             window.Close();
-            return (first.Settings.HasPending || second.Settings.HasPending, second.Settings.SelectedTracking.Value, second.Settings.Run.SelectedEffort?.Value, merges);
+            return (first.Settings.HasPending || second.Settings.HasPending, second.Settings.IsTracked, second.Settings.Run.SelectedEffort?.Value, shown);
         });
 
-        Assert.Equal((false, TrackingMode.Managed, "high", "Off Owner On"), (pending, tracking, effort, merges));
-    }
-
-    [Theory]
-    [InlineData(400, ClientLayout.Tabs)]
-    [InlineData(1200, ClientLayout.Panels)]
-    public async Task HomeView_ShowsTheCyclesOfAManagedWorkspaceAndTheMarksOfAChange(int width, ClientLayout layout)
-    {
-        ChangeCycle cycle = new() { Id = Guid.NewGuid(), Settings = new CycleSettings { Repeat = new LoopSettings { Prompt = "Tidy up whatever the last change left behind in the project" }, MaxWorking = 1 }, Error = "The change could not be started" };
-        WorkspaceInfo managed = new() { Id = Guid.NewGuid(), Folder = "/work/app", Service = AiService.Codex, Tracking = TrackingMode.Managed, Cycles = [cycle] };
-        WorkspaceInfo change = new() { Id = Guid.NewGuid(), Folder = "/sessions/change", Service = AiService.Codex, Tracking = TrackingMode.Managed, Side = new SideSession { ParentId = managed.Id, Name = "change", Title = "Add the first page of the project", AutoComplete = true } };
-        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [managed], Sessions = [change] });
-        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        connection.Setup(x => x.GetUsage(AiService.Codex, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus { Service = AiService.Codex, Windows = [] });
-
-        (string[] problems, bool editor, bool send, bool question, bool marked) = await fixture.Run(() =>
-        {
-            using Screen screen = new(connection.Object, width, layout);
-            List<string> problems = [.. screen.Misplaced(screen.Named<ScrollViewer>("NoChangeScroller")).Select(problem => $"list: {problem}")];
-
-            screen.Named<TouchButton>("CycleEdit").Command!.Execute(screen.Named<TouchButton>("CycleEdit").CommandParameter);
-            screen.Settle();
-            bool editor = screen.Named<Grid>("CycleEditorPanel").IsVisible;
-            problems.AddRange(screen.Misplaced(screen.Named<Grid>("CycleEditorPanel")).Select(problem => $"editor: {problem}"));
-            screen.Model.Active!.Cycles.IsEditing = false;
-
-            screen.Model.Active.Chat.Input = "add a page";
-            screen.Model.Active.OpenSendOptionsCommand.Execute(null);
-            screen.Settle();
-            screen.Model.Active.SendOptions.IsCycle = true;
-            screen.Settle();
-            bool send = Within<NumericUpDown>(screen, "SendOptionsPanel", "CycleMaxWorking").IsEffectivelyVisible;
-            problems.AddRange(screen.Misplaced(screen.Named<Grid>("SendOptionsPanel")).Select(problem => $"send: {problem}"));
-            screen.Model.Active.SendOptions.IsOpen = false;
-            screen.Model.Active.Chat.Input = string.Empty;
-
-            screen.Model.Sessions.ChooseCommand.Execute(screen.Model.Sessions.Entries.Single(entry => entry.Id == change.Id));
-            screen.Settle();
-            bool marked = screen.Named<Avalonia.Controls.Primitives.ToggleButton>("AutoCompleteButton") is { IsEffectivelyVisible: true, IsChecked: true };
-            problems.AddRange(screen.Misplaced(screen.Named<Border>("ChangeTitleBar")).Select(problem => $"change: {problem}"));
-            bool question = screen.Named<StackPanel>("CompleteQuestion").IsVisible;
-            return (problems.ToArray(), editor, send, question, marked);
-        });
-
-        Assert.Equal([], problems);
-        Assert.Equal((true, true, false, true), (editor, send, question, marked));
+        Assert.Equal((false, true, "high", true), (pending, tracking, effort, shown));
     }
 
     [Fact]
@@ -752,8 +655,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (choiceBoxes, toggles, numbers, providerShown, instructionsShown, detailShown, capability);
         });
 
-        Assert.Equal(3, choiceBoxes);
-        Assert.Equal(3, toggles);
+        Assert.Equal(2, choiceBoxes);
+        Assert.Equal(5, toggles);
         Assert.Equal(1, numbers);
         Assert.True(providerShown);
         Assert.True(instructionsShown);
@@ -1272,7 +1175,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task VersionMismatchView_OffersUpdateWhenOneExistsAndAlwaysEditServer()
+    public async Task VersionMismatchView_OffersUpdateWhenOneExistsAndAlwaysChangeServer()
     {
         connection.SetupGet(x => x.ServerVersion).Returns("1.2.0");
         Mock<IAppInfo> info = new();
@@ -1298,8 +1201,8 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (before, after);
         });
 
-        Assert.Equal(["Edit Server"], before);
-        Assert.Equal(["Update", "Edit Server"], after);
+        Assert.Equal(["Change Server"], before);
+        Assert.Equal(["Update", "Change Server"], after);
     }
 
     [Fact]
@@ -1401,8 +1304,55 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (providers, claude, local);
         });
 
-        Assert.Equal(3, providers);
+        Assert.Equal(4, providers);
         Assert.Equal((1, 0), (keyFieldsClaude, keyFieldsLocal));
+    }
+
+    [Theory]
+    [InlineData(390)]
+    [InlineData(1000)]
+    public async Task EnvironmentView_ShowsTheAccountOfAProviderWithItsSignIn(int width)
+    {
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { Accounts = [new ProviderAccount { Service = AiService.Copilot, Id = "work", Name = "Work" }] });
+        connection.Setup(x => x.Provider(RemoteCommand.GetProviderStatus, It.IsAny<AiService>(), It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RemoteCommand _, AiService service, string account, string? _, CancellationToken _) => new ProviderStatus
+            {
+                Service = service,
+                Account = account,
+                IsInstalled = true,
+                IsSignedIn = false,
+                SignIn = new SignInStep { Address = "https://example.com/sign-in", Code = "ABCD-1234", NeedsCode = true, State = SignInState.Waiting }
+            });
+
+        (string[] shown, string? code, int accounts, string[] outside) = await fixture.Run(() =>
+        {
+            EnvironmentViewModel model = new(connection.Object);
+            model.Load().GetAwaiter().GetResult();
+            Window window = new() { Width = width, Height = 2400, Content = new EnvironmentView { DataContext = model } };
+            window.Show();
+            model.Tabs.Selected = "Providers";
+            model.ProviderTabs.Selected = "Copilot";
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            ProviderAccountView view = window.GetVisualDescendants().OfType<ProviderAccountView>().Single(item => item.IsEffectivelyVisible);
+            Control[] controls = [.. view.GetVisualDescendants().OfType<Control>().Where(item => item.IsEffectivelyVisible && item is Avalonia.Controls.Button or ComboBox or TextBox)];
+            string[] shown = [.. controls.Select(item => item.Name).OfType<string>().Where(name => name.Length > 0 && !name.StartsWith("PART_", StringComparison.Ordinal))];
+            string? code = view.GetVisualDescendants().OfType<SelectableTextBlock>().Single(item => item.Name == "SignInCodeText").Text;
+            int accounts = view.GetVisualDescendants().OfType<ComboBox>().Single(item => item.Name == "AccountBox").ItemCount;
+            string[] outside = [.. controls.Where(item => Avalonia.VisualExtensions.TranslatePoint(item, new Avalonia.Point(item.Bounds.Width, 0), window) is { } end && end.X > width + 1).Select(item => item.Name ?? item.GetType().Name)];
+            model.CopilotAccount.Dispose();
+            window.Close();
+            return (shown, code, accounts, outside);
+        });
+
+        Assert.Contains("AccountBox", shown);
+        Assert.Contains("AddAccountButton", shown);
+        Assert.Contains("EnteredCodeBox", shown);
+        Assert.DoesNotContain("SignInButton", shown);
+        Assert.DoesNotContain("InstallButton", shown);
+        Assert.Equal("ABCD-1234", code);
+        Assert.Equal(2, accounts);
+        Assert.Empty(outside);
     }
 
     [Theory]
@@ -1468,9 +1418,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.Equal(1, refreshButtons);
         Assert.Equal(2, refreshWithLocal);
-        Assert.Equal(4, switchesAndDefaults);
+        Assert.Equal(6, switchesAndDefaults);
         Assert.True(defaultsShown);
-        Assert.Equal(5, rowBoxes);
+        Assert.Equal(3, rowBoxes);
         Assert.Equal(1, clearBoxes);
     }
 
@@ -2946,6 +2896,53 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Theory]
+    [InlineData(360, ClientLayout.Tabs)]
+    [InlineData(1200, ClientLayout.Panels)]
+    public async Task HomeView_ListsEachUsageWindowAsABarMarkedAtHowFarThroughItsTimeItIs(int width, ClientLayout layout)
+    {
+        Repository();
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(new UsageStatus
+        {
+            Service = AiService.ClaudeCode,
+            Windows =
+            [
+                new UsagePeriod { Name = "Session", PercentUsed = 40, WindowMinutes = 300, ResetsAt = DateTimeOffset.UtcNow.AddMinutes(75) },
+                new UsagePeriod { Name = "Week", PercentUsed = 95, WindowMinutes = 10080 },
+                new UsagePeriod { Name = "Week (Opus)", PercentUsed = 5, WindowMinutes = 10080, Scope = "Opus", ResetsAt = DateTimeOffset.UtcNow.AddDays(3.5) }
+            ]
+        });
+
+        (string[] fills, int?[] marks, string?[] tips, double[] widths, int revealable, string[] before, string[] after, string[] problems) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, layout);
+            screen.Model.ToggleUsageCommand.Execute(null);
+            screen.Settle();
+            Border card = screen.Named<Border>("UsageCard");
+            UsageBar[] bars = [.. card.GetVisualDescendants().OfType<UsageBar>()];
+            TouchButton[] resets = [.. card.GetVisualDescendants().OfType<TouchButton>().Where(button => button.IsEffectivelyVisible)];
+            string[] Exact() => [.. card.GetVisualDescendants().OfType<TextBlock>().Where(block => block.IsEffectivelyVisible && block.Classes.Contains("usageExact")).Select(block => block.Text!.Split(' ')[0])];
+            string[] before = Exact();
+            // Read first: the tap lists the windows anew, and what is gone has no colors.
+            string[] fills = [.. bars.Select(bar => ((Avalonia.Media.ISolidColorBrush)bar.Fill!).Color.ToString())];
+            int?[] marks = [.. bars.Select(bar => bar.Passed)];
+            string?[] tips = [.. bars.Select(bar => ToolTip.GetTip(bar)?.ToString())];
+            double[] widths = [.. bars.Select(bar => bar.Bounds.Width)];
+            resets[0].Command!.Execute(null);
+            screen.Settle();
+            return (fills, marks, tips, widths, resets.Length, before, Exact(), screen.Misplaced(card));
+        });
+
+        Assert.Equal(["#ff007acc", "#ffc74e39", "#ff007acc"], fills);
+        Assert.Equal([75, null, 50], marks);
+        Assert.Equal("40% used, 75% of time passed|95% used|5% used, 50% of time passed", string.Join('|', tips));
+        Assert.All(widths, bar => Assert.True(bar >= 40));
+        Assert.Equal(2, revealable);
+        Assert.Empty(before);
+        Assert.Equal(["Resets"], after);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task TextBox_AsksThePhonesKeyboardForANewLineKeyOnlyWhenItTakesSeveralLines(bool lines)
@@ -2978,6 +2975,100 @@ public sealed class ViewTests(HeadlessFixture fixture)
         });
 
         Assert.True(multiline);
+    }
+
+    [Theory]
+    [InlineData("ResumeButton", 360, true)]
+    [InlineData("ResumeButton", 1280, false)]
+    [InlineData("ResumeAutomationButton", 360, true)]
+    [InlineData("ResumeAutomationButton", 1280, false)]
+    [InlineData("PauseResumeButton", 360, true)]
+    [InlineData("PauseResumeButton", 1280, false)]
+    [InlineData("QueueResumeButton", 360, true)]
+    [InlineData("QueueResumeButton", 1280, false)]
+    public async Task HomeView_ARightClickOrAHeldFingerOnAnyResumeButtonOffersToGoOnWithAnotherModel(string name, int width, bool touch)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetAgenda(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new Agenda { IsStopped = true, IsPaused = true, Status = "Paused", Items = [new AgendaItem { Kind = AgendaKind.Queued, Id = Guid.NewGuid(), Title = "later" }] });
+        connection.Setup(x => x.GetSavedInputs(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync([Queued("later")]);
+        connection.Setup(x => x.GetHistory(workspace.Id, It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [new ChatMessage { Role = MessageRole.User, Text = "go" }, new ChatMessage { Role = MessageRole.Assistant, Text = "The user paused the work.", IsPause = true }] });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "opus", ModelVersion = "5.5", Effort = "high" });
+        connection.Setup(x => x.ListModels(null, workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode));
+        List<RunChoice?> resumed = [];
+        connection.Setup(x => x.ResumeAutomation(workspace.Id, It.IsAny<RunChoice?>(), It.IsAny<CancellationToken>())).Callback((Guid _, RunChoice? run, CancellationToken _) => resumed.Add(run)).Returns(Task.CompletedTask);
+
+        (bool[] opened, string[] shown, string[] problems, int early, bool closed) = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, width, width < 600 ? ClientLayout.Tabs : ClientLayout.Panels);
+            Window window = screen.Window;
+            ChatViewModel chat = screen.Model.Active!.Chat;
+            Wait(() => chat.PauseNote is not null, 10000);
+            chat.IsStoredInputsOpen = name == "QueueResumeButton";
+            screen.Settle();
+            TouchButton button = window.GetVisualDescendants().OfType<TouchButton>().Single(found => found.Name == name && found.IsEffectivelyVisible);
+
+            if (touch)
+            {
+                button.HoldDelay = TimeSpan.FromMilliseconds(30);
+                Avalonia.Input.Pointer pointer = Finger();
+                Press(button, window, pointer);
+                Wait(() => chat.ResumeOptions.IsOpen, 10000);
+                screen.Settle();
+                Lift(button, window, pointer);
+            }
+            else
+            {
+                RightClick(window, button);
+            }
+
+            Wait(() => chat.ResumeOptions.Run.Models.Count > 1, 10000);
+            screen.Settle();
+            Border card = screen.Named<Border>("ResumeOptionsCard");
+            // Lifting a finger leaves the keyboard with the button it was on.
+            bool[] opened = [chat.ResumeOptions.IsOpen, card.IsEffectivelyVisible, touch || card.IsKeyboardFocusWithin];
+            string[] shown = [.. card.GetVisualDescendants().OfType<ComboBox>().Where(box => box.IsEffectivelyVisible).Select(box => ((Choice<string?>)box.SelectedItem!).Name), .. card.GetVisualDescendants().OfType<Button>().Where(item => item.IsEffectivelyVisible).Select(item => $"{item.Content}")];
+            string[] problems = screen.Misplaced(card);
+            int early = resumed.Count;
+            chat.ResumeOptions.Run.SelectedModel = chat.ResumeOptions.Run.Models.Single(model => model.Name == "Fable");
+            screen.Settle();
+            Click(window, Within<TouchButton>(screen, "ResumeOptionsPanel", "ResumeOptionsConfirm"));
+            Wait(() => resumed.Count > 0, 10000);
+            screen.Settle();
+            return (opened, shown, problems, early, !card.IsEffectivelyVisible);
+        });
+
+        Assert.Equal([true, true, true], opened);
+        Assert.Equal(["Opus", "5.5", "High", "Cancel", "Resume"], shown);
+        Assert.Empty(problems);
+        Assert.Equal((0, true), (early, closed));
+        Assert.Equal([new RunChoice { Model = "fable", Effort = "high" }], resumed);
+    }
+
+    [Theory]
+    [InlineData(Avalonia.Input.Key.Escape, 0)]
+    [InlineData(Avalonia.Input.Key.Enter, 1)]
+    public async Task ResumeOptions_EnterResumesAndEscapeLeavesThem(Avalonia.Input.Key key, int times)
+    {
+        WorkspaceInfo workspace = Repository();
+        connection.Setup(x => x.GetAgenda(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new Agenda { IsStopped = true, IsPaused = true });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "opus", Effort = "high" });
+        connection.Setup(x => x.ListModels(null, workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode));
+
+        bool open = await fixture.Run(() =>
+        {
+            using Screen screen = new(connection.Object, 1280);
+            ResumeOptionsViewModel options = screen.Model.Active!.Chat.ResumeOptions;
+            Wait(() => screen.Model.Active.Chat.IsPaused, 10000);
+            options.OpenCommand.Execute(null);
+            Wait(() => options.ResumeCommand.CanExecute(null), 10000);
+            screen.Settle();
+            screen.Window.KeyPress(key, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.None, null);
+            screen.Settle();
+            return options.IsOpen;
+        });
+
+        Assert.False(open);
+        connection.Verify(x => x.ResumeAutomation(workspace.Id, null, It.IsAny<CancellationToken>()), Times.Exactly(times));
     }
 
     [Theory]
@@ -4021,7 +4112,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         info.SetupGet(x => x.Name).Returns("Auto Remote");
         info.SetupGet(x => x.Version).Returns("1.0.0");
         Mock<ISettingsStore> store = new();
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new ClientSettings());
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync((ConnectionSettings?)null);
         MainViewModel model = new(info.Object, new Mock<IServerConnection.IFactory>().Object, store.Object);
 
         Assert.True(await fixture.Run(() =>
@@ -4038,8 +4129,10 @@ public sealed class ViewTests(HeadlessFixture fixture)
         info.SetupGet(x => x.Name).Returns("Auto Remote");
         info.SetupGet(x => x.Version).Returns("1.0.0");
         Mock<ISettingsStore> store = new();
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new ClientSettings());
-        MainViewModel model = new(info.Object, new Mock<IServerConnection.IFactory>().Object, store.Object);
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new ConnectionSettings { Host = "box", Port = 5, AccessKey = "k" });
+        Mock<IServerConnection.IFactory> factory = new();
+        factory.Setup(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new UnauthorizedAccessException("rejected"));
+        MainViewModel model = new(info.Object, factory.Object, store.Object);
 
         (bool rebuilt, bool sameTexts, bool stillBound) = await fixture.Run(() =>
         {
@@ -4168,7 +4261,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
     }
 
     [Fact]
-    public async Task HomeView_SidebarHasTheGearAtTheTopOnlyFourMatchingTitleCaseButtonsBelowNoAddButtonsAndNoWorkspaceMoveButtons()
+    public async Task HomeView_SidebarHasTheGearAtTheTopOnlyThreeMatchingTitleCaseButtonsBelowNoAddButtonsAndNoWorkspaceMoveButtons()
     {
         WorkspaceGroup group = new() { Id = Guid.NewGuid(), Name = "Work" };
         WorkspaceInfo inGroup = new() { Id = Guid.NewGuid(), Folder = "/work/a", GroupId = group.Id };
@@ -4178,7 +4271,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         (bool gearAtTop, bool gearPlain, string[] bottom, bool bottomAlike, string[] groupButtons, string[] workspaceButtons, bool updateButton, bool cloneButton) = await fixture.Run(() =>
         {
-            HomeViewModel model = new(connection.Object) { Switcher = new ServerSwitcherViewModel() };
+            HomeViewModel model = new(connection.Object);
             model.Start().GetAwaiter().GetResult();
             model.SelectedEntry = model.Entries.First(entry => entry.Group == group);
             model.IsDrawerOpen = true;
@@ -4191,7 +4284,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Avalonia.Point gearAt = Avalonia.VisualExtensions.TranslatePoint(gear, new Avalonia.Point(0, 0), window)!.Value;
             bool gearAtTop = gearAt.Y < 60 && gearAt.X > 200 && gearAt.X < 340;
             bool gearPlain = gear.Classes.Contains("flat") && !gear.Classes.Contains("primary");
-            Button[] bottom = [.. new[] { "New Workspace", "New Group", "Edit Server", "Add Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
+            Button[] bottom = [.. new[] { "New Workspace", "New Group", "Change Server" }.Select(text => buttons.Single(button => button.Content?.ToString() == text))];
             bool bottomAlike = bottom.All(button => button.Classes.SequenceEqual(bottom[0].Classes) && button.HorizontalAlignment == Avalonia.Layout.HorizontalAlignment.Stretch) && !bottom.Any(button => button.Classes.Contains("primary"));
             DrawerEntry groupEntry = model.Entries.First(entry => entry.Group == group);
             ListBoxItem groupRow = window.GetVisualDescendants().OfType<ListBoxItem>().Single(row => ReferenceEquals(row.DataContext, groupEntry));
@@ -4207,7 +4300,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
 
         Assert.True(gearAtTop);
         Assert.True(gearPlain);
-        Assert.Equal(["New Workspace", "New Group", "Edit Server", "Add Server"], bottom);
+        Assert.Equal(["New Workspace", "New Group", "Change Server"], bottom);
         Assert.False(cloneButton);
         Assert.True(bottomAlike);
         Assert.Empty(groupButtons);
@@ -4903,7 +4996,6 @@ public sealed class ViewTests(HeadlessFixture fixture)
             Assert.DoesNotContain("Side sessions", sections);
             Assert.DoesNotContain("Isolation", sections);
             Assert.Contains("Instructions", sections);
-            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), button => button.IsEffectivelyVisible && Equals(button.Content, "Guests"));
 
             model.Active.Chat.Input = "do it";
             model.Active.OpenSendOptionsCommand.Execute(null);
@@ -5095,7 +5187,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
         WorkspaceInfo workspace = Repository();
         SavedInput queued = Queued("a rather long queued input that says in many words what the AI is to do after the work it does now");
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([queued]);
-        connection.Setup(x => x.GetQueuedWork(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new QueueStatus { Position = 2, Text = "x" });
+        connection.Setup(x => x.GetQueuedWork(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new QueueStatus { Position = 2 });
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [], LimitPause = new LimitPause { Window = "5h", PercentUsed = 96, MaxPercent = 95, PausedAt = DateTimeOffset.UtcNow, NextCheckAt = DateTimeOffset.UtcNow } });
 
         (bool hidden, string[] buttons, string[] problems, string text, bool opened, string[] rows, int commitToggles, string[] panelProblems, bool asked) = await fixture.Run(() =>
@@ -5140,7 +5232,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (hidden, buttons, problems, text, opened, rows, toggles, panelProblems, asked);
         });
 
-        Assert.Equal(["Resume", "Skip Failed Work", "Cancel Auto Resume", "Cancel Waiting Work"], buttons);
+        Assert.Equal(["Resume", "Skip Failed Work", "Cancel Auto Resume"], buttons);
         Assert.Empty(problems);
         Assert.StartsWith("Stopped · 3 up next", text);
         Assert.True(opened);
@@ -5852,7 +5944,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
                 Thread.Sleep(20);
             }
 
-            List<string> ofWorkspace = Visit(window, model.SettingsTabs, "General", "Access", "Prompts", "Guests", "Status");
+            List<string> ofWorkspace = Visit(window, model.SettingsTabs, "General", "Access", "Prompts", "Status");
             bool resources = model.Resources.IsExpanded;
             model.SettingsTabs.Selected = "General";
             resources &= !model.Resources.IsExpanded;
@@ -5871,7 +5963,7 @@ public sealed class ViewTests(HeadlessFixture fixture)
             bool barFollows = !bar.IsEffectivelyVisible;
             environment.Tabs.Selected = "Providers";
 
-            foreach (string name in new[] { "Claude", "Codex", "Local", "Images" })
+            foreach (string name in new[] { "Claude", "Codex", "Copilot", "Local", "Images" })
             {
                 environment.ProviderTabs.Selected = name;
                 Visit(global, environment.Tabs, "Providers");
@@ -5883,9 +5975,9 @@ public sealed class ViewTests(HeadlessFixture fixture)
             return (ofWorkspace, ofServer, ofProviders, barFollows, problems, resources);
         });
 
-        Assert.Equal(["GeneralSettings", "AccessSettings", "PromptsSettings", "GuestsSettings", "StatusSettings"], ofWorkspace);
+        Assert.Equal(["GeneralSettings", "AccessSettings", "PromptsSettings", "StatusSettings"], ofWorkspace);
         Assert.Equal(["GeneralSettings", "PromptsSettings", "ProvidersSettings", "SystemSettings", "StatusSettings"], ofServer);
-        Assert.Equal(["ClaudeProvider", "CodexProvider", "LocalProvider", "ImagesProvider"], ofProviders);
+        Assert.Equal(["ClaudeProvider", "CodexProvider", "CopilotProvider", "LocalProvider", "ImagesProvider"], ofProviders);
         Assert.True(barFollows);
         Assert.Empty(problems);
         Assert.True(resources);

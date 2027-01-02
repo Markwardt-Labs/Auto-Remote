@@ -17,12 +17,17 @@
   </PropertyGroup>
 
   <PropertyGroup>
+    <LiveAiVersion>4.0.0</LiveAiVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
     <WhisperNative Condition="'$(RuntimeIdentifier)' == 'win-x64' or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">win-x64</WhisperNative>
     <WhisperNative Condition="'$(WhisperNative)' == ''">linux-x64</WhisperNative>
   </PropertyGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="$(PkgWhisper_net_Runtime_Vulkan)/build/$(WhisperNative)/*" LogicalName="whisper-native/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)markwardt.liveai.files/$(LiveAiVersion)/tools/net10.0/any/*" LogicalName="liveai-files/%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\Client\Web\index.html" LogicalName="web/index.html" />
     <EmbeddedResource Include="..\Client\Mobile\Resources\mipmap-xxxhdpi\appicon.png" LogicalName="web/icon.png" />
   </ItemGroup>
@@ -33,9 +38,12 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="10.0.13" PrivateAssets="all" />
-    <PackageReference Include="Markwardt.LiveAi" Version="2.3.1" />
+    <PackageReference Include="Markwardt.LiveAi" Version="$(LiveAiVersion)" />
+    <PackageReference Include="Markwardt.LiveAi.Speech" Version="$(LiveAiVersion)" />
+    <PackageDownload Include="Markwardt.LiveAi.Files" Version="[$(LiveAiVersion)]" />
     <PackageReference Include="Mermaider" Version="0.17.0" />
     <PackageReference Include="Whisper.net" Version="1.9.2-preview1" />
+    <PackageReference Include="Whisper.net.Runtime" Version="1.9.0" ExcludeAssets="all" />
     <PackageReference Include="Whisper.net.Runtime.Vulkan" Version="1.9.2-preview1" GeneratePathProperty="true" ExcludeAssets="build" />
   </ItemGroup>
 </Project>

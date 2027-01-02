@@ -57,18 +57,12 @@ internal sealed record StoredWorkspace
     public bool IsSandboxed { get; init; }
 
     /// <summary>
-    /// Gets the files copied into new side sessions of the workspace.
+    /// Gets a value indicating whether the changes of the workspace are tracked with git.
     /// </summary>
-    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+    public bool IsTracked { get; init; } = true;
 
     /// <summary>
-    /// Gets which changes are marked to be merged as soon as they are complete.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public AutoMergeMode AutoMerge { get; init; }
-
-    /// <summary>
-    /// Gets the name the owner's commits are made with.
+    /// Gets the name commits are made with.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CommitName { get; init; }
@@ -80,13 +74,16 @@ internal sealed record StoredWorkspace
     public string? CommitEmail { get; init; }
 
     /// <summary>
-    /// Gets who the next commit of the session is to be credited to.
+    /// Gets the files copied into new side sessions of the workspace.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public StoredCredit? Credit { get; init; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SessionFiles { get; init; }
+
+    /// <summary>
+    /// Gets the account of the provider the workspace works with, or <see langword="null" /> for the sign-in of the server's computer.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Account { get; init; }
 
     /// <summary>
     /// Gets the script that sets up new side sessions of the workspace.
@@ -101,20 +98,20 @@ internal sealed record StoredWorkspace
     public StoredSideSession? Side { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether the session was stored by an older release, before sessions kept the settings the server runs them with, and still has to be given them (<see cref="IPrompterHost.Adopt" />), which the server does when it starts and then clears this.
+    /// Gets what the last work was chosen to run with when that is not what the workspace's settings say, for what goes on with it.
     /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RunChoice? LastRun { get; init; }
+
     /// <summary>
-    /// Gets the capability and effort the workspace's settings say, kept while its session holds others that were chosen for one message.
+    /// Gets what the workspace's settings say, as an earlier release kept it while the session held what was chosen for one message, until the session holds it again.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RunChoice? OwnRun { get; init; }
 
     /// <summary>
-    /// Gets the change cycles of a workspace that is tracked in managed mode.
+    /// Gets a value indicating whether the session was stored by an older release, before sessions kept the settings the server runs them with, and still has to be given them (<see cref="IPrompterHost.Adopt" />), which the server does when it starts and then clears this.
     /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<StoredCycle>? Cycles { get; init; }
-
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Adopt { get; init; }
 

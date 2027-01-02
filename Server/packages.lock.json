@@ -4,11 +4,21 @@
     "net10.0": {
       "Markwardt.LiveAi": {
         "type": "Direct",
-        "requested": "[2.3.1, )",
-        "resolved": "2.3.1",
-        "contentHash": "y0njZ/OZlu4rx4pbSFTfcj3YMK0Xi9oBfObFUNWH5GhEUGnk4JMzTZc7woQ+DJ9sR5yQIuz5qBiyFzZ0bshkNg==",
+        "requested": "[4.0.0, )",
+        "resolved": "4.0.0",
+        "contentHash": "9S3s14oN+Xqe7+FvvHueNcqr34H8bRE1BXfWkaj8BZtgevFq4L+eamu5x0VD7lmKobtIiRtb9QXSG5L8abKg1A==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
+        }
+      },
+      "Markwardt.LiveAi.Speech": {
+        "type": "Direct",
+        "requested": "[4.0.0, )",
+        "resolved": "4.0.0",
+        "contentHash": "q4e79VJiRDcQU/gzMIzaSiLnwdgn5cTDdZztGNki5b+r+gPzQgRbrvncENiaHHIOzVHWrERMNSqyOEWvLjh5+g==",
+        "dependencies": {
+          "Whisper.net": "1.9.0",
+          "Whisper.net.Runtime": "1.9.0"
         }
       },
       "Mermaider": {
@@ -34,6 +44,15 @@
         "contentHash": "gn5r7ZoXEbDQULU1pzLVaLEJxk61ziGxz7HDf2IJ7+TQvNFKZk/FwM0rOz2r1G3hP/F+ng2vACPipqXmTzBe/A==",
         "dependencies": {
           "Microsoft.Extensions.AI.Abstractions": "10.9.0"
+        }
+      },
+      "Whisper.net.Runtime": {
+        "type": "Direct",
+        "requested": "[1.9.0, )",
+        "resolved": "1.9.0",
+        "contentHash": "Fl+kWm+7/EA+Q0KsYrWZlS42MHOxYVK96VpBZy0yLWMwMFwSSMiXzCxosxSm8vSVhYuqGeBK4IOOLTL9FSTsZg==",
+        "dependencies": {
+          "Whisper.net.Runtime.Metal": "1.9.0"
         }
       },
       "Whisper.net.Runtime.Vulkan": {
@@ -69,6 +88,11 @@
         "type": "Transitive",
         "resolved": "0.17.0",
         "contentHash": "pBQucu6DG1fc1ElTLeBKR4FIPTAb/EDFsH4+XD1TKx1hN8AYAQq4t6kia3dkpbM7EJ42T8NWkyDp7v1fhlrtRA=="
+      },
+      "Whisper.net.Runtime.Metal": {
+        "type": "Transitive",
+        "resolved": "1.9.0",
+        "contentHash": "HO66gX4D+vaElvmxnLaRGkyufuc8pGR6OlTwKinZAmUoN9KWG4AHA4AJHkj9ZQge95jNDZKKmQt6RE8RwAGJmA=="
       },
       "Markwardt.AutoRemote": {
         "type": "Project"

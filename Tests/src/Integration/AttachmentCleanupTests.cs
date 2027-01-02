@@ -8,9 +8,8 @@ public sealed class AttachmentCleanupTests : IDisposable
         workspace = new() { Id = Guid.NewGuid(), Folder = Directory.CreateDirectory(temp.Combine("work")).FullName };
         workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Workspaces = [workspace], Groups = [] });
         workspaces.Setup(x => x.Sides()).Returns([]);
-        workspaces.Setup(x => x.GetCycles(It.IsAny<Guid>())).Returns([]);
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
-        cleanup = new(workspaces.Object, store, loops.Object, queue.Object, prompts.Object, followUps.Object, Mock.Of<ILog>(), _ => suspended);
+        cleanup = new(workspaces.Object, store, loops.Object, prompts.Object, followUps.Object, Mock.Of<ILog>(), _ => suspended);
     }
 
     private readonly TempFolder temp = new();
@@ -22,8 +21,6 @@ public sealed class AttachmentCleanupTests : IDisposable
     private readonly Mock<IWorkspaceManager> workspaces = new();
 
     private readonly Mock<IWorkspaceLoops> loops = new();
-
-    private readonly Mock<IWorkQueue> queue = new();
 
     private readonly Mock<IPromptService> prompts = new();
 
@@ -62,26 +59,19 @@ public sealed class AttachmentCleanupTests : IDisposable
     }
 
     [Theory]
-    [InlineData("queue")]
+    [InlineData("anyPrompt")]
     [InlineData("followUps")]
     [InlineData("prompts")]
     [InlineData("input")]
-    [InlineData("cycle")]
     [InlineData("suspended")]
     public async Task Sweep_KeepsWhatWorkStillNeeds(string holder)
     {
         string path = await Attach("a.txt");
         string name = Path.GetFileName(path);
-        queue.Setup(x => x.Names(name)).Returns(holder == "queue");
+        prompts.Setup(x => x.Names(name)).Returns(holder == "anyPrompt");
         followUps.Setup(x => x.Names(name)).Returns(holder == "followUps");
         prompts.Setup(x => x.Holds(workspace.Id, name)).Returns(holder == "prompts");
         suspended = holder == "suspended";
-
-        if (holder == "cycle")
-        {
-            CycleSettings settings = new() { Repeat = new LoopSettings { Prompt = $"look\nAttached file: {path}" } };
-            workspaces.Setup(x => x.GetCycles(workspace.Id)).Returns([new StoredCycle { Cycle = new ChangeCycle { Id = Guid.NewGuid(), Settings = settings }, Author = new Contributor() }]);
-        }
 
         if (holder == "input")
         {
@@ -112,15 +102,11 @@ public sealed class AttachmentCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task APromptThatGoesBackToItsClientKeepsItsFilesAndOneThatNamesAGoneFileIsRefused()
+    public async Task APromptThatNamesAGoneFileIsRefused()
     {
         string path = await Attach("a.txt");
         string prompt = $"look\nAttached file: {path}";
 
-        cleanup.Keep(prompt);
-        await SweepTwice();
-
-        Assert.True(File.Exists(path));
         cleanup.Require(prompt);
         File.Delete(path);
         Assert.Throws<RequestException>(() => cleanup.Require(prompt));

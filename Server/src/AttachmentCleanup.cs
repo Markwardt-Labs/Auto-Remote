@@ -27,12 +27,6 @@ internal interface IAttachmentCleanup
     Task Release(string prompt, CancellationToken cancellation);
 
     /// <summary>
-    /// Keeps the files a prompt names for a while longer, for one that was handed back to a client to be sent again.
-    /// </summary>
-    /// <param name="prompt">The prompt.</param>
-    void Keep(string prompt);
-
-    /// <summary>
     /// Refuses a prompt that names a file that is no longer on the server.
     /// </summary>
     /// <param name="prompt">The prompt.</param>
@@ -41,7 +35,7 @@ internal interface IAttachmentCleanup
 }
 
 /// <inheritdoc />
-internal sealed class AttachmentCleanup(IWorkspaceManager workspaces, IWorkspaceStore store, IWorkspaceLoops loops, IWorkQueue queue, IPromptService prompts, IFollowUps followUps, ILog log, Func<Guid, bool>? suspended = null, TimeProvider? time = null) : IAttachmentCleanup
+internal sealed class AttachmentCleanup(IWorkspaceManager workspaces, IWorkspaceStore store, IWorkspaceLoops loops, IPromptService prompts, IFollowUps followUps, ILog log, Func<Guid, bool>? suspended = null, TimeProvider? time = null) : IAttachmentCleanup
 {
     private readonly TimeSpan unsent = TimeSpan.FromHours(1);
 
@@ -140,25 +134,6 @@ internal sealed class AttachmentCleanup(IWorkspaceManager workspaces, IWorkspace
     }
 
     /// <inheritdoc />
-    public void Keep(string prompt)
-    {
-        IReadOnlyList<string> names = prompt.AttachedNames;
-
-        if (names.Count == 0)
-        {
-            return;
-        }
-
-        foreach (DirectoryInfo folder in Folders())
-        {
-            if (Guid.TryParseExact(folder.Name, "N", out Guid chat))
-            {
-                store.StampAttachments(chat, names, time.GetUtcNow().UtcDateTime);
-            }
-        }
-    }
-
-    /// <inheritdoc />
     public void Require(string prompt)
     {
         IReadOnlyList<string> names = prompt.AttachedNames;
@@ -204,7 +179,7 @@ internal sealed class AttachmentCleanup(IWorkspaceManager workspaces, IWorkspace
 
     private async Task<bool> IsNeeded(IReadOnlyList<Guid> chats, string name, CancellationToken cancellation)
     {
-        if (queue.Names(name) || followUps.Names(name))
+        if (prompts.Names(name) || followUps.Names(name))
         {
             return true;
         }
@@ -213,7 +188,6 @@ internal sealed class AttachmentCleanup(IWorkspaceManager workspaces, IWorkspace
         {
             if (prompts.Holds(chat, name)
                 || loops.Get(chat)?.Settings.Prompt.Contains(name, StringComparison.Ordinal) == true
-                || workspaces.GetCycles(chat).Any(cycle => cycle.Cycle.Settings.Repeat.Prompt.Contains(name, StringComparison.Ordinal))
                 || workspaces.GetSide(chat)?.UnsentTask?.Contains(name, StringComparison.Ordinal) == true
                 || (await store.LoadInputs(chat, cancellation)).Any(input => input.Text.Contains(name, StringComparison.Ordinal)))
             {

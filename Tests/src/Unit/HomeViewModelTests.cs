@@ -153,15 +153,6 @@ public sealed class HomeViewModelTests
     }
 
     [Fact]
-    public async Task Knows_TellsWhetherTheServerHasTheWorkspace()
-    {
-        await model.Start();
-
-        Assert.True(model.Knows(first.Id));
-        Assert.False(model.Knows(Guid.NewGuid()));
-    }
-
-    [Fact]
     public async Task Running_MarksTheFocusedWorkspaceAndTappingARowFocusesItAndClosesTheDrawer()
     {
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(Catalog([], first, second) with { Busy = [first.Id, second.Id] });
@@ -433,7 +424,7 @@ public sealed class HomeViewModelTests
 
         Looping(first, true);
         Looping(second, false);
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = first.Id, Queue = new QueueStatus { Position = 1, Text = "x" } });
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = first.Id, Queue = new QueueStatus { Position = 1 } });
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = second.Id });
         listing.SetResult(Catalog([], first, second) with { Looping = [second.Id], Queued = [second.Id] });
         await starting;
@@ -838,15 +829,9 @@ public sealed class HomeViewModelTests
     }
 
     [Fact]
-    public async Task NotifyButton_ShowsWhileWorkWaitsInTheQueueAndBetweenTheRunsOfALoop()
+    public async Task NotifyButton_ShowsBetweenTheRunsOfALoop()
     {
         (HomeViewModel notifying, _) = await Notifying();
-
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = first.Id, Queue = new QueueStatus { Position = 1 } });
-
-        Assert.True(notifying.CanNotify);
-
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = first.Id });
 
         Assert.False(notifying.CanNotify);
 
@@ -1013,12 +998,9 @@ public sealed class HomeViewModelTests
         State(second, WorkspaceState.Working);
         DrawerEntry busy = model.Entries.First(entry => entry.Workspace == second);
 
-        Assert.Equal((true, true, true, true), (model.CanManage, idle.ShowRename, idle.CanRename, idle.CanDelete));
+        Assert.Equal((true, true, true), (idle.ShowRename, idle.CanRename, idle.CanDelete));
         Assert.Equal((false, false), (busy.CanRename, busy.CanDelete));
         Assert.False((idle with { Workspace = second with { IsIsolated = true } }).ShowRename);
-
-        connection.SetupGet(x => x.Guest).Returns(new GuestIdentity { WorkspaceId = first.Id, WorkspaceName = "a", Label = "g" });
-        Assert.False(model.CanManage);
     }
 
     [Fact]

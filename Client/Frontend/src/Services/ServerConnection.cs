@@ -26,11 +26,6 @@ internal interface IServerConnection : IAsyncDisposable
     string? ServerVersion { get; }
 
     /// <summary>
-    /// Gets who the server took this connection for when it was made with a guest key, which may only reach one workspace, or <see langword="null" /> for the owner.
-    /// </summary>
-    GuestIdentity? Guest { get; }
-
-    /// <summary>
     /// Gets the address the connection reaches the server at, as <c>host:port</c>.
     /// </summary>
     string? Address { get; }
@@ -93,95 +88,13 @@ internal interface IServerConnection : IAsyncDisposable
     Task<WorkspaceInfo> RenameSideSession(Guid id, string name, CancellationToken cancellation);
 
     /// <summary>
-    /// Sets how a workspace is tracked.
+    /// Sets whether the git repository of a workspace is tracked.
     /// </summary>
     /// <param name="id">The workspace.</param>
-    /// <param name="tracking">The mode.</param>
+    /// <param name="enabled">Whether it is tracked.</param>
     /// <param name="cancellation">Cancels the request.</param>
     /// <returns>The workspace as it now is.</returns>
-    Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation);
-
-    /// <summary>
-    /// Starts a change in a workspace that is tracked in managed mode.
-    /// </summary>
-    /// <param name="id">The workspace.</param>
-    /// <param name="request">What the change should do, which is also its first task.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <param name="loop">How the request is repeated, or <see langword="null" /> to send it once.</param>
-    /// <param name="autoComplete">Whether the change is marked complete once its work is done.</param>
-    /// <param name="autoMerge">Whether the change is merged once it is marked complete.</param>
-    /// <returns>The session of the pending change.</returns>
-    Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation, LoopSettings? loop = null, bool autoComplete = false, bool autoMerge = false);
-
-    /// <summary>
-    /// Marks a complete pending change to be merged into the history of the workspace, which the integration does in turn and then removes its session.
-    /// </summary>
-    /// <param name="id">The session of the change.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>A task that completes once the change is merged.</returns>
-    Task MergeChange(Guid id, CancellationToken cancellation);
-
-    /// <summary>
-    /// Marks a pending change complete or incomplete.
-    /// </summary>
-    /// <param name="id">The session of the change.</param>
-    /// <param name="complete">Whether it is complete.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <param name="endsLoop">Whether a loop that waits for its next run is cancelled rather than refused.</param>
-    /// <returns>The session as it now is.</returns>
-    Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation, bool endsLoop = false);
-
-    /// <summary>
-    /// Has a change marked complete once the work it does now, or the next it is given, is done, or not.
-    /// </summary>
-    /// <param name="id">The session of the change.</param>
-    /// <param name="enabled">Whether it is.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The session as it is now.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<WorkspaceInfo> SetChangeAutoComplete(Guid id, bool enabled, CancellationToken cancellation);
-
-    /// <summary>
-    /// Has a change merged once it is marked complete, or not.
-    /// </summary>
-    /// <param name="id">The session of the change.</param>
-    /// <param name="enabled">Whether it is.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The session as it is now.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<WorkspaceInfo> SetChangeAutoMerge(Guid id, bool enabled, CancellationToken cancellation);
-
-    /// <summary>
-    /// Makes a change cycle, or changes what one is set to do.
-    /// </summary>
-    /// <param name="id">The workspace.</param>
-    /// <param name="cycleId">The cycle to change, or <see langword="null" /> to make one.</param>
-    /// <param name="settings">What it is set to do.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The workspace with its cycles.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<WorkspaceInfo> SaveCycle(Guid id, Guid? cycleId, CycleSettings settings, CancellationToken cancellation);
-
-    /// <summary>
-    /// Resumes a change cycle, or pauses it.
-    /// </summary>
-    /// <param name="id">The workspace.</param>
-    /// <param name="cycleId">The cycle.</param>
-    /// <param name="enabled">Whether it starts changes.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The workspace with its cycles.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<WorkspaceInfo> SetCycleEnabled(Guid id, Guid cycleId, bool enabled, CancellationToken cancellation);
-
-    /// <summary>
-    /// Ends a change cycle, which leaves the changes it started.
-    /// </summary>
-    /// <param name="id">The workspace.</param>
-    /// <param name="cycleId">The cycle.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The workspace with the cycles that are left.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<WorkspaceInfo> DeleteCycle(Guid id, Guid cycleId, CancellationToken cancellation);
+    Task<WorkspaceInfo> SetTracking(Guid id, bool enabled, CancellationToken cancellation);
 
     /// <summary>
     /// Removes a side session for good.
@@ -411,16 +324,6 @@ internal interface IServerConnection : IAsyncDisposable
     /// <returns>The waiting work, or <see langword="null" /> when nothing waits.</returns>
     /// <exception cref="RemoteException">The server refused.</exception>
     Task<QueueStatus?> GetQueuedWork(Guid id, CancellationToken cancellation);
-
-    /// <summary>
-    /// Removes the work of a workspace that waits for the local AI.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="keep">Whether the server keeps the text of the removed prompt as a saved input.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>What was removed, or <see langword="null" /> when nothing waited.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<QueueStatus?> CancelQueuedWork(Guid id, bool keep, CancellationToken cancellation);
 
     /// <summary>
     /// Stores a file on the server so that a prompt can refer to it.
@@ -828,6 +731,46 @@ internal interface IServerConnection : IAsyncDisposable
     Task<UsageStatus> GetUsage(AiService service, CancellationToken cancellation);
 
     /// <summary>
+    /// Reads the usage limits of an account of a provider.
+    /// </summary>
+    /// <param name="service">The provider.</param>
+    /// <param name="account">The account, empty or <see langword="null" /> for the sign-in of the server's computer.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>The usage.</returns>
+    Task<UsageStatus> GetUsage(AiService service, string? account, CancellationToken cancellation);
+
+    /// <summary>
+    /// Does what concerns the tool or sign-in of an account: reading its status, signing in or out, installing the tool or listing linked services.
+    /// </summary>
+    /// <param name="command">What to do.</param>
+    /// <param name="service">The provider.</param>
+    /// <param name="account">The account, empty or <see langword="null" /> for the sign-in of the server's computer.</param>
+    /// <param name="text">The code being entered, or <see langword="null" />.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>What is known afterwards.</returns>
+    Task<ProviderStatus> Provider(RemoteCommand command, AiService service, string account, string? text, CancellationToken cancellation);
+
+    /// <summary>
+    /// Adds or removes an account, or sets its linked services.
+    /// </summary>
+    /// <param name="command">What to do.</param>
+    /// <param name="service">The provider.</param>
+    /// <param name="account">The account, empty or <see langword="null" /> for the sign-in of the server's computer.</param>
+    /// <param name="name">The name of a new account, or <see langword="null" />.</param>
+    /// <param name="names">The linked services chosen, or <see langword="null" />.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>The settings of the AI afterwards.</returns>
+    Task<AiEnvironment> Accounts(RemoteCommand command, AiService service, string account, string? name, IReadOnlyList<string>? names, CancellationToken cancellation);
+
+    /// <summary>
+    /// Creates or clones a workspace that works with an account the server keeps.
+    /// </summary>
+    /// <param name="request">The request that creates or clones the workspace.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>The workspace.</returns>
+    Task<WorkspaceInfo> CreateForAccount(RemoteRequest request, CancellationToken cancellation);
+
+    /// <summary>
     /// Reads what the server's computer has and what the workspaces take of it.
     /// </summary>
     /// <param name="cancellation">Cancels the wait.</param>
@@ -857,9 +800,10 @@ internal interface IServerConnection : IAsyncDisposable
     /// Lets the work of a workspace that runs by itself go on after it was paused or stopped, and an AI told to pause resume its work.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
+    /// <param name="run">The model, version and effort the work goes on with, which become the settings of the workspace, or <see langword="null" /> to go on with those it has.</param>
     /// <param name="cancellation">Cancels the wait.</param>
     /// <exception cref="RemoteException">The server refused.</exception>
-    Task ResumeAutomation(Guid id, CancellationToken cancellation);
+    Task ResumeAutomation(Guid id, RunChoice? run, CancellationToken cancellation);
 
     /// <summary>
     /// Reads what is up next in a workspace.
@@ -869,50 +813,6 @@ internal interface IServerConnection : IAsyncDisposable
     /// <returns>The agenda.</returns>
     /// <exception cref="RemoteException">The server refused.</exception>
     Task<Agenda> GetAgenda(Guid id, CancellationToken cancellation);
-
-    /// <summary>
-    /// Lists the guest keys of a workspace, the newest first. Only the owner may.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>The keys.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<IReadOnlyList<GuestKeyInfo>> ListGuestKeys(Guid id, CancellationToken cancellation);
-
-    /// <summary>
-    /// Creates a guest key for a workspace. Only the owner may.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="name">The name of who the key is for.</param>
-    /// <param name="email">Their email.</param>
-    /// <param name="expiresAt">When the key stops working, or <see langword="null" /> for never.</param>
-    /// <param name="confirmed">Whether the owner confirmed the warning that a guest of a workspace that is not isolated can run commands on the whole machine.</param>
-    /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>The secret of the new key, which cannot be asked for again, the keys of the workspace, the address guests reach the server at when its config names one, and the link name of the workspace.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress, string? LinkName)> CreateGuestKey(Guid id, string name, string email, DateTimeOffset? expiresAt, bool confirmed, CancellationToken cancellation);
-
-    /// <summary>
-    /// Revokes a guest key, which drops the guests connected with it. Only the owner may.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="keyId">The key.</param>
-    /// <param name="cancellation">Cancels the wait.</param>
-    /// <returns>The keys of the workspace.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation);
-
-    /// <summary>
-    /// Changes the name and email of a guest key.
-    /// </summary>
-    /// <param name="id">The workspace.</param>
-    /// <param name="keyId">The key.</param>
-    /// <param name="name">The new name.</param>
-    /// <param name="email">The new email.</param>
-    /// <param name="cancellation">Cancels the request.</param>
-    /// <returns>The keys of the workspace.</returns>
-    /// <exception cref="RemoteException">The server refused.</exception>
-    Task<IReadOnlyList<GuestKeyInfo>> UpdateGuestKey(Guid id, Guid keyId, string name, string email, CancellationToken cancellation);
 
     /// <summary>
     /// Asks what the server can do about isolated workspaces and, for a workspace, the state of its machine.
@@ -1234,8 +1134,8 @@ internal interface IServerConnection : IAsyncDisposable
         public async Task<IServerConnection> Connect(ConnectionSettings settings, CancellationToken cancellation)
         {
             ConnectionSettings resolved = await Resolve(settings, cancellation);
-            (ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest) = await Open(resolved, cancellation);
-            return new ServerConnection(socket, channel, version, async token => await Open(await Resolve(settings, token), token), log, $"{resolved.Host}:{resolved.Port}", environment, guest);
+            (ClientWebSocket socket, IMessageChannel channel, string? version) = await Open(resolved, cancellation);
+            return new ServerConnection(socket, channel, version, async token => await Open(await Resolve(settings, token), token), log, $"{resolved.Host}:{resolved.Port}", environment);
         }
 
         private async Task<ConnectionSettings> Resolve(ConnectionSettings settings, CancellationToken cancellation)
@@ -1249,7 +1149,7 @@ internal interface IServerConnection : IAsyncDisposable
             return settings with { Host = handover.Host, Port = handover.Port, AccessKey = handover.Key, Fingerprint = handover.Fingerprint };
         }
 
-        private async Task<(ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest)> Open(ConnectionSettings settings, CancellationToken cancellation)
+        private async Task<(ClientWebSocket socket, IMessageChannel channel, string? version)> Open(ConnectionSettings settings, CancellationToken cancellation)
         {
             ClientWebSocket socket = new();
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
@@ -1298,7 +1198,7 @@ internal interface IServerConnection : IAsyncDisposable
                 log.Write($"WebSocket and TLS established with {server} (certificate SHA-256 {fingerprint})");
                 stage = "the key handshake";
                 IMessageChannel channel = channels.Create(new WebSocketLineStream(socket));
-                await channel.Send(new HandshakeRequest { AccessKey = settings.GuestKey is null ? settings.AccessKey : string.Empty, GuestKey = settings.GuestKey }, limit.Token);
+                await channel.Send(new HandshakeRequest { AccessKey = settings.AccessKey }, limit.Token);
                 HandshakeResponse? reply = await channel.Receive<HandshakeResponse>(limit.Token);
 
                 if (reply is null)
@@ -1308,11 +1208,11 @@ internal interface IServerConnection : IAsyncDisposable
 
                 if (!reply.Accepted)
                 {
-                    throw new UnauthorizedAccessException(reply.Reason ?? (settings.GuestKey is null ? "The server rejected the access key." : "The server rejected the guest key."));
+                    throw new UnauthorizedAccessException("The server rejected the access key.");
                 }
 
                 log.Write($"Connected to {server}");
-                return (socket, channel, reply.Version, reply.Guest);
+                return (socket, channel, reply.Version);
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             {
@@ -1343,8 +1243,7 @@ internal sealed class ServerConnection : IServerConnection
     /// <param name="log">Receives a line when the connection is lost.</param>
     /// <param name="server">The host and port, for the log.</param>
     /// <param name="environment">Reads an environment variable of this machine, or <see langword="null" /> to read the process's own.</param>
-    /// <param name="guest">Who the server took the connection for when it was made with a guest key, or <see langword="null" /> for the owner.</param>
-    public ServerConnection(ClientWebSocket socket, IMessageChannel channel, string? version, Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest)>> reopen, ILog log, string server, Func<string, string?>? environment = null, GuestIdentity? guest = null)
+    public ServerConnection(ClientWebSocket socket, IMessageChannel channel, string? version, Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version)>> reopen, ILog log, string server, Func<string, string?>? environment = null)
     {
         this.environment = environment ?? Environment.GetEnvironmentVariable;
         this.log = log;
@@ -1352,7 +1251,6 @@ internal sealed class ServerConnection : IServerConnection
         this.socket = socket;
         this.channel = channel;
         ServerVersion = version;
-        Guest = guest;
         this.reopen = reopen;
         reading = Read(channel);
     }
@@ -1363,7 +1261,7 @@ internal sealed class ServerConnection : IServerConnection
 
     private readonly string server;
 
-    private readonly Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version, GuestIdentity? guest)>> reopen;
+    private readonly Func<CancellationToken, Task<(ClientWebSocket socket, IMessageChannel channel, string? version)>> reopen;
 
     private readonly SynchronizationContext? context = SynchronizationContext.Current;
 
@@ -1398,9 +1296,6 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public string? ServerVersion { get; private set; }
-
-    /// <inheritdoc />
-    public GuestIdentity? Guest { get; private set; }
 
     /// <inheritdoc />
     public string? Address => server;
@@ -1440,31 +1335,7 @@ internal sealed class ServerConnection : IServerConnection
     public async Task<WorkspaceInfo> RenameSideSession(Guid id, string name, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RenameSideSession, WorkspaceId = id, Name = name }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetTracking(Guid id, TrackingMode tracking, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetTracking, WorkspaceId = id, Tracking = tracking }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> StartChange(Guid id, string request, CancellationToken cancellation, LoopSettings? loop = null, bool autoComplete = false, bool autoMerge = false) => (await Send(new() { Id = 0, Command = RemoteCommand.StartChange, WorkspaceId = id, Text = request, Loop = loop, AutoComplete = autoComplete ? true : null, AutoMerge = autoMerge ? true : null }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetChangeComplete(Guid id, bool complete, CancellationToken cancellation, bool endsLoop = false) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeComplete, WorkspaceId = id, Enabled = complete, Force = endsLoop ? true : null }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task MergeChange(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.MergeChange, WorkspaceId = id }, cancellation);
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetChangeAutoComplete(Guid id, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeAutoComplete, WorkspaceId = id, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetChangeAutoMerge(Guid id, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetChangeAutoMerge, WorkspaceId = id, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> SaveCycle(Guid id, Guid? cycleId, CycleSettings settings, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SaveCycle, WorkspaceId = id, CycleId = cycleId, Cycle = settings }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> SetCycleEnabled(Guid id, Guid cycleId, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetCycleEnabled, WorkspaceId = id, CycleId = cycleId, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<WorkspaceInfo> DeleteCycle(Guid id, Guid cycleId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.DeleteCycle, WorkspaceId = id, CycleId = cycleId }, cancellation)).Workspace ?? throw Malformed();
+    public async Task<WorkspaceInfo> SetTracking(Guid id, bool enabled, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.SetTracking, WorkspaceId = id, Enabled = enabled }, cancellation)).Workspace ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task DeleteSideSession(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.DeleteSideSession, WorkspaceId = id }, cancellation);
@@ -1537,9 +1408,6 @@ internal sealed class ServerConnection : IServerConnection
 
     /// <inheritdoc />
     public async Task<QueueStatus?> GetQueuedWork(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetQueuedWork, WorkspaceId = id }, cancellation)).Queue;
-
-    /// <inheritdoc />
-    public async Task<QueueStatus?> CancelQueuedWork(Guid id, bool keep, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.CancelQueuedWork, WorkspaceId = id, Keep = keep }, cancellation)).Queue;
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedInput>> TranscribeSavedInput(Guid id, ReadOnlyMemory<byte> audio, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.TranscribeSavedInput, WorkspaceId = id, Data = Convert.ToBase64String(audio.Span) }, cancellation)).SavedInputs ?? throw Malformed();
@@ -1673,6 +1541,18 @@ internal sealed class ServerConnection : IServerConnection
     public async Task<UsageStatus> GetUsage(AiService service, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetUsage, Service = service }, cancellation)).Usage ?? throw Malformed();
 
     /// <inheritdoc />
+    public async Task<UsageStatus> GetUsage(AiService service, string? account, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetUsage, Service = service, Account = account }, cancellation)).Usage ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<ProviderStatus> Provider(RemoteCommand command, AiService service, string account, string? text, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = command, Service = service, Account = account, Text = text }, cancellation)).Provider ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<AiEnvironment> Accounts(RemoteCommand command, AiService service, string account, string? name, IReadOnlyList<string>? names, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = command, Service = service, Account = account, Name = name, Names = names }, cancellation)).AiEnvironment ?? throw Malformed();
+
+    /// <inheritdoc />
+    public async Task<WorkspaceInfo> CreateForAccount(RemoteRequest request, CancellationToken cancellation) => (await Send(request, cancellation)).Workspace ?? throw Malformed();
+
+    /// <inheritdoc />
     public async Task<ResourceReport> GetResources(CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetResources }, cancellation)).Resources ?? throw Malformed();
 
     /// <inheritdoc />
@@ -1682,26 +1562,10 @@ internal sealed class ServerConnection : IServerConnection
     public async Task PauseWorkspace(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.PauseWorkspace, WorkspaceId = id }, cancellation);
 
     /// <inheritdoc />
-    public async Task ResumeAutomation(Guid id, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.ResumeAutomation, WorkspaceId = id }, cancellation);
+    public async Task ResumeAutomation(Guid id, RunChoice? run, CancellationToken cancellation) => await Send(new() { Id = 0, Command = RemoteCommand.ResumeAutomation, WorkspaceId = id, Run = run }, cancellation);
 
     /// <inheritdoc />
     public async Task<Agenda> GetAgenda(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetAgenda, WorkspaceId = id }, cancellation)).Agenda ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<GuestKeyInfo>> ListGuestKeys(Guid id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.ListGuestKeys, WorkspaceId = id }, cancellation)).GuestKeys ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<(string Secret, IReadOnlyList<GuestKeyInfo> Keys, string? PublicAddress, string? LinkName)> CreateGuestKey(Guid id, string name, string email, DateTimeOffset? expiresAt, bool confirmed, CancellationToken cancellation)
-    {
-        RemoteResponse response = await Send(new() { Id = 0, Command = RemoteCommand.CreateGuestKey, WorkspaceId = id, Name = name, Email = email, ExpiresAt = expiresAt, Force = confirmed }, cancellation);
-        return (response.GuestKey ?? throw Malformed(), response.GuestKeys ?? throw Malformed(), response.PublicAddress, response.LinkName);
-    }
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<GuestKeyInfo>> UpdateGuestKey(Guid id, Guid keyId, string name, string email, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.UpdateGuestKey, WorkspaceId = id, KeyId = keyId, Name = name, Email = email }, cancellation)).GuestKeys ?? throw Malformed();
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<GuestKeyInfo>> RevokeGuestKey(Guid id, Guid keyId, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.RevokeGuestKey, WorkspaceId = id, KeyId = keyId }, cancellation)).GuestKeys ?? throw Malformed();
 
     /// <inheritdoc />
     public async Task<IsolationStatus> GetIsolation(Guid? id, CancellationToken cancellation) => (await Send(new() { Id = 0, Command = RemoteCommand.GetIsolation, WorkspaceId = id }, cancellation)).Isolation ?? throw Malformed();
@@ -1841,12 +1705,11 @@ internal sealed class ServerConnection : IServerConnection
 
             await reading;
             log.Write($"Reconnecting to {server}");
-            (ClientWebSocket opened, IMessageChannel openedChannel, string? openedVersion, GuestIdentity? openedGuest) = await reopen(cancellation);
+            (ClientWebSocket opened, IMessageChannel openedChannel, string? openedVersion) = await reopen(cancellation);
             socket.Dispose();
             socket = opened;
             channel = openedChannel;
             ServerVersion = openedVersion;
-            Guest = openedGuest;
             lost = false;
             reading = Read(openedChannel);
             Post(Reconnected);

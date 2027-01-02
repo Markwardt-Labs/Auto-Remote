@@ -54,39 +54,4 @@ public sealed record SideSession
     /// Gets the first task that has not been sent to the AI: it waits for the setup, or the setup or sending it failed; otherwise <see langword="null" />.
     /// </summary>
     public string? UnsentTask { get; init; }
-
-    /// <summary>
-    /// Gets the title of the change this session is, or <see langword="null" /> for an ordinary side session. A change is a session the server manages for a workspace that is tracked in managed mode.
-    /// </summary>
-    public string? Title { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether the user marked this pending change complete, after which it takes no work until it is marked incomplete.
-    /// </summary>
-    public bool IsComplete { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether this change was declined or closed as a duplicate, which takes no work until it is reopened.
-    /// </summary>
-    public bool IsClosed { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether this complete change is marked to be merged, which the integration does one change at a time.
-    /// </summary>
-    public bool IsMerging { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether the change is marked complete once its work is done.
-    /// </summary>
-    public bool AutoComplete { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether the change is merged once it is marked complete.
-    /// </summary>
-    public bool AutoMerge { get; init; }
-
-    /// <summary>
-    /// Gets the cycle that started the change.
-    /// </summary>
-    public Guid? CycleId { get; init; }
 }

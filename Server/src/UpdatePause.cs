@@ -39,7 +39,7 @@ internal interface IUpdatePause
 }
 
 /// <inheritdoc />
-internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWindowGuard guard, Func<IFollowUps> following, IEventHub events, ILog log) : IUpdatePause
+internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IWindowGuard guard, Func<IFollowUps> following, IEventHub events, ILog log) : IUpdatePause
 {
     // Those told to pause by the update under way.
     private readonly ConcurrentDictionary<Guid, byte> told = new();
@@ -123,7 +123,6 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
     public async Task Pause()
     {
         holding = true;
-        queue.Suspend();
 
         try
         {
@@ -146,7 +145,6 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
 
         told.Clear();
         holding = false;
-        queue.Resume();
         Resume();
     }
 
@@ -169,7 +167,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
                     await Tell(id);
                 }
 
-                busy |= activity.Get(id) != WorkspaceState.Ready || prompts.IsBusy(id) || queue.IsStarting(id);
+                busy |= activity.Get(id) != WorkspaceState.Ready || prompts.IsBusy(id);
             }
 
             quiet = busy ? 0 : quiet + 1;
@@ -265,7 +263,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
             return;
         }
 
-        if (activity.Get(id) != WorkspaceState.Ready || prompts.IsBusy(id) || queue.Get(id) is not null || queue.IsStarting(id) || await guard.Hold(id, workspace.Service, stopping))
+        if (activity.Get(id) != WorkspaceState.Ready || prompts.IsBusy(id) || await guard.Hold(id, workspace.Service, stopping))
         {
             return;
         }
@@ -275,15 +273,7 @@ internal sealed class UpdatePause(IWorkspaceManager workspaces, IPromptService p
 
         try
         {
-            // Work of the local AI takes its turn like any other.
-            if (workspace.Service == AiService.Local)
-            {
-                await queue.SubmitWhenFree(id, resumePrompt, WorkSource.Direct, () => { }, stopping);
-            }
-            else
-            {
-                await prompts.Prompt(id, resumePrompt, true, stopping);
-            }
+            await prompts.Prompt(id, resumePrompt, true, stopping);
         }
         catch (Exception exception) when (exception is RequestException or IOException)
         {

@@ -28,6 +28,10 @@ public sealed class PromptServiceTests : IDisposable
 
     private PromptService service;
 
+    private RunChoice? lastRun;
+
+    private readonly List<PromptSendOptions> sends = [];
+
     public PromptServiceTests()
     {
         workspace = new WorkspaceInfo { Id = Guid.NewGuid(), Folder = temp.Path };
@@ -104,6 +108,8 @@ public sealed class PromptServiceTests : IDisposable
 
         Assert.False(service.Holds(workspace.Id, "0123abcd-a.txt"));
     }
+
+    private PromptFailureEvent Failure(PromptFailureKind kind, string message) => new() { Failure = new PromptFailure { Kind = kind, Message = message } };
 
     private FakePromptSession Session => prompter.Sessions[^1];
 
@@ -210,11 +216,11 @@ public sealed class PromptServiceTests : IDisposable
         string longOutput = new('x', 2500);
         prompter.OnCreate = session => session.ReplyWith(_ =>
         [
-            new PromptToolCallEvent { Id = "1", Name = "shell", Input = "{\"command\":\"ls -la\"}" },
+            new PromptToolCallEvent { Id = "1", Name = "shell", Input = JsonElement.Parse("{\"command\":\"ls -la\"}") },
             new PromptToolResultEvent { Id = "1", Output = "a.txt" },
-            new PromptToolCallEvent { Id = "2", Server = "liveai", Name = "fetch_url", Input = "{\"url\":\"https://x.test\",\"max\":5}" },
+            new PromptToolCallEvent { Id = "2", Server = "liveai", Name = "fetch_url", Input = JsonElement.Parse("{\"url\":\"https://x.test\",\"max\":5}") },
             new PromptToolResultEvent { Id = "2", Output = "no such host", IsError = true },
-            new PromptToolCallEvent { Id = "3", Name = "idle", Input = "not json" },
+            new PromptToolCallEvent { Id = "3", Name = "idle", Input = JsonElement.Parse("\"no object\"") },
             new PromptToolResultEvent { Id = "3", Output = "  " },
             new PromptToolResultEvent { Id = "4", Output = longOutput },
             new PromptMessageEvent { Text = "done" }
@@ -582,7 +588,7 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Prompt_SentWhileTheAiWorksIsSteeredIntoTheWorkAtOnceAndFollowedUpAfterwardsBecauseTheAiMayHaveMissedIt()
+    public async Task Prompt_SentWhileTheAiWorksJoinsTheWorkAndIsNotSentAgain()
     {
         TaskCompletionSource release = new();
         prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
@@ -594,25 +600,28 @@ public sealed class PromptServiceTests : IDisposable
 
         Assert.Equal(["two"], Session.Prompts[0].Steered);
         Assert.Equal(WorkspaceState.Working, activity.Get(workspace.Id));
-        Assert.Single(Session.Prompts);
 
         release.SetResult();
         await Settled();
 
-        Assert.Equal(["one", "two"], Session.Prompts.Select(prompt => prompt.Text).ToList());
-        Assert.Contains("may have been missed", Session.Prompts[1].Notes.Single());
+        FakePrompt ran = Assert.Single(Session.Prompts);
+        Assert.Empty(ran.SteeredNotes);
         Assert.Equal(["one", "two"], Messages(MessageRole.User));
-        Assert.Equal(["first reply", "reply to two"], Messages(MessageRole.Assistant));
+        Assert.Equal(["first reply"], Messages(MessageRole.Assistant));
         Assert.Equal([true, false], Events(RemoteEventKind.WorkingChanged).Select(remoteEvent => remoteEvent.Working == true).ToList());
         Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
         snapshots.Verify(x => x.Capture(It.IsAny<WorkspaceInfo>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Prompt_SentWhileTheAiWorksStaysWorkingUntilTheFollowUpIsDoneSoTheWorkspaceNeverReturnsToReadyWithInputOutstanding()
+    public async Task Prompt_ThatTheAiDidNotTakeIntoItsWorkRunsRightAfterItAndTheWorkspaceStaysWorkingUntilThen()
     {
         TaskCompletionSource release = new();
-        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
+        prompter.OnCreate = session =>
+        {
+            session.ReadsSteeredInput = false;
+            session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
+        };
         await service.Prompt(workspace.Id, "one", CancellationToken.None);
         await Until(() => Session.Prompts.Count == 1);
         await service.Prompt(workspace.Id, "two", CancellationToken.None);
@@ -688,62 +697,10 @@ public sealed class PromptServiceTests : IDisposable
 
         List<string> expected = [.. Enumerable.Range(0, count).Select(number => $"p{number}")];
         Assert.Equal(expected, Messages(MessageRole.User));
-        HashSet<string> worked = [.. Session.Prompts.SelectMany(prompt => prompt.Text.Split("\n\n"))];
+        HashSet<string> worked = [.. Session.Prompts.SelectMany(prompt => prompt.Steered.Prepend(prompt.Text)).SelectMany(text => text.Split("\n\n"))];
         Assert.Equal(expected.Count, expected.Count(worked.Contains));
         Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
         Assert.False(Events(RemoteEventKind.WorkingChanged).Last().Working);
-    }
-
-    [Fact]
-    public async Task Prompt_SentWhileTheAiWorksIsNotFollowedUpWhenTheConversationShowsItAsInputTheAiWroteAfter()
-    {
-        TaskCompletionSource release = new();
-        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one and two" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
-        await service.Prompt(workspace.Id, "one and two", CancellationToken.None);
-        await Until(() => Session.Prompts.Count == 1);
-        await service.Prompt(workspace.Id, "two", CancellationToken.None);
-        await Until(() => Session.Prompts[0].Steered.Count == 1);
-
-        release.SetResult();
-        await Until(() => !service.IsBusy(workspace.Id));
-        await Task.Delay(300);
-
-        Assert.Single(Session.Prompts);
-        Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
-    }
-
-    [Fact]
-    public async Task Prompt_SentWhileTheAiWorksIsFollowedUpWhenTheConversationShowsItButTheAiWroteNothingAfter()
-    {
-        TaskCompletionSource release = new();
-        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one and two" ? Silent(release.Task) : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
-        await service.Prompt(workspace.Id, "one and two", CancellationToken.None);
-        await Until(() => Session.Prompts.Count == 1);
-        await service.Prompt(workspace.Id, "two", CancellationToken.None);
-        await Until(() => Session.Prompts[0].Steered.Count == 1);
-
-        release.SetResult();
-        await Until(() => !service.IsBusy(workspace.Id));
-
-        Assert.Equal(["one and two", "two"], Session.Prompts.Select(prompt => prompt.Text).ToList());
-        Assert.Contains("may have been missed", Session.Prompts[1].Notes.Single());
-    }
-
-    [Fact]
-    public async Task Prompt_SentWhileLongWorkRunsIsNotFollowedUpHoweverManyEntriesTheAiWroteSince()
-    {
-        TaskCompletionSource release = new();
-        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one and two" ? Busy(release.Task, 300) : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
-        await service.Prompt(workspace.Id, "one and two", CancellationToken.None);
-        await Until(() => Session.Prompts.Count == 1);
-        await service.Prompt(workspace.Id, "two", CancellationToken.None);
-        await Until(() => Session.Prompts[0].Steered.Count == 1);
-
-        release.SetResult();
-        await Until(() => !service.IsBusy(workspace.Id));
-        await Task.Delay(300);
-
-        Assert.Single(Session.Prompts);
     }
 
     [Fact]
@@ -809,7 +766,7 @@ public sealed class PromptServiceTests : IDisposable
             return false;
         });
         service = Completing(completion.Object);
-        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "empty" ? [] : prompt.Text == "fail" ? [new PromptFailureEvent { Message = "boom" }] : [new PromptMessageEvent { Text = "fine" }]);
+        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "empty" ? [] : prompt.Text == "fail" ? [Failure(PromptFailureKind.Unknown, "boom")] : [new PromptMessageEvent { Text = "fine" }]);
 
         await service.Prompt(workspace.Id, text, CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id) && activity.Get(workspace.Id) == WorkspaceState.Ready);
@@ -855,9 +812,9 @@ public sealed class PromptServiceTests : IDisposable
         service.Configure(stopping.Token);
         prompter.OnCreate = session => session.ReplyWith(_ =>
         [
-            new PromptToolCallEvent { Id = "1", Name = "shell", Input = "{\"command\":\"make all\",\"background\":true}" },
-            new PromptToolCallEvent { Id = "2", Name = "shell", Input = "not json" },
-            new PromptToolCallEvent { Id = "3", Name = "read_file", Input = "{\"command\":\"not one\"}" },
+            new PromptToolCallEvent { Id = "1", Name = "shell", Input = JsonElement.Parse("{\"command\":\"make all\",\"background\":true}") },
+            new PromptToolCallEvent { Id = "2", Name = "shell", Input = JsonElement.Parse("\"no object\"") },
+            new PromptToolCallEvent { Id = "3", Name = "read_file", Input = JsonElement.Parse("{\"command\":\"not one\"}") },
             new PromptMessageEvent { Text = "done" }
         ]);
 
@@ -871,7 +828,7 @@ public sealed class PromptServiceTests : IDisposable
     [Fact]
     public async Task Prompt_ReportsNothingForAWorkWhoseAnswerIsOnlyAToolCallAndItsResult()
     {
-        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptToolCallEvent { Id = "1", Name = "read_file", Input = "{}" }, new PromptToolResultEvent { Id = "1", Output = "text", IsError = false }]);
+        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptToolCallEvent { Id = "1", Name = "read_file", Input = JsonElement.Parse("{}") }, new PromptToolResultEvent { Id = "1", Output = "text", IsError = false }]);
 
         await service.Prompt(workspace.Id, "go", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
@@ -931,7 +888,7 @@ public sealed class PromptServiceTests : IDisposable
     [Fact]
     public async Task Prompt_KeepsTheReasoningEvenWhileTheWorkspaceDoesNotShowTheWorkSoShowingItLaterBringsItBack()
     {
-        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptThinkingEvent { Text = "step one. " }, new PromptThinkingEvent { Text = "step two." }, new PromptToolCallEvent { Id = "1", Name = "read_file", Input = "{\"path\":\"a.txt\"}" }, new PromptMessageEvent { Text = "done" }]);
+        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptThinkingEvent { Text = "step one. " }, new PromptThinkingEvent { Text = "step two." }, new PromptToolCallEvent { Id = "1", Name = "read_file", Input = JsonElement.Parse("{\"path\":\"a.txt\"}") }, new PromptMessageEvent { Text = "done" }]);
 
         await service.Prompt(workspace.Id, "go", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
@@ -1105,7 +1062,7 @@ public sealed class PromptServiceTests : IDisposable
         workspaces.Verify(x => x.SetSandbox(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    private void Broken(string message) => host.Mock.Setup(x => x.CreateSession(It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException(message));
+    private void Broken(string message) => host.Mock.Setup(x => x.OpenSession(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<PromptSessionOptions>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException(message));
 
     [Fact]
     public async Task Prompt_MakesASessionOnTheWorkspacesProviderInItsFolderAndAttachesItsIdentifierWhenTheWorkspaceHasNone()
@@ -1116,7 +1073,7 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "hello", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
 
-        host.Mock.Verify(x => x.CreateSession(workspace.Folder, AiService.Codex, null, It.IsAny<CancellationToken>()), Times.Once);
+        host.Mock.Verify(x => x.OpenSession(null, workspace.Folder, AiService.Codex, It.IsAny<PromptSessionOptions>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.IsType<CodexSetup>(Assert.Single(prompter.Created));
         workspaces.Verify(x => x.AttachSession(workspace.Id, Session.Id, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -1139,7 +1096,7 @@ public sealed class PromptServiceTests : IDisposable
         WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
 
         Assert.Equal((AiService.ClaudeCode, "sonnet", "high"), (settings.Service, settings.Model, settings.Effort));
-        Assert.Equal("Fake", settings.Descriptors["Provider"]);
+        Assert.Equal(AiService.ClaudeCode.Label(), settings.Descriptors["Provider"]);
         Assert.Equal(Session.Id, workspace.SessionId);
         workspaces.Verify(x => x.AttachSession(workspace.Id, Session.Id, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -1154,7 +1111,8 @@ public sealed class PromptServiceTests : IDisposable
         IPromptSessionConfiguration configuration = Session.Configuration;
         Assert.Equal(new RunChoice { Model = "opus", Version = "5.5", Effort = "low" }, configuration.Choice);
         Assert.Equal((false, false, false, true), (configuration.IsShellAllowed, configuration.IsSystemAccessAllowed, configuration.IsWebAllowed, configuration.IsImageGenerationAllowed));
-        Assert.Equal(host.BuiltIn.Compose("be brief", 5), configuration.Instructions);
+        Assert.Equal(("be brief", TimeSpan.FromMinutes(5)), (configuration.Instructions, configuration.StatusInterval));
+        Assert.Equal(host.BuiltIn.Compose(), Session.Transient.ApplicationInstructions);
         Assert.Equal("be brief", saved.Instructions);
         Assert.Equal((AiService.ClaudeCode, "opus", "5.5", "low"), (saved.Service, saved.Model, saved.ModelVersion, saved.Effort));
     }
@@ -1222,22 +1180,22 @@ public sealed class PromptServiceTests : IDisposable
         await service.GetSettings(workspace.Id, CancellationToken.None);
 
         Assert.Empty(Session.Transient.Tools);
-        Assert.Equal(host.BuiltIn.Compose(null, 5), Session.Configuration.Instructions);
+        Assert.Equal((host.BuiltIn.Compose(), null, TimeSpan.FromMinutes(5)), (Session.Transient.ApplicationInstructions, Session.Configuration.Instructions, Session.Configuration.StatusInterval));
     }
 
     [Fact]
-    public async Task TheInstructionsFollowTheIntervalOfTheWorkspaceOrTheEnvironmentAndTheWorkspaceCanClearItsOwn()
+    public async Task TheStatusIntervalIsTheWorkspacesOrTheEnvironmentsAndTheWorkspaceCanClearItsOwn()
     {
         host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { StatusMinutes = 12 });
         WorkspaceSettings first = await service.GetSettings(workspace.Id, CancellationToken.None);
 
         WorkspaceSettings own = await service.SetSettings(workspace.Id, first with { StatusMinutes = 3 }, CancellationToken.None);
-        string withOwn = Session.Configuration.Instructions!;
+        TimeSpan? withOwn = Session.Configuration.StatusInterval;
         WorkspaceSettings cleared = await service.SetSettings(workspace.Id, own with { StatusMinutes = null }, CancellationToken.None);
 
         Assert.Equal((null, 12), (first.StatusMinutes, first.GlobalStatusMinutes));
         Assert.Equal((3, 12), (own.StatusMinutes, own.GlobalStatusMinutes));
-        Assert.Equal(host.BuiltIn.Compose(null, 3), withOwn);
+        Assert.Equal((TimeSpan.FromMinutes(3), TimeSpan.FromMinutes(12)), (withOwn, Session.Configuration.StatusInterval));
         Assert.Null(cleared.StatusMinutes);
         workspaces.Verify(x => x.SetOverrides(workspace.Id, It.IsAny<IReadOnlyList<SavedPrompt>>(), It.IsAny<IReadOnlyList<Guid>>(), 3, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -1253,24 +1211,6 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task RefreshInstructions_GivesOpenSessionsTheNewGlobalIntervalUnlessTheWorkspaceHasItsOwn()
-    {
-        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { StatusMinutes = 5 });
-        await service.GetSettings(workspace.Id, CancellationToken.None);
-        Assert.Equal(host.BuiltIn.Compose(null, 5), Session.Configuration.Instructions);
-        host.Mock.Setup(x => x.ComposeInstructions(It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>())).Returns((string? user, int? minutes, string? note) => host.BuiltIn.Compose(user, minutes ?? 20, note));
-
-        await service.RefreshInstructions(CancellationToken.None);
-
-        Assert.Equal(host.BuiltIn.Compose(null, 20), Session.Configuration.Instructions);
-
-        Use(workspace with { StatusMinutes = 7 });
-        await service.RefreshInstructions(CancellationToken.None);
-
-        Assert.Equal(host.BuiltIn.Compose(null, 7), Session.Configuration.Instructions);
-    }
-
-    [Fact]
     public async Task SetSettings_TurnsBlankInstructionsIntoNone()
     {
         WorkspaceSettings current = await service.GetSettings(workspace.Id, CancellationToken.None);
@@ -1278,35 +1218,93 @@ public sealed class PromptServiceTests : IDisposable
         WorkspaceSettings saved = await service.SetSettings(workspace.Id, current with { Instructions = "   " }, CancellationToken.None);
 
         Assert.Null(saved.Instructions);
-        Assert.Equal(host.BuiltIn.Compose(null, 5), Session.Configuration.Instructions);
+        Assert.Null(Session.Configuration.Instructions);
     }
 
-    [Fact]
-    public async Task TheBuiltInInstructionsGoWithEverySessionAndAreNeverShownToTheUser()
+    [Theory]
+    [InlineData("my own", "my own")]
+    [InlineData("<auto-remote-instructions>\nwhat an earlier release said\n</auto-remote-instructions>\n\nmy own", "my own")]
+    [InlineData("<auto-remote-instructions>\nwhat an earlier release said\n</auto-remote-instructions>", null)]
+    public async Task ASessionKeepsOnlyTheUsersOwnInstructionsAndGetsTheServersBesideThem(string stored, string? own)
     {
         IPromptSession existing = Existing();
-        existing.Configuration.Instructions = "my own";
-        await existing.DisposeAsync();
-        Use(workspace with { SessionId = existing.Id });
-
-        WorkspaceSettings first = await service.GetSettings(workspace.Id, CancellationToken.None);
-
-        Assert.Equal("my own", first.Instructions);
-        Assert.Equal(host.BuiltIn.Compose("my own", 5), prompter.Sessions[^1].Configuration.Instructions);
-    }
-
-    [Fact]
-    public async Task ASessionThatAlreadyHoldsOnlyTheBuiltInInstructionsShowsNoneAndIsLeftAsItIs()
-    {
-        IPromptSession existing = Existing();
-        existing.Configuration.Instructions = host.BuiltIn.Compose(null, 5);
+        existing.Configuration.Instructions = stored;
         await existing.DisposeAsync();
         Use(workspace with { SessionId = existing.Id });
 
         WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
 
-        Assert.Null(settings.Instructions);
-        Assert.Equal(host.BuiltIn.Compose(null, 5), prompter.Sessions[^1].Configuration.Instructions);
+        Assert.Equal(own, settings.Instructions);
+        Assert.Equal((own, host.BuiltIn.Compose()), (Session.Configuration.Instructions, Session.Transient.ApplicationInstructions));
+    }
+
+    [Fact]
+    public async Task ASideSessionIsToldWhereItWorksWithTheServersInstructions()
+    {
+        WorkspaceInfo main = new() { Id = Guid.NewGuid(), Folder = "/work/main" };
+        workspaces.Setup(x => x.Get(main.Id, It.IsAny<CancellationToken>())).ReturnsAsync(main);
+        Use(workspace with { Side = new SideSession { ParentId = main.Id, Name = "try it", StartedFrom = SideSessionStart.Commit } });
+
+        await service.GetSettings(workspace.Id, CancellationToken.None);
+
+        string told = Session.Transient.ApplicationInstructions!;
+        Assert.StartsWith(host.BuiltIn.Compose() + "\n\nThis is a side session named \"try it\".", told);
+        Assert.Contains("change nothing in /work/main", told);
+        Assert.Null(Session.Configuration.Instructions);
+    }
+
+    // What the environment says now is another one, as it is once its settings were saved.
+    private void Change(int minutes)
+    {
+        host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { StatusMinutes = minutes });
+        prompter.Reconfigure(new PromptEnvironment());
+    }
+
+    [Fact]
+    public async Task AnIdleSessionIsOpenedAgainOnceTheEnvironmentChangedAndNotBefore()
+    {
+        prompter.OnCreate = session => session.Reply("ok");
+        await service.Prompt(workspace.Id, "one", CancellationToken.None);
+        await Settled();
+        FakePromptSession first = Session;
+        await service.GetSettings(workspace.Id, CancellationToken.None);
+        Assert.Same(first, Session);
+
+        Change(9);
+        await service.Prompt(workspace.Id, "two", CancellationToken.None);
+        await Settled();
+
+        Assert.True(first.IsDisposed);
+        Assert.NotSame(first, Session);
+        Assert.Equal((first.Id, TimeSpan.FromMinutes(9)), (Session.Id, Session.Configuration.StatusInterval));
+        Assert.Equal(["one", "two"], Session.Prompts.Select(prompt => prompt.Text));
+        Assert.Equal(host.BuiltIn.Compose(), Session.Transient.ApplicationInstructions);
+    }
+
+    [Fact]
+    public async Task AWorkingSessionStaysOpenWhenTheEnvironmentChangesAndIsOpenedAgainForTheNextWork()
+    {
+        TaskCompletionSource release = new();
+        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply" }]);
+        await service.Prompt(workspace.Id, "one", CancellationToken.None);
+        await Until(() => Session.Prompts.Count == 1);
+        FakePromptSession first = Session;
+
+        Change(9);
+        await service.Prompt(workspace.Id, "two", CancellationToken.None);
+
+        Assert.Same(first, Session);
+        Assert.False(first.IsDisposed);
+        Assert.Equal(["two"], first.Prompts[0].Steered);
+
+        release.SetResult();
+        await Settled();
+        await service.Prompt(workspace.Id, "three", CancellationToken.None);
+        await Settled();
+
+        Assert.True(first.IsDisposed);
+        Assert.NotSame(first, Session);
+        Assert.Equal(["first reply", "reply"], Messages(MessageRole.Assistant));
     }
 
     [Fact]
@@ -1494,14 +1492,14 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Failure_OfAToolThatCannotBeStartedNamesTheService()
+    public async Task Failure_OfAToolThatCannotBeStartedIsToldAsItIs()
     {
-        prompter.OnCreate = session => session.Fail(new PromptToolStartException("not found"));
+        prompter.OnCreate = session => session.Fail(new PromptException(PromptFailureKind.ToolMissing, "Claude Code could not be started ('claude')."));
 
         await service.Prompt(workspace.Id, "hello", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
 
-        Assert.Contains("Claude Code could not be started", Events(RemoteEventKind.Failed).Single().Error);
+        Assert.Equal("Claude Code could not be started ('claude').", Events(RemoteEventKind.Failed).Single().Error);
         Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
     }
 
@@ -1555,7 +1553,7 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Equal(["after"], Messages(MessageRole.Assistant));
     }
 
-    private PromptToolCallEvent Command() => new() { Id = "1", Name = "shell", Input = "{\"command\":\"sleep 100\"}" };
+    private PromptToolCallEvent Command() => new() { Id = "1", Name = "shell", Input = JsonElement.Parse("{\"command\":\"sleep 100\"}") };
 
     private (ManualResetEventSlim Release, ManualResetEventSlim Reached) RunCommand(bool ending)
     {
@@ -1563,6 +1561,7 @@ public sealed class PromptServiceTests : IDisposable
         ManualResetEventSlim reached = new();
         IPromptSession existing = Existing();
         ((FakePromptSession)existing).ReplyWith(prompt => prompt.Text == "long job" ? Running(release, reached, ending) : [new PromptMessageEvent { Text = "after" }]);
+        existing.Dispose();
         Use(workspace with { SessionId = existing.Id });
         return (release, reached);
     }
@@ -1580,33 +1579,12 @@ public sealed class PromptServiceTests : IDisposable
         release.Wait(TimeSpan.FromSeconds(10));
     }
 
-    [Fact]
-    public async Task Interrupt_WithAShellCommandStillRunningClosesTheSessionSoTheCommandEndsAndTheNextPromptReopensIt()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Interrupt_KeepsTheSessionWhetherOrNotAShellCommandStillRuns(bool ended)
     {
-        (ManualResetEventSlim release, ManualResetEventSlim reached) = RunCommand(false);
-        await service.Prompt(workspace.Id, "long job", CancellationToken.None);
-        FakePromptSession first = Session;
-        await Until(() => reached.IsSet);
-
-        await service.Interrupt(workspace.Id);
-        release.Set();
-
-        Assert.True(first.IsDisposed);
-        Assert.False(service.IsBusy(workspace.Id));
-        Assert.Empty(Events(RemoteEventKind.Failed));
-        Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
-
-        await service.Prompt(workspace.Id, "next", CancellationToken.None);
-        await Until(() => !service.IsBusy(workspace.Id));
-
-        Assert.Single(prompter.Sessions);
-        Assert.Equal(["after"], Messages(MessageRole.Assistant));
-    }
-
-    [Fact]
-    public async Task Interrupt_AfterTheShellCommandEndedKeepsTheSessionOpen()
-    {
-        (ManualResetEventSlim release, ManualResetEventSlim reached) = RunCommand(true);
+        (ManualResetEventSlim release, ManualResetEventSlim reached) = RunCommand(ended);
         await service.Prompt(workspace.Id, "long job", CancellationToken.None);
         await Until(() => reached.IsSet);
 
@@ -1656,19 +1634,24 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Release_EndsOnlyAnIdleSession()
+    public async Task Reopen_ClosesOnlyAnIdleSession()
     {
-        prompter.OnCreate = session => session.Hang();
+        prompter.OnCreate = session => session.Hang().Reply("fine");
         await service.Prompt(workspace.Id, "long job", CancellationToken.None);
         await Until(() => prompter.Sessions.Count == 1 && Session.Prompts.Count == 1);
+        FakePromptSession first = Session;
 
-        await service.Release(workspace.Id);
-        Assert.False(Session.IsDisposed);
+        await service.Reopen(workspace.Id);
+        Assert.False(first.IsDisposed);
 
         await service.Interrupt(workspace.Id);
-        await service.Release(workspace.Id);
+        await service.Reopen(workspace.Id);
+        await service.Reopen(Guid.NewGuid());
 
-        Assert.True(Session.IsDisposed);
+        Assert.True(first.IsDisposed);
+        await service.Prompt(workspace.Id, "next", CancellationToken.None);
+        await Settled();
+        Assert.Equal((first.Id, "fine"), (Session.Id, Messages(MessageRole.Assistant).Single()));
     }
 
     [Fact]
@@ -1713,7 +1696,7 @@ public sealed class PromptServiceTests : IDisposable
     public async Task History_HoldsOnlyWhatWasSaidSoNothingTheToolsDidAppearsAndTheAiStaysIdle()
     {
         prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text.StartsWith("tools", StringComparison.Ordinal)
-            ? [new PromptToolCallEvent { Id = "1", Name = "shell", Input = "{}" }, new PromptToolResultEvent { Id = "1", Output = "done" }, new PromptMessageEvent { Text = "used tools" }]
+            ? [new PromptToolCallEvent { Id = "1", Name = "shell", Input = JsonElement.Parse("{}") }, new PromptToolResultEvent { Id = "1", Output = "done" }, new PromptMessageEvent { Text = "used tools" }]
             : [new PromptMessageEvent { Text = "ok" }]);
         await service.Prompt(workspace.Id, "tools please", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
@@ -1733,9 +1716,14 @@ public sealed class PromptServiceTests : IDisposable
         await service.Prompt(workspace.Id, "q1", CancellationToken.None);
         await Until(() => !service.IsBusy(workspace.Id));
         await Saved(service);
+        await service.Close();
         PromptService restarted = Restart();
         TaskCompletionSource starting = new();
-        host.Mock.Setup(x => x.Prepare(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(starting.Task);
+        host.Mock.Setup(x => x.OpenSession(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<PromptSessionOptions>(), It.IsAny<CancellationToken>())).Returns(async (string? id, string _, AiService _, PromptSessionOptions options, CancellationToken cancellation) =>
+        {
+            await starting.Task;
+            return await prompter.LoadOrCreate(id, new ClaudeSetup { WorkspacePath = workspace.Folder }, options, cancellation);
+        });
         Task<WorkspaceSettings> settings = restarted.GetSettings(workspace.Id, CancellationToken.None);
 
         ChatHistory history = await restarted.History(workspace.Id, null, null, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
@@ -1763,14 +1751,14 @@ public sealed class PromptServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task History_TakesOverTheAiServicesConversationOnceWithoutSummariesNotesOrReplays()
+    public async Task History_TakesOverTheAiServicesConversationOnceWithOnlyWhatWasSaid()
     {
         FakePromptSession seeded = (FakePromptSession)Existing();
-        seeded.ReplyWith(prompt => prompt.Text.StartsWith("<system-reminder>", StringComparison.Ordinal) ? [] : [new PromptMessageEvent { Text = "reply to " + prompt.Text[..Math.Min(prompt.Text.Length, 12)] }]);
+        seeded.ReplyWith(prompt => [new PromptThinkingEvent { Text = "hmm" }, new PromptToolCallEvent { Id = "1", Name = "shell", Input = JsonElement.Parse("{}") }, new PromptToolResultEvent { Id = "1", Output = "done" }, new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
 
-        foreach (string text in new[] { "first question", "This session is being continued from a previous conversation that ran out of context. Summary: x", "<system-reminder>\nNote from the host application: may have been missed\n</system-reminder>", "steered text", "last question" })
+        foreach (string text in new[] { "first question", "last question" })
         {
-            await seeded.Send(text);
+            await seeded.Send(text, new PromptSendOptions { Notes = ["a note"] });
             await Until(() => seeded.State == PromptSessionState.Waiting);
         }
 
@@ -1779,13 +1767,13 @@ public sealed class PromptServiceTests : IDisposable
 
         ChatHistory history = await service.History(workspace.Id, null, null, null, CancellationToken.None);
 
-        Assert.Equal(["first question", "reply to first questi", "reply to This session", "reply to steered text", "last question", "reply to last questio"], history.Messages.Select(message => message.Text).ToList());
+        Assert.Equal(["first question", "reply to first question", "last question", "reply to last question"], history.Messages.Select(message => message.Text).ToList());
         await service.History(workspace.Id, null, null, null, CancellationToken.None);
         store.Verify(x => x.SaveMessages(workspace.Id, It.IsAny<IReadOnlyList<ChatMessage>>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task History_DoesNotKeepWhatTheServerSendsAgainAsAFollowUpOrAsksTheAiInAFork()
+    public async Task History_DoesNotKeepWhatTheServerAsksTheAiInAFork()
     {
         TaskCompletionSource release = new();
         prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
@@ -1798,7 +1786,7 @@ public sealed class PromptServiceTests : IDisposable
 
         ChatHistory history = await service.History(workspace.Id, null, null, null, CancellationToken.None);
 
-        Assert.Equal(["one", "two", "first reply", "reply to two"], history.Messages.Select(message => message.Text).ToList());
+        Assert.Equal(["one", "two", "first reply"], history.Messages.Select(message => message.Text).ToList());
     }
 
     [Fact]
@@ -1815,19 +1803,7 @@ public sealed class PromptServiceTests : IDisposable
     private IEnumerable<PromptEvent> Failing(Task gate)
     {
         gate.GetAwaiter().GetResult();
-        return [new PromptFailureEvent { Message = "boom" }];
-    }
-
-    private IEnumerable<PromptEvent> Silent(Task gate)
-    {
-        gate.GetAwaiter().GetResult();
-        return [];
-    }
-
-    private IEnumerable<PromptEvent> Busy(Task gate, int messages)
-    {
-        gate.GetAwaiter().GetResult();
-        return [.. Enumerable.Range(0, messages).Select(number => new PromptMessageEvent { Text = "step " + number })];
+        return [Failure(PromptFailureKind.Unknown, "boom")];
     }
 
     private IEnumerable<PromptEvent> Slow(Task gate, string text)
@@ -1853,7 +1829,7 @@ public sealed class PromptServiceTests : IDisposable
     [Fact]
     public async Task Ask_RefusesAnEmptyQuestionAndReportsAFailingAi()
     {
-        prompter.OnCreate = session => session.Fail(new PromptSessionException("no key"));
+        prompter.OnCreate = session => session.Fail(new PromptException(PromptFailureKind.Authentication, "no key"));
 
         await Assert.ThrowsAsync<RequestException>(() => service.Ask(workspace.Id, " ", CancellationToken.None));
 
@@ -1861,73 +1837,271 @@ public sealed class PromptServiceTests : IDisposable
         Assert.Contains("no key", exception.Message);
     }
 
-    private (string?, string?) Running() => (Session.Configuration.Choice.Model, Session.Configuration.Choice.Effort);
-
-    // The workspace manager keeps what a session has of its own while it runs with a choice.
-    private void KeepOwnRuns()
+    // The workspace manager keeps what the last work was chosen to run with.
+    private void KeepLastRuns()
     {
-        RunChoice? own = null;
-        workspaces.Setup(x => x.GetOwnRun(workspace.Id)).Returns(() => own);
-        workspaces.Setup(x => x.SetOwnRun(workspace.Id, It.IsAny<RunChoice?>(), It.IsAny<CancellationToken>())).Callback<Guid, RunChoice?, CancellationToken>((_, run, _) => own = run).Returns(Task.CompletedTask);
+        workspaces.Setup(x => x.GetLastRun(workspace.Id)).Returns(() => lastRun);
+        workspaces.Setup(x => x.SetLastRun(workspace.Id, It.IsAny<RunChoice?>(), It.IsAny<CancellationToken>())).Callback<Guid, RunChoice?, CancellationToken>((_, run, _) => lastRun = run).Returns(Task.CompletedTask);
     }
 
+    private (string?, string?, string?) Ran(int prompt) => (Session.Prompts[prompt].Model.Name, Session.Prompts[prompt].Model.Version, Session.Prompts[prompt].Effort.Level);
+
     [Fact]
-    public async Task Prompt_RunsWithWhatWasChosenForItAndTheNextWithWhatTheWorkspaceIsSetTo()
+    public async Task Prompt_RunsWithWhatWasChosenForItAndTheNextWithWhatTheWorkspaceIsSetToWhichStaysAsItIs()
     {
-        KeepOwnRuns();
-        WorkspaceSettings set = await service.GetSettings(workspace.Id, CancellationToken.None);
-        (string?, string?) usual = Running();
+        KeepLastRuns();
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus", ModelVersion = "5.5", Effort = "high" }, CancellationToken.None);
+        RunChoice set = new() { Model = "opus", Version = "5.5", Effort = "high" };
 
         await service.Prompt(workspace.Id, "one\nRun with capability: Max\nRun with effort: Low", CancellationToken.None);
+        Assert.Equal(set, Session.Configuration.Choice);
         await Settled();
 
-        Assert.Equal(("fable", "low"), Running());
-        WorkspaceSettings during = await service.GetSettings(workspace.Id, CancellationToken.None);
-        Assert.Equal((set.Model, set.Effort), (during.Model, during.Effort));
+        Assert.Equal(new RunChoice { Model = "fable", Effort = "low" }, lastRun);
+        WorkspaceSettings after = await service.GetSettings(workspace.Id, CancellationToken.None);
+        Assert.Equal(set, new RunChoice { Model = after.Model, Version = after.ModelVersion, Effort = after.Effort });
 
         await service.Prompt(workspace.Id, "two", CancellationToken.None);
         await Settled();
 
-        Assert.Equal(usual, Running());
+        Assert.Equal([("fable", null, "low"), ("opus", "5.5", "high")], [Ran(0), Ran(1)]);
+        Assert.Null(lastRun);
+        workspaces.Verify(x => x.ForgetOwnRun(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task Prompt_SteeredIntoWorkLeavesWhatItRunsWith()
+    public async Task Prompt_ThatJoinsWorkLeavesWhatItRunsWith()
     {
-        KeepOwnRuns();
+        KeepLastRuns();
         TaskCompletionSource release = new();
-        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "one" ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply" }]);
-        await service.Prompt(workspace.Id, "one", CancellationToken.None);
+        prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text.StartsWith("one", StringComparison.Ordinal) ? Slow(release.Task, "first reply") : [new PromptMessageEvent { Text = "reply" }]);
+        await service.Prompt(workspace.Id, "one\nRun with effort: low", CancellationToken.None);
         await Until(() => Session.Prompts.Count == 1);
-        (string?, string?) usual = Running();
 
-        await service.Prompt(workspace.Id, "two\nRun with capability: Max", CancellationToken.None);
+        await service.Prompt(workspace.Id, "two\nRun with model: fable", CancellationToken.None);
         await Until(() => Session.Prompts[0].Steered.Count == 1);
 
-        Assert.Equal(usual, Running());
-
+        Assert.Equal(("sonnet", null, "low"), Ran(0));
+        Assert.Equal(new RunChoice { Effort = "low" }, lastRun);
         release.SetResult();
         await Settled();
+        Assert.Single(Session.Prompts);
     }
 
     [Fact]
-    public async Task KeepRun_LetsAServerPromptGoOnWithWhatTheWorkItContinuesRanWith()
+    public async Task KeepRun_LetsAServerPromptGoOnWithWhatTheWorkItContinuesRanWithAlsoAfterARestart()
     {
-        KeepOwnRuns();
-        await service.Prompt(workspace.Id, "one\nRun with effort: Max", CancellationToken.None);
+        KeepLastRuns();
+        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptMessageEvent { Text = "ok" }]);
+        await service.Prompt(workspace.Id, "one\nRun with model: haiku\nRun with effort: max", CancellationToken.None);
         await Settled();
+
+        service.KeepRun(workspace.Id, "pause");
+        await service.Prompt(workspace.Id, "pause", CancellationToken.None);
+        await Settled();
+        await service.Close();
+        Restart().KeepRun(workspace.Id, "go on");
+        await service.Prompt(workspace.Id, "go on", CancellationToken.None);
+        await Settled();
+        // Said for one prompt only.
+        await service.Prompt(workspace.Id, "go on", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal([("haiku", null, "max"), ("haiku", null, "max"), ("haiku", null, "max"), ("sonnet", null, "high")], Enumerable.Range(0, 4).Select(Ran));
+    }
+
+    [Fact]
+    public async Task KeepRun_GivesWayToAChoiceOfThePromptItself()
+    {
+        KeepLastRuns();
+        await service.Prompt(workspace.Id, "one\nRun with model: haiku", CancellationToken.None);
+        await Settled();
+        string text = "go on\nRun with effort: max";
+
+        service.KeepRun(workspace.Id, text);
+        await service.Prompt(workspace.Id, text, CancellationToken.None);
+        await Settled();
+
+        Assert.Equal(("sonnet", null, "max"), Ran(1));
+        Assert.Equal(new RunChoice { Effort = "max" }, lastRun);
+    }
+
+    [Fact]
+    public async Task SetSettings_ForgetsWhatTheLastWorkRanWithSoWhatGoesOnWithItRunsWithTheSettings()
+    {
+        KeepLastRuns();
+        await service.Prompt(workspace.Id, "one\nRun with model: haiku", CancellationToken.None);
+        await Settled();
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus", Effort = "low" }, CancellationToken.None);
 
         service.KeepRun(workspace.Id, "go on");
         await service.Prompt(workspace.Id, "go on", CancellationToken.None);
         await Settled();
 
-        Assert.Equal("max", Session.Configuration.Choice.Effort);
+        Assert.Equal(("opus", null, "low"), Ran(1));
+    }
+
+    [Fact]
+    public async Task WhatAnEarlierReleaseKeptAsTheSessionsOwnRunIsPutBackAndWhatTheSessionWasSetToIsTheLastRun()
+    {
+        KeepLastRuns();
+        IPromptSession existing = Existing();
+        existing.Configuration.Run(new() { Model = "haiku", Effort = "low" });
+        await existing.DisposeAsync();
+        Use(workspace with { SessionId = existing.Id });
+        RunChoice? own = new() { Capability = "Max", Effort = "max" };
+        workspaces.Setup(x => x.GetOwnRun(workspace.Id)).Returns(() => own);
+        workspaces.Setup(x => x.ForgetOwnRun(workspace.Id, It.IsAny<CancellationToken>())).Callback(() => own = null).Returns(Task.CompletedTask);
+
+        WorkspaceSettings settings = await service.GetSettings(workspace.Id, CancellationToken.None);
+
+        Assert.Equal(("fable", "max"), (settings.Model, settings.Effort));
+        Assert.Equal(new RunChoice { Model = "haiku", Effort = "low" }, lastRun);
+        Assert.Null(own);
+
+        service.KeepRun(workspace.Id, "resume unfinished work");
+        await service.Prompt(workspace.Id, "resume unfinished work", CancellationToken.None);
+        await Settled();
+        await service.Prompt(workspace.Id, "next", CancellationToken.None);
+        await Settled();
+
+        Assert.Equal([("haiku", null, "low"), ("fable", null, "max")], [Ran(0), Ran(1)]);
+    }
+
+    // A session that began work by itself in the meantime, which cannot run on another model any more.
+    private void Busy(PromptFailureKind kind)
+    {
+        FakePromptSession kept = new();
+        Mock<IPromptSession> session = new();
+        session.Setup(x => x.Id).Returns("busy");
+        session.Setup(x => x.State).Returns(PromptSessionState.Waiting);
+        session.Setup(x => x.Configuration).Returns(kept.Configuration);
+        session.Setup(x => x.Transient).Returns(kept.Transient);
+        session.Setup(x => x.Watch(It.IsAny<Action<PromptEvent>>())).Returns(Mock.Of<IDisposable>());
+        session.Setup(x => x.Send(It.IsAny<string>(), It.IsAny<PromptSendOptions?>(), It.IsAny<CancellationToken>())).Returns((string _, PromptSendOptions? options, CancellationToken _) =>
+        {
+            sends.Add(options!);
+            return options!.Model is null && options.Effort is null ? Task.CompletedTask : Task.FromException(new PromptException(kind, "The session works."));
+        });
+        host.Mock.Setup(x => x.OpenSession(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<PromptSessionOptions>(), It.IsAny<CancellationToken>())).ReturnsAsync(new PromptOpened { Session = session.Object, IsNew = false });
+    }
+
+    [Theory]
+    [InlineData("Run with model: haiku")]
+    [InlineData("Run with effort: low")]
+    public async Task Prompt_WhoseChoiceComesTooLateForTheWorkUnderWayIsSentWithoutIt(string choice)
+    {
+        Busy(PromptFailureKind.WrongState);
+
+        await service.Prompt(workspace.Id, $"go\n{choice}", CancellationToken.None);
+
+        Assert.Equal(2, sends.Count);
+        Assert.Equal((null, null), (sends[1].Model, sends[1].Effort));
+        Assert.Equal([$"go\n{choice}"], Messages(MessageRole.User));
+    }
+
+    [Fact]
+    public async Task Prompt_RefusedForAnythingElseIsNotSentAgain()
+    {
+        Busy(PromptFailureKind.Unsupported);
+
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => service.Prompt(workspace.Id, "go\nRun with model: haiku", CancellationToken.None));
+
+        Assert.Equal(PromptFailureKind.Unsupported, refused.Kind);
+        Assert.Single(sends);
+        Assert.Equal(WorkspaceState.Ready, activity.Get(workspace.Id));
+    }
+
+    [Fact]
+    public async Task Model_SaysWhatRunsNowAndWhatTheNextWorkWillRun()
+    {
+        KeepLastRuns();
+        TaskCompletionSource release = new();
+        prompter.OnCreate = session => session.ReplyWith(_ => Slow(release.Task, "done"));
+        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus" }, CancellationToken.None);
+        Assert.Equal("opus", await service.Model(workspace.Id, false, CancellationToken.None));
+
+        await service.Prompt(workspace.Id, "go\nRun with model: haiku", CancellationToken.None);
+
+        Assert.Equal("haiku", await service.Model(workspace.Id, false, CancellationToken.None));
+        Assert.Equal("opus", await service.Model(workspace.Id, true, CancellationToken.None));
+        release.SetResult();
+        await Settled();
+    }
+
+    private IEnumerable<PromptEvent> InLine(ManualResetEventSlim moved, ManualResetEventSlim begun)
+    {
+        yield return new PromptWaitingEvent { Ahead = 2 };
+        yield return new PromptWaitingEvent { Ahead = 2 };
+        Assert.True(moved.Wait(TimeSpan.FromSeconds(10)));
+        yield return new PromptWaitingEvent { Ahead = 0 };
+        Assert.True(begun.Wait(TimeSpan.FromSeconds(10)));
+        yield return new PromptMessageEvent { Text = "done" };
+    }
+
+    private List<int?> Line() => [.. Events(RemoteEventKind.QueueChanged).Select(remoteEvent => remoteEvent.Queue?.Position)];
+
+    [Fact]
+    public async Task WorkThatWaitsForTheLocalAiCountsAsWorkingAndTellsItsPlaceUntilItBegins()
+    {
+        using ManualResetEventSlim moved = new();
+        using ManualResetEventSlim begun = new();
+        prompter.OnCreate = session => session.ReplyWith(_ => InLine(moved, begun));
+        Assert.Null(service.Waiting(workspace.Id));
+
+        await service.Prompt(workspace.Id, "go", CancellationToken.None);
+        await Until(() => service.Waiting(workspace.Id) is not null);
+
+        Assert.Equal(3, service.Waiting(workspace.Id)?.Position);
+        Assert.Equal((true, WorkspaceState.Working), (service.IsBusy(workspace.Id), activity.Get(workspace.Id)));
+        moved.Set();
+        await Until(() => service.Waiting(workspace.Id)?.Position == 1);
+        begun.Set();
+        await Settled();
+
+        Assert.Null(service.Waiting(workspace.Id));
+        Assert.Equal([3, 1, null], Line());
+        Assert.All(Events(RemoteEventKind.QueueChanged), remoteEvent => Assert.Equal(workspace.Id, remoteEvent.WorkspaceId));
+        Assert.Equal(["done"], Messages(MessageRole.Assistant));
+    }
+
+    [Fact]
+    public async Task Interrupt_TakesWaitingWorkOutOfTheLine()
+    {
+        using ManualResetEventSlim held = new();
+        prompter.OnCreate = session => session.ReplyWith(_ => InLine(held, held));
+        await service.Prompt(workspace.Id, "wait", CancellationToken.None);
+        await Until(() => service.Waiting(workspace.Id) is not null);
+
+        Task stopping = service.Interrupt(workspace.Id);
+        held.Set();
+        await stopping;
+
+        Assert.Null(service.Waiting(workspace.Id));
+        Assert.Null(Line()[^1]);
+        Assert.Equal((false, WorkspaceState.Ready), (service.IsBusy(workspace.Id), activity.Get(workspace.Id)));
+        Assert.Empty(Events(RemoteEventKind.Failed));
+    }
+
+    [Theory]
+    [InlineData(PromptFailureKind.UsageLimit)]
+    [InlineData(PromptFailureKind.ContextFull)]
+    public async Task Prompt_TellsWhatKindOfFailureEndedTheWork(PromptFailureKind kind)
+    {
+        Mock<IWorkCompletion> completion = new();
+        service = Completing(completion.Object);
+        prompter.OnCreate = session => session.ReplyWith(_ => [Failure(kind, "boom")]);
+
+        await service.Prompt(workspace.Id, "go", CancellationToken.None);
+        await Until(() => !service.IsBusy(workspace.Id) && activity.Get(workspace.Id) == WorkspaceState.Ready);
+
+        completion.Verify(x => x.Complete(workspace.Id, It.Is<WorkResult>(result => result.Failed && result.Kind == kind && result.Error == "boom")), Times.Once);
     }
 
     [Fact]
     public async Task Prompt_WithAModelRunsItsLatestVersionAndWithOnlyAVersionKeepsTheModel()
     {
-        KeepOwnRuns();
+        KeepLastRuns();
         await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus", ModelVersion = "5.5", Effort = "high" }, CancellationToken.None);
 
         await service.Prompt(workspace.Id, "one\nRun with model: sonnet", CancellationToken.None);
@@ -1938,20 +2112,6 @@ public sealed class PromptServiceTests : IDisposable
         await Settled();
 
         Assert.Equal([("sonnet", null, "high"), ("opus", "5.1", "high"), ("opus", "5.5", "high")], Session.Prompts.Select(prompt => (prompt.Model.Name, prompt.Model.Version, prompt.Effort.Level)));
-    }
-
-    [Fact]
-    public async Task Model_SaysWhatRunsNowAndWhatTheNextWorkWillRun()
-    {
-        KeepOwnRuns();
-        await service.SetSettings(workspace.Id, new WorkspaceSettings { Model = "opus" }, CancellationToken.None);
-
-        Assert.Equal("opus", await service.Model(workspace.Id, false, CancellationToken.None));
-
-        await workspaces.Object.SetOwnRun(workspace.Id, new RunChoice { Model = "haiku" }, CancellationToken.None);
-
-        Assert.Equal("haiku", await service.Model(workspace.Id, true, CancellationToken.None));
-        Assert.Equal("opus", await service.Model(workspace.Id, false, CancellationToken.None));
     }
 
     [Theory]

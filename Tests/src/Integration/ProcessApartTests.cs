@@ -7,23 +7,25 @@ public sealed class ProcessApartTests : IDisposable
 {
     private readonly TempFolder temp = new();
 
-    private readonly Isolation isolation = new(_ => Mock.Of<IIncus>(), Mock.Of<ICommandRunner>(), Mock.Of<ILog>());
+    public void Dispose() => temp.Dispose();
 
-    public void Dispose()
+    private Process Run(string command)
     {
-        isolation.Dispose();
-        temp.Dispose();
+        ProcessStartInfo start = new("/bin/sh") { WorkingDirectory = temp.Path, RedirectStandardOutput = true };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add(command);
+        return Process.Start(start.Apart())!;
     }
 
     [Fact]
-    public async Task Start_RunsTheCommandWhereItsGroupAndItsParentAreNotTheServers()
+    public async Task Apart_RunsTheCommandWhereItsGroupAndItsParentAreNotTheServers()
     {
         if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
-        using Process process = isolation.Start(temp.Path, temp.Path, "echo \"$PPID $(cut -d' ' -f5 /proc/$$/stat) $(cut -d' ' -f6 /proc/$$/stat) $$\"");
+        using Process process = Run("echo \"$PPID $(cut -d' ' -f5 /proc/$$/stat) $(cut -d' ' -f6 /proc/$$/stat) $$\"");
         string[] found = (await process.StandardOutput.ReadToEndAsync()).Trim().Split(' ');
         await process.WaitForExitAsync();
 
@@ -37,28 +39,28 @@ public sealed class ProcessApartTests : IDisposable
     [Theory]
     [InlineData("exit 7", 7)]
     [InlineData("kill -TERM $$", 143)]
-    public async Task Start_ReportsHowTheCommandEnded(string command, int expected)
+    public async Task Apart_ReportsHowTheCommandEnded(string command, int expected)
     {
         if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
-        using Process process = isolation.Start(temp.Path, temp.Path, command);
+        using Process process = Run(command);
         await process.WaitForExitAsync();
 
         Assert.Equal(expected, process.ExitCode);
     }
 
     [Fact]
-    public async Task Start_StoppingTheProcessStopsWhatTheCommandStarted()
+    public async Task Apart_StoppingTheProcessStopsWhatTheCommandStarted()
     {
         if (!OperatingSystem.IsLinux())
         {
             return;
         }
 
-        using Process process = isolation.Start(temp.Path, temp.Path, "sleep 60 & echo $!; wait");
+        using Process process = Run("sleep 60 & echo $!; wait");
         int sleeping = int.Parse((await process.StandardOutput.ReadLineAsync())!);
 
         process.Kill(true);

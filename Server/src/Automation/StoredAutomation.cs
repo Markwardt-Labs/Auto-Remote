@@ -81,6 +81,11 @@ internal sealed record StoredAutomation
     public string? RetryReason { get; init; }
 
     /// <summary>
+    /// Gets a value indicating whether the work waits only because the AI could not run for a while, so it left nothing behind.
+    /// </summary>
+    public bool RetryPasses { get; init; }
+
+    /// <summary>
     /// Gets what the AI is still to be told about work that did not end well.
     /// </summary>
     public IReadOnlyList<string> Notices { get; init; } = [];

@@ -44,6 +44,31 @@ public sealed class NewWorkspaceViewModelTests
         return raised;
     }
 
+    [Theory]
+    [InlineData(true, null, true, false)]
+    [InlineData(false, null, false, false)]
+    [InlineData(true, false, false, true)]
+    [InlineData(false, true, true, true)]
+    public async Task Tracking_StartsAsTheServerHasNewWorkspacesAndIsSentOnlyWhenChosenOtherwise(bool standard, bool? chosen, bool shown, bool sends)
+    {
+        connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { NewWorkspaces = new WorkspaceDefaults { IsTracked = standard } });
+        WorkspaceInfo made = new() { Id = Guid.NewGuid(), Folder = "/home/me/app", IsTracked = standard };
+        connection.Setup(x => x.CreateFolder("/home/me", "app", It.IsAny<CancellationToken>())).ReturnsAsync(new FolderListing { Path = "/home/me/app", Folders = [] });
+        connection.Setup(x => x.CreateWorkspace("/home/me/app", It.IsAny<AiService>(), null, null, It.IsAny<CancellationToken>())).ReturnsAsync(made);
+        connection.Setup(x => x.SetTracking(made.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync((Guid _, bool enabled, CancellationToken _) => made with { IsTracked = enabled });
+        NewWorkspaceViewModel model = await Opened();
+        model.Name = "app";
+
+        if (chosen is { } wanted)
+        {
+            model.IsTracked = wanted;
+        }
+
+        Assert.Equal(shown, model.IsTracked);
+        Assert.Equal(shown, (await Submitted(model))?.IsTracked);
+        connection.Verify(x => x.SetTracking(made.Id, shown, It.IsAny<CancellationToken>()), sends ? Times.Once() : Times.Never());
+    }
+
     [Fact]
     public async Task Open_StartsOnANewFolderInTheDefaultFolderWhichNeedsAName()
     {
@@ -100,7 +125,7 @@ public sealed class NewWorkspaceViewModelTests
         NewWorkspaceViewModel model = await Opened();
 
         Assert.Equal(AiService.Codex, model.Provider.Service);
-        Assert.Equal(["Claude Code", "OpenAI Codex", "Local"], model.Provider.Services.Select(choice => choice.Name));
+        Assert.Equal(["Claude Code", "OpenAI Codex", "GitHub Copilot", "Local"], model.Provider.Services.Select(choice => choice.Name));
     }
 
     [Fact]

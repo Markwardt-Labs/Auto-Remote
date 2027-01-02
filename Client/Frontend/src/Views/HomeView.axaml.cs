@@ -148,6 +148,17 @@ public sealed partial class HomeView : UserControl
             };
         }
 
+        if (this.FindControl<Grid>("ResumeOptionsPanel") is { } resumeOptions && this.FindControl<Border>("ResumeOptionsCard") is { } resumeCard)
+        {
+            resumeOptions.PropertyChanged += (_, args) =>
+            {
+                if (args.Property == Visual.IsVisibleProperty && resumeOptions.IsVisible)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => resumeCard.Focus(), Avalonia.Threading.DispatcherPriority.Background);
+                }
+            };
+        }
+
         if (this.FindControl<Grid>("SessionList") is { } sessionList && this.FindControl<Border>("SessionCard") is { } card)
         {
             // Opening it leaves the keyboard nowhere, since the title is held back while it is clicked, and Escape has to reach it.
@@ -231,7 +242,6 @@ public sealed partial class HomeView : UserControl
     private Avalonia.Point holdStart;
 
     private bool held;
-
 
     private Task<bool>? olderRead;
 
@@ -583,13 +593,14 @@ public sealed partial class HomeView : UserControl
         return submit is not null;
     }
 
-    // Enter goes ahead with what a listing of prompts, Send Options or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
+    // Enter goes ahead with what a listing of prompts, Send Options, Resume Options or the loop editor shows and Escape leaves it. A list or picker that is open over it keeps both, as the button that leaves keeps Enter, and a box with lines on a phone, whose keyboard has no other way to start a new one.
     private bool SubmissionKey(HomeViewModel home, Avalonia.Input.KeyEventArgs args)
     {
         (ICommand confirm, ICommand cancel, string card, string leaving)? shown = home.Active switch
         {
             { PromptEditor: { IsOpen: true } edited } => (edited.ConfirmCommand, edited.CancelCommand, "PromptEditorCard", "PromptListingCancel"),
             { SendOptions: { IsOpen: true } options } => (options.ConfirmCommand, options.CancelCommand, "SendOptionsCard", "SendOptionsCancel"),
+            { Chat.ResumeOptions: { IsOpen: true } resuming } => (resuming.ResumeCommand, resuming.CancelCommand, "ResumeOptionsCard", "ResumeOptionsCancel"),
             { PromptCombiner: { IsOpen: true } combined } => (combined.ConfirmCommand, combined.CancelCommand, "CombinePromptsCard", "PromptListingCancel"),
             { LoopEditor: { IsOpen: true } editor } => (editor.SaveCommand, editor.CloseCommand, "LoopEditorCard", "LoopEditorClose"),
             _ => null
@@ -750,7 +761,7 @@ public sealed partial class HomeView : UserControl
     // A right click, the menu key or a held finger on a row of the drawer offers what can be done with what it shows.
     private void OnEntryMenuRequested(object? sender, Avalonia.Input.ContextRequestedEventArgs args)
     {
-        if (DataContext is not HomeViewModel home || args.Source is not Control { DataContext: DrawerEntry entry } source || !home.CanManage)
+        if (DataContext is not HomeViewModel home || args.Source is not Control { DataContext: DrawerEntry entry } source)
         {
             return;
         }
@@ -776,22 +787,6 @@ public sealed partial class HomeView : UserControl
         if (DataContext is not HomeViewModel { IsDesktop: true })
         {
             args.Cancel = true;
-        }
-    }
-
-    private async void OnCopyInvitationClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
-    {
-        if ((sender as Control)?.DataContext is GuestKeysViewModel { Invitation: { } invitation } && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            await clipboard.SetTextAsync(invitation);
-        }
-    }
-
-    private async void OnCopyLinkClick(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
-    {
-        if ((sender as Control)?.DataContext is GuestKeysViewModel { Link: { } link } && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-        {
-            await clipboard.SetTextAsync(link);
         }
     }
 
@@ -1417,6 +1412,14 @@ public sealed partial class HomeView : UserControl
         if (DataContext is HomeViewModel { Active: { } active })
         {
             active.SendOptions.IsOpen = false;
+        }
+    }
+
+    private void CloseResumeOptions(object? sender, Avalonia.Input.PointerPressedEventArgs args)
+    {
+        if (DataContext is HomeViewModel { Active: { } active })
+        {
+            active.Chat.ResumeOptions.IsOpen = false;
         }
     }
 

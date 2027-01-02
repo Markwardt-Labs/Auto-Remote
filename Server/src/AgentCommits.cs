@@ -1,12 +1,12 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Gives the commits an AI or a script makes with its own git the names of the work it does. Git processes that inherit <see cref="Environment" /> read an index of one configuration file per workspace folder, so neither a repository's configuration nor the git of the user at their own terminal is changed. In a virtual machine the index is included from the machine's own git configuration.
+/// Gives the commits an AI or a script makes with its own git the name and email set for the workspace. Git processes that inherit <see cref="Environment" /> read an index of one configuration file per workspace folder, so neither a repository's configuration nor the git of the user at their own terminal is changed. In a virtual machine the index is included from the machine's own git configuration.
 /// </summary>
 internal interface IAgentCommits
 {
     /// <summary>
-    /// Gets the variables that make git processes read the names, empty before <see cref="Open" />.
+    /// Gets the variables that make git processes read the name and email, empty before <see cref="Open" />.
     /// </summary>
     IReadOnlyDictionary<string, string> Environment { get; }
 
@@ -17,21 +17,12 @@ internal interface IAgentCommits
     void Open(string dataFolder);
 
     /// <summary>
-    /// Sets the names of commits made in a folder from now on.
+    /// Sets who makes the commits in a workspace or session from now on, as their author and committer: whom it or the server settings name, or git's own when neither does or the workspace is not tracked.
     /// </summary>
-    /// <param name="folder">The workspace folder.</param>
-    /// <param name="signature">The names.</param>
+    /// <param name="workspace">The workspace or session.</param>
     /// <param name="cancellation">Cancels the work.</param>
-    /// <returns>A task that completes once they are set; a folder that is no repository is left alone.</returns>
-    Task Write(string folder, CommitSignature signature, CancellationToken cancellation);
-
-    /// <summary>
-    /// Leaves commits made in a folder to git again.
-    /// </summary>
-    /// <param name="folder">The workspace folder.</param>
-    /// <param name="cancellation">Cancels the work.</param>
-    /// <returns>A task that completes once they are cleared.</returns>
-    Task Clear(string folder, CancellationToken cancellation);
+    /// <returns>A task that completes once it is set; one whose folder is no repository, or whose configuration cannot be written, is left as it is.</returns>
+    Task Write(WorkspaceInfo workspace, CancellationToken cancellation);
 
     /// <summary>
     /// Takes a folder that is no longer a workspace out of the index.
@@ -43,31 +34,11 @@ internal interface IAgentCommits
 }
 
 /// <inheritdoc />
-internal sealed class AgentCommits(IGitService git, Action<string, string>? export = null) : IAgentCommits
+internal sealed class AgentCommits(IGitService git, ICommitScope scope, Action<string, string>? export = null) : IAgentCommits
 {
     private readonly Dictionary<string, string> environment = [];
 
     private readonly SemaphoreSlim writing = new(1, 1);
-
-    private readonly IReadOnlyList<string> hooks = ["applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge", "pre-push", "post-rewrite", "pre-auto-gc"];
-
-    // Git has one place for hooks, so these add the co-authors and then run what the repository itself has.
-    private readonly string hook = """
-        #!/bin/sh
-        name=${0##*/}
-        if [ "$name" = prepare-commit-msg ]; then
-            git config --get-all autoremote.coauthor | while IFS= read -r person; do
-                git interpret-trailers --in-place --if-exists addIfDifferent --trailer "Co-authored-by: $person" "$1"
-            done
-        fi
-        own=$(git config --local --path core.hooksPath || git config --global --path core.hooksPath)
-        [ -n "$own" ] || own="$(git rev-parse --git-common-dir)/hooks"
-        if [ -x "$own/$name" ]; then
-            exec "$own/$name" "$@"
-        fi
-        exit 0
-
-        """;
 
     private string? index;
 
@@ -90,8 +61,9 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
     }
 
     /// <inheritdoc />
-    public async Task Write(string folder, CommitSignature signature, CancellationToken cancellation)
+    public async Task Write(WorkspaceInfo workspace, CancellationToken cancellation)
     {
+        string folder = workspace.Folder;
         await writing.WaitAsync(cancellation);
 
         try
@@ -102,28 +74,25 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
             }
 
             string file = Path.Combine(own, "auto-remote", "credit");
+
+            if (!workspace.IsTracked || scope.For(folder) is not { } person)
+            {
+                if (File.Exists(file))
+                {
+                    File.Delete(file);
+                }
+
+                return;
+            }
+
+            // Made anew, since an earlier release also wrote co-authors and hooks to it.
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.Delete(file);
 
-            foreach ((string key, GitPerson? person) in new[] { ("author", signature.Author), ("committer", signature.Committer) })
+            foreach (string role in new[] { "author", "committer" })
             {
-                if (person is not null)
-                {
-                    await Set(folder, file, $"{key}.name", person.Name, cancellation);
-                    await Set(folder, file, $"{key}.email", person.Email, cancellation);
-                }
-            }
-
-            if (signature.CoAuthors.Count > 0)
-            {
-                string scripts = Path.Combine(common, "auto-remote", "hooks");
-                await Hooks(scripts, cancellation);
-                await Set(folder, file, "core.hooksPath", scripts, cancellation);
-
-                foreach (GitPerson person in signature.CoAuthors)
-                {
-                    await git.Run(folder, ["config", "--file", file, "--add", "autoremote.coauthor", $"{person.Name} <{person.Email}>"], cancellation);
-                }
+                await Set(folder, file, $"{role}.name", person.Name, cancellation);
+                await Set(folder, file, $"{role}.email", person.Email, cancellation);
             }
 
             string pattern = Pattern(own);
@@ -139,6 +108,9 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
             {
                 await Set(folder, index, $"includeIf.gitdir:{pattern}.path", file, cancellation);
             }
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
+        {
         }
         finally
         {
@@ -164,24 +136,6 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
         }
     }
 
-    /// <inheritdoc />
-    public async Task Clear(string folder, CancellationToken cancellation)
-    {
-        await writing.WaitAsync(cancellation);
-
-        try
-        {
-            if (await Folders(folder, cancellation) is (string own, _))
-            {
-                File.Delete(Path.Combine(own, "auto-remote", "credit"));
-            }
-        }
-        finally
-        {
-            writing.Release();
-        }
-    }
-
     private string Pattern(string own) => own.Replace("\\", "/", StringComparison.Ordinal).Replace("[", "\\[", StringComparison.Ordinal).Replace("*", "\\*", StringComparison.Ordinal).Replace("?", "\\?", StringComparison.Ordinal);
 
     private async Task Set(string folder, string file, string key, string value, CancellationToken cancellation)
@@ -192,25 +146,5 @@ internal sealed class AgentCommits(IGitService git, Action<string, string>? expo
         GitOutput own = await git.Run(folder, ["rev-parse", "--absolute-git-dir"], cancellation);
         GitOutput common = await git.Run(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"], cancellation);
         return own.ExitCode == 0 && common.ExitCode == 0 ? (own.Output.Trim(), common.Output.Trim()) : null;
-    }
-
-    private async Task Hooks(string folder, CancellationToken cancellation)
-    {
-        Directory.CreateDirectory(folder);
-
-        foreach (string name in hooks)
-        {
-            string path = Path.Combine(folder, name);
-
-            if (!File.Exists(path))
-            {
-                await File.WriteAllTextAsync(path, hook.ReplaceLineEndings("\n"), cancellation);
-
-                if (!OperatingSystem.IsWindows())
-                {
-                    File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-                }
-            }
-        }
     }
 }

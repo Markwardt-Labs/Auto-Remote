@@ -51,12 +51,7 @@ internal sealed record ServerConfig
     public string? CertificatePassword { get; init; }
 
     /// <summary>
-    /// Gets the address guests reach the server at, as <c>host</c> or <c>host:port</c>, which the invitations and links of new guest keys name in place of the address the owner connects with. Without a port it is the server's port, or 443 when written as an <c>https://</c> address.
-    /// </summary>
-    public string? PublicAddress { get; init; }
-
-    /// <summary>
-    /// Gets the Whisper model that turns speech into text inside the server for voice input: a model name such as <c>small.en</c>, downloaded into the <c>models</c> folder of the data folder the first time, or the path of an existing <c>ggml</c> model file. Empty turns the built-in voice input off, unless <see cref="SpeechCommand" /> is set.
+    /// Gets the Whisper model that turns speech into text inside the server for voice input: <c>tiny</c>, <c>base</c>, <c>small</c>, <c>medium</c> or <c>large</c>, with <c>.en</c> behind it when only English is spoken, downloaded into the <c>models</c> folder of the data folder the first time. Empty turns the built-in voice input off, unless <see cref="SpeechCommand" /> is set.
     /// </summary>
     public string? SpeechModel { get; init; } = "small.en";
 
@@ -69,11 +64,6 @@ internal sealed record ServerConfig
     /// Gets the arguments of the speech command, in which <c>{file}</c> stands for the path of the recorded WAV file; the command prints the text to its standard output.
     /// </summary>
     public IReadOnlyList<string> SpeechArguments { get; init; } = [];
-
-    /// <summary>
-    /// Gets a value indicating whether an owner may create guest keys for a workspace that is not isolated, where a guest runs commands with the rights of the user the server runs as. It is off: a key then needs the workspace to be isolated (the owner is offered to make it so), and with the setting on the owner still has to confirm a warning.
-    /// </summary>
-    public bool GuestKeysWithoutIsolation { get; init; }
 
     /// <summary>
     /// Gets the Incus command that runs isolated workspaces.

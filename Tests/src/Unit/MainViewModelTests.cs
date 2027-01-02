@@ -20,32 +20,27 @@ public sealed class MainViewModelTests : IDisposable
         info.SetupGet(x => x.Version).Returns("1.0.0");
         connection.SetupGet(x => x.ServerVersion).Returns("1.0.0");
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [] });
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new ClientSettings());
         model = new MainViewModel(info.Object, factory.Object, store.Object);
     }
-
-    private readonly Guid serverId = Guid.NewGuid();
-
-    private ClientSettings Only(ConnectionSettings settings) => new() { Servers = [new SavedServer { Id = serverId, Name = "Box", Connection = settings }], Selected = serverId };
 
     // A server that never answers is tried again long after its test ended. The mock rethrows one exception, whose stack trace grows with every throw, and keeps every attempt, which took gigabytes, so the attempts end with the test.
     public void Dispose() => factory.Setup(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new UnauthorizedAccessException("The test has ended."));
 
     [Fact]
-    public async Task Start_WithoutSavedServers_ShowsTheEmptyWorkspaceListAndOpensTheAddServerDialog()
+    public async Task Start_WithoutASavedServer_OnlyOpensTheConnectScreenWhichCannotBeCancelled()
     {
         await model.Start();
 
-        Assert.IsType<OfflineViewModel>(model.Current);
-        Assert.IsType<ConnectViewModel>(model.Dialog);
-        Assert.Empty(model.Servers);
+        Assert.Null(model.Current);
+        Assert.True(model.IsConnectOpen);
+        Assert.False(Assert.IsType<ConnectViewModel>(model.Connect).CanCancel);
         factory.Verify(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task Start_WithSavedSettings_ConnectsStraightToWorkspaces()
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
 
         await model.Start();
@@ -56,7 +51,7 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public async Task TheMainScreenIsToldWhetherItShowsAndWhetherTheAppIsInFront()
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
         // As when the app is started and left before it is connected.
@@ -81,7 +76,7 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public async Task OnlyTheScreenThatShowsReadsTheResourcesOfTheServer()
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         connection.Setup(x => x.GetAiEnvironment(It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
         await model.Start();
@@ -104,15 +99,14 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public async Task Start_WhenSavedServerUnreachable_ShowsTheOfflineScreenWithTheError()
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("timed out"));
 
         await model.Start();
 
         OfflineViewModel offline = Assert.IsType<OfflineViewModel>(model.Current);
         Assert.Equal("timed out", offline.Status);
-        Assert.Equal("Offline", model.Selected!.Detail);
-        Assert.Null(model.Dialog);
+        Assert.Null(model.Connect);
     }
 
     private MainViewModel Retrying() => new(info.Object, factory.Object, store.Object, ClientLayout.Tabs, null, null, null, null, null, null, null, null, TimeSpan.FromMilliseconds(20));
@@ -121,7 +115,7 @@ public sealed class MainViewModelTests : IDisposable
     public async Task Start_WhenTheSavedServerIsStillRestarting_OpensByItselfOnceItAnswers()
     {
         int attempts = 0;
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).Returns(() => ++attempts < 3 ? Task.FromException<IServerConnection>(new IOException("refused")) : Task.FromResult(connection.Object));
         MainViewModel retrying = Retrying();
 
@@ -136,7 +130,7 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public async Task Start_StopsRetryingWhenTheKeyIsRejected()
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         int attempts = 0;
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).Returns(() => ++attempts == 1 ? Task.FromException<IServerConnection>(new IOException("refused")) : Task.FromException<IServerConnection>(new UnauthorizedAccessException("rejected")));
         MainViewModel rejected = Retrying();
@@ -151,7 +145,7 @@ public sealed class MainViewModelTests : IDisposable
 
     private MainViewModel Restarted(DateTime updateStart, TimeSpan wait)
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         store.Setup(x => x.LoadUpdateStart(It.IsAny<CancellationToken>())).ReturnsAsync(updateStart);
         return new MainViewModel(info.Object, factory.Object, store.Object, ClientLayout.Tabs, null, null, null, null, null, null, null, null, TimeSpan.FromMilliseconds(20), wait);
     }
@@ -160,17 +154,22 @@ public sealed class MainViewModelTests : IDisposable
     public async Task Start_AfterAnUpdateRestartedTheClient_StaysOnTheUpdatingScreenUntilTheServerAnswers()
     {
         int attempts = 0;
-        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).Returns(() => ++attempts < 4 ? Task.FromException<IServerConnection>(new IOException("refused")) : Task.FromResult(connection.Object));
+        bool answers = false;
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).Returns(() =>
+        {
+            attempts++;
+            return Volatile.Read(ref answers) ? Task.FromResult(connection.Object) : Task.FromException<IServerConnection>(new IOException("refused"));
+        });
         MainViewModel restarted = Restarted(DateTime.UtcNow, TimeSpan.FromMinutes(10));
 
         await restarted.Start();
 
         Assert.IsType<UpdateWaitViewModel>(restarted.Current);
-        await Task.Delay(30);
+        await WaitFor(() => attempts >= 3);
         Assert.IsType<UpdateWaitViewModel>(restarted.Current);
+        Volatile.Write(ref answers, true);
         await WaitFor(() => restarted.Current is HomeViewModel);
 
-        Assert.Equal(4, attempts);
         store.Verify(x => x.SaveUpdateStart(null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -232,14 +231,14 @@ public sealed class MainViewModelTests : IDisposable
         MainViewModel main = new(info.Object, factory.Object, store.Object, ClientLayout.Tabs, null, null, null, null, null, null, null, null, null, null, locals.Object);
 
         await main.Start();
-        ConnectViewModel connect = Assert.IsType<ConnectViewModel>(main.Dialog);
+        ConnectViewModel connect = Assert.IsType<ConnectViewModel>(main.Connect);
         await WaitFor(() => connect.HasLocalServers);
         connect.LocalServers[0].Command.Execute(null);
         await WaitFor(() => main.Current is HomeViewModel);
 
         Assert.IsType<HomeViewModel>(main.Current);
-        Assert.Null(main.Dialog);
-        store.Verify(x => x.Save(It.Is<ClientSettings>(settings => settings.Servers.Count == 1 && settings.Servers[0].Connection == local && settings.Servers[0].Name == "Local Server"), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Null(main.Connect);
+        store.Verify(x => x.Save(local, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -247,7 +246,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         ConnectionSettings local = new() { Host = "127.0.0.1", Port = 5000, AccessKey = string.Empty, Local = true };
         int attempts = 0;
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(local));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(local);
         factory.Setup(x => x.Connect(local, It.IsAny<CancellationToken>())).Returns(() => ++attempts < 3 ? Task.FromException<IServerConnection>(new IOException("No local server on port 5000 was found.")) : Task.FromResult(connection.Object));
         MainViewModel retrying = Retrying();
 
@@ -255,7 +254,6 @@ public sealed class MainViewModelTests : IDisposable
         Assert.IsType<OfflineViewModel>(retrying.Current);
         await WaitFor(() => retrying.Current is HomeViewModel);
 
-        Assert.Equal(local, retrying.Servers[0].Saved.Connection);
         Assert.IsType<HomeViewModel>(retrying.Current);
         Assert.Equal(3, attempts);
     }
@@ -264,7 +262,7 @@ public sealed class MainViewModelTests : IDisposable
     public async Task Start_WithASavedLocalConnectionTheAccountIsNoLongerAllowedToUseDoesNotRetry()
     {
         ConnectionSettings local = new() { Host = "127.0.0.1", Port = 5000, AccessKey = string.Empty, Local = true };
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(local));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(local);
         factory.Setup(x => x.Connect(local, It.IsAny<CancellationToken>())).ThrowsAsync(new UnauthorizedAccessException("not in localUsers"));
 
         MainViewModel denied = Retrying();
@@ -284,7 +282,7 @@ public sealed class MainViewModelTests : IDisposable
         factory.Setup(x => x.Connect(local, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         MainViewModel main = new(info.Object, factory.Object, store.Object, ClientLayout.Tabs, null, null, null, null, null, null, null, null, TimeSpan.FromMilliseconds(20), null, locals.Object);
         await main.Start();
-        ConnectViewModel connect = Assert.IsType<ConnectViewModel>(main.Dialog);
+        ConnectViewModel connect = Assert.IsType<ConnectViewModel>(main.Connect);
         await WaitFor(() => locals.Invocations.Count > 2 && connect.HasLocalServers);
 
         connect.LocalServers[0].Command.Execute(null);
@@ -299,7 +297,7 @@ public sealed class MainViewModelTests : IDisposable
     [Fact]
     public async Task Start_WhenUnauthorizedAtFirstDoesNotRetry()
     {
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ThrowsAsync(new UnauthorizedAccessException("rejected"));
 
         await Retrying().Start();
@@ -314,7 +312,7 @@ public sealed class MainViewModelTests : IDisposable
     public async Task Start_WhenTheServerRunsAnotherVersion_ShowsOnlyTheMismatchScreen(string? serverVersion)
     {
         connection.SetupGet(x => x.ServerVersion).Returns(serverVersion);
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
 
         await model.Start();
@@ -330,7 +328,7 @@ public sealed class MainViewModelTests : IDisposable
         connection.SetupGet(x => x.ServerVersion).Returns("2.0.0");
         factory.Setup(x => x.Connect(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         await model.Start();
-        ConnectViewModel connect = Assert.IsType<ConnectViewModel>(model.Dialog);
+        ConnectViewModel connect = Assert.IsType<ConnectViewModel>(model.Connect);
         connect.Host = "box";
         connect.AccessKey = "k";
 
@@ -341,21 +339,137 @@ public sealed class MainViewModelTests : IDisposable
     }
 
     [Fact]
-    public async Task MismatchScreen_ChangeServerOpensTheDialogToChangeTheServerAndKeepsTheConnection()
+    public async Task MismatchScreen_ChangeServerOpensTheConnectScreenAndKeepsTheConnection()
     {
         connection.SetupGet(x => x.ServerVersion).Returns("2.0.0");
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         await model.Start();
 
         Assert.IsType<VersionMismatchViewModel>(model.Current).ChangeServerCommand.Execute(null);
-        await WaitFor(() => model.Dialog is not null);
+        await WaitFor(() => model.Connect is not null);
 
-        ConnectViewModel dialog = Assert.IsType<ConnectViewModel>(model.Dialog);
-        Assert.Equal(("Box", "box"), (dialog.Name, dialog.Host));
-        Assert.True(dialog.IsEditing);
+        Assert.Equal(("box", true), (model.Connect!.Host, model.Connect.CanCancel));
         Assert.IsType<VersionMismatchViewModel>(model.Current);
         connection.Verify(x => x.DisposeAsync(), Times.Never);
+    }
+
+    private readonly WorkspaceInfo elsewhere = new() { Id = Guid.NewGuid(), Folder = "/else/two" };
+
+    private Mock<IServerConnection> Elsewhere()
+    {
+        Mock<IServerConnection> other = new();
+        other.SetupGet(x => x.ServerVersion).Returns("1.0.0");
+        other.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [elsewhere] });
+        factory.Setup(x => x.Connect(new ConnectionSettings { Host = "elsewhere", Port = 9, AccessKey = "z" }, It.IsAny<CancellationToken>())).ReturnsAsync(other.Object);
+        return other;
+    }
+
+    private void ConnectElsewhere()
+    {
+        ConnectViewModel connect = model.Connect!;
+        connect.Host = "elsewhere";
+        connect.Port = "9";
+        connect.AccessKey = "z";
+        connect.ConnectCommand.Execute(null);
+    }
+
+    [Fact]
+    public async Task ChangingTheServer_KeepsTheOldConnectionUntilTheNewOneIsOpenAndSavesIt()
+    {
+        Mock<IServerConnection> other = Elsewhere();
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
+        await model.Start();
+        HomeViewModel before = Assert.IsType<HomeViewModel>(model.Current);
+
+        before.ChangeServerCommand.Execute(null);
+
+        Assert.Equal(("box", "5", "k"), (model.Connect!.Host, model.Connect.Port, model.Connect.AccessKey));
+        Assert.Same(before, model.Current);
+        connection.Verify(x => x.DisposeAsync(), Times.Never);
+
+        ConnectElsewhere();
+        await WaitFor(() => model.Current is HomeViewModel { Entries.Count: 1 } home && home != before);
+
+        Assert.Null(model.Connect);
+        Assert.Equal(elsewhere, Assert.IsType<HomeViewModel>(model.Current).Entries[0].Workspace);
+        connection.Verify(x => x.DisposeAsync(), Times.Once);
+        other.Verify(x => x.DisposeAsync(), Times.Never);
+        store.Verify(x => x.Save(new ConnectionSettings { Host = "elsewhere", Port = 9, AccessKey = "z" }, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CancellingTheConnectScreen_ChangesNothing()
+    {
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
+        await model.Start();
+        HomeViewModel home = Assert.IsType<HomeViewModel>(model.Current);
+        home.ChangeServerCommand.Execute(null);
+
+        model.Connect!.CancelCommand.Execute(null);
+
+        Assert.False(model.IsConnectOpen);
+        Assert.Same(home, model.Current);
+        connection.Verify(x => x.DisposeAsync(), Times.Never);
+        store.Verify(x => x.Save(It.IsAny<ConnectionSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OfflineScreen_RetriesAndOffersAnotherServer()
+    {
+        int attempts = 0;
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).Returns(() => ++attempts < 3 ? Task.FromException<IServerConnection>(new UnauthorizedAccessException($"rejected {attempts}")) : Task.FromResult(connection.Object));
+        await model.Start();
+        OfflineViewModel offline = Assert.IsType<OfflineViewModel>(model.Current);
+        Assert.Equal(("rejected 1", true), (offline.Status, offline.CanRetry));
+
+        offline.RetryCommand.Execute(null);
+        await WaitFor(() => offline.Status == "rejected 2");
+        offline.ChangeServerCommand.Execute(null);
+
+        Assert.Equal("box", model.Connect!.Host);
+
+        model.Connect.CancelCommand.Execute(null);
+        offline.RetryCommand.Execute(null);
+        await WaitFor(() => model.Current is HomeViewModel);
+
+        Assert.IsType<HomeViewModel>(model.Current);
+    }
+
+    [Fact]
+    public async Task AServerChosenWhileTheSavedOneIsStillConnecting_IsNotReplacedByIt()
+    {
+        TaskCompletionSource<IServerConnection> slow = new();
+        Elsewhere();
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).Returns(slow.Task);
+        Task starting = model.Start();
+        Assert.IsType<OfflineViewModel>(model.Current).ChangeServerCommand.Execute(null);
+        ConnectElsewhere();
+        await WaitFor(() => model.Current is HomeViewModel);
+        object? shown = model.Current;
+
+        slow.SetResult(connection.Object);
+        await starting;
+
+        Assert.Same(shown, model.Current);
+        connection.Verify(x => x.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task Resume_ReconnectsTheConnectionAndNothingWithoutOne()
+    {
+        await model.Resume();
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
+        factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
+        await model.Start();
+
+        await model.Resume();
+
+        connection.Verify(x => x.Reconnect(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -363,7 +477,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         string? version = "2.0.0";
         connection.SetupGet(x => x.ServerVersion).Returns(() => version);
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         await model.Start();
         Assert.IsType<VersionMismatchViewModel>(model.Current);
@@ -380,7 +494,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         string? version = "1.0.0";
         connection.SetupGet(x => x.ServerVersion).Returns(() => version);
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         await model.Start();
         Assert.IsType<HomeViewModel>(model.Current);
@@ -402,7 +516,7 @@ public sealed class MainViewModelTests : IDisposable
         connection.SetupGet(x => x.ServerVersion).Returns(() => currentServerVersion ?? serverVersion);
         feed.Setup(x => x.Latest(It.IsAny<CancellationToken>())).ReturnsAsync(new ReleaseInfo { Version = new AppVersion { Major = 1, Minor = 1, Patch = 0 }, Assets = [] });
         updater.SetupGet(x => x.IsSupported).Returns(true);
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         return new MainViewModel(info.Object, factory.Object, store.Object, ClientLayout.Tabs, null, null, null, null, null, null, feed.Object, updater.Object);
     }
@@ -531,7 +645,7 @@ public sealed class MainViewModelTests : IDisposable
     {
         WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/acme" };
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace] });
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         List<string?> raised = [];
         model.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
@@ -554,7 +668,7 @@ public sealed class MainViewModelTests : IDisposable
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [other, wanted] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
 
         await model.Focus(wanted.Id);
@@ -571,15 +685,18 @@ public sealed class MainViewModelTests : IDisposable
         connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [first, second] });
         connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         await model.Start();
         HomeViewModel home = Assert.IsType<HomeViewModel>(model.Current);
         home.NewWorkspaceCommand.Execute(null);
         Assert.IsNotType<HomeViewModel>(model.Current);
 
+        home.ChangeServerCommand.Execute(null);
+
         await model.Focus(second.Id);
 
+        Assert.Null(model.Connect);
         Assert.Same(home, model.Current);
         Assert.Equal(second, home.Selected);
     }
@@ -594,7 +711,7 @@ public sealed class MainViewModelTests : IDisposable
         connection.Setup(x => x.GetHistory(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ChatHistory { Messages = [] });
         connection.Setup(x => x.ListFolders(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new FolderListing { Path = "/work", Parent = "/", Folders = [] });
         connection.Setup(x => x.MoveWorkspaceToFolder(workspace.Id, "/work", It.IsAny<CancellationToken>())).Callback(() => connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [moved] })).ReturnsAsync(moved);
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(Only(saved));
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(saved);
         factory.Setup(x => x.Connect(saved, It.IsAny<CancellationToken>())).ReturnsAsync(connection.Object);
         await model.Start();
         HomeViewModel home = Assert.IsType<HomeViewModel>(model.Current);

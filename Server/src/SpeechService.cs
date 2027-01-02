@@ -22,19 +22,25 @@ internal interface ISpeechService
 }
 
 /// <inheritdoc />
-internal sealed class SpeechService(IWhisperEngine engine) : ISpeechService
+internal sealed class SpeechService(IWhisperRuntime runtime, Func<string, SpeechModel, ISpeechReader>? create = null) : ISpeechService
 {
+    private readonly Func<string, SpeechModel, ISpeechReader> create = create ?? ((folder, model) => new SpeechReader(folder, model));
+
     private readonly int maxAudio = 4 * 1024 * 1024;
 
     private readonly TimeSpan timeout = TimeSpan.FromMinutes(2);
 
+    private readonly SemaphoreSlim opening = new(1, 1);
+
     private ServerConfig config = new() { Port = 0, Key = string.Empty };
+
+    private ISpeechReader? reader;
 
     /// <inheritdoc />
     public void Configure(ServerConfig config)
     {
         this.config = config;
-        engine.Configure(config);
+        reader = null;
 
         if (string.IsNullOrWhiteSpace(config.SpeechCommand) && !string.IsNullOrWhiteSpace(config.SpeechModel))
         {
@@ -59,7 +65,7 @@ internal sealed class SpeechService(IWhisperEngine engine) : ISpeechService
 
         if (string.IsNullOrWhiteSpace(config.SpeechCommand))
         {
-            return (await engine.Transcribe(bytes.AsMemory(0, length), cancellation)).Trim();
+            return await Read(bytes.AsMemory(0, length), cancellation);
         }
 
         string folder = Path.Combine(Path.GetTempPath(), "auto-remote-speech-" + Guid.NewGuid().ToString("N"));
@@ -77,11 +83,72 @@ internal sealed class SpeechService(IWhisperEngine engine) : ISpeechService
         }
     }
 
+    private async Task<string> Read(ReadOnlyMemory<byte> recording, CancellationToken cancellation)
+    {
+        (ISpeechReader speech, string? language) = await Open(cancellation);
+
+        try
+        {
+            return (await speech.Transcribe(recording, language, cancellation)).Trim();
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new RequestException($"The recording could not be read: {exception.Message}");
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new RequestException($"The speech model could not be downloaded: {exception.Message}");
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException and not RequestException and not OutOfMemoryException)
+        {
+            throw new RequestException($"The speech could not be turned into text: {exception.Message}");
+        }
+    }
+
+    private async Task<(ISpeechReader Reader, string? Language)> Open(CancellationToken cancellation)
+    {
+        string name = config.SpeechModel?.Trim() ?? string.Empty;
+
+        if (name.Length == 0)
+        {
+            throw new RequestException("Voice input is turned off on the server: set speechModel or speechCommand in its config.");
+        }
+
+        bool english = name.EndsWith(".en", StringComparison.OrdinalIgnoreCase);
+        string size = english ? name[..^3] : name;
+
+        if (!Enum.GetNames<SpeechModel>().Contains(size, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new RequestException($"The speech model {name} is none of {string.Join(", ", Enum.GetNames<SpeechModel>()).ToLowerInvariant()}. Set speechCommand in the server's config to use another one.");
+        }
+
+        await opening.WaitAsync(cancellation);
+
+        try
+        {
+            if (reader is null)
+            {
+                await runtime.Install(Path.Combine(config.DataFolder, "native"), cancellation);
+                reader = create(Path.Combine(config.DataFolder, "models"), Enum.Parse<SpeechModel>(size, true));
+            }
+
+            return (reader, english ? "en" : null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            throw new RequestException($"The speech libraries could not be written: {exception.Message}");
+        }
+        finally
+        {
+            opening.Release();
+        }
+    }
+
     private async Task Prefetch()
     {
         try
         {
-            await engine.Prepare(CancellationToken.None);
+            await (await Open(CancellationToken.None)).Reader.Prepare(CancellationToken.None);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -104,7 +171,7 @@ internal sealed class SpeechService(IWhisperEngine engine) : ISpeechService
 
         try
         {
-            process = Process.Start(start) ?? throw new RequestException("The speech command could not be started.");
+            process = Process.Start(start.Apart()) ?? throw new RequestException("The speech command could not be started.");
         }
         catch (Win32Exception exception)
         {

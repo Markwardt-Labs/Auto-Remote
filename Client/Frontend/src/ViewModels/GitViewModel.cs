@@ -66,7 +66,7 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
 
     private GitStatus status = new() { IsRepo = false };
 
-    private TrackingMode tracking = TrackingMode.Full;
+    private bool isTracked = true;
 
     private readonly TimeSpan syncInterval;
 
@@ -206,39 +206,20 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether branches, tags and the remote can be changed.
     /// </summary>
-    public bool CanChangeRefs => !IsSideSession && !IsManaged;
+    public bool CanChangeRefs => !IsSideSession;
 
     /// <summary>
-    /// Gets a value indicating whether Auto Remote manages the repository, so that only its history of changes shows.
+    /// Takes whether the repository is tracked, which the server answers what is asked of it by.
     /// </summary>
-    public bool IsManaged => tracking == TrackingMode.Managed;
-
-    /// <summary>
-    /// Gets a value indicating whether the version section and the git controls above the files show.
-    /// </summary>
-    public bool ShowVersion => IsRepo && !IsManaged;
-
-    /// <summary>
-    /// Gets a value indicating whether the changes since a session started can be shown.
-    /// </summary>
-    public bool CanShowSessionChanges => IsSideSession && !IsManaged;
-
-    /// <summary>
-    /// Takes how the workspace is tracked.
-    /// </summary>
-    /// <param name="mode">The mode.</param>
-    public void SetTracking(TrackingMode mode)
+    /// <param name="enabled">Whether it is tracked.</param>
+    public void SetTracking(bool enabled)
     {
-        if (tracking == mode)
+        if (isTracked == enabled)
         {
             return;
         }
 
-        tracking = mode;
-        Raise(nameof(IsManaged));
-        Raise(nameof(ShowVersion));
-        Raise(nameof(CanShowSessionChanges));
-        Raise(nameof(CanChangeRefs));
+        isTracked = enabled;
         _ = History.Changed();
         _ = Refresh();
     }
@@ -667,7 +648,6 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
     private void Notify()
     {
         Raise(nameof(IsRepo));
-        Raise(nameof(ShowVersion));
         Raise(nameof(Title));
         Raise(nameof(Tag));
         Raise(nameof(HasTag));
@@ -758,10 +738,7 @@ internal sealed class GitViewModel : ViewModelBase, IDisposable
 
     private Task AskReset()
     {
-        (string title, string question) = IsManaged
-            ? ("Discard Changes", "Discard all changes in the workspace, new files included? This cannot be undone.")
-            : ("Reset", "Discard all changes that are not committed, new files included? This cannot be undone.");
-        Ask(GitPrompt.Confirm, title, question, "Discard", () => connection.GitReset(workspaceId, CancellationToken.None), destructive: true);
+        Ask(GitPrompt.Confirm, "Reset", "Discard all changes that are not committed, new files included? This cannot be undone.", "Discard", () => connection.GitReset(workspaceId, CancellationToken.None), destructive: true);
         return Task.CompletedTask;
     }
 

@@ -1,6 +1,6 @@
 # Local connect
 
-A desktop client offers a button in its Add Server dialog for each server on the same machine that allows the account running the client, so nobody types a port and key for a server on their own machine. It works the same when the server is a service.
+A desktop client offers a button on its connect screen for each server on the same machine that allows the account running the client, so nobody types a port and key for a server on their own machine. It works the same when the server is a service.
 
 ## Why a channel and not a shortcut
 

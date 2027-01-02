@@ -85,10 +85,4 @@ public sealed record ChatMessage
     /// </summary>
     [JsonIgnore]
     public bool IsPending { get; init; }
-
-    /// <summary>
-    /// Gets the name of the guest who sent it, or <see langword="null" /> for the owner's and everything else.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? Sender { get; init; }
 }

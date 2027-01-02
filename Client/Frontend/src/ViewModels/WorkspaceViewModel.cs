@@ -21,21 +21,14 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         Workspace = workspace;
         Chat = new ChatViewModel(connection, workspace.Id, drafts, recorder);
         Git = new GitViewModel(connection, workspace.Id) { IsSideSession = workspace.Side is not null };
+        Git.SetTracking(workspace.IsTracked);
         side = workspace.Side;
-        ShowTracking(workspace.Tracking, workspace.Side?.Title);
         Files = new FilesViewModel(connection, workspace.Id, Git, layout == ClientLayout.Panels, null, preferences);
         Scripts = new ScriptsViewModel(connection, workspace.Id);
         Settings = new SettingsViewModel(connection, workspace);
         Isolation = new IsolationViewModel(connection, workspace.Id);
-        GuestKeys = new GuestKeysViewModel(connection, workspace.Id);
-        Isolation.Isolated += () => _ = GuestKeys.Load();
         Errors = new ErrorHistoryViewModel(connection, workspace.Id);
         Activity = new ActivityViewModel(connection, workspace.Id);
-        GuestKeys.NamingChanged += () =>
-        {
-            _ = Chat.Resync();
-            _ = Activity.Load();
-        };
         Activity.Opened += entry =>
         {
             Tab = WorkspaceTab.Chat;
@@ -44,7 +37,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         PromptPicker = new PromptPickerViewModel(connection, workspace.Id, SubmitSaved, OpenSaved);
         PromptEditor = new PromptCombinerViewModel(PromptPicker);
         PromptCombiner = new PromptCombinerViewModel(PromptPicker, OpenCombined);
-        SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping, PromptEditor, () => IsNoChange);
+        SendOptions = new SendOptionsViewModel(connection, workspace, Chat, Git, () => IsLooping, PromptEditor);
         LoopEditor = new LoopEditorViewModel(connection, workspace, Git, () => ActiveLoop, () => LoopNext, PromptEditor);
         EditLoopCommand = new AsyncCommand(_ => LoopEditor.Open(), null, false);
         // The editor says what the loop does, which moves on with it and with the time.
@@ -60,52 +53,15 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             }
         };
         SendOptions.SessionMade += made => SessionMade?.Invoke(made);
-        Cycles = new CyclesViewModel(connection, workspace);
-        Cycles.Failed += reason => Chat.Show(reason);
-        Cycles.Show(workspace.Cycles ?? [], []);
-        // Where a change is still to be started, there is nothing to choose about until something is written.
-        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), () => !IsNoChange || Chat.HasContent, false);
-        SubmitCommand = new AsyncCommand(_ => Submit(), () => Chat.HasContent && (IsNoChange || Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
+        OpenSendOptionsCommand = new AsyncCommand(_ => SendOptions.Open(), null, false);
+        SubmitCommand = new AsyncCommand(_ => Submit(), () => Chat.HasContent && (Chat.BlockReason is not null || Chat.SendCommand.CanExecute(null)), false);
         Chat.SendCommand.CanExecuteChanged += (_, _) => SubmitCommand.Refresh();
         CancelLoopCommand = new AsyncCommand(_ => CancelLoop());
-        ToggleCompleteCommand = new AsyncCommand(async _ =>
-        {
-            // A loop would go on working, so it has to be cancelled to complete the change.
-            if (!IsChangeComplete && IsLooping)
-            {
-                AsksToEndLoop = true;
-                return;
-            }
-
-            await Request(() => connection.SetChangeComplete(Workspace.Id, !IsChangeComplete, CancellationToken.None));
-        }, () => CanToggleComplete, false);
-        EndLoopCommand = new AsyncCommand(async _ =>
-        {
-            AsksToEndLoop = false;
-            await Request(() => connection.SetChangeComplete(Workspace.Id, true, CancellationToken.None, true));
-        }, null, false);
-        KeepLoopCommand = new AsyncCommand(_ =>
-        {
-            AsksToEndLoop = false;
-            return Task.CompletedTask;
-        }, null, false);
-        ToggleAutoCompleteCommand = new AsyncCommand(async _ =>
-        {
-            await Request(() => connection.SetChangeAutoComplete(Workspace.Id, !IsAutoComplete, CancellationToken.None));
-            // The button turned itself over when it was pressed, so it is told what holds.
-            Raise(nameof(IsAutoComplete));
-        }, null, false);
-        ToggleAutoMergeCommand = new AsyncCommand(async _ =>
-        {
-            await Request(() => connection.SetChangeAutoMerge(Workspace.Id, !IsAutoMerge, CancellationToken.None));
-            Raise(nameof(IsAutoMerge));
-        }, null, false);
         OpenStoredCommand = new AsyncCommand(OpenStored, null, false);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.HasContent))
             {
-                OpenSendOptionsCommand.Refresh();
                 Raise(nameof(ShowHaltButtons));
                 Raise(nameof(ShowSendButton));
                 Raise(nameof(ShowPromptsButton));
@@ -118,13 +74,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 Raise(nameof(ShowPauseButton));
                 Raise(nameof(ShowResumeButton));
                 Raise(nameof(IsHeldBack));
-                Raise(nameof(HasMoreToCome));
                 Raise(nameof(LoopNext));
-            }
-
-            if (args.PropertyName == nameof(ChatViewModel.IsQueued))
-            {
-                Raise(nameof(HasMoreToCome));
             }
 
             if (args.PropertyName == nameof(ChatViewModel.HasLimitPause))
@@ -143,7 +93,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         };
         Git.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(GitViewModel.IsRepo) or nameof(GitViewModel.ShowVersion))
+            if (args.PropertyName == nameof(GitViewModel.IsRepo))
             {
                 RaiseFollowUps();
             }
@@ -153,9 +103,8 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
             wasNotifying = NotifyWhenReady;
             NotifyWhenReady = true;
         };
-        Chat.QueuedWorkDropped += () => wasNotifying = NotifyWhenReady;
         // Work that does not start leaves the wait as it was before, which goes on only while something is still to come and was not announced meanwhile.
-        Chat.PromptFailed += () => NotifyWhenReady &= wasNotifying && (State != WorkspaceState.Ready || HasMoreToCome);
+        Chat.PromptFailed += () => NotifyWhenReady &= wasNotifying && (State != WorkspaceState.Ready || IsHeldBack);
         Chat.PropertyChanged += (_, args) =>
         {
             if (args.PropertyName == nameof(ChatViewModel.IsAiWorking))
@@ -167,13 +116,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 {
                     Tab = WorkspaceTab.Chat;
                 }
-            }
-        };
-        Chat.PropertyChanged += (_, args) =>
-        {
-            if (args.PropertyName == nameof(ChatViewModel.IsQueued) && Chat.IsQueued && Git.IsWorking && tab is WorkspaceTab.Files or WorkspaceTab.History)
-            {
-                Tab = WorkspaceTab.Chat;
             }
         };
         Scripts.PropertyChanged += (_, args) =>
@@ -198,7 +140,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 UpdateState();
             }
 
-            if (args.PropertyName is nameof(GitViewModel.IsRepo) or nameof(GitViewModel.ShowVersion))
+            if (args.PropertyName == nameof(GitViewModel.IsRepo))
             {
                 if (!Git.IsRepo && tab == WorkspaceTab.History)
                 {
@@ -213,13 +155,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         ShowChatCommand = new AsyncCommand(_ =>
         {
             Tab = WorkspaceTab.Chat;
-
-            // Whether Discard Changes is offered there depends on files that may have changed unseen.
-            if (IsNoChange)
-            {
-                _ = Git.Refresh();
-            }
-
             return Task.CompletedTask;
         });
         ShowScriptCommand = new AsyncCommand(_ =>
@@ -259,7 +194,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 Tab = WorkspaceTab.Settings;
                 _ = Settings.Reload();
                 _ = Isolation.Load();
-                _ = GuestKeys.Load();
                 _ = Errors.Load();
             }
         });
@@ -270,8 +204,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     private bool wasNotifying;
 
     private SideSession? side;
-
-    private bool asksToEndLoop;
 
     private bool chatStarted;
 
@@ -379,11 +311,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     public SettingsViewModel Settings { get; }
 
     /// <summary>
-    /// Gets the guest keys of the workspace.
-    /// </summary>
-    public GuestKeysViewModel GuestKeys { get; }
-
-    /// <summary>
     /// Gets the isolation of the workspace.
     /// </summary>
     public IsolationViewModel Isolation { get; }
@@ -411,17 +338,12 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets a value indicating whether the button that turns committing the current work on and off shows: the workspace is a git repository, and the AI works, runs of a loop included, or auto commit is still on while the work goes on by other means, such as waiting to be resumed.
     /// </summary>
-    public bool ShowAutoCommitButton => Git.ShowVersion && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
+    public bool ShowAutoCommitButton => Git.IsRepo && State is not (WorkspaceState.Stopping or WorkspaceState.Canceling) && (State == WorkspaceState.Working || Chat.IsAutoCommitOn);
 
     /// <summary>
-    /// Gets a value indicating whether more work is to come by itself: the agenda holds work that is not stopped, or a loop runs that is not.
+    /// Gets a value indicating whether the work of the workspace is not over although it may be ready, since more is to come by itself: the agenda holds work that is not stopped, or a loop runs that is not.
     /// </summary>
     public bool IsHeldBack => Chat.Agenda.IsPending || IsLooping && !Chat.Agenda.IsStopped;
-
-    /// <summary>
-    /// Gets a value indicating whether the work of the workspace is not over although it may be ready: <see cref="IsHeldBack" />, or work waits for the local AI.
-    /// </summary>
-    public bool HasMoreToCome => IsHeldBack || Chat.IsQueued;
 
     /// <summary>
     /// Gets a value indicating whether the message box offers the work buttons instead of sending: git runs or work is being ended, or the AI works and nothing is typed, which puts the stop button beside the review, expand and pause buttons.
@@ -480,7 +402,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
                 FollowLoopClock();
                 Raise(nameof(ShowCancelLoopButton));
                 Raise(nameof(IsHeldBack));
-                Raise(nameof(HasMoreToCome));
                 SendOptions.LoopChanged();
             }
         }
@@ -712,109 +633,12 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets a value indicating whether the pending change this shows is marked complete.
-    /// </summary>
-    public bool IsChangeComplete => side?.IsComplete == true;
-
-    /// <summary>
-    /// Gets a value indicating whether the pending change can be marked complete or incomplete, which it cannot while it is being merged.
-    /// </summary>
-    public bool CanToggleComplete => side is { Title: not null, IsMerging: false, IsClosed: false };
-
-    /// <summary>
-    /// Gets what the button that marks the pending change says.
-    /// </summary>
-    public string CompleteText => IsChangeComplete ? "Mark Incomplete" : "Mark Complete";
-
-    /// <summary>
-    /// Gets the command that marks the pending change complete or incomplete.
-    /// </summary>
-    public AsyncCommand ToggleCompleteCommand { get; }
-
-    /// <summary>
-    /// Gets a value indicating whether the question shows whether the loop is to be cancelled to complete the change.
-    /// </summary>
-    public bool AsksToEndLoop
-    {
-        get => asksToEndLoop;
-        private set => Set(ref asksToEndLoop, value);
-    }
-
-    /// <summary>
-    /// Gets the command that cancels the loop and marks the change complete.
-    /// </summary>
-    public AsyncCommand EndLoopCommand { get; }
-
-    /// <summary>
-    /// Gets the command that leaves the loop, and the change as it is.
-    /// </summary>
-    public AsyncCommand KeepLoopCommand { get; }
-
-    /// <summary>
-    /// Gets a value indicating whether the change is marked complete once its work is done.
-    /// </summary>
-    public bool IsAutoComplete => side?.AutoComplete == true;
-
-    /// <summary>
-    /// Gets a value indicating whether the change is merged once it is marked complete.
-    /// </summary>
-    public bool IsAutoMerge => side?.AutoMerge == true;
-
-    /// <summary>
-    /// Gets the command that turns completing by itself on or off.
-    /// </summary>
-    public AsyncCommand ToggleAutoCompleteCommand { get; }
-
-    /// <summary>
-    /// Gets the command that turns merging by itself on or off.
-    /// </summary>
-    public AsyncCommand ToggleAutoMergeCommand { get; }
-
-    /// <summary>
-    /// Gets the change cycles of the workspace.
-    /// </summary>
-    public CyclesViewModel Cycles { get; }
-
-    /// <summary>
-    /// Gets a value indicating whether no change is focused in a workspace that tracks changes simply.
-    /// </summary>
-    public bool IsNoChange => Git.IsManaged && !IsSideSession;
-
-    /// <summary>
-    /// Takes how the workspace is tracked and the title of its pending change.
-    /// </summary>
-    /// <param name="tracking">The mode.</param>
-    /// <param name="title">The title of the pending change this shows, or <see langword="null" />.</param>
-    public void ShowTracking(TrackingMode tracking, string? title)
-    {
-        Git.SetTracking(tracking);
-        if (GuestKeys is not null)
-        {
-        }
-
-        Chat.ShowChange(IsNoChange, title);
-        Raise(nameof(IsNoChange));
-        OpenSendOptionsCommand?.Refresh();
-        SubmitCommand?.Refresh();
-    }
-
-    /// <summary>
     /// Takes what the server knows about the side session now.
     /// </summary>
     /// <param name="current">The side session.</param>
     public void ShowSide(SideSession current)
     {
         side = current;
-        Raise(nameof(IsChangeComplete));
-        Raise(nameof(CanToggleComplete));
-        Raise(nameof(CompleteText));
-        Raise(nameof(IsAutoComplete));
-        Raise(nameof(IsAutoMerge));
-        ToggleCompleteCommand?.Refresh();
-        AsksToEndLoop &= !current.IsComplete;
-        // A change that is complete, being merged or closed takes nothing.
-        Chat.IsRefused = ChangeRefusal is not null;
-        UpdateState();
         Raise(nameof(SideError));
         Raise(nameof(HasSideError));
         KeepUnsentTask();
@@ -964,11 +788,6 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
 
     private Task Submit()
     {
-        if (IsNoChange)
-        {
-            return SendOptions.StartChange();
-        }
-
         if (Chat.BlockReason is not null)
         {
             return SendOptions.Open();
@@ -978,20 +797,7 @@ internal sealed class WorkspaceViewModel : ViewModelBase, IDisposable
         return Task.CompletedTask;
     }
 
-    // What the change refused is shown in the chat.
-    private async Task Request(Func<Task> action) => Chat.Show(await Attempt(action) ? null : Error);
-
-    // Why a change takes no work, or null for one that does and for anything else.
-    private string? ChangeRefusal => side switch
-    {
-        null or { Title: null } => null,
-        { IsMerging: true } => "The change is being merged",
-        { IsClosed: true } => "The change is closed",
-        { IsComplete: true } => "The change is complete",
-        _ => null
-    };
-
-    private string? BlockReason(WorkspaceState state) => ChangeRefusal ?? state switch
+    private string? BlockReason(WorkspaceState state) => state switch
     {
         WorkspaceState.Managing => Chat.IsCommitting ? "Committing the changes, queue what comes next" : "Git is working, wait for it to finish",
         WorkspaceState.Stopping => "Stopping, wait for it to finish",

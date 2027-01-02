@@ -17,16 +17,14 @@ public sealed class QueuedWorkViewModelTests
 
     private void Queue(QueueStatus? status) => connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspaceId, Queue = status });
 
-    private QueueStatus Waiting(string text, params string[] running) => new() { Position = 2, Text = text, Running = running };
-
     [Fact]
     public async Task Start_ShowsTheWorkAlreadyWaitingAndTheEventsKeepItCurrent()
     {
-        connection.Setup(x => x.GetQueuedWork(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(Waiting("fix it\nAttached file: /data/0123abcd-log.txt", "app", "web"));
+        connection.Setup(x => x.GetQueuedWork(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new QueueStatus { Position = 2 });
 
         await chat.Start();
 
-        Assert.Equal((true, true, true), (chat.IsQueued, chat.HasStatusLine, chat.HasStatusButtons));
+        Assert.Equal((true, true, false), (chat.IsQueued, chat.HasStatusLine, chat.HasStatusButtons));
         Assert.Equal("Waiting for Local AI, position 2", chat.StatusText);
 
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspaceId, Agenda = new Agenda { Status = "Waiting for Local AI, position 1 · 2 up next" } });
@@ -41,89 +39,23 @@ public sealed class QueuedWorkViewModelTests
     }
 
     [Fact]
-    public async Task CancellingAPromptThisClientSentPutsItBackBeforeWhatIsTypedWithItsAttachmentsAlreadyUploaded()
+    public async Task APromptThatWaits_StaysInTheConversationAndItsPlaceInTheLineIsKeptCurrent()
     {
         await chat.Start();
-        connection.Setup(x => x.UploadAttachment(workspaceId, "a.txt", It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ReturnsAsync("/data/0123abcd-a.txt");
         chat.Input = "do it";
-        chat.Attach("a.txt", new byte[] { 1 });
         chat.SendCommand.Execute(null);
-        string queued = "do it\nAttached file: /data/0123abcd-a.txt";
-        Queue(Waiting(queued));
-        connection.Setup(x => x.CancelQueuedWork(workspaceId, false, It.IsAny<CancellationToken>())).ReturnsAsync(Waiting(queued));
-        chat.Input = "next thing";
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.MessageAdded, WorkspaceId = workspaceId, Message = new ChatMessage { Role = MessageRole.User, Text = "do it", Time = DateTimeOffset.UtcNow } });
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.WorkingChanged, WorkspaceId = workspaceId, Working = true });
 
-        chat.CancelQueuedCommand.Execute(null);
+        Queue(new QueueStatus { Position = 3 });
+        Assert.Equal(("Waiting for Local AI, position 3", true), (chat.StatusText, chat.IsAiWorking));
 
-        Assert.False(chat.IsQueued);
-        Assert.Equal("do it\nnext thing", chat.Input);
-        ChatAttachment restored = Assert.Single(chat.Attachments);
-        Assert.Equal(("a.txt", "/data/0123abcd-a.txt"), (restored.Name, restored.ServerPath));
+        Queue(new QueueStatus { Position = 1 });
+        Assert.Equal("Waiting for Local AI, position 1", chat.StatusText);
 
-        string? sent = null;
-        connection.Setup(x => x.Prompt(workspaceId, It.IsAny<string>(), It.IsAny<CancellationToken>())).Callback((Guid _, string text, CancellationToken _) => sent = text).Returns(Task.CompletedTask);
-        chat.SendCommand.Execute(null);
-
-        Assert.Equal("do it\nnext thing\nAttached file: /data/0123abcd-a.txt", sent);
-        connection.Verify(x => x.UploadAttachment(workspaceId, It.IsAny<string>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task CancellingAPromptSentElsewhereHasTheServerKeepItAsADraftAndLeavesTheBoxAlone()
-    {
-        await chat.Start();
-        Queue(Waiting("from the phone"));
-        connection.Setup(x => x.CancelQueuedWork(workspaceId, true, It.IsAny<CancellationToken>())).ReturnsAsync(Waiting("from the phone"));
-        chat.Input = "mine";
-
-        chat.CancelQueuedCommand.Execute(null);
-
-        Assert.Equal("mine", chat.Input);
-        Assert.Contains("kept as a draft", chat.Notice);
-        connection.Verify(x => x.CancelQueuedWork(workspaceId, true, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Theory]
-    [InlineData("dropped", 1)]
-    [InlineData(null, 0)]
-    public async Task OnlyQueuedWorkThatWillNotRunEndsTheWaitForTheReadyNotification(string? marker, int ended)
-    {
-        await chat.Start();
-        int failed = 0;
-        chat.PromptFailed += () => failed++;
-        Queue(Waiting("work"));
-
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspaceId, Text = marker });
-
-        Assert.Equal(ended, failed);
-    }
-
-    [Fact]
-    public async Task APromptOfAnotherClientThatOnlyContainsWhatThisOneSentIsNotTakenForItsOwn()
-    {
-        await chat.Start();
-        connection.Setup(x => x.CancelQueuedWork(workspaceId, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(Waiting("please continue the work"));
-        chat.Input = "continue";
-        chat.SendCommand.Execute(null);
-        Queue(Waiting("please continue the work"));
-
-        chat.CancelQueuedCommand.Execute(null);
-
-        Assert.Equal(string.Empty, chat.Input);
-        connection.Verify(x => x.CancelQueuedWork(workspaceId, true, It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task ARefusedCancelLeavesTheWorkShownAsWaiting()
-    {
-        await chat.Start();
-        Queue(Waiting("work"));
-        connection.Setup(x => x.CancelQueuedWork(workspaceId, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The workspace is gone."));
-
-        chat.CancelQueuedCommand.Execute(null);
-
-        Assert.True(chat.IsQueued);
-        Assert.Equal("The workspace is gone.", chat.Error);
+        Queue(null);
+        Assert.Equal((false, true), (chat.HasStatusLine, chat.IsAiWorking));
+        Assert.Equal("do it", Assert.Single(chat.Messages).Text);
     }
 
     [Fact]
@@ -142,6 +74,23 @@ public sealed class QueuedWorkViewModelTests
         connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = second.Id });
 
         Assert.Equal(["/work/b", "Waiting for Local AI - /work/a"], home.Entries.Select(entry => entry.Detail).Order());
+    }
+
+    [Fact]
+    public async Task TheSessionsSayThatTheirWorkWaitsAlthoughItCountsAsWorking()
+    {
+        WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/a" };
+        connection.Setup(x => x.ListWorkspaces(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace], Busy = [workspace.Id], Queued = [workspace.Id] });
+        connection.Setup(x => x.GetSavedInputs(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        HomeViewModel home = new(connection.Object);
+        await home.Start();
+
+        Assert.Equal("Waiting for Local AI", Assert.Single(home.Sessions.Entries).Status);
+        Assert.True(Assert.Single(home.Running).IsQueued);
+
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspace.Id });
+
+        Assert.Equal("Working", Assert.Single(home.Sessions.Entries).Status);
     }
 
     [Fact]

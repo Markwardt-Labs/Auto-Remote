@@ -34,4 +34,14 @@ internal sealed record IsolationLimits
     /// Gets the address of the bridge, whose subnet the virtual machines live in.
     /// </summary>
     public string BridgeAddress { get; init; } = "10.77.0.1/24";
+
+    /// <summary>
+    /// Gets how many minutes a virtual machine goes unused before it is stopped. 0 leaves machines running.
+    /// </summary>
+    public int IdleMinutes { get; init; } = 60;
+
+    /// <summary>
+    /// Gets the free space, in Incus notation, that has to be left where virtual machines are stored for one to be made or a snapshot taken.
+    /// </summary>
+    public string MinimumFreeDisk { get; init; } = "10GiB";
 }

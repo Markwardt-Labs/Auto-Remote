@@ -501,6 +501,11 @@ internal sealed class ScriptRunner(IEventHub events, IIsolation? isolation = nul
             start.Environment[name] = value;
         }
 
+        if (isolation is not null)
+        {
+            await isolation.Use(root, cancellation);
+        }
+
         using Process process = new() { StartInfo = (isolation?.Place(start) ?? start).Apart() };
 
         try

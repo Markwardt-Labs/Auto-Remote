@@ -165,10 +165,8 @@ public sealed class SavedInputsTests
     }
 
     [Fact]
-    public async Task Keep_AndEntriesStoredBeforeTheyHadOneHaveAutoCommitOn()
+    public void EntriesStoredBeforeTheyHadOneHaveAutoCommitOn()
     {
-        Assert.True(Assert.Single(await inputs.Keep(id, "kept", CancellationToken.None)).AutoCommit);
-
         SavedInput old = JsonSerializer.Deserialize<SavedInput>("{\"id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"text\":\"old\",\"time\":\"2026-01-01T00:00:00Z\"}", new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })!;
 
         Assert.True(old.AutoCommit);
@@ -211,16 +209,6 @@ public sealed class SavedInputsTests
         await Save(id, "  indented\n\ttext  ", true);
 
         Assert.Equal("  indented\n\ttext  ", Assert.Single(stored).Text);
-    }
-
-    [Fact]
-    public async Task Keep_SavesAPromptThatWillNotRunHoweverLongItIs()
-    {
-        string text = new('a', 150_000);
-
-        IReadOnlyList<SavedInput> saved = await inputs.Keep(id, text, CancellationToken.None);
-
-        Assert.Equal(text, Assert.Single(saved).Text);
     }
 
     [Fact]

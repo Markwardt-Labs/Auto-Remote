@@ -157,10 +157,19 @@
       },
       "Markwardt.LiveAi": {
         "type": "Transitive",
-        "resolved": "2.3.1",
-        "contentHash": "y0njZ/OZlu4rx4pbSFTfcj3YMK0Xi9oBfObFUNWH5GhEUGnk4JMzTZc7woQ+DJ9sR5yQIuz5qBiyFzZ0bshkNg==",
+        "resolved": "4.0.0",
+        "contentHash": "9S3s14oN+Xqe7+FvvHueNcqr34H8bRE1BXfWkaj8BZtgevFq4L+eamu5x0VD7lmKobtIiRtb9QXSG5L8abKg1A==",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
+        }
+      },
+      "Markwardt.LiveAi.Speech": {
+        "type": "Transitive",
+        "resolved": "4.0.0",
+        "contentHash": "q4e79VJiRDcQU/gzMIzaSiLnwdgn5cTDdZztGNki5b+r+gPzQgRbrvncENiaHHIOzVHWrERMNSqyOEWvLjh5+g==",
+        "dependencies": {
+          "Whisper.net": "1.9.0",
+          "Whisper.net.Runtime": "1.9.0"
         }
       },
       "Mermaider": {
@@ -320,6 +329,19 @@
           "Microsoft.Extensions.AI.Abstractions": "10.9.0"
         }
       },
+      "Whisper.net.Runtime": {
+        "type": "Transitive",
+        "resolved": "1.9.0",
+        "contentHash": "Fl+kWm+7/EA+Q0KsYrWZlS42MHOxYVK96VpBZy0yLWMwMFwSSMiXzCxosxSm8vSVhYuqGeBK4IOOLTL9FSTsZg==",
+        "dependencies": {
+          "Whisper.net.Runtime.Metal": "1.9.0"
+        }
+      },
+      "Whisper.net.Runtime.Metal": {
+        "type": "Transitive",
+        "resolved": "1.9.0",
+        "contentHash": "HO66gX4D+vaElvmxnLaRGkyufuc8pGR6OlTwKinZAmUoN9KWG4AHA4AJHkj9ZQge95jNDZKKmQt6RE8RwAGJmA=="
+      },
       "Whisper.net.Runtime.Vulkan": {
         "type": "Transitive",
         "resolved": "1.9.2-preview1",
@@ -382,9 +404,11 @@
         "type": "Project",
         "dependencies": {
           "Markwardt.AutoRemote": "[1.0.0, )",
-          "Markwardt.LiveAi": "[2.3.1, )",
+          "Markwardt.LiveAi": "[4.0.0, )",
+          "Markwardt.LiveAi.Speech": "[4.0.0, )",
           "Mermaider": "[0.17.0, )",
           "Whisper.net": "[1.9.2-preview1, )",
+          "Whisper.net.Runtime": "[1.9.0, )",
           "Whisper.net.Runtime.Vulkan": "[1.9.2-preview1, )"
         }
       }

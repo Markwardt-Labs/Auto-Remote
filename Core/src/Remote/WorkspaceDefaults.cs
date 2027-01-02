@@ -16,6 +16,11 @@ public sealed record WorkspaceDefaults
     public RunChoice CodexRun { get; init; } = new() { Model = "terra", Effort = "high" };
 
     /// <summary>
+    /// Gets the model, version and effort a new workspace of Copilot starts with; without a model it takes the one the tool picks.
+    /// </summary>
+    public RunChoice CopilotRun { get; init; } = new() { Effort = "high" };
+
+    /// <summary>
     /// Gets the model and effort a new workspace of the local models starts with. There is no local workspace without a model here, since which to run is the one thing that cannot be known about a model server.
     /// </summary>
     public RunChoice LocalRun { get; init; } = new() { Effort = "high" };
@@ -26,9 +31,9 @@ public sealed record WorkspaceDefaults
     public bool IsSandboxed { get; init; }
 
     /// <summary>
-    /// Gets how a new workspace is tracked.
+    /// Gets a value indicating whether the git repository of a new workspace is tracked.
     /// </summary>
-    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+    public bool IsTracked { get; init; } = true;
 
     /// <summary>
     /// Gets a value indicating whether the AI of a new session may use the web.
@@ -39,6 +44,11 @@ public sealed record WorkspaceDefaults
     /// Gets a value indicating whether the AI of a new session may generate images, which it can only do while the environment has an image generation service. Off by default.
     /// </summary>
     public bool IsImageGenerationAllowed { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether a new workspace's AI may edit images, which sends files to the image service.
+    /// </summary>
+    public bool IsImageEditingAllowed { get; init; }
 
     /// <summary>
     /// Gets the standing instructions of a new session, empty for none (a missing value would not survive the wire, which leaves out what is <see langword="null" />).
@@ -58,6 +68,7 @@ public sealed record WorkspaceDefaults
     public RunChoice Of(AiService service) => service switch
     {
         AiService.Codex => CodexRun,
+        AiService.Copilot => CopilotRun,
         AiService.Local => LocalRun,
         _ => ClaudeRun
     };

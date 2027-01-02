@@ -12,6 +12,20 @@ internal interface IPromptService
     void Configure(CancellationToken cancellation);
 
     /// <summary>
+    /// Gets the place of a workspace's work in the line for the local AI.
+    /// </summary>
+    /// <param name="id">The workspace identifier.</param>
+    /// <returns>The place, or <see langword="null" /> when its work does not wait.</returns>
+    QueueStatus? Waiting(Guid id);
+
+    /// <summary>
+    /// Checks whether any prompt that was given to an AI that is still at work names something.
+    /// </summary>
+    /// <param name="name">What may be named.</param>
+    /// <returns><see langword="true" /> if one does.</returns>
+    bool Names(string name);
+
+    /// <summary>
     /// Checks whether the AI is currently working in a workspace.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -101,7 +115,7 @@ internal interface IPromptService
     void Forget(Guid id, string text);
 
     /// <summary>
-    /// Says that the next prompt of a workspace with the given text goes on with the work before it, such as a pause or a resume, so it runs with the capability and effort that work was given rather than the workspace's.
+    /// Says that the next prompt of a workspace with the given text goes on with the work before it, such as a pause or a resume, so it runs with the model, version and effort that work was given rather than the workspace's.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="text">The prompt.</param>
@@ -145,21 +159,7 @@ internal interface IPromptService
     Task<WorkspaceSettings> SetSettings(Guid id, WorkspaceSettings settings, CancellationToken cancellation);
 
     /// <summary>
-    /// Gives every open AI session the built-in instructions for its current status interval, which a change of the environment's interval makes stale; sessions that are not open get them when they are opened.
-    /// </summary>
-    /// <param name="cancellation">Cancels the update.</param>
-    /// <returns>A task that completes once the open sessions have been updated.</returns>
-    Task RefreshInstructions(CancellationToken cancellation);
-
-    /// <summary>
-    /// Keeps a workspace's AI session open, or lets the idle timer close it again. A loop holds it for as long as it runs, since the session closing between two runs would only cost the next run a start.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="held">Whether the session is held open.</param>
-    void Hold(Guid id, bool held);
-
-    /// <summary>
-    /// Sends a prompt to the AI in a workspace. A prompt sent while the AI is working is steered into the work at once, and because the AI may have taken it for noise, it is followed up with a turn of its own after the work unless the conversation shows the AI got it. A prompt that arrives as the work ends is queued and sent right after, in order, so none is ever lost; the workspace stays working until all of them are done. The prompt and the replies, and the state of the work, are published as events.
+    /// Sends a prompt to the AI in a workspace. A prompt sent while the AI is working joins the work, or is worked on right after it when the AI did not take it in any more; the workspace stays working until all of them are done. The model, version and effort a prompt chooses are for the work it starts alone. The prompt and the replies, and the state of the work, are published as events.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="text">The prompt.</param>
@@ -168,7 +168,7 @@ internal interface IPromptService
     Task Prompt(Guid id, string text, CancellationToken cancellation);
 
     /// <summary>
-    /// Sends a prompt to the AI in a workspace like <see cref="Prompt(Guid, string, CancellationToken)" />, but only when the AI is not working at that moment, so the prompt is never steered into or queued behind work it did not start.
+    /// Sends a prompt to the AI in a workspace like <see cref="Prompt(Guid, string, CancellationToken)" />, but only when the AI is not working at that moment, so the prompt never joins work it did not start.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="text">The prompt.</param>
@@ -226,21 +226,14 @@ internal interface IPromptService
     Task<string> Attach(Guid id, string name, string data, CancellationToken cancellation);
 
     /// <summary>
-    /// Closes a workspace's session if the AI is idle, so the next prompt opens one with the workspace's current settings; does nothing while the AI works.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <returns>A task that completes once the session is closed.</returns>
-    Task Release(Guid id);
-
-    /// <summary>
-    /// Closes the open AI session of a workspace that is not working, a held one too, so that the next work opens it anew, such as after the workspace moved into a virtual machine.
+    /// Closes the open AI session of a workspace that is not working, so that the next work opens it anew, such as after the workspace moved.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <returns>A task that completes once the session is closed.</returns>
     Task Reopen(Guid id);
 
     /// <summary>
-    /// Stops a workspace's AI at once, whatever it is doing, and forgets the prompts steered into the work or waiting behind it; the conversation stays, so the next prompt carries on from what the AI had done. Does nothing when the AI is not working.
+    /// Stops a workspace's AI at once, whatever it is doing, and forgets the prompts that wait to be taken into the work; the conversation stays, so the next prompt carries on from what the AI had done. Does nothing when the AI is not working.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <returns>A task that completes once the AI no longer counts as working.</returns>
@@ -272,7 +265,7 @@ internal interface IPromptService
     void Unshare(Guid id, string key);
 
     /// <summary>
-    /// Takes back a prompt that has not reached the AI yet, or that would be sent again because it may have been missed.
+    /// Takes back a prompt that is not on its way to the AI yet.
     /// </summary>
     /// <param name="id">The workspace.</param>
     /// <param name="text">The prompt.</param>
@@ -300,7 +293,7 @@ internal interface IPromptService
 }
 
 /// <inheritdoc />
-internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISenderScope? senders = null, ISenderNames? names = null, ISessionRecords? records = null) : IPromptService
+internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStore store, IPrompterHost host, IEventHub events, IWorkspaceActivity activity, IWorkspaceSnapshots snapshots, IUsageService? usage = null, Func<ISessionTools?>? tools = null, IShellCommandLog? commands = null, Func<IWorkCompletion?>? completion = null, IIsolation? isolation = null, ISessionRecords? records = null, IAgentCommits? agents = null) : IPromptService
 {
     private readonly ConcurrentDictionary<Guid, Live> lives = new();
 
@@ -317,8 +310,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     private readonly int defaultCharacters = 20_000;
 
     private readonly int maxCharacters = 400_000;
-
-    private readonly int historyScan = 20000;
 
     private readonly int maxAttachment = 20 * 1024 * 1024;
 
@@ -340,21 +331,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private readonly TimeSpan shutdownWait = TimeSpan.FromSeconds(10);
 
-    private readonly TimeSpan windowInterval = TimeSpan.FromMinutes(1);
-
     private readonly string[] images = [".png", ".jpg", ".jpeg", ".gif", ".webp"];
-
-    private readonly string interruptedMarker = "[Request interrupted by user";
-
-    private readonly string reminderMarker = "<system-reminder>";
-
-    private readonly string compactionMarker = "This session is being continued from a previous conversation";
 
     private readonly string attachedPrefix = "Attached file: ";
 
     private readonly string attachmentFolder = ".auto-remote-attachments";
-
-    private readonly string steeringNote = "You were sent this message while you were working and it may have been missed. If you already acted on it, say so briefly instead of doing it again; otherwise do it now.";
 
     private CancellationToken stopping;
 
@@ -374,27 +355,17 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     /// <inheritdoc />
     public async Task Close()
     {
-        List<Tally> tallies = [];
         List<Task> closing = [];
 
         foreach (Live live in lives.Values)
         {
-            tallies.Add(live.Tally);
-
             if (Detach(live) is { } session)
             {
-                session.Dispose();
                 closing.Add(session.DisposeAsync().AsTask().ContinueWith(static _ => { }, TaskScheduler.Default));
             }
         }
 
-        DateTime deadline = DateTime.UtcNow + shutdownWait;
         await Task.WhenAny(Task.WhenAll(closing), Task.Delay(shutdownWait));
-
-        while (tallies.Any(tally => tally.Count > 0) && DateTime.UtcNow < deadline)
-        {
-            await Task.Delay(100);
-        }
 
         // What the closed sessions last said is on its way to the chat files.
         List<Task> writing = [];
@@ -412,6 +383,12 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     /// <inheritdoc />
     public bool IsBusy(Guid id) => lives.TryGetValue(id, out Live? live) && live.Working;
+
+    /// <inheritdoc />
+    public QueueStatus? Waiting(Guid id) => lives.TryGetValue(id, out Live? live) && live.Ahead is { } ahead ? new QueueStatus { Position = ahead + 1 } : null;
+
+    /// <inheritdoc />
+    public bool Names(string name) => lives.Keys.Any(id => Holds(id, name));
 
     /// <inheritdoc />
     public async Task<ChatHistory> History(Guid id, string? before, int? limit, int? characters, CancellationToken cancellation)
@@ -442,14 +419,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                     List<ChatMessage> imported = await Import(session, cancellation);
                     stored = [.. imported, .. await store.LoadMessages(id, cancellation) ?? []];
                     await store.SaveMessages(id, stored, cancellation);
-
-                    if (!live.Working)
-                    {
-                        lock (live.Sync)
-                        {
-                            Expire(id, live);
-                        }
-                    }
                 }
             }
             finally
@@ -484,40 +453,25 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
 
-            if (next && workspaces.GetOwnRun(id)?.For(workspace.Service).Model is { } own)
-            {
-                return own;
-            }
-
             Live live = lives.GetOrAdd(id, _ => new Live());
 
             if (live.Session is { } running)
             {
-                return running.Configuration.Model.Name;
+                return next ? running.Configuration.Model.Name : live.Run?.Model ?? running.Model?.ModelId ?? running.Configuration.Model.Name;
             }
 
             await live.Gate.WaitAsync(cancellation);
 
             try
             {
-                IPromptSession session = await Session(id, workspace, live, cancellation);
-
-                if (!live.Working)
-                {
-                    lock (live.Sync)
-                    {
-                        Expire(id, live);
-                    }
-                }
-
-                return session.Configuration.Model.Name;
+                return (await Session(id, workspace, live, cancellation)).Configuration.Model.Name;
             }
             finally
             {
                 live.Gate.Release();
             }
         }
-        catch (Exception exception) when (exception is RequestException or PromptSessionException or ObjectDisposedException or IOException)
+        catch (Exception exception) when (exception is RequestException or PromptException or IOException)
         {
             return null;
         }
@@ -537,7 +491,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     public void NoteAuto(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsAutoPause = !resumed, IsAutoResume = resumed });
 
     /// <inheritdoc />
-    public void NoteUser(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Sender = senders?.Current.Label, Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsPause = !resumed, IsResume = resumed });
+    public void NoteUser(Guid id, bool resumed, string text) => Say(id, lives.GetOrAdd(id, _ => new Live()), new ChatMessage { Role = MessageRole.Assistant, Text = text, Time = DateTimeOffset.UtcNow, IsNotice = true, IsPause = !resumed, IsResume = resumed });
 
     /// <inheritdoc />
     public void ShowAs(Guid id, string text, Action shown) => replaced[(id, text)] = shown;
@@ -589,12 +543,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         try
         {
-            // Whatever sends it, a change that is not open takes no work.
-            if (workspaces.GetSide(id)?.WorkRefusal is { } refusal)
-            {
-                throw new RequestException(refusal);
-            }
-
             live.ShowWork = workspace.ShowWork;
             bool started = !live.Working;
 
@@ -640,9 +588,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 throw new RequestException(activity.Describe(id)) { IsHalted = true };
             }
 
-            lock (live.Sync)
+            if (started && agents is not null)
             {
-                StopIdle(live);
+                await agents.Write(workspace, cancellation);
             }
 
             IPromptSession session = await Session(id, workspace, live, cancellation);
@@ -654,13 +602,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.WorkspacesChanged, WorkspaceId = Guid.Empty });
             PromptSendOptions options = await Options(text, workspace, cancellation);
-
-            // In a shared workspace the AI is told whose message it has, which the chat shows beside it.
-            if (names?.Introduce(id, senders?.Current ?? []) is { } from)
-            {
-                string start = text.Trim().ReplaceLineEndings(" ");
-                options = options with { Notes = [.. options.Notes, $"Several people share this workspace. The message that begins \"{(start.Length > 60 ? start[..60] : start)}\" was sent by {from}."] };
-            }
 
             if (onlyWhenIdle && (live.Working || session.State != PromptSessionState.Waiting))
             {
@@ -684,7 +625,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             }
             else
             {
-                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow, Sender = senders?.Current.Label });
+                Say(id, live, new ChatMessage { Role = MessageRole.User, Text = text, Time = DateTimeOffset.UtcNow });
             }
 
             // The files it names are used now, so they go as soon as no work needs them.
@@ -693,43 +634,39 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             // New work is told what it has to know, which the chat does not show; a message that joins work is told nothing.
             string sent = started && completion?.Invoke()?.Brief(id, text) is { } brief ? $"{text}\n\n{brief}" : text;
 
-            bool queued = false;
-            bool steering = false;
+            bool continues = continuing.TryRemove((id, text), out _);
+            RunChoice? run = null;
 
-            lock (live.Sync)
+            if (started)
             {
-                bool busy = live.Working || session.State != PromptSessionState.Waiting;
+                run = RunChoice.Of(text).For(workspace.Service);
 
-                if (busy && onlyWhenIdle)
+                if (continues && run == RunChoice.Default)
                 {
-                    throw new RequestException("The AI is working.");
-                }
-
-                if (busy && session.State == PromptSessionState.Working)
-                {
-                    steering = true;
-                    live.Steered.Add((text, options));
-                }
-                else if (busy)
-                {
-                    live.Pending.Enqueue((sent, options, RunChoice.Of(text)));
-                    queued = true;
+                    run = workspaces.GetLastRun(id) ?? run;
                 }
                 else
                 {
-                    live.Expecting = true;
+                    await workspaces.SetLastRun(id, run == RunChoice.Default ? null : run, cancellation);
                 }
 
-                if (!queued)
+                options = Chosen(options, run, session.Configuration);
+            }
+
+            lock (live.Sync)
+            {
+                if (onlyWhenIdle && (live.Working || session.State != PromptSessionState.Waiting))
                 {
-                    live.Sending++;
+                    throw new RequestException("The AI is working.");
                 }
 
                 if (!live.Working)
                 {
                     live.Asked = text;
+                    live.Run = run;
                 }
 
+                live.Sending++;
                 live.Given.Add(text);
                 SetWorking(id, live, true);
             }
@@ -739,54 +676,34 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 completion?.Invoke()?.Joined(id, text);
             }
 
-            if (queued)
-            {
-                return;
-            }
-
-            bool continues = continuing.TryRemove((id, text), out _);
+            RequestException? refused = null;
 
             try
             {
-                // What joins work under way runs as that work does.
-                if (!steering)
-                {
-                    await Choose(id, session, RunChoice.Of(text), continues, cancellation);
-                }
-
-                await session.Send(steering ? text : sent, options, cancellation);
+                await Give(session, sent, options, cancellation);
             }
-            catch (Exception exception) when (exception is PromptSessionException or ObjectDisposedException or InvalidOperationException or NotSupportedException or ArgumentException or IOException)
+            catch (Exception exception) when (exception is PromptException or ArgumentException or IOException)
+            {
+                refused = exception.Reported();
+            }
+            finally
             {
                 lock (live.Sync)
                 {
                     live.Sending--;
 
-                    if (steering)
+                    if (refused is not null && session.State == PromptSessionState.Waiting)
                     {
-                        int index = live.Steered.FindLastIndex(item => item.Text == text);
-
-                        if (index >= 0)
-                        {
-                            live.Steered.RemoveAt(index);
-                        }
+                        (live.Failed, live.Error, live.Kind) = (true, refused.Message, refused.Kind);
                     }
-                    else
-                    {
-                        live.Expecting = false;
-                    }
-
-                    live.Error ??= exception.Message;
-                    Reconcile(id, live, session);
                 }
 
-                throw new RequestException(exception.Message);
+                await Settle(id, live, session);
             }
 
-            lock (live.Sync)
+            if (refused is not null)
             {
-                live.Sending--;
-                Reconcile(id, live, session);
+                throw refused;
             }
         }
         catch (Exception) when (!live.Working)
@@ -810,6 +727,37 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         }
     }
 
+    // Work that is under way keeps its model, also when it only began in the meantime, such as with a background task that ended.
+    private async Task Give(IPromptSession session, string text, PromptSendOptions options, CancellationToken cancellation)
+    {
+        try
+        {
+            await session.Send(text, options, cancellation);
+        }
+        catch (PromptException exception) when (exception.Failure.Kind == PromptFailureKind.WrongState && (options.Model ?? (object?)options.Effort) is not null)
+        {
+            await session.Send(text, options with { Model = null, Effort = null }, cancellation);
+        }
+    }
+
+    // A model chosen without a version runs its latest, not the version the workspace stays on for its own model.
+    private PromptSendOptions Chosen(PromptSendOptions options, RunChoice run, IPromptSessionConfiguration configuration)
+        => options with { Model = run.Target ?? (run.Version is { } version && configuration.Model.Name is { } model ? PromptModelTarget.Named(model, version) : null), Effort = run.EffortTarget };
+
+    // Ends the work once everything it reported was taken in. Most work ends later, with an event.
+    private async Task Settle(Guid id, Live live, IPromptSession session)
+    {
+        if (session.State == PromptSessionState.Waiting)
+        {
+            await session.Delivered(CancellationToken.None);
+
+            lock (live.Sync)
+            {
+                Reconcile(id, live, session);
+            }
+        }
+    }
+
     /// <inheritdoc />
     public async Task<string> Ask(Guid id, string text, CancellationToken cancellation)
     {
@@ -826,11 +774,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         try
         {
             session = await Session(id, workspace, live, cancellation);
-
-            lock (live.Sync)
-            {
-                StopIdle(live);
-            }
         }
         finally
         {
@@ -841,19 +784,10 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             return await session.Request(text, new PromptRequestOptions { Mode = PromptRequestMode.Fork }, cancellation);
         }
-        catch (Exception exception) when (exception is PromptSessionException or ObjectDisposedException or InvalidOperationException or NotSupportedException or IOException)
+        catch (PromptException exception)
         {
-            throw new RequestException(exception.Message);
-        }
-        finally
-        {
-            lock (live.Sync)
-            {
-                if (!live.Working)
-                {
-                    Expire(id, live);
-                }
-            }
+            cancellation.ThrowIfCancellationRequested();
+            throw exception.Reported();
         }
     }
 
@@ -866,17 +800,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         try
         {
-            IPromptSession session = await Session(id, workspace, live, cancellation);
-
-            if (!live.Working)
-            {
-                lock (live.Sync)
-                {
-                    Expire(id, live);
-                }
-            }
-
-            return Describe(workspace, session);
+            return Describe(workspace, await Session(id, workspace, live, cancellation));
         }
         finally
         {
@@ -908,31 +832,20 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             IPromptSession session = await Session(id, workspace, live, cancellation);
 
-            IPromptSessionConfiguration configuration = session.Configuration;
-            WorkspaceSettings before = Describe(workspace, session);
-            string? note = await SideNote(workspace, cancellation);
+            bool shell = workspace.IsIsolated || !settings.IsSandboxed;
+            // Settings without a model or an effort, as an earlier client sends them, leave those as they are.
+            RunChoice run = new() { Model = settings.Model, Version = settings.ModelVersion, Effort = settings.Effort };
 
             try
             {
-                Apply(configuration, settings, note, workspace.IsIsolated);
+                session.Apply(new() { Model = run.Target, Effort = run.EffortTarget, IsShellAllowed = shell, IsSystemAccessAllowed = !settings.IsSandboxed && !workspace.IsIsolated, IsWebAllowed = settings.IsWebAllowed, IsImageGenerationAllowed = settings.IsImageGenerationAllowed, IsImageEditingAllowed = settings.IsImageEditingAllowed, Instructions = settings.Instructions?.Trim() ?? string.Empty, StatusInterval = Interval(settings.StatusMinutes) });
             }
-            catch (Exception exception) when (exception is PromptSessionException or ArgumentException)
+            catch (Exception exception) when (exception is PromptException or ArgumentException)
             {
-                try
-                {
-                    Apply(configuration, before, note, workspace.IsIsolated);
-                }
-                catch (Exception restoring) when (restoring is PromptSessionException or ArgumentException)
-                {
-                }
-
-                throw new RequestException(exception.Message);
+                throw exception.Reported();
             }
 
-            if (workspaces.GetOwnRun(id) is not null)
-            {
-                await workspaces.SetOwnRun(id, null, cancellation);
-            }
+            await workspaces.SetLastRun(id, null, cancellation);
 
             // Only what the environment has can be turned off; what it no longer has is forgotten.
             List<Guid> disabled = [.. host.Get().SavedPrompts.Select(prompt => prompt.Id).Where((settings.DisabledPrompts ?? []).Contains)];
@@ -954,67 +867,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 await offered.Offer(overridden, session, cancellation);
             }
 
-            WorkspaceSettings described = Describe(overridden, session);
-
-            if (!live.Working)
-            {
-                lock (live.Sync)
-                {
-                    Expire(id, live);
-                }
-            }
-
-            return described;
+            return Describe(overridden, session);
         }
         finally
         {
             live.Gate.Release();
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task RefreshInstructions(CancellationToken cancellation)
-    {
-        foreach ((Guid id, Live live) in lives.ToList())
-        {
-            await live.Gate.WaitAsync(cancellation);
-
-            try
-            {
-                if (live.Session is { } session)
-                {
-                    WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
-                    string wanted = host.ComposeInstructions(host.UserInstructions(session.Configuration.Instructions), workspace.StatusMinutes, await SideNote(workspace, cancellation));
-
-                    if (session.Configuration.Instructions != wanted)
-                    {
-                        session.Configuration.Instructions = wanted;
-                    }
-                }
-            }
-            catch (Exception exception) when (exception is RequestException or PromptSessionException or ObjectDisposedException or ArgumentException)
-            {
-            }
-            finally
-            {
-                live.Gate.Release();
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    public void Hold(Guid id, bool held)
-    {
-        Live live = lives.GetOrAdd(id, _ => new Live());
-
-        lock (live.Sync)
-        {
-            live.Held = held;
-
-            if (!held && !live.Working && live.Session is not null)
-            {
-                Expire(id, live);
-            }
         }
     }
 
@@ -1029,55 +886,15 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             if (live.Session is null && workspace.SessionId is null)
             {
-                return await host.CreateSession(folder, workspace.Service, null, cancellation);
+                return workspace.Account is { } account ? await host.CreateSession(folder, workspace.Service, null, account, cancellation) : await host.CreateSession(folder, workspace.Service, null, cancellation);
             }
 
             IPromptSession session = await Session(id, workspace, live, cancellation);
-
-            lock (live.Sync)
-            {
-                StopIdle(live);
-            }
-
-            try
-            {
-                IPromptSession fork = await session.ForkFinished(cancellation);
-                string made = fork.Id;
-
-                // Disposed at once: what is only in memory, such as the tools that act for the main workspace, stays behind.
-                await using (fork)
-                {
-                    if (workspaces.GetOwnRun(id) is { } own)
-                    {
-                        fork.Configuration.Run(own.For(workspace.Service));
-                    }
-
-                    try
-                    {
-                        await fork.Move(folder, cancellation);
-                    }
-                    catch
-                    {
-                        await fork.DisposeAsync();
-                        await Delete(made);
-                        throw;
-                    }
-                }
-
-                return made;
-            }
-            finally
-            {
-                lock (live.Sync)
-                {
-                    if (!live.Working)
-                    {
-                        Expire(id, live);
-                    }
-                }
-            }
+            // Closed at once: what is only in memory, such as the tools that act for the main workspace, stays behind.
+            await using IPromptSession fork = await session.Fork(new PromptForkOptions { WorkspacePath = folder, TempFolder = isolation?.TempFolder(folder), SkipRunning = true }, cancellation);
+            return fork.Id;
         }
-        catch (Exception exception) when (exception is PromptSessionException or ObjectDisposedException or InvalidOperationException or NotSupportedException or IOException or DirectoryNotFoundException)
+        catch (Exception exception) when (exception is PromptException or ArgumentException)
         {
             throw new RequestException($"The AI conversation could not be copied: {exception.Message}");
         }
@@ -1123,14 +940,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         lock (live.Sync)
         {
             live.Withdrawn.Add(text);
-            live.Steered.RemoveAll(item => item.Text == text);
-            List<(string Text, PromptSendOptions Options, RunChoice Run)> waiting = [.. live.Pending.Where(item => item.Text != text)];
-            live.Pending.Clear();
-
-            foreach ((string Text, PromptSendOptions Options, RunChoice Run) item in waiting)
-            {
-                live.Pending.Enqueue(item);
-            }
         }
     }
 
@@ -1208,29 +1017,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     }
 
     /// <inheritdoc />
-    public async Task Release(Guid id)
-    {
-        if (!lives.TryGetValue(id, out Live? live))
-        {
-            return;
-        }
-
-        await live.Gate.WaitAsync(stopping);
-
-        try
-        {
-            if (!live.Working && !live.Held && Detach(live) is { } session)
-            {
-                await session.DisposeAsync();
-            }
-        }
-        finally
-        {
-            live.Gate.Release();
-        }
-    }
-
-    /// <inheritdoc />
     public async Task Interrupt(Guid id)
     {
         if (!lives.TryGetValue(id, out Live? live))
@@ -1238,7 +1024,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             return;
         }
 
-        IPromptSession? session;
         await live.Gate.WaitAsync(CancellationToken.None);
 
         try
@@ -1246,38 +1031,28 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             lock (live.Sync)
             {
                 live.Stopped = true;
-                live.Pending.Clear();
-                live.Steered.Clear();
-                live.Epoch++;
-                StopIdle(live);
-                session = live.Session;
+            }
+
+            if (live.Session is { } session && live.Working)
+            {
+                try
+                {
+                    await session.Stop(stopWait, CancellationToken.None);
+                    await session.Delivered(CancellationToken.None);
+                }
+                catch (PromptException)
+                {
+                }
+            }
+
+            lock (live.Sync)
+            {
+                SetWorking(id, live, false);
             }
         }
         finally
         {
             live.Gate.Release();
-        }
-
-        for (int attempt = 0; attempt < 100 && session is not null && live.Working && Starting(live); attempt++)
-        {
-            await Task.Delay(20);
-        }
-
-        if (session is not null && live.Working)
-        {
-            if (live.Tally.Count > 0)
-            {
-                Detach(live)?.Dispose();
-            }
-            else
-            {
-                await Settle(live, session);
-            }
-        }
-
-        lock (live.Sync)
-        {
-            SetWorking(id, live, false);
         }
     }
 
@@ -1293,46 +1068,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         await (records ?? new SessionRecords(host, workspaces)).Forget(workspace, CancellationToken.None);
     }
-
-    // The session holds what the last work ran with, so the workspace's own is kept beside it until work runs with that again.
-    private async Task Choose(Guid id, IPromptSession session, RunChoice choice, bool continues, CancellationToken cancellation)
-    {
-        if (continues && choice == RunChoice.Default)
-        {
-            return;
-        }
-
-        AiService service = Service(session);
-        IPromptSessionConfiguration configuration = session.Configuration;
-        RunChoice current = configuration.Choice;
-        RunChoice? kept = workspaces.GetOwnRun(id)?.For(service);
-        RunChoice own = kept ?? current;
-        RunChoice asked = choice.For(service);
-        // A model chosen without a version runs its latest, not the version the workspace stays on for its own model.
-        RunChoice wanted = new() { Model = asked.Model ?? own.Model, Version = asked.Model is not null ? asked.Version : asked.Version ?? own.Version, Effort = asked.Effort ?? own.Effort };
-
-        if (wanted != own && kept is null)
-        {
-            await workspaces.SetOwnRun(id, own, cancellation);
-        }
-
-        if (wanted != current)
-        {
-            configuration.Run(wanted);
-        }
-
-        if (wanted == own && kept is not null)
-        {
-            await workspaces.SetOwnRun(id, null, cancellation);
-        }
-    }
-
-    private AiService Service(IPromptSession session) => session.Provider switch
-    {
-        PromptProvider.Codex => AiService.Codex,
-        PromptProvider.Local => AiService.Local,
-        _ => AiService.ClaudeCode
-    };
 
     // A session an earlier release made was told a capability and an effort: it keeps running what they stood for.
     private void Name(IPromptSessionConfiguration configuration, AiService service)
@@ -1358,42 +1093,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         configuration.Run(new() { Model = model, Effort = configuration.Effort.Level ?? $"{configuration.Effort.Effort}".ToLowerInvariant() });
     }
 
-    private bool Starting(Live live)
-    {
-        lock (live.Sync)
-        {
-            return live.Expecting;
-        }
-    }
-
-    private async Task Settle(Live live, IPromptSession session)
-    {
-        DateTime deadline = DateTime.UtcNow + stopWait;
-
-        while (session.State != PromptSessionState.Waiting && DateTime.UtcNow < deadline)
-        {
-            try
-            {
-                await session.Interrupt(CancellationToken.None);
-            }
-            catch (Exception exception) when (exception is PromptSessionException or ObjectDisposedException)
-            {
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(250));
-        }
-
-        for (int attempt = 0; attempt < 3 && session.State == PromptSessionState.Waiting && live.Tally.Count > 0; attempt++)
-        {
-            await Task.Delay(100);
-        }
-
-        if (session.State != PromptSessionState.Waiting || live.Tally.Count > 0)
-        {
-            Detach(live)?.Dispose();
-        }
-    }
-
     private IPromptSession? Detach(Live live)
     {
         lock (live.Sync)
@@ -1406,56 +1105,40 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         }
     }
 
-    private void Apply(IPromptSessionConfiguration configuration, WorkspaceSettings settings, string? note, bool isolated)
-    {
-        // Settings without a model or an effort, as an earlier client sends them, leave those as they are.
-        RunChoice current = configuration.Choice;
-        configuration.Run(new() { Model = settings.Model ?? current.Model, Version = settings.Model is null ? current.Version : settings.ModelVersion, Effort = settings.Effort ?? current.Effort });
-        Confine(configuration, settings.IsSandboxed, isolated);
-        configuration.IsWebAllowed = settings.IsWebAllowed;
-        configuration.IsImageGenerationAllowed = settings.IsImageGenerationAllowed;
-        configuration.Instructions = host.ComposeInstructions(settings.Instructions, settings.StatusMinutes, note);
-    }
-
     // The sandbox is the one switch for what reaches beyond the workspace: the shell, which can reach anything, and files outside it. An isolated workspace has no files outside it and a shell that stays in its machine, so it always has one.
-    private void Confine(IPromptSessionConfiguration configuration, bool sandboxed, bool isolated)
+    private void Confine(IPromptSession session, WorkspaceInfo workspace)
     {
-        bool shell = isolated || !sandboxed;
+        bool shell = workspace.IsIsolated || !workspace.IsSandboxed;
+        bool systemAccess = !workspace.IsSandboxed && !workspace.IsIsolated;
 
-        if (configuration.IsShellAllowed != shell)
+        if (session.Configuration.IsShellAllowed != shell || session.Configuration.IsSystemAccessAllowed != systemAccess)
         {
-            configuration.IsShellAllowed = shell;
-        }
-
-        bool systemAccess = !sandboxed && !isolated;
-
-        if (configuration.IsSystemAccessAllowed != systemAccess)
-        {
-            configuration.IsSystemAccessAllowed = systemAccess;
+            session.Apply(new() { IsShellAllowed = shell, IsSystemAccessAllowed = systemAccess });
         }
     }
+
+    private TimeSpan Interval(int? statusMinutes) => TimeSpan.FromMinutes(statusMinutes ?? host.Get().StatusMinutes);
 
     private WorkspaceSettings Describe(WorkspaceInfo workspace, IPromptSession session)
     {
         AiEnvironment environment = host.Get();
-        RunChoice? own = workspaces.GetOwnRun(workspace.Id)?.For(workspace.Service);
-        RunChoice current = session.Configuration.Choice;
+        RunChoice run = session.Configuration.Choice;
         return new()
         {
             Service = workspace.Service,
-            Model = own?.Model ?? current.Model,
-            ModelVersion = own is null ? current.Version : own.Version,
-            Effort = own?.Effort ?? current.Effort,
+            Model = run.Model,
+            ModelVersion = run.Version,
+            Effort = run.Effort,
             IsSandboxed = workspace.IsSandboxed,
-            Tracking = workspace.Tracking,
-            AutoMerge = workspace.AutoMerge,
+            IsTracked = workspace.IsTracked,
             CommitName = workspace.CommitName,
             CommitEmail = workspace.CommitEmail,
             GlobalCommitName = host.Get().CommitName,
             GlobalCommitEmail = host.Get().CommitEmail,
             IsWebAllowed = session.Configuration.IsWebAllowed,
             IsImageGenerationAllowed = session.Configuration.IsImageGenerationAllowed,
-            Instructions = host.UserInstructions(session.Configuration.Instructions),
+            IsImageEditingAllowed = session.Configuration.IsImageEditingAllowed,
+            Instructions = session.Configuration.Instructions,
             StatusMinutes = workspace.StatusMinutes,
             GlobalStatusMinutes = environment.StatusMinutes,
             SavedPrompts = workspace.SavedPrompts,
@@ -1464,8 +1147,26 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             SessionFiles = workspace.SessionFiles,
             SessionSetupScript = workspace.SessionSetupScript,
             GlobalSavedPrompts = environment.SavedPrompts,
-            Descriptors = session.Descriptors.ToDictionary(pair => pair.Key, pair => pair.Value)
+            Descriptors = Running(workspace.Service, session.Model)
         };
+    }
+
+    // What the last prompt ran on, as the settings of a workspace show it.
+    private IReadOnlyDictionary<string, string> Running(AiService service, PromptRunning? model)
+    {
+        Dictionary<string, string> running = new() { ["Provider"] = service.Label() };
+
+        if (model is not null)
+        {
+            running["Model"] = model.ModelName;
+
+            if (model.Effort is { } effort)
+            {
+                running["Effort"] = effort.EffortName();
+            }
+        }
+
+        return running;
     }
 
     // The AI of an isolated workspace may only be handed files that are in the workspace, or a prompt could name any file of the host.
@@ -1474,7 +1175,14 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     // An attachment is copied into the workspace, since the machine cannot see the server's own folders; git is told to leave it alone.
     private async Task<string> IntoMachine(Guid id, string path, CancellationToken cancellation)
     {
-        string folder = Path.Combine((await workspaces.Get(id, cancellation)).Folder, attachmentFolder);
+        WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
+
+        if (isolation is not null)
+        {
+            await isolation.Use(workspace.Side?.ParentId ?? id, cancellation);
+        }
+
+        string folder = Path.Combine(workspace.Folder, attachmentFolder);
         Directory.CreateDirectory(folder);
         await File.WriteAllTextAsync(Path.Combine(folder, ".gitignore"), "*\n", cancellation);
         string copy = Path.Combine(folder, Path.GetFileName(path));
@@ -1507,12 +1215,27 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
     private async Task<IPromptSession> Session(Guid id, WorkspaceInfo workspace, Live live, CancellationToken cancellation)
     {
-        if (workspace.IsIsolated && isolation is not null && !isolation.IsReady(workspace.Side?.ParentId ?? id))
+        if (workspace.IsIsolated && isolation is not null)
         {
-            throw new RequestException("The workspace's virtual machine is not up yet.");
+            await isolation.Use(workspace.Side?.ParentId ?? id, cancellation);
+        }
+
+        // What the environment says applies to a session once it is opened again, which waits until it has no work.
+        if (live.Session is { State: PromptSessionState.Waiting } open && !live.Working && !ReferenceEquals(live.Environment, host.For(workspace.Folder).Environment))
+        {
+            Detach(live);
+            await open.DisposeAsync();
         }
 
         IPromptSession session = live.Session ??= await Open(id, workspace, live, cancellation);
+        string instructions = host.Instructions(await SideNote(workspace, cancellation));
+        TimeSpan interval = Interval(workspace.StatusMinutes);
+
+        if (session.Transient.ApplicationInstructions != instructions || session.Configuration.StatusInterval != interval)
+        {
+            session.Apply(new() { ApplicationInstructions = instructions, StatusInterval = interval });
+        }
+
         Grant(id, live);
         return session;
     }
@@ -1554,7 +1277,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 {
                     live.Grants[key] = [.. folders.Where(Directory.Exists).Select(session.GrantReadAccess)];
                 }
-                catch (Exception exception) when (exception is ObjectDisposedException or DirectoryNotFoundException)
+                catch (Exception exception) when (exception is PromptException or ArgumentException or IOException)
                 {
                 }
             }
@@ -1588,81 +1311,76 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         {
             await host.Prompter.Delete(sessionId, CancellationToken.None);
         }
-        catch (Exception exception) when (exception is PromptSessionException or IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception exception) when (exception is PromptException or ArgumentException)
         {
         }
     }
 
     private async Task<IPromptSession> Open(Guid id, WorkspaceInfo workspace, Live live, CancellationToken cancellation)
     {
-        IPromptSession session;
+        PromptEnvironment environment = host.For(workspace.Folder).Environment;
+        PromptOpened opened = await host.OpenSession(workspace.SessionId, workspace.Folder, workspace.Service, new() { IdleRelease = idleTimeout, TempFolder = isolation?.TempFolder(workspace.Folder) }, cancellation);
+        IPromptSession session = opened.Session;
 
         try
         {
-            string? note = await SideNote(workspace, cancellation);
-            session = await Obtain(workspace, cancellation);
-            Name(session.Configuration, workspace.Service);
-            Confine(session.Configuration, workspace.IsSandboxed, workspace.IsIsolated);
-            string wanted = host.ComposeInstructions(host.UserInstructions(session.Configuration.Instructions), workspace.StatusMinutes, note);
-
-            if (session.Configuration.Instructions != wanted)
+            if (opened.IsNew)
             {
-                session.Configuration.Instructions = wanted;
+                await workspaces.AttachSession(id, session.Id, CancellationToken.None);
             }
 
+            Name(session.Configuration, workspace.Service);
+            await Separate(id, session, workspace.Service);
+            Confine(session, workspace);
+            string? own = host.UserInstructions(session.Configuration.Instructions);
+
+            if (session.Configuration.Instructions != own)
+            {
+                session.Configuration.Instructions = own;
+            }
         }
-        catch (Exception exception) when (exception is PromptSessionException or DirectoryNotFoundException or ArgumentException)
+        catch (Exception exception)
         {
-            throw new RequestException(exception.Message);
+            await session.DisposeAsync();
+
+            if (exception is PromptException or ArgumentException)
+            {
+                throw exception.Reported();
+            }
+
+            throw;
         }
 
         lock (live.Sync)
         {
-            live.Tally = new Tally();
-            live.Watch = session.Subscribe(new Watcher(output => Handle(id, live, session, workspace.Service, output)));
+            live.Environment = environment;
+            live.Watch = session.Watch(output => Watched(() => Handle(id, live, session, new UsageSource(workspace.Service, workspace.Account), output)));
         }
 
         return session;
     }
 
-    private async Task<IPromptSession> Obtain(WorkspaceInfo workspace, CancellationToken cancellation)
+    // An earlier release ran work with a model of its own by changing the session, and kept the workspace's own beside it.
+    private async Task Separate(Guid id, IPromptSession session, AiService service)
     {
-        await host.Prepare(workspace.Service, cancellation);
-
-        if (workspace.SessionId is { } stored)
+        if (workspaces.GetOwnRun(id) is { } own)
         {
-            IPromptSession? loaded = null;
-
-            try
-            {
-                loaded = await host.Prompter.Load(stored, cancellation);
-
-                if (!SameFolder(loaded.WorkspacePath, workspace.Folder))
-                {
-                    await loaded.Move(workspace.Folder, cancellation);
-                }
-
-                return loaded;
-            }
-            catch (Exception exception) when (exception is PromptSessionException and not PromptToolStartException or DirectoryNotFoundException or ArgumentException)
-            {
-                if (loaded is not null)
-                {
-                    await loaded.DisposeAsync();
-                }
-            }
+            await workspaces.SetLastRun(id, session.Configuration.Choice, CancellationToken.None);
+            session.Configuration.Run(own.For(service));
+            await workspaces.ForgetOwnRun(id, CancellationToken.None);
         }
-
-        return await Replace(workspace, cancellation);
     }
 
-    private bool SameFolder(string first, string second) => string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)), StringComparison.Ordinal);
-
-    private async Task<IPromptSession> Replace(WorkspaceInfo workspace, CancellationToken cancellation)
+    // A watcher that throws would leave the workspace working for good.
+    private void Watched(Action handle)
     {
-        string sessionId = await host.CreateSession(workspace.Folder, workspace.Service, null, cancellation);
-        await workspaces.AttachSession(workspace.Id, sessionId, CancellationToken.None);
-        return await host.Prompter.Load(sessionId, cancellation);
+        try
+        {
+            handle();
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private int? Decode(string? cursor)
@@ -1784,34 +1502,18 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
     private async Task<List<ChatMessage>> Import(IPromptSession session, CancellationToken cancellation)
     {
         List<ChatMessage> newestFirst = [];
-        bool afterUser = false;
 
         try
         {
-            await foreach (PromptHistoryEntry entry in session.GetHistory(cancellation).WithCancellation(cancellation))
+            await foreach (PromptHistoryEntry entry in session.GetHistory(null, cancellation))
             {
-                if (entry.Event is PromptInputEvent && entry.Text.StartsWith(reminderMarker, StringComparison.Ordinal))
-                {
-                    if (afterUser)
-                    {
-                        newestFirst.RemoveAt(newestFirst.Count - 1);
-                    }
-
-                    afterUser = false;
-                    continue;
-                }
-
-                ChatMessage? message = Message(entry);
-
-                if (message is not null)
+                if (Message(entry) is { } message)
                 {
                     newestFirst.Add(message);
                 }
-
-                afterUser = message?.Role == MessageRole.User;
             }
         }
-        catch (Exception exception) when (exception is PromptSessionException or IOException)
+        catch (PromptException exception)
         {
             throw new RequestException($"The conversation could not be read: {exception.Message}");
         }
@@ -1831,20 +1533,17 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             _ => null
         };
 
-        if (role is not { } found || string.IsNullOrWhiteSpace(entry.Text) || entry.Text.StartsWith(interruptedMarker, StringComparison.Ordinal) || entry.Text.StartsWith(reminderMarker, StringComparison.Ordinal) || entry.Text.StartsWith(compactionMarker, StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        return new ChatMessage { Role = found, Text = entry.Text, Time = entry.Time };
+        return role is { } found && !string.IsNullOrWhiteSpace(entry.Text) ? new ChatMessage { Role = found, Text = entry.Text, Time = entry.Time } : null;
     }
 
-    private void Handle(Guid id, Live live, IPromptSession session, AiService service, PromptEvent output)
+    private void Handle(Guid id, Live live, IPromptSession session, UsageSource source, PromptEvent output)
     {
         if (output is not PromptThinkingEvent)
         {
             EndThought(id, live);
         }
+
+        Line(id, live, (output as PromptWaitingEvent)?.Ahead);
 
         switch (output)
         {
@@ -1884,242 +1583,63 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 live.Produced = true;
                 live.Calls[call.Id] = call.Name;
 
-                if (call.Name == "shell")
+                if (call.Name == "shell" && describer.Command(call.Input) is { } command)
                 {
-                    live.Tally.Running[call.Id] = 0;
-
-                    if (describer.Command(call.Input) is { } command)
-                    {
-                        commands?.Note(id, command);
-                    }
+                    commands?.Note(id, command);
                 }
 
                 Say(id, live, Work(describer.Call(call.Server, call.Name, call.Input)));
                 break;
             case PromptToolResultEvent result:
-                live.Tally.Running.TryRemove(result.Id, out _);
                 live.Calls.TryRemove(result.Id, out string? called);
-                Say(id, live, Work(describer.Result(called, result.Output ?? string.Empty, result.IsError)));
+                Say(id, live, Work(describer.Result(called, result.Output, result.IsError)));
                 break;
             case PromptWindowsEvent windows:
-                usage?.Note(service, windows.Windows);
+                usage?.Note(source, windows.Windows);
+                break;
+            case PromptRetryEvent retry:
+                Say(id, live, Work($"Trying again ({(retry.MostAttempts is { } most ? $"{retry.Attempt} of {most}" : $"{retry.Attempt}")}): {retry.Failure.Message}"));
                 break;
             case PromptFailureEvent failure:
-                string error = failure.Exception is PromptToolStartException ? $"{service.Label()} could not be started: {failure.Message}" : failure.Message;
-
                 lock (live.Sync)
                 {
-                    live.Failed = true;
-                    live.Error = error;
-                    live.Pending.Clear();
-                    live.Steered.Clear();
-                    live.Epoch++;
+                    (live.Failed, live.Error, live.Kind) = (true, failure.Message, failure.Failure.Kind);
                 }
 
-                events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = error });
+                events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = failure.Message });
                 break;
             case PromptStateEvent changed:
                 lock (live.Sync)
                 {
-                    Sync(id, live, session, changed.State);
+                    if (changed.State == PromptSessionState.Waiting)
+                    {
+                        Reconcile(id, live, session);
+                    }
+                    else if (ReferenceEquals(live.Session, session))
+                    {
+                        SetWorking(id, live, true);
+                    }
                 }
 
                 break;
         }
     }
 
-    private async Task Drain(Guid id, Live live, IPromptSession session)
+    // Tells the clients when work starts or stops waiting for the local AI, or moves up.
+    private void Line(Guid id, Live live, int? ahead)
     {
-        bool again = true;
-
-        try
+        if (live.Ahead != ahead)
         {
-            while (again)
-            {
-                List<(string Text, PromptSendOptions Options)> steered;
-                int epoch;
-
-                lock (live.Sync)
-                {
-                    steered = [.. live.Steered];
-                    live.Steered.Clear();
-                    epoch = live.Epoch;
-                }
-
-                if (steered.Count > 0)
-                {
-                    List<(string Text, PromptSendOptions Options)> missed = await Unanswered(session, steered);
-
-                    lock (live.Sync)
-                    {
-                        foreach ((string text, PromptSendOptions options) in live.Epoch == epoch ? missed.Where(item => !live.Withdrawn.Contains(item.Text)) : [])
-                        {
-                            live.Pending.Enqueue((text, options with { Notes = [.. options.Notes, steeringNote] }, RunChoice.Of(text)));
-                        }
-                    }
-                }
-
-                await live.Gate.WaitAsync(CancellationToken.None);
-
-                try
-                {
-                    (string Text, PromptSendOptions Options, RunChoice Run) next;
-
-                    lock (live.Sync)
-                    {
-                        if (!ReferenceEquals(live.Session, session))
-                        {
-                            live.Pending.Clear();
-                            live.Steered.Clear();
-                            live.Draining = false;
-                            SetWorking(id, live, false);
-                            return;
-                        }
-
-                        if (!live.Pending.TryDequeue(out next))
-                        {
-                            if (live.Steered.Count == 0)
-                            {
-                                live.Draining = false;
-                                Finish(id, live);
-                                Expire(id, live);
-                                return;
-                            }
-
-                            continue;
-                        }
-
-                        live.Expecting = true;
-                    }
-
-                    // One that chose nothing goes on as the work before it ran.
-                    await Choose(id, session, next.Run, true, CancellationToken.None);
-                    await session.Send(next.Text, next.Options, CancellationToken.None);
-                }
-                finally
-                {
-                    live.Gate.Release();
-                }
-
-                lock (live.Sync)
-                {
-                    again = (live.Pending.Count > 0 || live.Steered.Count > 0) && session.State == PromptSessionState.Waiting && !live.Expecting && live.Sending == 0;
-                    live.Draining = again;
-                }
-            }
+            live.Ahead = ahead;
+            events.Publish(new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = id, Queue = Waiting(id) });
         }
-        catch (Exception exception) when (exception is PromptSessionException or ObjectDisposedException or InvalidOperationException or NotSupportedException or IOException)
-        {
-            lock (live.Sync)
-            {
-                live.Failed = true;
-                live.Error = exception.Message;
-                live.Pending.Clear();
-                live.Steered.Clear();
-                live.Expecting = false;
-                live.Draining = false;
-                SetWorking(id, live, false);
-            }
-
-            events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = exception.Message });
-        }
-    }
-
-    private async Task<List<(string Text, PromptSendOptions Options)>> Unanswered(IPromptSession session, List<(string Text, PromptSendOptions Options)> steered)
-    {
-        List<(string Text, PromptSendOptions Options)> open = [.. steered];
-        List<(string Text, PromptSendOptions Options)> missed = [];
-        bool acted = false;
-        int read = 0;
-
-        try
-        {
-            await foreach (PromptHistoryEntry entry in session.GetHistory())
-            {
-                if (open.Count == 0)
-                {
-                    break;
-                }
-
-                if (++read > historyScan)
-                {
-                    open.Clear();
-                    break;
-                }
-
-                if (entry.Event is PromptInputEvent input)
-                {
-                    if (input.Text.StartsWith(reminderMarker, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    int found = open.FindIndex(item => input.Text.Contains(item.Text.Trim(), StringComparison.Ordinal));
-
-                    if (found < 0)
-                    {
-                        break;
-                    }
-
-                    if (!acted)
-                    {
-                        missed.Add(open[found]);
-                    }
-
-                    open.RemoveAt(found);
-                }
-                else if (entry.Event is PromptMessageEvent or PromptToolCallEvent)
-                {
-                    acted = true;
-                }
-            }
-        }
-        catch (Exception exception) when (exception is PromptSessionException or IOException or ObjectDisposedException)
-        {
-            open.Clear();
-        }
-
-        missed.AddRange(open);
-        return missed;
     }
 
     private void Reconcile(Guid id, Live live, IPromptSession session)
     {
-        if (!ReferenceEquals(live.Session, session) || live.Expecting || live.Sending > 0 || session.State != PromptSessionState.Waiting)
+        if (ReferenceEquals(live.Session, session) && live.Sending == 0 && session.State == PromptSessionState.Waiting)
         {
-            return;
-        }
-
-        if (live.Pending.Count > 0 || live.Steered.Count > 0)
-        {
-            if (!live.Draining)
-            {
-                live.Draining = true;
-                _ = Drain(id, live, session);
-            }
-
-            return;
-        }
-
-        Finish(id, live);
-        Expire(id, live);
-    }
-
-    private void Sync(Guid id, Live live, IPromptSession session, PromptSessionState state)
-    {
-        if (!ReferenceEquals(live.Session, session))
-        {
-            return;
-        }
-
-        if (state != PromptSessionState.Waiting)
-        {
-            live.Expecting = false;
-            SetWorking(id, live, true);
-        }
-        else
-        {
-            Reconcile(id, live, session);
+            Finish(id, live);
         }
     }
 
@@ -2140,6 +1660,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 live.Stopped = false;
                 live.Failed = false;
                 live.Error = null;
+                live.Kind = null;
                 live.Reply = null;
                 completion?.Invoke()?.Began(id, live.Asked);
                 live.Asked = null;
@@ -2147,7 +1668,9 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
             else
             {
                 EndThought(id, live);
+                Line(id, live, null);
                 live.Given.Clear();
+                live.Run = null;
 
                 if (activity.Get(id) == WorkspaceState.Working)
                 {
@@ -2155,7 +1678,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
                 }
 
                 // Told while the workspace is still taken, so what commits the changes goes straight on from the work.
-                if (completion?.Invoke()?.Complete(id, new WorkResult(live.Produced, live.Failed || !live.Stopped && !live.Produced, live.Stopped, live.Error, live.Reply)) != true)
+                if (completion?.Invoke()?.Complete(id, new WorkResult(live.Produced, live.Failed || !live.Stopped && !live.Produced, live.Stopped, live.Error, live.Reply, live.Kind)) != true)
                 {
                     activity.Leave(id, WorkspaceState.Working);
                 }
@@ -2176,51 +1699,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         SetWorking(id, live, false);
     }
 
-    private void StopIdle(Live live)
-    {
-        live.Idle?.Cancel();
-        live.Idle?.Dispose();
-        live.Idle = null;
-    }
-
-    private void Expire(Guid id, Live live)
-    {
-        StopIdle(live);
-        CancellationTokenSource idle = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        live.Idle = idle;
-        _ = Task.Delay(idleTimeout, idle.Token).ContinueWith(task => task.IsCompletedSuccessfully ? Release(id) : Task.CompletedTask, TaskScheduler.Default);
-    }
-
-    private sealed class Watcher(Action<PromptEvent> next) : IObserver<PromptEvent>
-    {
-        public void OnNext(PromptEvent value)
-        {
-            try
-            {
-                next(value);
-            }
-            catch (Exception)
-            {
-                // Live AI drops a watcher that throws, which would leave the workspace working for good.
-            }
-        }
-
-        public void OnError(Exception error)
-        {
-        }
-
-        public void OnCompleted()
-        {
-        }
-    }
-
-    private sealed class Tally
-    {
-        public ConcurrentDictionary<string, byte> Running { get; } = new();
-
-        public int Count => Running.Count;
-    }
-
     private sealed class Live
     {
         public Lock Sync { get; } = new();
@@ -2231,7 +1709,11 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         public IDisposable? Watch { get; set; }
 
-        public bool Held { get; set; }
+        public PromptEnvironment? Environment { get; set; }
+
+        public RunChoice? Run { get; set; }
+
+        public int? Ahead { get; set; }
 
         public bool ShowWork { get; set; }
 
@@ -2243,15 +1725,7 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
 
         public Task Writing { get; set; } = Task.CompletedTask;
 
-        public Queue<(string Text, PromptSendOptions Options, RunChoice Run)> Pending { get; } = new();
-
-        public bool Draining { get; set; }
-
-        public int Epoch { get; set; }
-
         public int Sending { get; set; }
-
-        public List<(string Text, PromptSendOptions Options)> Steered { get; } = [];
 
         public HashSet<string> Withdrawn { get; } = [];
 
@@ -2260,8 +1734,6 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         public Dictionary<string, List<IDisposable>> Grants { get; } = [];
 
         public IPromptSession? GrantedTo { get; set; }
-
-        public Tally Tally { get; set; } = new();
 
         public bool Working { get; set; }
 
@@ -2272,6 +1744,8 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         public bool Failed { get; set; }
 
         public string? Error { get; set; }
+
+        public PromptFailureKind? Kind { get; set; }
 
         public string? Reply { get; set; }
 
@@ -2284,9 +1758,5 @@ internal sealed class PromptService(IWorkspaceManager workspaces, IWorkspaceStor
         public bool PartialThought { get; set; }
 
         public ConcurrentDictionary<string, string> Calls { get; } = new();
-
-        public bool Expecting { get; set; }
-
-        public CancellationTokenSource? Idle { get; set; }
     }
 }

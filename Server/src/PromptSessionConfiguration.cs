@@ -5,6 +5,19 @@ namespace Markwardt.AutoRemote.Server;
 /// </summary>
 internal static class PromptSessionConfigurationExtensions
 {
+    extension(RunChoice run)
+    {
+        /// <summary>
+        /// Gets the model and version the choice names for Live AI, or <see langword="null" /> when it names no model.
+        /// </summary>
+        public PromptModelTarget? Target => run.Model is { } model ? PromptModelTarget.Named(model, run.Version) : null;
+
+        /// <summary>
+        /// Gets the effort the choice names for Live AI, or <see langword="null" /> when it names none.
+        /// </summary>
+        public PromptEffortTarget? EffortTarget => run.Effort is { } effort ? PromptEffortTarget.Named(effort) : null;
+    }
+
     extension(IPromptSessionConfiguration configuration)
     {
         /// <summary>
@@ -18,8 +31,8 @@ internal static class PromptSessionConfigurationExtensions
         /// <param name="run">The choice.</param>
         public void Run(RunChoice run)
         {
-            configuration.Model = run.Model is { } model ? PromptModelTarget.Named(model, run.Version) : configuration.Model.Capability;
-            configuration.Effort = run.Effort is { } effort ? PromptEffortTarget.Named(effort) : configuration.Effort.Effort ?? PromptEffort.High;
+            configuration.Model = run.Target ?? configuration.Model.Capability;
+            configuration.Effort = run.EffortTarget ?? configuration.Effort.Effort ?? PromptEffort.High;
         }
     }
 }

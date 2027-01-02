@@ -40,9 +40,9 @@ public sealed class WorkspaceTracesTests : IDisposable
 
         Mock<IWorkspaceManager> workspaces = new();
         workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Workspaces = all, Groups = [] });
-        AgentCommits agents = new(git);
+        AgentCommits agents = new(git, new CommitScope(_ => new GitPerson("A", "a@example.com")));
         agents.Open(temp.Path);
-        await agents.Write(folder, new CommitSignature { Author = new GitPerson("A", "a@example.com") }, CancellationToken.None);
+        await agents.Write(workspace, CancellationToken.None);
 
         await new WorkspaceTraces(workspaces.Object, git, agents, Mock.Of<ILog>()).Remove(workspace, CancellationToken.None);
 

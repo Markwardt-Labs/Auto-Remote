@@ -28,3 +28,5 @@ global using System.Runtime.Versioning;
 global using System.Security.AccessControl;
 global using System.Security.Principal;
 global using System.IO.Compression;
+global using Markwardt.LiveAi.Speech;
+global using Whisper.net.LibraryLoader;

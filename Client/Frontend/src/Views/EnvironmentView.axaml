@@ -21,6 +21,7 @@
       <UniformGrid Name="ProviderTabs" Rows="1" MaxWidth="640" DataContext="{Binding ProviderTabs}" IsVisible="{Binding $parent[UserControl].DataContext.Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
         <local:TouchButton Content="Claude" Command="{Binding SelectCommand}" CommandParameter="Claude" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Claude}" />
         <local:TouchButton Content="Codex" Command="{Binding SelectCommand}" CommandParameter="Codex" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Codex}" />
+        <local:TouchButton Content="Copilot" Command="{Binding SelectCommand}" CommandParameter="Copilot" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Copilot}" />
         <local:TouchButton Content="Local" Command="{Binding SelectCommand}" CommandParameter="Local" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Local}" />
         <local:TouchButton Content="Images" Command="{Binding SelectCommand}" CommandParameter="Images" Classes="tab sub" Classes.on="{Binding Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Images}" />
       </UniformGrid>
@@ -40,16 +41,7 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
           </local:FieldRow>
-          <local:FieldRow>
-            <TextBlock Text="Tracking" Classes="muted" />
-            <ComboBox ItemsSource="{Binding Trackings}" SelectedItem="{Binding NewTracking}" HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Name}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-          </local:FieldRow>
+          <CheckBox Name="NewTrackingBox" IsChecked="{Binding NewIsTracked}" Content="Tracking" />
           <local:FieldRow>
             <TextBlock Text="Access" Classes="muted" VerticalAlignment="Top" Margin="0,8,0,0" />
             <StackPanel Spacing="2">
@@ -64,6 +56,7 @@
               </TextBlock>
               <CheckBox IsChecked="{Binding NewIsWebAllowed}" Content="Use the web" />
               <CheckBox IsChecked="{Binding NewIsImageGenerationAllowed}" Content="Generate images" />
+              <CheckBox IsChecked="{Binding NewIsImageEditingAllowed}" Content="Edit images" ToolTip.Tip="Sends image files to the image service." />
               <CheckBox IsChecked="{Binding NewShowWork}" Content="Show the work of the AI in the chat" />
             </StackPanel>
           </local:FieldRow>
@@ -84,6 +77,10 @@
             <TextBlock Text="Commit Email" Classes="muted" />
             <TextBox Name="ServerCommitEmailBox" Text="{Binding CommitEmail}" TextInputOptions.AutoCapitalization="False" />
           </local:FieldRow>
+          <local:FieldRow>
+            <TextBlock Text="Environment Variables" Classes="muted" TextWrapping="Wrap" VerticalAlignment="Top" Margin="0,8,0,0" />
+            <TextBox Name="ToolVariablesBox" Text="{Binding ToolVariables}" PlaceholderText="NAME=value" AcceptsReturn="True" MinHeight="60" MaxHeight="160" TextInputOptions.AutoCapitalization="False" />
+          </local:FieldRow>
         </StackPanel>
         <StackPanel Name="PromptsSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Prompts}">
           <TextBlock Text="Saved prompts" Classes="group" />
@@ -91,6 +88,7 @@
         </StackPanel>
         <StackPanel Name="ProvidersSettings" Spacing="8" IsVisible="{Binding Tabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Providers}">
           <StackPanel Name="ClaudeProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Claude}">
+            <local:ProviderAccountView DataContext="{Binding ClaudeAccount}" />
             <local:FieldRow IsVisible="{Binding ClaudeVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <TextBlock Text="Installed version" Classes="muted" />
               <TextBlock Name="ClaudeInstalledVersion" Text="{Binding ClaudeVersion}" VerticalAlignment="Center" />
@@ -102,6 +100,10 @@
             <local:FieldRow>
               <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
               <TextBox Text="{Binding ClaudeConfigFolder}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="Server Address" Classes="muted" />
+              <TextBox Text="{Binding ClaudeBaseUrl}" TextInputOptions.AutoCapitalization="False" />
             </local:FieldRow>
             <local:FieldRow>
               <TextBlock Text="API key" Classes="muted" />
@@ -116,6 +118,7 @@
             <local:RunFields Name="ClaudeDefaults" DataContext="{Binding ClaudeRun}" />
           </StackPanel>
           <StackPanel Name="CodexProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Codex}">
+            <local:ProviderAccountView DataContext="{Binding CodexAccount}" />
             <local:FieldRow IsVisible="{Binding CodexVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <TextBlock Text="Installed version" Classes="muted" />
               <TextBlock Name="CodexInstalledVersion" Text="{Binding CodexVersion}" VerticalAlignment="Center" />
@@ -129,6 +132,10 @@
               <TextBox Text="{Binding CodexConfigFolder}" TextInputOptions.AutoCapitalization="False" />
             </local:FieldRow>
             <local:FieldRow>
+              <TextBlock Text="Server Address" Classes="muted" />
+              <TextBox Text="{Binding CodexBaseUrl}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
               <TextBlock Text="API key" Classes="muted" />
               <TextBox Text="{Binding CodexApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
             </local:FieldRow>
@@ -140,14 +147,41 @@
             <TextBlock Text="New workspaces" Classes="group" />
             <local:RunFields Name="CodexDefaults" DataContext="{Binding CodexRun}" />
           </StackPanel>
+          <StackPanel Name="CopilotProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Copilot}">
+            <local:ProviderAccountView DataContext="{Binding CopilotAccount}" />
+            <local:FieldRow IsVisible="{Binding CopilotVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <TextBlock Text="Installed version" Classes="muted" />
+              <TextBlock Name="CopilotInstalledVersion" Text="{Binding CopilotVersion}" VerticalAlignment="Center" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="Command" Classes="muted" />
+              <TextBox Text="{Binding CopilotCommand}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="Configuration folder (optional)" Classes="muted" TextWrapping="Wrap" />
+              <TextBox Text="{Binding CopilotConfigFolder}" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <local:FieldRow>
+              <TextBlock Text="GitHub token" Classes="muted" />
+              <TextBox Text="{Binding CopilotApiKey}" PasswordChar="•" PlaceholderText="Enter a token to set or replace it" TextInputOptions.AutoCapitalization="False" />
+            </local:FieldRow>
+            <CheckBox Content="A token is set, remove it" IsChecked="{Binding ClearCopilotApiKey}" IsVisible="{Binding HasCopilotApiKey}" />
+            <local:FieldRow>
+              <TextBlock Text="Max usage window limit (%)" Classes="muted" TextWrapping="Wrap" />
+              <NumericUpDown Value="{Binding CopilotMaxWindowPercent}" Minimum="1" Maximum="100" Increment="1" FormatString="0.#" HorizontalAlignment="Stretch" ToolTip.Tip="When a usage window of this provider reaches this share, the AI is told to pause its work; it is checked again every 2 minutes and a minute after the window is to reset, and told to resume once the window has reset" />
+            </local:FieldRow>
+            <TextBlock Text="New workspaces" Classes="group" />
+            <local:RunFields Name="CopilotDefaults" DataContext="{Binding CopilotRun}" />
+          </StackPanel>
           <StackPanel Name="LocalProvider" Spacing="8" IsVisible="{Binding ProviderTabs.Selected, Converter={x:Static ObjectConverters.Equal}, ConverterParameter=Local}">
+            <local:ProviderAccountView DataContext="{Binding LocalAccount}" />
             <local:FieldRow IsVisible="{Binding LocalVersion, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
               <TextBlock Text="Installed version" Classes="muted" />
               <TextBlock Name="LocalInstalledVersion" Text="{Binding LocalVersion}" VerticalAlignment="Center" />
             </local:FieldRow>
             <local:FieldRow>
               <TextBlock Text="When busy" Classes="muted" />
-              <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one local AI session at a time: other work waits in a queue. Simultaneous runs work side by side.">
+              <ComboBox ItemsSource="{Binding WorkModes}" SelectedItem="{Binding SelectedWorkMode}" HorizontalAlignment="Stretch" ToolTip.Tip="Yield runs one prompt of the local AI at a time: others wait in line. Simultaneous runs them side by side.">
                 <ComboBox.ItemTemplate>
                   <DataTemplate>
                     <TextBlock Text="{Binding Name}" />
@@ -167,7 +201,6 @@
               <TextBlock Text="Ollama command" Classes="muted" />
               <TextBox Text="{Binding OllamaCommand}" TextInputOptions.AutoCapitalization="False" />
             </local:FieldRow>
-            <TextBlock Text="{Binding LocalServerNote}" IsVisible="{Binding HasLocalServerNote}" Classes="muted" FontSize="12" TextWrapping="Wrap" />
             <local:TouchButton Content="Refresh Models" Command="{Binding RefreshLocalModelsCommand}" HorizontalAlignment="Left" />
             <TextBlock Text="New workspaces" Classes="group" />
             <local:FieldRow>
@@ -202,6 +235,18 @@
                 <TextBox Text="{Binding OpenAiApiKey}" PasswordChar="•" PlaceholderText="Enter a key to set or replace it" TextInputOptions.AutoCapitalization="False" />
               </local:FieldRow>
               <CheckBox Content="A key is set, remove it" IsChecked="{Binding ClearOpenAiApiKey}" IsVisible="{Binding HasOpenAiApiKey}" />
+              <local:FieldRow>
+                <TextBlock Text="Server Address" Classes="muted" />
+                <TextBox Text="{Binding OpenAiImageUrl}" TextInputOptions.AutoCapitalization="False" />
+              </local:FieldRow>
+              <local:FieldRow>
+                <TextBlock Text="Fast Model" Classes="muted" />
+                <TextBox Text="{Binding OpenAiFastModel}" TextInputOptions.AutoCapitalization="False" />
+              </local:FieldRow>
+              <local:FieldRow>
+                <TextBlock Text="Strong Model" Classes="muted" />
+                <TextBox Text="{Binding OpenAiStrongModel}" TextInputOptions.AutoCapitalization="False" />
+              </local:FieldRow>
             </StackPanel>
             <StackPanel Spacing="8" IsVisible="{Binding UsesLocalImages}">
               <local:FieldRow>

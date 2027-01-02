@@ -17,17 +17,29 @@ internal sealed class HostMock
         Mock.Setup(x => x.Setup(It.IsAny<AiService>(), It.IsAny<string?>())).Returns((AiService service, string? key) => Setup(service, key));
         Mock.Setup(x => x.CreateSession(It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).Returns(async (string folder, AiService service, string? key, CancellationToken cancellation) =>
         {
-            await using IPromptSession session = await prompter.Create(Setup(service, key) with { WorkspacePath = folder }, cancellation);
+            await using IPromptSession session = await prompter.Create(Setup(service, key) with { WorkspacePath = folder }, cancellation: cancellation);
             return session.Id;
         });
-        Mock.Setup(x => x.ComposeInstructions(It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<string?>())).Returns((string? user, int? minutes, string? note) => BuiltIn.Compose(user, minutes ?? 5, note));
+        Mock.Setup(x => x.OpenSession(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<PromptSessionOptions>(), It.IsAny<CancellationToken>())).Returns(async (string? id, string folder, AiService service, PromptSessionOptions options, CancellationToken cancellation) =>
+        {
+            try
+            {
+                return await prompter.LoadOrCreate(id, Setup(service, null) with { WorkspacePath = folder }, options, cancellation);
+            }
+            catch (PromptException exception)
+            {
+                throw exception.Reported();
+            }
+        });
+        Mock.Setup(x => x.For(It.IsAny<string>())).Returns(prompter);
+        Mock.Setup(x => x.Instructions(It.IsAny<string?>())).Returns((string? note) => BuiltIn.Compose(note));
         Mock.Setup(x => x.UserInstructions(It.IsAny<string?>())).Returns((string? stored) => BuiltIn.Visible(stored));
         Mock.Setup(x => x.Adopt(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         Mock.Setup(x => x.MoveSession(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
     }
 
     /// <summary>
-    /// Gets the built-in instructions the mocked host puts in front of the user's, as the real one does.
+    /// Gets the built-in instructions the mocked host gives, as the real one does.
     /// </summary>
     public BuiltInInstructions BuiltIn { get; } = new();
 
@@ -50,7 +62,7 @@ internal sealed class HostMock
         => service switch
         {
             AiService.Codex => new CodexSetup { ApiKey = key },
-            AiService.Local => new LocalSetup(),
+            AiService.Local => new LocalSetup { Model = "medium" },
             _ => new ClaudeSetup { ApiKey = key }
         };
 }

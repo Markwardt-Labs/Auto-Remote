@@ -20,7 +20,7 @@ internal interface IWorkspaceWatcher
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? quietTime = null, TimeSpan? longestWait = null) : IWorkspaceWatcher
+internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? quietTime = null, TimeSpan? longestWait = null, Func<string, bool>? changing = null) : IWorkspaceWatcher
 {
     private readonly IEventHub hub = events;
 
@@ -33,6 +33,8 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
     private readonly TimeSpan quiet = quietTime ?? TimeSpan.FromMilliseconds(400);
 
     private readonly TimeSpan longest = longestWait ?? TimeSpan.FromSeconds(2);
+
+    private readonly Func<string, bool>? changing = changing;
 
     private readonly int maxFolders = 200;
 
@@ -104,8 +106,8 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
 
             if (poll)
             {
-                // A mount of another machine's disk raises no file system events.
-                polling = new Timer(_ => Overflow(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+                // A mount of another machine's disk raises no file system events. Clients are told to look again only while something may be changing, as their looking keeps the machine in use.
+                polling = new Timer(_ => Poll(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             }
 
             try
@@ -194,6 +196,14 @@ internal sealed class WorkspaceWatcher(IEventHub events, ILog log, TimeSpan? qui
         }
 
         private void Overflow() => Schedule(null, false, true);
+
+        private void Poll()
+        {
+            if (owner.changing?.Invoke(root) != false)
+            {
+                Overflow();
+            }
+        }
 
         private void Schedule(string? folder, bool gitChanged, bool all = false)
         {

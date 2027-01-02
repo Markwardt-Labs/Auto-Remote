@@ -8,7 +8,7 @@ public sealed class AgendaServiceTests
         savedInputs.Setup(x => x.HasQueued(workspace.Id)).Returns(() => inputs.Any(input => input.IsQueued));
         savedInputs.Setup(x => x.List(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => inputs);
         loops.Setup(x => x.Get(workspace.Id)).Returns(() => loop);
-        queue.Setup(x => x.Get(workspace.Id)).Returns(() => local);
+        prompts.Setup(x => x.Waiting(workspace.Id)).Returns(() => local);
         workspaces.Setup(x => x.All(It.IsAny<CancellationToken>())).ReturnsAsync([workspace]);
         events.Setup(x => x.Publish(It.IsAny<RemoteEvent>())).Callback<RemoteEvent>(remoteEvent =>
         {
@@ -17,7 +17,7 @@ public sealed class AgendaServiceTests
                 published.Add(remoteEvent);
             }
         });
-        agenda = new AgendaService(workspaces.Object, followUps.Object, savedInputs.Object, loops.Object, queue.Object, Mock.Of<IWindowGuard>(), new WorkspaceActivity(events.Object), events.Object, _ => bringIns, TimeSpan.FromMilliseconds(10), _ => updating);
+        agenda = new AgendaService(workspaces.Object, followUps.Object, savedInputs.Object, loops.Object, prompts.Object, Mock.Of<IWindowGuard>(), new WorkspaceActivity(events.Object), events.Object, _ => bringIns, TimeSpan.FromMilliseconds(10), _ => updating);
     }
 
     private readonly Mock<IWorkspaceManager> workspaces = new();
@@ -28,7 +28,7 @@ public sealed class AgendaServiceTests
 
     private readonly Mock<IWorkspaceLoops> loops = new();
 
-    private readonly Mock<IWorkQueue> queue = new();
+    private readonly Mock<IPromptService> prompts = new();
 
     private readonly Mock<IEventHub> events = new();
 
@@ -165,14 +165,24 @@ public sealed class AgendaServiceTests
     }
 
     [Fact]
-    public async Task WorkWaitingForTheLocalAi_IsSaidFirst()
+    public async Task WorkWaitingForTheLocalAi_IsSaidWithItsPlaceInTheLineAndWhatIsUpNext()
     {
-        local = new QueueStatus { Position = 2, Text = "write" };
+        local = new QueueStatus { Position = 2 };
+        state = state with { Step = new WorkStep { Source = ActivitySource.Send, Text = "write\nmore", Started = true } };
 
         Agenda current = await Get();
 
         Assert.Equal("Waiting for Local AI, position 2", current.Status);
-        Assert.Equal(AgendaKind.LocalAi, Assert.Single(current.Items).Kind);
+        AgendaItem item = Assert.Single(current.Items);
+        Assert.Equal((AgendaKind.LocalAi, "write", "Waiting for the local AI, position 2"), (item.Kind, item.Title, item.Waiting));
+
+        inputs = [Queued("next")];
+
+        Assert.Equal("Waiting for Local AI, position 2 · 1 up next", (await Get()).Status);
+
+        local = null;
+
+        Assert.Equal([AgendaKind.Queued], (await Get()).Items.Select(waiting => waiting.Kind));
     }
 
     [Fact]

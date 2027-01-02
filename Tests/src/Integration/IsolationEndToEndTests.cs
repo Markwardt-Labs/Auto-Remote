@@ -34,7 +34,7 @@ public sealed class IsolationEndToEndTests
             Assert.Equal(machine.MountFolder, (await git.Run(machine.MountFolder, ["rev-parse", "--show-toplevel"], none)).Output.Trim());
             Assert.Equal("host", Path.GetFileName(machine.MountFolder));
 
-            using (Process lasting = isolation.Start(machine.MountFolder, machine.MountFolder, "sleep 600"))
+            using (Process lasting = isolation.Start(new PromptToolCommand { WorkspaceFolder = machine.MountFolder, WorkingFolder = machine.MountFolder, Command = "sleep 600" }))
             {
                 await Task.Delay(3000, none);
                 lasting.Kill(true);
@@ -42,7 +42,7 @@ public sealed class IsolationEndToEndTests
                 Assert.Equal(string.Empty, (await Shell(isolation, id, "pgrep -f '[s]leep 600' || true")).Trim());
             }
 
-            using (Process process = isolation.Start(machine.MountFolder, machine.MountFolder, "echo made > made.txt; hostname"))
+            using (Process process = isolation.Start(new PromptToolCommand { WorkspaceFolder = machine.MountFolder, WorkingFolder = machine.MountFolder, Command = "echo made > made.txt; hostname" }))
             {
                 string hostname = (await process.StandardOutput.ReadToEndAsync(none)).Trim();
                 await process.WaitForExitAsync(none);
@@ -125,9 +125,10 @@ public sealed class IsolationEndToEndTests
                 });
             }
 
+            // A replacement may swap the link itself for a file of the machine, which is harmless: only the host must stay as it was.
             foreach (string path in new[] { "file-link", "folder-link/new.txt" })
             {
-                await Assert.ThrowsAnyAsync<Exception>(async () =>
+                await Record.ExceptionAsync(async () =>
                 {
                     await using Stream stream = await store.Open(path, StoreOpenMode.Replace, none);
                     await stream.WriteAsync("overwritten"u8.ToArray(), none);

@@ -744,7 +744,7 @@ public sealed class SendOptionsViewModelTests
 
         Assert.Equal((true, queued, !queued, queued ? "Queue" : "Save Draft"), (options.IsOpen, options.IsQueue, options.IsDraft, options.ConfirmText));
         Assert.Equal((true, false, "fix the login page", true, "notes.txt"), (options.ShowText, options.ShowParts, options.PromptText, options.ShowText, Assert.Single(options.Files).Name));
-        Assert.Equal((true, true, false, true, true), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat, options.ShowFork));
+        Assert.Equal((true, true, false, true), (options.KeepsChanges, options.IsOnce, options.ShowLoop, options.CanRepeat));
         Assert.Equal(("fix the login page", "typed"), (options.Name, view.Chat.Input));
 
         options.CancelCommand.Execute(null);
@@ -989,83 +989,6 @@ public sealed class SendOptionsViewModelTests
         view.OpenStoredCommand.Execute(input with { IsConverting = true });
         view.OpenStoredCommand.Execute(input with { Error = "Nothing was heard." });
         Assert.False(options.IsOpen);
-    }
-
-    [Fact]
-    public async Task WhereWhatIsSentStartsAChange_OnlyStartingItAndKeepingADraftAreOffered()
-    {
-        WorkspaceInfo managed = workspace with { Tracking = TrackingMode.Managed };
-        WorkspaceViewModel view = new(connection.Object, managed);
-        await view.Start();
-        await Task.Delay(20);
-        SendOptionsViewModel options = view.SendOptions;
-        SavedInput input = Input("add a page", true);
-        Tell(input);
-
-        view.OpenStoredCommand.Execute(input);
-        await Task.Delay(20);
-
-        Assert.Equal((true, true, false, false, false, false, false), (options.IsOpen, options.IsDraft, options.ShowQueue, options.ShowFork, options.ShowRepeat, options.ShowCommitChoice, options.HasUnavailableNote));
-        options.IsQueue = true;
-        options.IsFork = true;
-        Assert.True(options.IsDraft);
-        options.IsSend = true;
-        Assert.Equal("Start Change", options.ConfirmText);
-
-        connection.Setup(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/data/s" });
-        Confirm(options);
-        await Task.Delay(20);
-
-        connection.Verify(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>()), Times.Once);
-        VerifyDiscarded(input, Times.Once());
-    }
-
-    private async Task<(WorkspaceViewModel View, SendOptionsViewModel Options)> OpenedForAChange(string typed)
-    {
-        WorkspaceViewModel view = new(connection.Object, workspace with { Tracking = TrackingMode.Managed });
-        await view.Start();
-        await Task.Delay(20);
-        Assert.False(view.OpenSendOptionsCommand.CanExecute(null));
-        view.Chat.Input = typed;
-        Assert.True(view.OpenSendOptionsCommand.CanExecute(null));
-        await view.SendOptions.Open();
-        return (view, view.SendOptions);
-    }
-
-    [Fact]
-    public async Task AChangeThatIsStartedCanBeRepeatedAndMarked()
-    {
-        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedForAChange("add a page");
-        connection.Setup(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>(), It.IsAny<LoopSettings?>(), true, true)).ReturnsAsync(new WorkspaceInfo { Id = Guid.NewGuid(), Folder = "/data/s" });
-        Assert.Equal((true, true, true, false), (options.ShowRepeat, options.ShowCycle, options.ShowMarks, options.ShowQueue));
-
-        options.IsRepeat = true;
-        options.AutoComplete = true;
-        options.AutoMerge = true;
-        Confirm(options);
-        await Task.Delay(20);
-
-        connection.Verify(x => x.StartChange(workspace.Id, "add a page", It.IsAny<CancellationToken>(), It.Is<LoopSettings?>(loop => loop != null && loop.Prompt == "add a page" && loop.IntervalSeconds == 900), true, true), Times.Once);
-        Assert.Equal(string.Empty, view.Chat.Input);
-    }
-
-    [Fact]
-    public async Task ACycleIsMadeOutOfWhatWouldStartAChange()
-    {
-        (WorkspaceViewModel view, SendOptionsViewModel options) = await OpenedForAChange("tidy up");
-        List<CycleSettings> saved = [];
-        connection.Setup(x => x.SaveCycle(workspace.Id, null, It.IsAny<CycleSettings>(), It.IsAny<CancellationToken>())).Callback((Guid _, Guid? _, CycleSettings settings, CancellationToken _) => saved.Add(settings)).ReturnsAsync(workspace);
-
-        options.IsCycle = true;
-        Assert.Equal((true, true, false, false, "Start Cycle"), (options.IsCycling, options.Cycle.AutoComplete, options.ShowMarks, options.ShowLoop, options.ConfirmText));
-        Assert.Equal("Minutes between changes", options.Cycle.Repeat.IntervalLabel);
-        options.Cycle.MinCompleted = 2;
-        Confirm(options);
-        await Task.Delay(20);
-
-        CycleSettings made = Assert.Single(saved);
-        Assert.Equal(("tidy up", 900, 0, 1, 2, (int?)null, true, false), (made.Repeat.Prompt, made.Repeat.IntervalSeconds, made.MinWorking, made.MaxWorking!.Value, made.MinCompleted, made.MaxCompleted, made.AutoComplete, made.AutoMerge));
-        Assert.Equal((false, string.Empty), (options.IsOpen, view.Chat.Input));
     }
 
     [Fact]

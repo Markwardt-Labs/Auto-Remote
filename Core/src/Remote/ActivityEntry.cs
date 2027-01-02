@@ -84,9 +84,4 @@ public sealed record ActivityEntry
     /// Gets a value indicating whether there is something for the user to look at. It holds nothing up.
     /// </summary>
     public bool NeedsAttention { get; init; }
-
-    /// <summary>
-    /// Gets who asked for it, the owner too, or <see langword="null" /> for what happened by itself and in a workspace that is not shared.
-    /// </summary>
-    public string? Sender { get; init; }
 }

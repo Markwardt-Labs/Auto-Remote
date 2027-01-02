@@ -48,16 +48,6 @@ internal interface ISideSessionRepository
     Task<(string Commit, string Tree)> Create(string main, Guid id, string folder, SideSessionStart start, CancellationToken cancellation);
 
     /// <summary>
-    /// Makes an empty commit on the branch a session's worktree has checked out, which holds the title of the change the session makes.
-    /// </summary>
-    /// <param name="folder">The worktree.</param>
-    /// <param name="title">The title, which is the commit message.</param>
-    /// <param name="cancellation">Cancels the work.</param>
-    /// <returns>A task that completes once the commit is made.</returns>
-    /// <exception cref="RequestException">Git could not make it.</exception>
-    Task Retitle(string folder, string title, CancellationToken cancellation);
-
-    /// <summary>
     /// Lists what changed between the snapshot a session started from and its files as they are.
     /// </summary>
     /// <param name="folder">The session folder.</param>
@@ -193,10 +183,6 @@ internal sealed class SideSessionRepository(IGitService git) : ISideSessionRepos
         await Record(main, id, tree, commit, cancellation);
         return (commit, tree);
     }
-
-    /// <inheritdoc />
-    public async Task Retitle(string folder, string title, CancellationToken cancellation)
-        => Check(await git.Run(folder, ["commit", "--allow-empty", "-m", title], cancellation), "The change could not be started");
 
     /// <inheritdoc />
     public async Task<GitChanges> Changes(string folder, string tree, CancellationToken cancellation)

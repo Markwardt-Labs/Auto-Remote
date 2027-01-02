@@ -134,7 +134,7 @@ public sealed class ChatViewModelTests
     [Fact]
     public async Task Resume_IsOfferedOnlyWhilePausedAndAsksTheServerToResume()
     {
-        connection.Setup(x => x.ResumeAutomation(workspaceId, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        connection.Setup(x => x.ResumeAutomation(workspaceId, null, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         History(false);
         await chat.Start();
         Assert.False(chat.ResumeCommand.CanExecute(null));
@@ -143,7 +143,32 @@ public sealed class ChatViewModelTests
         chat.ResumeCommand.Execute(null);
         await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.ResumeAutomation)));
 
-        connection.Verify(x => x.ResumeAutomation(workspaceId, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.ResumeAutomation(workspaceId, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ResumeOptions_ResumeWithTheChoiceAndCloseOnceTheWorkspaceWasResumedElsewhere()
+    {
+        RunChoice chosen = new() { Model = "fable", Effort = "low" };
+        connection.Setup(x => x.GetWorkspaceSettings(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "opus", Effort = "low" });
+        connection.Setup(x => x.ListModels(null, workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new TestModels().Of(AiService.ClaudeCode));
+        History(false);
+        await chat.Start();
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspaceId, Agenda = new Agenda { IsStopped = true, IsPaused = true } });
+        chat.ResumeOptions.OpenCommand.Execute(null);
+        await Until(() => chat.ResumeOptions.Run.Models.Count > 1);
+        chat.ResumeOptions.Run.SelectedModel = chat.ResumeOptions.Run.Models.Single(model => model.Name == "Fable");
+
+        chat.ResumeOptions.ResumeCommand.Execute(null);
+        await Until(() => connection.Invocations.Any(call => call.Method.Name == nameof(IServerConnection.ResumeAutomation)));
+
+        connection.Verify(x => x.ResumeAutomation(workspaceId, chosen, It.IsAny<CancellationToken>()), Times.Once);
+
+        chat.ResumeOptions.OpenCommand.Execute(null);
+        Assert.True(chat.ResumeOptions.IsOpen);
+        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.AgendaChanged, WorkspaceId = workspaceId, Agenda = new Agenda() });
+
+        Assert.False(chat.ResumeOptions.IsOpen);
     }
 
     [Fact]
@@ -698,21 +723,6 @@ public sealed class ChatViewModelTests
 
         Assert.Equal([("keep going", true)], Shown());
         confirmed.SetResult();
-    }
-
-    [Fact]
-    public async Task APromptThatHasToWaitIsLeftToTheQueueBanner()
-    {
-        await Started();
-        TaskCompletionSource answer = HoldPrompts();
-        Submit("later");
-        Submit("not queued");
-
-        connection.Raise(x => x.EventReceived += null, new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspaceId, Queue = new QueueStatus { Position = 1, Text = "earlier\n\nlater" } });
-
-        Assert.Equal([("not queued", true)], Shown());
-        Assert.True(chat.IsQueued);
-        answer.SetResult();
     }
 
     [Fact]

@@ -17,7 +17,7 @@ public sealed class EnvironmentViewModelTests
         LocalServer = "http://localhost:11434/v1",
         ImageGeneration = ImageGenerationKind.Local,
         LocalImageServer = "http://localhost:7860",
-        LocalImageModels = new CapabilityNames { Fast = "a", Balanced = "b", Strong = "c", Max = "d" },
+        LocalImageModels = new ImageModelNames { Fast = "a", Strong = "b" },
         NewWorkspaces = new WorkspaceDefaults { ClaudeRun = new RunChoice { Model = "opus", Effort = "low" }, CodexRun = new RunChoice { Model = "sol", Effort = "ultra" }, LocalRun = new RunChoice { Model = "ollama/gemma4:26b", Effort = "low" }, IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "be brief" },
         SavedPrompts = [new SavedPrompt { Id = new Guid("22222222-2222-2222-2222-222222222222"), Name = "Check", Prompt = "check everything" }, new SavedPrompt { Id = new Guid("33333333-3333-3333-3333-333333333333"), Name = "Write", Prompt = "write more" }]
     };
@@ -79,28 +79,43 @@ public sealed class EnvironmentViewModelTests
         Assert.Equal(("opencode", "http://localhost:11434/v1"), (model.LocalCommand, model.LocalServer));
         Assert.Equal("ollama/gemma4:26b", model.LocalModel);
         Assert.Equal(["ollama/gemma4:26b", "ollama/qwen3:8b"], model.LocalModelNames);
-        Assert.Equal(("1.0", "2.0", "3.0"), (model.ClaudeVersion, model.CodexVersion, model.LocalVersion));
+        Assert.Equal(("1.0", "2.0", "3.0", "4.0"), (model.ClaudeVersion, model.CodexVersion, model.CopilotVersion, model.LocalVersion));
         Assert.Equal(ImageGenerationKind.Local, model.SelectedImage.Value);
         Assert.True(model.UsesLocalImages);
         Assert.False(model.UsesOpenAi);
-        Assert.Equal(["a", "b", "c", "d"], model.ImageRows.Select(row => row.Model));
+        Assert.Equal([("Fast", "a"), ("Strong", "b")], model.ImageRows.Select(row => (row.Name, row.Model)));
     }
 
     [Fact]
-    public async Task TheOllamaCommandIsShownEditedAndSentWhileTheNoteOfTheServerIsOnlyShown()
+    public async Task TheImageModelsAndTheTrackingOfNewWorkspacesAreEditedAndSent()
     {
-        EnvironmentViewModel model = Open(Current with { OllamaCommand = "/opt/ollama", LocalServerNote = "Auto Remote started Ollama." });
+        EnvironmentViewModel model = Open();
+        await model.Load();
+        Assert.True(model.NewIsTracked);
+
+        model.ImageRows[1].Model = " fine ";
+        model.NewIsTracked = false;
+        model.CloseCommand.Execute(null);
+        await Until(() => saved.Count == 1);
+
+        AiEnvironment sent = Assert.Single(saved);
+        Assert.Equal((new ImageModelNames { Fast = "a", Strong = "fine" }, false), (sent.LocalImageModels, sent.NewWorkspaces.IsTracked));
+    }
+
+    [Fact]
+    public async Task TheOllamaCommandIsShownEditedAndSent()
+    {
+        EnvironmentViewModel model = Open(Current with { OllamaCommand = "/opt/ollama" });
 
         await model.Load();
 
-        Assert.Equal(("/opt/ollama", true, "Auto Remote started Ollama."), (model.OllamaCommand, model.HasLocalServerNote, model.LocalServerNote));
+        Assert.Equal("/opt/ollama", model.OllamaCommand);
 
         model.OllamaCommand = " ollama ";
         model.CloseCommand.Execute(null);
         await Until(() => saved.Count == 1);
 
-        AiEnvironment sent = Assert.Single(saved);
-        Assert.Equal(("ollama", null), (sent.OllamaCommand, sent.LocalServerNote));
+        Assert.Equal("ollama", Assert.Single(saved).OllamaCommand);
     }
 
     [Fact]

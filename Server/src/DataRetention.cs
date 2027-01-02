@@ -87,9 +87,9 @@ internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStor
         // An earlier release kept chats here, and nothing reads them any more.
         string history = Path.Combine(config.DataFolder, "history");
 
-        foreach (FileInfo file in Files(history).Where(file => file.Extension == ".jsonl" && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out _)))
+        foreach (FileInfo chat in Files(history).Where(chat => chat.Extension == ".jsonl" && Guid.TryParseExact(Path.GetFileNameWithoutExtension(chat.Name), "N", out _)))
         {
-            Try(file.Delete);
+            Try(chat.Delete);
         }
 
         if (Directory.Exists(history) && !Directory.EnumerateFileSystemEntries(history).Any())
@@ -106,13 +106,14 @@ internal sealed class DataRetention(IWorkspaceManager workspaces, IWorkspaceStor
         }
 
         // A downloaded model that is no longer the one set is downloaded again if it is wanted again.
-        string model = config.SpeechModel?.Trim() ?? string.Empty;
+        string model = (config.SpeechModel?.Trim() ?? string.Empty).ToLowerInvariant();
+        string file = $"ggml-{(model.EndsWith(".en", StringComparison.Ordinal) ? model[..^3] : model)}.bin";
 
-        foreach (FileInfo file in Files(Path.Combine(config.DataFolder, "models")))
+        foreach (FileInfo downloaded in Files(Path.Combine(config.DataFolder, "models")))
         {
-            if (file.Name.StartsWith("ggml-", StringComparison.Ordinal) && file.Extension == ".bin" && file.Name != $"ggml-{model}.bin" && file.FullName != Path.GetFullPath(model.Length == 0 ? "." : model))
+            if (downloaded.Name.StartsWith("ggml-", StringComparison.Ordinal) && downloaded.Extension == ".bin" && downloaded.Name != file)
             {
-                Try(file.Delete);
+                Try(downloaded.Delete);
             }
         }
     }

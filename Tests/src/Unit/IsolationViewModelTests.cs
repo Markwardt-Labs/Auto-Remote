@@ -40,9 +40,6 @@ public sealed class IsolationViewModelTests
         connection.Setup(x => x.MakeIsolated(workspaceId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceInfo { Id = workspaceId, Folder = "/work", IsIsolated = true });
         await model.Load();
 
-        int told = 0;
-        model.Isolated += () => told++;
-
         Assert.True(model.CanMake);
         await Run(model.MakeCommand);
 
@@ -50,8 +47,6 @@ public sealed class IsolationViewModelTests
         Assert.True(model.HasWarningDetail);
         connection.Verify(x => x.MakeIsolated(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         await Run(model.ConfirmCommand);
-
-        Assert.Equal(1, told);
 
         Assert.True(model.IsIsolated);
         Assert.False(model.CanMake);

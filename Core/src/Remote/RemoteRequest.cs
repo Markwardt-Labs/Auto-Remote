@@ -36,29 +36,9 @@ public sealed record RemoteRequest
     public Guid? InputId { get; init; }
 
     /// <summary>
-    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />, and how the input of <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" />, the change of <see cref="RemoteCommand.StartChange" /> or the prompt of <see cref="RemoteCommand.SendPreparedPrompt" /> is repeated.
+    /// Gets the settings of the loop for <see cref="RemoteCommand.StartLoop" /> and <see cref="RemoteCommand.UpdateLoop" />, and how the input of <see cref="RemoteCommand.SaveInput" /> or <see cref="RemoteCommand.QueueInput" /> is repeated.
     /// </summary>
     public LoopSettings? Loop { get; init; }
-
-    /// <summary>
-    /// Gets what the change of <see cref="RemoteCommand.StartChange" /> is marked with: whether it is marked complete once its work is done.
-    /// </summary>
-    public bool? AutoComplete { get; init; }
-
-    /// <summary>
-    /// Gets what the change of <see cref="RemoteCommand.StartChange" /> is marked with: whether it is merged once it is marked complete.
-    /// </summary>
-    public bool? AutoMerge { get; init; }
-
-    /// <summary>
-    /// Gets what the change cycle is set to, for <see cref="RemoteCommand.SaveCycle" />.
-    /// </summary>
-    public CycleSettings? Cycle { get; init; }
-
-    /// <summary>
-    /// Gets the change cycle meant.
-    /// </summary>
-    public Guid? CycleId { get; init; }
 
     /// <summary>
     /// Gets when the loop that <see cref="RemoteCommand.UpdateLoop" /> or <see cref="RemoteCommand.CancelLoop" /> means started (<see cref="LoopInfo.StartedAt" />), so a loop that took its place meanwhile is left as it is, or <see langword="null" /> for whichever runs.
@@ -86,17 +66,12 @@ public sealed record RemoteRequest
     public AiEnvironment? AiEnvironment { get; init; }
 
     /// <summary>
-    /// Gets whether <see cref="RemoteCommand.CancelQueuedWork" /> keeps the text of the removed prompt as a saved input, as a client does that did not send it.
-    /// </summary>
-    public bool? Keep { get; init; }
-
-    /// <summary>
     /// Gets what the files of a new side session start from, for <see cref="RemoteCommand.CreateSideSession" /> or <see cref="RemoteCommand.Speculate" />.
     /// </summary>
     public SideSessionStart? Start { get; init; }
 
     /// <summary>
-    /// Gets whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, or whether <see cref="RemoteCommand.SetAutoCommit" /> turns auto commit on or off.
+    /// Gets whether <see cref="RemoteCommand.SetIntegrateWhenFinished" /> turns bringing in by itself on or off, whether <see cref="RemoteCommand.SetBringInCommit" /> has the changes brought in committed, whether <see cref="RemoteCommand.SetAutoCommit" /> turns auto commit on or off, or whether <see cref="RemoteCommand.SetTracking" /> has the repository tracked.
     /// </summary>
     public bool? Enabled { get; init; }
 
@@ -156,15 +131,20 @@ public sealed record RemoteRequest
     public string? Email { get; init; }
 
     /// <summary>
-    /// Gets a value indicating whether <see cref="RemoteCommand.GitCheckout" /> discards the changes that are not committed, and whether <see cref="RemoteCommand.SetChangeComplete" /> cancels the loop of the change first.
+    /// Gets a value indicating whether <see cref="RemoteCommand.GitCheckout" /> discards the changes that are not committed.
     /// </summary>
     public bool? Force { get; init; }
 
     /// <summary>
-    /// Gets for <see cref="RemoteCommand.CreateWorkspace" /> and <see cref="RemoteCommand.CloneWorkspace" /> whether the new workspace runs in its own virtual machine, and for <see cref="RemoteCommand.CreateGuestKey" /> whether the workspace is made isolated first, so that the key can be created without a warning. For <see cref="RemoteCommand.SetGitCredential" /> the user name is <see cref="Name" />, the host or repository address <see cref="Url" /> and the password or token <see cref="Text" />; for the snapshot commands the snapshot is <see cref="Name" />.
+    /// Gets for <see cref="RemoteCommand.CreateWorkspace" /> and <see cref="RemoteCommand.CloneWorkspace" /> whether the new workspace runs in its own virtual machine. For <see cref="RemoteCommand.SetGitCredential" /> the user name is <see cref="Name" />, the host or repository address <see cref="Url" /> and the password or token <see cref="Text" />; for the snapshot commands the snapshot is <see cref="Name" />.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Isolated { get; init; }
+
+    /// <summary>
+    /// Gets the model, version and effort <see cref="RemoteCommand.ResumeAutomation" /> has the workspace go on with, which become its settings, or <see langword="null" /> to go on with what it has.
+    /// </summary>
+    public RunChoice? Run { get; init; }
 
     /// <summary>
     /// Gets the commit hash for <see cref="RemoteCommand.GetGitCommitChanges" /> or <see cref="RemoteCommand.GetGitDiff" />.
@@ -202,11 +182,6 @@ public sealed record RemoteRequest
     public bool? ShowWork { get; init; }
 
     /// <summary>
-    /// Gets how the workspace is tracked, for <see cref="RemoteCommand.SetTracking" />.
-    /// </summary>
-    public TrackingMode? Tracking { get; init; }
-
-    /// <summary>
     /// Gets whether a <see cref="RemoteCommand.Prompt" /> goes ahead although a usage window is at or past the maximum, which the user confirmed; the workspace then ignores the maximum until the work this prompt starts is done.
     /// </summary>
     public bool? IgnoreLimit { get; init; }
@@ -232,102 +207,12 @@ public sealed record RemoteRequest
     public bool? BringIn { get; init; }
 
     /// <summary>
-    /// Gets for <see cref="RemoteCommand.RevokeGuestKey" /> the key to revoke.
+    /// Gets the account of a provider, empty for the sign-in of the server's computer.
     /// </summary>
-    public Guid? KeyId { get; init; }
+    public string? Account { get; init; }
 
     /// <summary>
-    /// Gets for <see cref="RemoteCommand.CreateGuestKey" /> when the key stops working; it does not expire when omitted. The label is <see cref="Name" />, and <see cref="Force" /> confirms creating it for a workspace that is not isolated.
+    /// Gets the names the request is about, such as those of linked services.
     /// </summary>
-    public DateTimeOffset? ExpiresAt { get; init; }
-
-    /// <summary>
-    /// Gets the change of the tracker meant.
-    /// </summary>
-    public Guid? ChangeId { get; init; }
-
-    /// <summary>
-    /// Gets the prepared prompt meant.
-    /// </summary>
-    public Guid? PromptId { get; init; }
-
-    /// <summary>
-    /// Gets the revision of the prepared prompt the request was made on.
-    /// </summary>
-    public int? Revision { get; init; }
-
-    /// <summary>
-    /// Gets the edit of <see cref="RemoteCommand.EditPreparedPrompt" />.
-    /// </summary>
-    public TextSplice? Splice { get; init; }
-
-    /// <summary>
-    /// Gets what the client calls its edit, which the event of the edit carries back.
-    /// </summary>
-    public string? EditId { get; init; }
-
-    /// <summary>
-    /// Gets who <see cref="RemoteCommand.SetPromptAccess" /> is about.
-    /// </summary>
-    public string? CollaboratorId { get; init; }
-
-    /// <summary>
-    /// Gets the level of <see cref="RemoteCommand.SetMemberLevel" />.
-    /// </summary>
-    public GuestLevel? Level { get; init; }
-
-    /// <summary>
-    /// Gets the account acted on.
-    /// </summary>
-    public Guid? MemberId { get; init; }
-
-    /// <summary>
-    /// Gets the invite link acted on.
-    /// </summary>
-    public Guid? InviteId { get; init; }
-
-    /// <summary>
-    /// Gets what an invite link is to allow.
-    /// </summary>
-    public InviteSettings? Invite { get; init; }
-
-    /// <summary>
-    /// Gets who is to get in without being invited.
-    /// </summary>
-    public AccountSettings? Accounts { get; init; }
-
-    /// <summary>
-    /// Gets a new password.
-    /// </summary>
-    public string? Password { get; init; }
-
-    /// <summary>
-    /// Gets the password in use, which changing it takes.
-    /// </summary>
-    public string? CurrentPassword { get; init; }
-
-    /// <summary>
-    /// Gets the files attached to a change or comment that is made.
-    /// </summary>
-    public IReadOnlyList<UploadedFile>? Files { get; init; }
-
-    /// <summary>
-    /// Gets the identifier of a file of a change.
-    /// </summary>
-    public Guid? FileId { get; init; }
-
-    /// <summary>
-    /// Gets the identifier of a comment of a change.
-    /// </summary>
-    public Guid? CommentId { get; init; }
-
-    /// <summary>
-    /// Gets the change that already covers one that is closed as a duplicate.
-    /// </summary>
-    public Guid? DuplicateOf { get; init; }
-
-    /// <summary>
-    /// Gets the identifier of a block to lift.
-    /// </summary>
-    public Guid? BlockId { get; init; }
+    public IReadOnlyList<string>? Names { get; init; }
 }

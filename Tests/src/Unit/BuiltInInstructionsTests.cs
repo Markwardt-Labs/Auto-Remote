@@ -4,23 +4,8 @@ public sealed class BuiltInInstructionsTests
 {
     private readonly BuiltInInstructions instructions = new();
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    public void Compose_WithoutUserInstructionsIsJustTheBuiltInOnes(string? user) => Assert.Equal(instructions.Compose(null, 5), instructions.Compose(user, 5));
-
     [Fact]
-    public void Compose_PutsTheBuiltInInstructionsInFrontOfTheTrimmedUserInstructions() => Assert.EndsWith("\n\nbe brief", instructions.Compose("  be brief \n", 5));
-
-    [Fact]
-    public void Compose_DoesNotDoubleTheBuiltInInstructionsAUserTextAlreadyStartsWithAndReplacesThemWithTheCurrentInterval()
-    {
-        string composed = instructions.Compose("more", 5);
-
-        Assert.Equal(instructions.Compose(null, 5), instructions.Compose(instructions.Compose(null, 5), 5));
-        Assert.Equal(instructions.Compose("more", 10), instructions.Compose(composed, 10));
-    }
+    public void Compose_PutsANoteBehindTheInstructions() => Assert.Equal($"{instructions.Compose()}\n\nYou are a side session.", instructions.Compose("You are a side session."));
 
     [Theory]
     [InlineData(null, null)]
@@ -30,13 +15,17 @@ public sealed class BuiltInInstructionsTests
     public void Visible_LeavesWhatDoesNotStartWithTheBuiltInInstructions(string? stored, string? expected) => Assert.Equal(expected, instructions.Visible(stored));
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(5)]
-    [InlineData(90)]
-    public void Visible_TakesTheBuiltInInstructionsOffTheFrontWhateverTheInterval(int minutes)
+    [InlineData("\n\nbe brief ", "be brief")]
+    [InlineData("\n\nbe brief\n\nand kind", "be brief\n\nand kind")]
+    [InlineData("", null)]
+    public void Visible_TakesTheBlockOfAnEarlierReleaseOffTheFrontWhateverItSays(string own, string? expected)
+        => Assert.Equal(expected, instructions.Visible($"<auto-remote-instructions>\nAny wording, at least once every 5 minutes.\n\nYou are a side session.\n</auto-remote-instructions>{own}"));
+
+    [Fact]
+    public void Visible_LeavesABlockThatIsNotAtTheFrontOrHasNoEnd()
     {
-        Assert.Null(instructions.Visible(instructions.Compose(null, minutes)));
-        Assert.Equal("be brief", instructions.Visible(instructions.Compose("be brief", minutes)));
+        Assert.Equal("first <auto-remote-instructions>\nx\n</auto-remote-instructions>", instructions.Visible("first <auto-remote-instructions>\nx\n</auto-remote-instructions>"));
+        Assert.Equal("<auto-remote-instructions>\nx", instructions.Visible("<auto-remote-instructions>\nx"));
     }
 
     [Fact]
@@ -48,25 +37,20 @@ public sealed class BuiltInInstructionsTests
         Assert.Equal("be brief", instructions.Visible($"{earlier}\n\nbe brief"));
     }
 
-    [Theory]
-    [InlineData(1, "at least once every minute", 60)]
-    [InlineData(5, "at least once every 5 minutes", 300)]
-    [InlineData(30, "at least once every 30 minutes", 1800)]
-    [InlineData(120, "at least once every 120 minutes", 3600)]
-    public void Text_TellsTheAiToKeepItsTurnOpenRunLongWorkInTheBackgroundAndReportOnTheIntervalWhileWaiting(int minutes, string interval, int seconds)
+    [Fact]
+    public void Compose_TellsTheAiToKeepItsTurnOpenAndRunLongWorkInTheBackgroundAndLeavesTheStatusIntervalToLiveAi()
     {
-        string text = instructions.Text(minutes);
+        string text = instructions.Compose();
 
-        Assert.Contains(interval, text);
-        Assert.Contains("status update as a normal message", text);
         Assert.Contains("in the foreground", text);
         Assert.Contains("your turn stays open until all of the work is finished", text);
         Assert.Contains("may take more than about a minute in the background", text);
         Assert.Contains("background option of the shell and delegate tools", text);
         Assert.Contains("task_wait, task_output and task_stop", text);
-        Assert.Contains($"task_wait with timeout_seconds {seconds}", text);
         Assert.Contains("wait for every background task and helper to end", text);
         Assert.Contains("never leave anything running after your reply", text);
         Assert.Contains("Never use scheduled or recurring work", text);
+        Assert.Contains("call report_unfinished", text);
+        Assert.DoesNotMatch("[0-9]+ minutes", text);
     }
 }

@@ -51,6 +51,36 @@ public sealed record AiEnvironment
     public string? CodexApiKey { get; init; }
 
     /// <summary>
+    /// Gets the address Claude Code reaches its models at, such as a proxy or a router, or empty for its own.
+    /// </summary>
+    public string ClaudeBaseUrl { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets the address Codex reaches its models at, or empty for its own.
+    /// </summary>
+    public string CodexBaseUrl { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets the command that starts GitHub Copilot.
+    /// </summary>
+    public string CopilotCommand { get; init; } = "copilot";
+
+    /// <summary>
+    /// Gets the folder GitHub Copilot keeps its configuration in, or <see langword="null" /> for its own default.
+    /// </summary>
+    public string? CopilotConfigFolder { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the environment holds a GitHub token for Copilot, which workspaces without one of their own use.
+    /// </summary>
+    public bool HasCopilotApiKey { get; init; }
+
+    /// <summary>
+    /// Gets the new GitHub token for Copilot when setting the environment: <see langword="null" /> leaves it as it is and an empty text removes it. It is never filled in when reading.
+    /// </summary>
+    public string? CopilotApiKey { get; init; }
+
+    /// <summary>
     /// Gets the command that starts OpenCode, which runs the local models.
     /// </summary>
     public string LocalCommand { get; init; } = "opencode";
@@ -64,11 +94,6 @@ public sealed record AiEnvironment
     /// Gets the command that starts Ollama, which Auto Remote runs itself when the model server is on this machine and not running.
     /// </summary>
     public string OllamaCommand { get; init; } = "ollama";
-
-    /// <summary>
-    /// Gets what the server can say about the Ollama it runs the local models on (started by Auto Remote, or one that could not be started), or <see langword="null" /> when there is nothing to say. Filled in when reading and ignored when setting.
-    /// </summary>
-    public string? LocalServerNote { get; init; }
 
     /// <summary>
     /// Gets the local model an earlier release named for each capability, which the workspaces it made are still moved over from, or <see langword="null" />. Ignored when setting.
@@ -92,14 +117,24 @@ public sealed record AiEnvironment
     public string? OpenAiApiKey { get; init; }
 
     /// <summary>
+    /// Gets the address of the OpenAI service that makes images, or empty for its own.
+    /// </summary>
+    public string OpenAiImageUrl { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets the OpenAI models images are made with; empty takes the service's own choice of both.
+    /// </summary>
+    public ImageModelNames OpenAiImageModels { get; init; } = new();
+
+    /// <summary>
     /// Gets the address of the Stable Diffusion server for local image generation.
     /// </summary>
     public string LocalImageServer { get; init; } = "http://localhost:7860";
 
     /// <summary>
-    /// Gets the checkpoint of the Stable Diffusion server to use for each capability.
+    /// Gets the checkpoints of the Stable Diffusion server to use.
     /// </summary>
-    public CapabilityNames LocalImageModels { get; init; } = new();
+    public ImageModelNames LocalImageModels { get; init; } = new();
 
     /// <summary>
     /// Gets what the AI session of a new workspace starts with.
@@ -117,7 +152,7 @@ public sealed record AiEnvironment
     public int StatusMinutes { get; init; } = 5;
 
     /// <summary>
-    /// Gets the name the owner's commits are made with in workspaces that set none, or <see langword="null" /> to leave it to git.
+    /// Gets the name commits are made with in workspaces that set none, or <see langword="null" /> to leave it to git.
     /// </summary>
     public string? CommitName { get; init; }
 
@@ -125,6 +160,16 @@ public sealed record AiEnvironment
     /// Gets the email that goes with <see cref="CommitName" />.
     /// </summary>
     public string? CommitEmail { get; init; }
+
+    /// <summary>
+    /// Gets environment variables the AI's tools are started with, one <c>NAME=value</c> a line, such as those that point a tool at a cloud platform.
+    /// </summary>
+    public string ToolVariables { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Gets the accounts of the providers, and what is set for the sign-ins of the server's computer. The server manages it: setting the environment leaves it as it is.
+    /// </summary>
+    public IReadOnlyList<ProviderAccount> Accounts { get; init; } = [];
 
     /// <summary>
     /// Gets the share of a usage window of Claude Code, in percent, at which the AI is told to pause its work in every workspace that uses it. From 1 to 100; 95 by default. The server checks again every 2 minutes and a minute after the window is to reset, and tells the AI to resume once the window has reset and no window of the provider is at or past it.
@@ -135,6 +180,11 @@ public sealed record AiEnvironment
     /// Gets the share of a usage window of OpenAI Codex, in percent, at which the AI is told to pause its work in every workspace that uses it. From 1 to 100; 95 by default.
     /// </summary>
     public double CodexMaxWindowPercent { get; init; } = 95;
+
+    /// <summary>
+    /// Gets the share of a usage window of GitHub Copilot, in percent, at which the AI is told to pause its work in every workspace that uses it. From 1 to 100; 95 by default.
+    /// </summary>
+    public double CopilotMaxWindowPercent { get; init; } = 95;
 
     /// <summary>
     /// Gets the saved prompts every workspace offers, unless it turned one off, in the order they are listed. A server starts with <see cref="SavedPrompt.DefaultReview" /> and <see cref="SavedPrompt.DefaultExpand" />, which can be changed and removed like any other.
@@ -150,6 +200,7 @@ public sealed record AiEnvironment
     {
         AiService.ClaudeCode => ClaudeMaxWindowPercent,
         AiService.Codex => CodexMaxWindowPercent,
+        AiService.Copilot => CopilotMaxWindowPercent,
         _ => null
     };
 }

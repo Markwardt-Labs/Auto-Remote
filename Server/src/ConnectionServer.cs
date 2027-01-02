@@ -25,7 +25,7 @@ internal interface IConnectionServer
 }
 
 /// <inheritdoc />
-internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null, IGuestKeys? guests = null, IGuestPermissions? permissions = null, IChangeBoard? board = null, IAccounts? accounts = null) : IConnectionServer
+internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFactory channels, IWebSocketUpgrade upgrade, ICertificateProvider certificates, IRequestHandler handler, IEventHub events, ILog log, ILocalListener? local = null) : IConnectionServer
 {
     private readonly TimeSpan timeout = TimeSpan.FromSeconds(5);
 
@@ -103,77 +103,23 @@ internal sealed class ConnectionServer(IHandshake handshake, IMessageChannel.IFa
                     return;
                 }
 
-                GuestGrant? grant = null;
-                HandshakeOutcome outcome = await handshake.Perform(stream, accessKey, cancellation, found => grant = found, address);
+                HandshakeOutcome outcome = await handshake.Perform(stream, accessKey, cancellation, address);
                 log.Write(outcome switch
                 {
                     HandshakeOutcome.Accepted => $"Accepted {remote}",
-                    HandshakeOutcome.Guest => $"Accepted guest {remote}",
-                    HandshakeOutcome.Member => $"Accepted {remote} signed in to an account",
-                    HandshakeOutcome.Anonymous => $"Accepted {remote} without an account",
-                    HandshakeOutcome.Refused => $"Refused {remote}: the workspace link was not opened",
-                    HandshakeOutcome.Pending => $"Told {remote} that its account waits for approval",
-                    HandshakeOutcome.Asked => $"Told {remote} how a workspace link is opened",
                     HandshakeOutcome.WrongKey => $"Refused {remote}: wrong key",
                     HandshakeOutcome.Throttled => $"Refused {remote}: too many wrong keys from its address, connection closed without a reply",
                     HandshakeOutcome.TimedOut => $"Refused {remote}: no handshake line within {timeout.TotalSeconds:0} seconds, connection closed without a reply",
                     _ => $"Refused {remote}: the connection closed or sent something that is not a handshake line"
                 });
 
-                IDisposable? admission = null;
-                IDisposable? waiting = null;
-
-                if (outcome == HandshakeOutcome.Guest)
-                {
-                    admission = grant is null ? null : guests?.Admit(grant, client.Close);
-                }
-                else if (outcome == HandshakeOutcome.Member)
-                {
-                    admission = grant?.Session is null ? null : accounts?.Admit(grant.KeyId, grant.Session, client.Close);
-                }
-                else if (outcome == HandshakeOutcome.Anonymous)
-                {
-                    admission = grant is null ? null : board?.Admit(grant.WorkspaceId, address, client.Close);
-                    // Dropped once approved, so that it connects again as the account.
-                    waiting = grant?.Session is null ? null : accounts?.Admit(grant.KeyId, grant.Session, client.Close);
-                }
-
-                using IDisposable? watching = admission;
-                using IDisposable? approval = waiting;
-
-                if (outcome is HandshakeOutcome.Guest or HandshakeOutcome.Member or HandshakeOutcome.Anonymous)
-                {
-                    if (admission is null)
-                    {
-                        log.Write($"Dropped {remote}: it can take no more connections or its access ended");
-                        return;
-                    }
-
-                    handler.Admit(client, grant!);
-                }
-
-                if (outcome is HandshakeOutcome.Accepted or HandshakeOutcome.Guest or HandshakeOutcome.Member or HandshakeOutcome.Anonymous)
+                if (outcome == HandshakeOutcome.Accepted)
                 {
                     DateTime connected = DateTime.UtcNow;
                     IMessageChannel channel = channels.Create(stream);
                     SemaphoreSlim writing = new(1, 1);
                     Channel<RemoteEvent> queue = Channel.CreateUnbounded<RemoteEvent>();
-                    IGuestPermissions allowed = permissions ?? new GuestPermissions();
-                    // An account whose level changes is dropped, so what it had on connecting holds for the connection.
-                    GuestLevel level = grant switch
-                    {
-                        null => GuestLevel.Admin,
-                        { Visitor: not null } => GuestLevel.Reporter,
-                        { IsAccount: true } => accounts?.Get(grant.KeyId)?.Level ?? GuestLevel.Reporter,
-                        _ => GuestLevel.Developer
-                    };
-                    using IDisposable subscription = events.Subscribe(remoteEvent =>
-                    {
-                        if (grant is null || allowed.Sees(remoteEvent, grant.WorkspaceId, level))
-                        {
-                            queue.Writer.TryWrite(remoteEvent);
-                        }
-                    });
+                    using IDisposable subscription = events.Subscribe(remoteEvent => queue.Writer.TryWrite(remoteEvent));
                     Task pushing = Push(channel, writing, queue.Reader, cancellation);
 
                     try

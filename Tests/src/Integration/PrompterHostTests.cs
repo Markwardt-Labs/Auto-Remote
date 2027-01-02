@@ -2,6 +2,20 @@ namespace Markwardt.AutoRemote.Tests.Integration;
 
 public sealed class PrompterHostTests : IDisposable
 {
+    public PrompterHostTests()
+    {
+        prompter.Models = setup =>
+        {
+            localAsked.Add((setup as LocalSetup)?.Server);
+            return failure is null ? [Choice("gemma"), Choice("qwen")] : throw failure;
+        };
+        prompter.ImageModels = setup =>
+        {
+            imageAsked.Add((setup as LocalImageSetup)?.Server);
+            return [new PromptImageModel { Id = "sdxl", Name = "SDXL", Features = PromptImageFeatures.None }];
+        };
+    }
+
     private readonly TempFolder temp = new();
 
     private readonly FakePrompter prompter = new();
@@ -14,23 +28,18 @@ public sealed class PrompterHostTests : IDisposable
 
     private Exception? failure;
 
-    private readonly Mock<IOllamaService> ollama = new();
-
-    private readonly Mock<IToolVersions> tools = new();
-
-    private PrompterHost Host() => new(folder =>
+    private PrompterHost Host(IIsolation? isolation = null) => new((folder, environment) =>
     {
         folders.Add(folder);
+        prompter.Reconfigure(environment);
         return prompter;
-    }, (server, _) =>
+    }, isolation);
+
+    private PromptModelChoice Choice(string name)
     {
-        localAsked.Add(server);
-        return failure is null ? Task.FromResult<IReadOnlyList<string>>(["gemma", "qwen"]) : Task.FromException<IReadOnlyList<string>>(failure);
-    }, (server, _) =>
-    {
-        imageAsked.Add(server);
-        return Task.FromResult<IReadOnlyList<string>>(["sdxl"]);
-    }, ollama.Object, null, tools.Object);
+        PromptModelVersion version = new() { ModelId = name };
+        return new PromptModelChoice { Id = name, Name = name, Latest = version, Versions = [version] };
+    }
 
     private readonly BuiltInInstructions builtIn = new();
 
@@ -44,8 +53,6 @@ public sealed class PrompterHostTests : IDisposable
         await host.Configure(Config, CancellationToken.None);
         return host;
     }
-
-    private CapabilityNames Names(string name) => new() { Fast = name, Balanced = name, Strong = name, Max = name };
 
     public void Dispose() => temp.Dispose();
 
@@ -82,16 +89,15 @@ public sealed class PrompterHostTests : IDisposable
 
         PromptEnvironment applied = prompter.Environment;
         Assert.Equal(("/opt/claude", "/cfg/claude", "/opt/opencode"), (applied.ClaudeCommand, applied.ClaudeConfigFolder, applied.LocalCommand));
-        Assert.Equal(new Uri("http://gpu:8080/v1"), applied.LocalSettings.Server);
-        Assert.Equal("gemma", applied.LocalSettings.Models!.Balanced);
+        LocalSetup local = Assert.IsType<LocalSetup>(host.Setup(AiService.Local));
         // How large a context is, is for Ollama to be configured with on the system.
-        Assert.Null(applied.LocalSettings.Contexts);
+        Assert.Equal((new Uri("http://gpu:8080/v1"), "gemma", null), (local.Server, local.Model, local.Contexts));
         Assert.Equal(AiService.Local, saved.DefaultService);
 
         PrompterHost next = await Configured();
         Assert.Equal(AiService.Local, next.DefaultService);
         Assert.Equal("/opt/claude", next.Get().ClaudeCommand);
-        Assert.Equal("gemma", prompter.Environment.LocalSettings.Models!.Fast);
+        Assert.Equal("gemma", Assert.IsType<LocalSetup>(next.Setup(AiService.Local)).Model);
     }
 
     [Theory]
@@ -102,7 +108,7 @@ public sealed class PrompterHostTests : IDisposable
     public async Task Set_KeepsTheMaximumUsageWindowLimitOfEachProviderThatReportsUsageWhichIs95PercentUntilChanged(AiService service, double percent)
     {
         PrompterHost host = await Configured();
-        Assert.Equal([95d, 95d, null], Enum.GetValues<AiService>().Select(each => host.Get().MaxWindowPercentOf(each)));
+        Assert.Equal([95d, 95d, 95d, null], Enum.GetValues<AiService>().Select(each => host.Get().MaxWindowPercentOf(each)));
         AiEnvironment changed = service == AiService.ClaudeCode ? host.Get() with { ClaudeMaxWindowPercent = percent } : host.Get() with { CodexMaxWindowPercent = percent };
 
         AiEnvironment saved = await host.Set(changed, CancellationToken.None);
@@ -131,7 +137,7 @@ public sealed class PrompterHostTests : IDisposable
     }
 
     [Fact]
-    public async Task Set_KeepsTheStatusIntervalAndRefusesOneOutOfRangeAndTheInstructionsOfNewSessionsCarryIt()
+    public async Task Set_KeepsTheStatusIntervalAndRefusesOneOutOfRange()
     {
         PrompterHost host = await Configured();
         Assert.Equal(5, host.Get().StatusMinutes);
@@ -144,9 +150,6 @@ public sealed class PrompterHostTests : IDisposable
         await Assert.ThrowsAsync<RequestException>(() => host.Set(host.Get() with { StatusMinutes = 0 }, CancellationToken.None));
         await Assert.ThrowsAsync<RequestException>(() => host.Set(host.Get() with { StatusMinutes = 1441 }, CancellationToken.None));
         Assert.Equal(12, host.Get().StatusMinutes);
-        Assert.Equal(builtIn.Compose(null, 12), prompter.Environment.Instructions);
-        Assert.Equal(builtIn.Compose("x", 4), host.ComposeInstructions("x", 4));
-        Assert.Equal(builtIn.Compose("x", 12), host.ComposeInstructions("x", null));
     }
 
     [Fact]
@@ -185,7 +188,7 @@ public sealed class PrompterHostTests : IDisposable
         Assert.Equal([SavedPrompt.DefaultReview with { Prompt = review }, SavedPrompt.DefaultExpand with { Prompt = expand }], host.Get().SavedPrompts);
         string written = File.ReadAllText(Path.Combine(temp.Path, "environment.json"));
         Assert.DoesNotContain("reviewPrompt", written);
-        Assert.Contains("\"version\": 4", written);
+        Assert.Contains("\"version\": 5", written);
         Assert.Equal(stored, File.ReadAllText(Path.Combine(temp.Path, "environment.json.v1.bak")));
     }
 
@@ -230,22 +233,12 @@ public sealed class PrompterHostTests : IDisposable
         await host.Set(new AiEnvironment { ImageGeneration = ImageGenerationKind.OpenAi, OpenAiApiKey = "sk-image" }, CancellationToken.None);
         Assert.Equal("sk-image", Assert.IsType<OpenAiImageSetup>(prompter.Environment.ImageGeneration).ApiKey);
 
-        await host.Set(host.Get() with { ImageGeneration = ImageGenerationKind.Local, LocalImageServer = "http://gpu:7860", LocalImageModels = Names("sdxl") }, CancellationToken.None);
+        await host.Set(host.Get() with { ImageGeneration = ImageGenerationKind.Local, LocalImageServer = "http://gpu:7860", LocalImageModels = new() { Fast = " turbo ", Strong = "sdxl" } }, CancellationToken.None);
         LocalImageSetup local = Assert.IsType<LocalImageSetup>(prompter.Environment.ImageGeneration);
-        Assert.Equal((new Uri("http://gpu:7860"), "sdxl"), (local.Server, local.Models.Strong));
+        Assert.Equal((new Uri("http://gpu:7860"), "turbo", "sdxl"), (local.Server, local.Models!.Fast, local.Models.Strong));
 
         await host.Set(host.Get() with { ImageGeneration = ImageGenerationKind.None }, CancellationToken.None);
         Assert.Null(prompter.Environment.ImageGeneration);
-    }
-
-    [Fact]
-    public async Task Set_LeavesTheLocalModelsUnsetUntilThereIsOneForEveryCapability()
-    {
-        PrompterHost host = await Configured();
-
-        await host.Set(new AiEnvironment(), CancellationToken.None);
-
-        Assert.Null(prompter.Environment.LocalSettings.Models);
     }
 
     [Theory]
@@ -272,8 +265,9 @@ public sealed class PrompterHostTests : IDisposable
             good with { LocalServer = "localhost:11434" },
             good with { NewWorkspaces = good.NewWorkspaces with { LocalRun = new RunChoice { Model = "two words" } } },
             good with { ImageGeneration = ImageGenerationKind.OpenAi },
-            good with { ImageGeneration = ImageGenerationKind.Local, LocalImageModels = new CapabilityNames { Fast = "a" } },
-            good with { ImageGeneration = ImageGenerationKind.Local, LocalImageServer = "ftp://x", LocalImageModels = Names("a") },
+            good with { ImageGeneration = ImageGenerationKind.Local, LocalImageModels = new() { Fast = "a" } },
+            good with { ImageGeneration = ImageGenerationKind.Local, LocalImageModels = new() { Strong = "a" } },
+            good with { ImageGeneration = ImageGenerationKind.Local, LocalImageServer = "ftp://x", LocalImageModels = new() { Fast = "a", Strong = "a" } },
             good with { DefaultService = (AiService)99 }
         ];
 
@@ -355,7 +349,7 @@ public sealed class PrompterHostTests : IDisposable
     public async Task ListLocalModels_ReportsAServerThatCannotBeReached()
     {
         PrompterHost host = await Configured();
-        failure = new HttpRequestException("Connection refused");
+        failure = new PromptException(PromptFailureKind.Connection, "Connection refused");
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.ListLocalModels(null, CancellationToken.None));
 
@@ -368,7 +362,7 @@ public sealed class PrompterHostTests : IDisposable
         PrompterHost host = await Configured();
         await host.Set(new AiEnvironment { DefaultService = AiService.Codex }, CancellationToken.None);
 
-        Assert.Equal(4, JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")))!["version"]!.GetValue<int>());
+        Assert.Equal(5, JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json")))!["version"]!.GetValue<int>());
         Assert.Equal(AiService.Codex, (await Configured()).DefaultService);
     }
 
@@ -382,20 +376,49 @@ public sealed class PrompterHostTests : IDisposable
 
         Assert.Equal((AiService.Codex, "/opt/claude"), (host.DefaultService, host.Get().ClaudeCommand));
         Assert.Equal([path + ".v1.bak"], Directory.GetFiles(temp.Path, "*.bak"));
-        Assert.Equal(4, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+        Assert.Equal(5, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
     }
 
-    [Fact]
-    public async Task Configure_ReadsTheSimpleTrackingModeOfNewWorkspacesAsManaged()
+    [Theory]
+    [InlineData(2, "Simple", true)]
+    [InlineData(4, "Managed", true)]
+    [InlineData(4, "Full", true)]
+    [InlineData(4, "None", false)]
+    public async Task Configure_TurnsTheTrackingModeOfNewWorkspacesIntoTrackedOrNot(int version, string tracking, bool expected)
     {
         string path = Path.Combine(temp.Path, "environment.json");
-        await File.WriteAllTextAsync(path, """{ "version": 2, "defaultService": "Codex", "newWorkspaces": { "tracking": "Simple" } }""");
+        await File.WriteAllTextAsync(path, $$"""{ "version": {{version}}, "defaultService": "Codex", "newWorkspaces": { "tracking": "{{tracking}}", "showWork": true } }""");
 
         PrompterHost host = await Configured();
 
-        Assert.Equal((AiService.Codex, TrackingMode.Managed), (host.DefaultService, host.Get().NewWorkspaces.Tracking));
-        Assert.Equal([path + ".v2.bak"], Directory.GetFiles(temp.Path, "*.bak"));
-        Assert.DoesNotContain("Simple", await File.ReadAllTextAsync(path));
+        Assert.Equal((AiService.Codex, expected, true), (host.DefaultService, host.Get().NewWorkspaces.IsTracked, host.Get().NewWorkspaces.ShowWork));
+        Assert.Equal([path + $".v{version}.bak"], Directory.GetFiles(temp.Path, "*.bak"));
+        Assert.DoesNotContain("\"tracking\"", await File.ReadAllTextAsync(path));
+    }
+
+    [Theory]
+    [InlineData("turbo", "base", "xl", "xl-max", "turbo", "xl")]
+    [InlineData("", "base", " ", "xl-max", "base", "xl-max")]
+    [InlineData("turbo", "", "", "", "turbo", "turbo")]
+    [InlineData("", "", "", "", "", "")]
+    public async Task Configure_KeepsAFastAndAStrongImageModelOfTheFour(string fast, string balanced, string strong, string max, string expectedFast, string expectedStrong)
+    {
+        string path = Path.Combine(temp.Path, "environment.json");
+        string images = expectedFast.Length > 0 ? "Local" : "None";
+        await File.WriteAllTextAsync(path, $$"""
+            {
+              "version": 4, "defaultService": "ClaudeCode", "claudeCommand": "claude", "imageGeneration": "{{images}}", "localImageServer": "http://gpu:7860",
+              "localImageModels": { "fast": "{{fast}}", "balanced": "{{balanced}}", "strong": "{{strong}}", "max": "{{max}}" },
+              "newWorkspaces": { "claudeRun": { "model": "opus", "effort": "high" }, "codexRun": { "model": "sol", "effort": "high" }, "localRun": { "model": "qwen", "effort": "high" }, "isSandboxed": false, "tracking": "Full", "isWebAllowed": true },
+              "localWorkMode": "Yield", "statusMinutes": 5, "savedPrompts": []
+            }
+            """);
+
+        PrompterHost host = await Configured();
+
+        Assert.Equal(new ImageModelNames { Fast = expectedFast, Strong = expectedStrong }, host.Get().LocalImageModels);
+        Assert.Equal(("opus", "http://gpu:7860"), (host.Get().NewWorkspaces.ClaudeRun.Model, host.Get().LocalImageServer));
+        Assert.Equal(images == "Local" ? expectedStrong : null, (prompter.Environment.ImageGeneration as LocalImageSetup)?.Models?.Strong);
     }
 
     [Fact]
@@ -409,72 +432,57 @@ public sealed class PrompterHostTests : IDisposable
         Assert.Equal("""{ "version": 7, "defaultService": "Codex" }""", await File.ReadAllTextAsync(path));
     }
 
-    private (PrompterHost Host, FakePromptSession Session, Mock<IPrompter> Prompter) Stored(ImageGenerationKind images = ImageGenerationKind.None)
+    private async Task<(PrompterHost Host, string SessionId)> Stored(ImageGenerationKind images = ImageGenerationKind.None)
     {
-        FakePromptSession session = new();
-        Mock<IPrompter> mock = new();
-        mock.SetupGet(x => x.Environment).Returns(new PromptEnvironment());
-        mock.SetupSet(x => x.Environment = It.IsAny<PromptEnvironment>());
-        mock.Setup(x => x.Load(session.Id, It.IsAny<CancellationToken>())).ReturnsAsync(session);
-        File.WriteAllText(Path.Combine(temp.Path, "environment.json"), $$"""{ "imageGeneration": "{{images}}", "openAiApiKey": "sk-image" }""");
-        return (new PrompterHost(_ => mock.Object, null, null, ollama.Object), session, mock);
+        string id;
+
+        await using (IPromptSession session = await prompter.Create(new ClaudeSetup()))
+        {
+            id = session.Id;
+        }
+
+        await File.WriteAllTextAsync(Path.Combine(temp.Path, "environment.json"), $$"""{ "imageGeneration": "{{images}}", "openAiApiKey": "sk-image" }""");
+        return (await Configured(), id);
     }
 
     [Fact]
     public async Task Adopt_GivesTheSessionWhatTheServerAlwaysRanItsSessionsWithAndClosesIt()
     {
-        (PrompterHost host, FakePromptSession session, _) = Stored(ImageGenerationKind.OpenAi);
-        await host.Configure(Config, CancellationToken.None);
+        (PrompterHost host, string id) = await Stored(ImageGenerationKind.OpenAi);
 
-        await host.Adopt(session.Id, CancellationToken.None);
+        await host.Adopt(id, CancellationToken.None);
 
+        FakePromptSession session = Assert.Single(prompter.Sessions);
         IPromptSessionConfiguration configuration = session.Configuration;
         Assert.Equal((true, true, true, true), (configuration.IsShellAllowed, configuration.IsWebAllowed, configuration.IsSystemAccessAllowed, configuration.IsImageGenerationAllowed));
-        Assert.Equal(builtIn.Compose(null, 5), configuration.Instructions);
-        Assert.Contains("in the foreground", configuration.Instructions);
-        Assert.Contains("status update", configuration.Instructions);
+        Assert.Null(configuration.Instructions);
         Assert.True(session.IsDisposed);
     }
 
     [Fact]
     public async Task Adopt_KeepsTheWorkspaceWorkingAsItDidWhateverTheNewWorkspaceDefaultsSay()
     {
-        (PrompterHost host, FakePromptSession session, _) = Stored();
-        await host.Configure(Config, CancellationToken.None);
+        (PrompterHost host, string id) = await Stored();
         await host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { IsSandboxed = true, IsWebAllowed = false, IsImageGenerationAllowed = true, Instructions = "be brief" } }, CancellationToken.None);
 
-        await host.Adopt(session.Id, CancellationToken.None);
+        await host.Adopt(id, CancellationToken.None);
 
-        IPromptSessionConfiguration configuration = session.Configuration;
-        Assert.Equal((true, true, true, false), (configuration.IsShellAllowed, configuration.IsWebAllowed, configuration.IsSystemAccessAllowed, configuration.IsImageGenerationAllowed));
-        Assert.Contains("in the foreground", configuration.Instructions);
+        IPromptSessionConfiguration configuration = Assert.Single(prompter.Sessions).Configuration;
+        Assert.Equal((true, true, true, false, null), (configuration.IsShellAllowed, configuration.IsWebAllowed, configuration.IsSystemAccessAllowed, configuration.IsImageGenerationAllowed, configuration.Instructions));
     }
 
     [Fact]
     public async Task Adopt_ReportsASessionThatCannotBeLoaded()
     {
-        (PrompterHost host, FakePromptSession session, Mock<IPrompter> mock) = Stored();
-        mock.Setup(x => x.Load(session.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new DirectoryNotFoundException("The workspace folder does not exist."));
-        await host.Configure(Config, CancellationToken.None);
+        (PrompterHost host, _) = await Stored();
 
-        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.Adopt(session.Id, CancellationToken.None));
+        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.Adopt("0123456789abcdef0123456789abcdef", CancellationToken.None));
 
-        Assert.Contains("does not exist", exception.Message);
+        Assert.Equal(PromptFailureKind.NotFound, exception.Kind);
     }
 
     [Fact]
-    public async Task Configure_AppliesTheNewWorkspaceDefaultsToTheEnvironmentOfThePrompter()
-    {
-        PrompterHost host = await Configured();
-
-        PromptEnvironment environment = prompter.Environment;
-        Assert.Equal((PromptCapability.Balanced, PromptEffort.High, true, true, true, false), (environment.Capability, environment.Effort, environment.IsShellAllowed, environment.IsSystemAccessAllowed, environment.IsWebAllowed, environment.IsImageGenerationAllowed));
-        Assert.Equal(builtIn.Compose(null, 5), environment.Instructions);
-        Assert.Equal(string.Empty, host.Get().NewWorkspaces.Instructions);
-    }
-
-    [Fact]
-    public async Task Set_AppliesTheNewWorkspaceDefaultsAndKeepsThemForTheNextStart()
+    public async Task Set_StartsNewSessionsWithTheNewWorkspaceDefaultsAndKeepsThemForTheNextStart()
     {
         PrompterHost host = await Configured();
         WorkspaceDefaults defaults = new()
@@ -490,8 +498,9 @@ public sealed class PrompterHostTests : IDisposable
 
         AiEnvironment saved = await host.Set(host.Get() with { NewWorkspaces = defaults }, CancellationToken.None);
 
-        PromptEnvironment environment = prompter.Environment;
-        Assert.Equal((false, false, false, false, builtIn.Compose("be brief", 5)), (environment.IsShellAllowed, environment.IsSystemAccessAllowed, environment.IsWebAllowed, environment.IsImageGenerationAllowed, environment.Instructions));
+        await host.CreateSession(temp.Path, AiService.ClaudeCode, null, CancellationToken.None);
+        IPromptSessionConfiguration configuration = Assert.Single(prompter.Sessions).Configuration;
+        Assert.Equal((false, false, false, false, "be brief"), (configuration.IsShellAllowed, configuration.IsSystemAccessAllowed, configuration.IsWebAllowed, configuration.IsImageGenerationAllowed, configuration.Instructions));
         Assert.Equal(defaults with { Instructions = "be brief" }, saved.NewWorkspaces);
         Assert.Equal(saved.NewWorkspaces, (await Configured()).Get().NewWorkspaces);
     }
@@ -505,7 +514,6 @@ public sealed class PrompterHostTests : IDisposable
 
         Assert.Equal(string.Empty, saved.NewWorkspaces.Instructions);
         Assert.Equal(new WorkspaceDefaults(), saved.NewWorkspaces);
-        Assert.Equal(builtIn.Compose(null, 5), prompter.Environment.Instructions);
         await Assert.ThrowsAsync<RequestException>(() => host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { ClaudeRun = new RunChoice { Model = "the best" } } }, CancellationToken.None));
         await Assert.ThrowsAsync<RequestException>(() => host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { CodexRun = new RunChoice { Version = "newest" } } }, CancellationToken.None));
         await Assert.ThrowsAsync<RequestException>(() => host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Effort = "Very High" } } }, CancellationToken.None));
@@ -540,7 +548,7 @@ public sealed class PrompterHostTests : IDisposable
 
         Assert.Equal(model, host.Get().NewWorkspaces.LocalRun.Model);
         Assert.Equal("small", host.Get().LegacyLocalModels!.Fast);
-        Assert.Equal(model, prompter.Environment.LocalSettings.Models!.Balanced);
+        Assert.Equal(model, Assert.IsType<LocalSetup>(host.Setup(AiService.Local)).Model);
 
         await host.Set(host.Get() with { LegacyLocalModels = null, StatusMinutes = 7 }, CancellationToken.None);
 
@@ -548,13 +556,13 @@ public sealed class PrompterHostTests : IDisposable
     }
 
     [Theory]
-    [InlineData(AiService.ClaudeCode, "claude")]
-    [InlineData(AiService.Codex, "codex")]
-    [InlineData(AiService.Local, "opencode")]
-    public async Task ListModels_GivesTheModelsOfAProviderWithTheVersionOfItsTool(AiService service, string command)
+    [InlineData(AiService.ClaudeCode)]
+    [InlineData(AiService.Codex)]
+    [InlineData(AiService.Local)]
+    public async Task ListModels_GivesTheModelsOfAProviderWithTheVersionOfItsTool(AiService service)
     {
         PrompterHost host = await Configured();
-        tools.Setup(x => x.Read(command, It.IsAny<CancellationToken>())).ReturnsAsync("1.2.3");
+        prompter.Tools.Version = new Version(1, 2, 3);
         PromptModelVersion latest = new() { Number = "5.6", ModelId = "opus", Efforts = ["low", "high"], DefaultEffort = "high" };
         PromptModelVersion older = new() { Number = "5.5", ModelId = "claude-opus-5-5", Efforts = ["low"] };
         PromptSetup? asked = null;
@@ -578,7 +586,7 @@ public sealed class PrompterHostTests : IDisposable
     public async Task ListModels_GivesAnEmptyListWhenTheProviderCannotSayWhatItOffers()
     {
         PrompterHost host = await Configured();
-        prompter.Models = _ => throw new PromptSessionException("not signed in");
+        prompter.Models = _ => throw new PromptException(PromptFailureKind.Authentication, "not signed in");
 
         ModelCatalog catalog = await host.ListModels(AiService.ClaudeCode, CancellationToken.None);
 
@@ -608,18 +616,16 @@ public sealed class PrompterHostTests : IDisposable
     }
 
     [Fact]
-    public async Task Set_StoresTheOllamaCommandKeepsTheNoteOutOfTheFileAndReportsTheNoteWhenReading()
+    public async Task Set_StoresTheOllamaCommandWhichIsTheStandardOneWhenBlank()
     {
-        ollama.SetupGet(x => x.Note).Returns("Auto Remote started Ollama.");
-        PrompterHost host = Host();
-        await host.Configure(Config, CancellationToken.None);
+        PrompterHost host = await Configured();
 
-        AiEnvironment saved = await host.Set(host.Get() with { OllamaCommand = "  ", LocalServerNote = "client note" }, CancellationToken.None);
+        AiEnvironment blank = await host.Set(host.Get() with { OllamaCommand = "  " }, CancellationToken.None);
+        AiEnvironment own = await host.Set(host.Get() with { OllamaCommand = " /opt/ollama " }, CancellationToken.None);
 
-        Assert.Equal(("ollama", "Auto Remote started Ollama."), (saved.OllamaCommand, saved.LocalServerNote));
+        Assert.Equal(("ollama", "/opt/ollama"), (blank.OllamaCommand, own.OllamaCommand));
         JsonElement file = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(temp.Path, "environment.json"))).RootElement;
-        Assert.Equal("ollama", file.GetProperty("ollamaCommand").GetString());
-        Assert.True(!file.TryGetProperty("localServerNote", out JsonElement note) || note.ValueKind == JsonValueKind.Null);
+        Assert.Equal("/opt/ollama", file.GetProperty("ollamaCommand").GetString());
     }
 
     [Fact]
@@ -629,7 +635,7 @@ public sealed class PrompterHostTests : IDisposable
         PrompterHost host = await Configured();
 
         Assert.Equal("http://gpu:8080/v1", host.Get().LocalServer);
-        Assert.Null(prompter.Environment.LocalSettings.Contexts);
+        Assert.Null(Assert.IsType<LocalSetup>(host.Setup(AiService.Local)).Contexts);
 
         await host.Set(host.Get() with { StatusMinutes = 7 }, CancellationToken.None);
 
@@ -640,41 +646,13 @@ public sealed class PrompterHostTests : IDisposable
     }
 
     [Fact]
-    public async Task Set_MakesOllamaReadyOnlyWhenThereIsADefaultLocalModel()
+    public async Task DisposeAsync_DisposesOfThePrompterWhichEndsWhatItStarted()
     {
-        PrompterHost host = Host();
-        await host.Configure(Config, CancellationToken.None);
-
-        await host.Set(host.Get() with { StatusMinutes = 7 }, CancellationToken.None);
-        ollama.Verify(x => x.Ensure(It.IsAny<AiEnvironment>(), It.IsAny<CancellationToken>()), Times.Never);
-
-        await host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Model = "gemma4:26b" } } }, CancellationToken.None);
-
-        ollama.Verify(x => x.Ensure(It.Is<AiEnvironment>(environment => environment.NewWorkspaces.LocalRun.Model == "gemma4:26b"), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Theory]
-    [InlineData(AiService.Local, 1)]
-    [InlineData(AiService.ClaudeCode, 0)]
-    [InlineData(AiService.Codex, 0)]
-    public async Task Prepare_MakesOllamaReadyOnlyForTheLocalModels(AiService service, int expected)
-    {
-        PrompterHost host = Host();
-        await host.Configure(Config, CancellationToken.None);
-
-        await host.Prepare(service, CancellationToken.None);
-
-        ollama.Verify(x => x.Ensure(It.IsAny<AiEnvironment>(), It.IsAny<CancellationToken>()), Times.Exactly(expected));
-    }
-
-    [Fact]
-    public async Task DisposeAsync_StopsTheOllamaTheHostStarted()
-    {
-        PrompterHost host = Host();
+        PrompterHost host = await Configured();
 
         await host.DisposeAsync();
 
-        ollama.Verify(x => x.DisposeAsync(), Times.Once);
+        Assert.True(prompter.IsDisposed);
     }
 
     [Fact]
@@ -728,7 +706,7 @@ public sealed class PrompterHostTests : IDisposable
         IPromptSessionConfiguration configuration = prompter.Sessions[0].Configuration;
         Assert.Equal(new RunChoice { Model = "terra", Effort = "high" }, configuration.Choice);
         Assert.Equal((true, true, true, false), (configuration.IsShellAllowed, configuration.IsSystemAccessAllowed, configuration.IsWebAllowed, configuration.IsImageGenerationAllowed));
-        Assert.Equal(builtIn.Compose(null, 5), configuration.Instructions);
+        Assert.Null(configuration.Instructions);
         Assert.Equal(prompter.Sessions[0].Id, id);
         Assert.True(prompter.Sessions[0].IsDisposed);
     }
@@ -762,7 +740,7 @@ public sealed class PrompterHostTests : IDisposable
         await host.CreateSession(temp.Path, service, null, CancellationToken.None);
 
         IPromptSessionConfiguration configuration = prompter.Sessions.Single().Configuration;
-        Assert.Equal((run, false, builtIn.Compose("be brief", 5)), (configuration.Choice, configuration.IsShellAllowed, configuration.Instructions));
+        Assert.Equal((run, false, "be brief"), (configuration.Choice, configuration.IsShellAllowed, configuration.Instructions));
     }
 
     [Fact]
@@ -772,7 +750,7 @@ public sealed class PrompterHostTests : IDisposable
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.CreateSession(temp.Path, AiService.Local, null, CancellationToken.None));
 
-        Assert.Equal("Local needs a default model.", exception.Message);
+        Assert.Equal(PromptFailureKind.Configuration, exception.Kind);
         Assert.Empty(prompter.Sessions);
     }
 
@@ -790,10 +768,8 @@ public sealed class PrompterHostTests : IDisposable
     public async Task CreateSession_ReportsWhyTheLibraryCannotMakeTheSession()
     {
         Mock<IPrompter> broken = new();
-        broken.SetupGet(x => x.Environment).Returns(new PromptEnvironment());
-        broken.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        broken.Setup(x => x.Create(It.IsAny<PromptSetup>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ArgumentException("The folder cannot take a session."));
-        PrompterHost host = new(_ => broken.Object);
+        broken.Setup(x => x.Create(It.IsAny<PromptSetup>(), It.IsAny<PromptSessionOptions?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new ArgumentException("The folder cannot take a session."));
+        PrompterHost host = new((_, _) => broken.Object);
         await host.Configure(Config, CancellationToken.None);
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.CreateSession(temp.Path, AiService.ClaudeCode, null, CancellationToken.None));
@@ -836,7 +812,7 @@ public sealed class PrompterHostTests : IDisposable
         AiEnvironment saved = await host.Set(good with { LocalImageModels = null!, NewWorkspaces = null! }, CancellationToken.None);
 
         Assert.Contains("command", exception.Message);
-        Assert.Equal(new CapabilityNames(), saved.LocalImageModels);
+        Assert.Equal(new ImageModelNames(), saved.LocalImageModels);
         Assert.Equal(new WorkspaceDefaults(), saved.NewWorkspaces);
     }
 
@@ -881,5 +857,158 @@ public sealed class PrompterHostTests : IDisposable
         await Configured();
 
         Assert.Equal(own, File.GetUnixFileMode(path + ".v1.bak"));
+    }
+
+    [Theory]
+    [InlineData("http://localhost:11434/v1", LocalWorkMode.Yield, 1, true)]
+    [InlineData("http://127.0.0.1:8080", LocalWorkMode.Simultaneous, int.MaxValue, true)]
+    [InlineData("http://gpu:11434/v1", LocalWorkMode.Yield, 1, false)]
+    public async Task Set_HasLiveAiStartOllamaOnThisMachineAndRunLocalWorkAsChosen(string server, LocalWorkMode mode, int prompts, bool isStarted)
+    {
+        PrompterHost host = await Configured();
+
+        await host.Set(host.Get() with { LocalServer = server, LocalWorkMode = mode, OllamaCommand = "/opt/o'llama" }, CancellationToken.None);
+
+        PromptEnvironment environment = prompter.Environment;
+        Assert.Equal(prompts, environment.LocalPrompts);
+        Assert.Equal(isStarted ? [new Uri(server)] : [], environment.LocalServerCommands.Keys);
+
+        if (isStarted && !OperatingSystem.IsWindows())
+        {
+            Uri address = new(server);
+            Assert.Equal($"OLLAMA_HOST='{address.Host}:{address.Port}' OLLAMA_LOAD_TIMEOUT='0' exec '/opt/o'\\''llama' serve", environment.LocalServerCommands[address]);
+        }
+    }
+
+    [Fact]
+    public async Task Set_LeavesThePrompterAsItIsUnlessSomethingTheAiRunsInChanged()
+    {
+        PrompterHost host = await Configured();
+        PromptEnvironment before = prompter.Environment;
+
+        await host.Set(host.Get() with { StatusMinutes = 9, DefaultService = AiService.Codex, CommitName = "A", CommitEmail = "a@b.c", SavedPrompts = [], ClaudeMaxWindowPercent = 50, NewWorkspaces = new WorkspaceDefaults { Instructions = "be brief", IsSandboxed = true } }, CancellationToken.None);
+
+        Assert.Same(before, prompter.Environment);
+
+        await host.Set(host.Get() with { ClaudeConfigFolder = "/cfg" }, CancellationToken.None);
+
+        Assert.NotSame(before, prompter.Environment);
+        Assert.Equal("/cfg", prompter.Environment.ClaudeConfigFolder);
+    }
+
+    private (PrompterHost Host, FakePrompter Machines, IIsolation Isolation) WithMachines(string isolatedFolder)
+    {
+        FakePrompter machines = new();
+        Mock<IIsolation> isolation = new();
+        isolation.SetupGet(x => x.FileToolCommand).Returns("dotnet /opt/files.dll");
+        isolation.Setup(x => x.Contains(isolatedFolder)).Returns(true);
+        PrompterHost host = new((_, environment) =>
+        {
+            FakePrompter made = environment.ToolProcesses is null ? prompter : machines;
+            made.Reconfigure(environment);
+            return made;
+        }, isolation.Object);
+        return (host, machines, isolation.Object);
+    }
+
+    [Fact]
+    public async Task For_GivesIsolatedFoldersAPrompterOfTheirOwnWhoseCommandsRunInTheMachine()
+    {
+        (PrompterHost host, FakePrompter machines, IIsolation isolation) = WithMachines("/isolated/app");
+        await host.Configure(Config, CancellationToken.None);
+
+        await host.Set(host.Get() with { ClaudeCommand = "/opt/claude" }, CancellationToken.None);
+
+        Assert.Same(prompter, host.Prompter);
+        Assert.Same(prompter, host.For("/home/app"));
+        Assert.Same(machines, host.For("/isolated/app"));
+        Assert.Null(prompter.Environment.ToolProcesses);
+        Assert.Null(prompter.Environment.FileToolCommand);
+        Assert.Same(isolation, machines.Environment.ToolProcesses);
+        Assert.Equal(("dotnet /opt/files.dll", "/opt/claude"), (machines.Environment.FileToolCommand, machines.Environment.ClaudeCommand));
+
+        await host.DisposeAsync();
+
+        Assert.True(prompter.IsDisposed && machines.IsDisposed);
+    }
+
+    [Fact]
+    public async Task CreateSession_MakesTheSessionOfAnIsolatedFolderWhereItsCommandsRunInTheMachine()
+    {
+        (PrompterHost host, FakePrompter machines, _) = WithMachines(temp.Path);
+        await host.Configure(Config, CancellationToken.None);
+
+        await host.CreateSession(temp.Path, AiService.ClaudeCode, null, CancellationToken.None);
+
+        Assert.Single(machines.Sessions);
+        Assert.Empty(prompter.Sessions);
+    }
+
+    [Fact]
+    public async Task OpenSession_ContinuesTheSessionInTheGivenFolderWithTheKeyAndSettingsItWasMadeWith()
+    {
+        PrompterHost host = await Configured();
+        string id = await host.CreateSession(temp.Path, AiService.ClaudeCode, "sk-1", CancellationToken.None);
+        string moved = Directory.CreateDirectory(Path.Combine(temp.Path, "moved")).FullName;
+        await host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { IsSandboxed = true, Instructions = "new ones only", ClaudeRun = new RunChoice { Model = "haiku" } } }, CancellationToken.None);
+
+        PromptOpened opened = await host.OpenSession(id, moved, AiService.ClaudeCode, new PromptSessionOptions { IdleRelease = TimeSpan.FromMinutes(5) }, CancellationToken.None);
+
+        Assert.Equal((false, id), (opened.IsNew, opened.Session.Id));
+        Assert.Equal((moved, "sk-1"), (opened.Session.WorkspacePath, Assert.IsType<ClaudeSetup>(Assert.IsType<FakePromptSession>(opened.Session).Setup).ApiKey));
+        IPromptSessionConfiguration configuration = opened.Session.Configuration;
+        Assert.Equal((true, null, TimeSpan.FromMinutes(5)), (configuration.IsShellAllowed, configuration.Instructions, configuration.IdleRelease));
+        Assert.Equal("sonnet", configuration.Model.Name);
+    }
+
+    [Fact]
+    public async Task OpenSession_RunsAStoredLocalSessionOnTheModelServerOfTheEnvironmentKeepingItsModel()
+    {
+        PrompterHost host = await Configured();
+        await host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Model = "gemma" } } }, CancellationToken.None);
+        string id = await host.CreateSession(temp.Path, AiService.Local, null, CancellationToken.None);
+        await host.Set(host.Get() with { LocalServer = "http://gpu:8080/v1", NewWorkspaces = new WorkspaceDefaults { LocalRun = new RunChoice { Model = "qwen" } } }, CancellationToken.None);
+
+        PromptOpened opened = await host.OpenSession(id, temp.Path, AiService.Local, new PromptSessionOptions(), CancellationToken.None);
+
+        LocalSetup setup = Assert.IsType<LocalSetup>(Assert.IsType<FakePromptSession>(opened.Session).Setup);
+        Assert.Equal((false, new Uri("http://gpu:8080/v1"), "gemma"), (opened.IsNew, setup.Server, setup.Model));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("0123456789abcdef0123456789abcdef")]
+    public async Task OpenSession_MakesASessionWithTheNewWorkspaceDefaultsWhenThereIsNoneToContinue(string? id)
+    {
+        PrompterHost host = await Configured();
+        await host.Set(host.Get() with { NewWorkspaces = new WorkspaceDefaults { Instructions = "be brief", IsWebAllowed = false, CodexRun = new RunChoice { Model = "sol", Effort = "ultra" } } }, CancellationToken.None);
+
+        PromptOpened opened = await host.OpenSession(id, temp.Path, AiService.Codex, new PromptSessionOptions { IdleRelease = TimeSpan.FromMinutes(5) }, CancellationToken.None);
+
+        IPromptSessionConfiguration configuration = opened.Session.Configuration;
+        Assert.True(opened.IsNew);
+        Assert.IsType<CodexSetup>(Assert.IsType<FakePromptSession>(opened.Session).Setup);
+        Assert.Equal((new RunChoice { Model = "sol", Effort = "ultra" }, "be brief", true, false, TimeSpan.FromMinutes(5)), (configuration.Choice, configuration.Instructions, configuration.IsShellAllowed, configuration.IsWebAllowed, configuration.IdleRelease));
+    }
+
+    [Fact]
+    public async Task OpenSession_ReportsWhatKindOfFailureItWas()
+    {
+        PrompterHost host = await Configured();
+
+        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => host.OpenSession(null, Path.Combine(temp.Path, "missing"), AiService.ClaudeCode, new PromptSessionOptions(), CancellationToken.None));
+
+        Assert.Equal(PromptFailureKind.WorkspaceMissing, exception.Kind);
+    }
+
+    [Fact]
+    public async Task Instructions_AreTheServersOwnAndThoseOfAnEarlierReleaseAreTakenOffTheUsers()
+    {
+        PrompterHost host = await Configured();
+
+        Assert.Equal(builtIn.Compose(), host.Instructions());
+        Assert.Equal(builtIn.Compose("You are a side session."), host.Instructions("You are a side session."));
+        Assert.Equal("be brief", host.UserInstructions($"<auto-remote-instructions>\n{builtIn.Compose()}\n</auto-remote-instructions>\n\nbe brief"));
+        Assert.Null(host.UserInstructions(null));
     }
 }

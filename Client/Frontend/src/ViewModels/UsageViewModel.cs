@@ -26,9 +26,13 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
 
     private AiService? service;
 
+    private string? account;
+
     private UsageStatus? status;
 
     private bool polling;
+
+    private string? revealed;
 
     /// <summary>
     /// Gets the name of the AI service whose limits are shown.
@@ -41,26 +45,36 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
     public bool HasLimits => Windows.Count > 0;
 
     /// <summary>
-    /// Gets every window the service reports, in the order it reports them.
+    /// Gets every window the service reports: those for all models first and then those for some, the shortest first among each.
     /// </summary>
-    public IReadOnlyList<UsageLine> Windows => [.. (status?.Windows ?? []).Select(Line)];
+    public IReadOnlyList<UsageLine> Windows => [.. (status?.Windows ?? []).OrderBy(window => window.Scope is not null).ThenBy(window => window.Scope, StringComparer.Ordinal).ThenBy(window => window.WindowMinutes > 0 ? window.WindowMinutes : int.MaxValue).Select(Line)];
 
     /// <summary>
     /// Gets the pace that colors the usage icon: <c>High</c> or <c>VeryHigh</c> when the session window (the shortest one, which is the week when the service reports no session) is over an even pace, otherwise <c>Even</c>.
     /// </summary>
-    public string IconPace => Shown(Session);
+    public string IconPace
+    {
+        get
+        {
+            UsagePace pace = Session?.Pace(DateTimeOffset.UtcNow) ?? UsagePace.Even;
+            return (pace is UsagePace.High or UsagePace.VeryHigh ? pace : UsagePace.Even).ToString();
+        }
+    }
 
     /// <summary>
     /// Shows the limits of an AI service and keeps them up to date, or stops showing any.
     /// </summary>
     /// <param name="service">The AI service, or <see langword="null" /> when no workspace is focused.</param>
+    /// <param name="account">The account the workspace works with, or <see langword="null" /> for the sign-in of the server's computer.</param>
     /// <returns>A task that completes once the first read has finished.</returns>
-    public async Task Show(AiService? service)
+    public async Task Show(AiService? service, string? account = null)
     {
-        if (this.service != service)
+        if (this.service != service || this.account != account)
         {
             this.service = service;
+            this.account = account;
             status = null;
+            revealed = null;
             RaiseAll();
         }
 
@@ -116,9 +130,10 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
 
         try
         {
-            UsageStatus? read = await connection.GetUsage(asked, stopping.Token);
+            string? of = account;
+            UsageStatus? read = of is null ? await connection.GetUsage(asked, stopping.Token) : await connection.GetUsage(asked, of, stopping.Token);
 
-            if (service == asked)
+            if (service == asked && account == of)
             {
                 status = read;
                 RaiseAll();
@@ -130,32 +145,40 @@ internal sealed class UsageViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private UsageLine Line(UsagePeriod period) => new() { Name = period.Name, Text = $"{Math.Round(period.PercentUsed):0}% used", Reset = Reset(period), Pace = Shown(period) };
-
     private UsagePeriod? Session => status?.Windows.Where(window => window.WindowMinutes > 0).MinBy(window => window.WindowMinutes);
 
-    private string Shown(UsagePeriod? period)
+    private UsageLine Line(UsagePeriod period)
     {
-        UsagePace pace = period is not null && period == Session ? period.Pace(DateTimeOffset.UtcNow) : UsagePace.Even;
-        return (pace is UsagePace.High or UsagePace.VeryHigh ? pace : UsagePace.Even).ToString();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        int? passed = period.PercentPassed(now) is { } share ? (int)share : null;
+        string? reset = period.ResetsAt is { } resets ? $"Resets {resets.ToStamp(now)}" : null;
+
+        return new()
+        {
+            Name = period.Scope is { } scope && status!.Windows.Count(window => window.Scope == scope) == 1 ? scope : period.Name,
+            IsScoped = period.Scope is not null,
+            Used = Math.Clamp(period.PercentUsed, 0, 100),
+            Percent = $"{Math.Round(period.PercentUsed):0}%",
+            IsHigh = period.PercentUsed >= 90,
+            Passed = passed,
+            Said = $"{Math.Round(period.PercentUsed):0}% used{(passed is null ? null : $", {passed}% of time passed")}",
+            Left = period.ResetsAt is { } end ? Left(end - now) : string.Empty,
+            Reset = reset,
+            IsRevealed = reset is not null && revealed == period.Name,
+            Reveal = new AsyncCommand(_ =>
+            {
+                revealed = revealed == period.Name ? null : period.Name;
+                Raise(nameof(Windows));
+                return Task.CompletedTask;
+            })
+        };
     }
 
-    private string Reset(UsagePeriod period)
+    // In as few characters as say it.
+    private string Left(TimeSpan left)
     {
-        if (period.ResetsAt is not { } resets)
-        {
-            return string.Empty;
-        }
-
-        TimeSpan left = resets - DateTimeOffset.UtcNow;
-
-        if (left <= TimeSpan.Zero)
-        {
-            return "Resets now";
-        }
-
-        string passed = period.PercentPassed(DateTimeOffset.UtcNow) is { } percent ? $" ({Math.Round(percent):0}%)" : string.Empty;
-        return (left.TotalDays >= 1 ? $"Resets in {(int)left.TotalDays}d {left.Hours}h" : left.TotalHours >= 1 ? $"Resets in {(int)left.TotalHours}h {left.Minutes}m" : $"Resets in {Math.Max(1, left.Minutes)}m") + passed;
+        left = left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        return left.TotalDays >= 1 ? $"{left.Days}d {left.Hours}h" : left.TotalHours >= 1 ? $"{left.Hours}h {left.Minutes}m" : $"{left.Minutes}m";
     }
 
     private void RaiseAll()

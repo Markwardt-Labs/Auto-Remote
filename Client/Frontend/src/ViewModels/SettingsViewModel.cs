@@ -80,28 +80,23 @@ internal sealed class SettingsViewModel : ViewModelBase
     public bool HasPending => Differs(pending, current);
 
     /// <summary>
-    /// Gets the ways a workspace can track its history.
+    /// Gets or sets a value indicating whether the git repository of the workspace is tracked.
     /// </summary>
-    public IReadOnlyList<Choice<TrackingMode>> Trackings { get; } = [.. Enum.GetValues<TrackingMode>().Select(value => new Choice<TrackingMode>(value, value.ToString()))];
-
-    /// <summary>
-    /// Gets or sets how the history of the workspace is tracked.
-    /// </summary>
-    public Choice<TrackingMode> SelectedTracking
+    public bool IsTracked
     {
-        get => Trackings.First(choice => choice.Value == pending.Tracking);
+        get => pending.IsTracked;
         set
         {
-            if (value is not null && value.Value != pending.Tracking)
+            if (value != pending.IsTracked)
             {
                 TrackingError = null;
-                Edit(settings => settings with { Tracking = value.Value });
+                Edit(settings => settings with { IsTracked = value });
             }
         }
     }
 
     /// <summary>
-    /// Gets why the server refused the tracking that was picked, or <see langword="null" />. The pick is taken back then, so that it does not keep the rest of the settings from being applied.
+    /// Gets why the server refused to switch the tracking, or <see langword="null" />. The switch goes back then, so that it does not keep the rest of the settings from being applied.
     /// </summary>
     public string? TrackingError
     {
@@ -116,27 +111,17 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets a value indicating whether the picked tracking was refused.
+    /// Gets a value indicating whether switching the tracking was refused.
     /// </summary>
     public bool HasTrackingError => trackingError is not null;
 
     /// <summary>
-    /// Gets a value indicating whether the workspace is tracked in managed mode, which has changes that can be merged.
+    /// Gets a value indicating whether the commit name is set here: for a tracked workspace, not one of its sessions, which use the workspace's.
     /// </summary>
-    public bool IsManaged => pending.Tracking == TrackingMode.Managed;
+    public bool ShowsCommitName => HasSessionSettings && pending.IsTracked;
 
     /// <summary>
-    /// Gets a value indicating whether the workspace takes guest keys: not a session of it, nor in managed mode, where the web client's accounts are used instead.
-    /// </summary>
-    public bool HasGuests => HasSessionSettings && !IsManaged;
-
-    /// <summary>
-    /// Gets a value indicating whether the owner's commit name is set here: for a tracked workspace, not one of its sessions, which use the workspace's.
-    /// </summary>
-    public bool IsTracked => HasSessionSettings && pending.Tracking != TrackingMode.None;
-
-    /// <summary>
-    /// Gets or sets the name the owner's commits and those the server makes by itself are made with.
+    /// Gets or sets the name commits are made with.
     /// </summary>
     public string CommitName
     {
@@ -176,26 +161,6 @@ internal sealed class SettingsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets the choices of which pending changes are merged once they are marked complete.
-    /// </summary>
-    public IReadOnlyList<Choice<AutoMergeMode>> AutoMerges { get; } = [.. Enum.GetValues<AutoMergeMode>().Select(value => new Choice<AutoMergeMode>(value, value.ToString()))];
-
-    /// <summary>
-    /// Gets or sets which pending changes are marked to be merged once they are marked complete.
-    /// </summary>
-    public Choice<AutoMergeMode> SelectedAutoMerge
-    {
-        get => AutoMerges.First(choice => choice.Value == pending.AutoMerge);
-        set
-        {
-            if (value is not null && value.Value != pending.AutoMerge)
-            {
-                Edit(settings => settings with { AutoMerge = value.Value });
-            }
-        }
-    }
-
-    /// <summary>
     /// Gets or sets whether the AI is sandboxed: it has no shell and reaches no files outside the workspace but what the server shares with it.
     /// </summary>
     public bool IsSandboxed
@@ -220,6 +185,15 @@ internal sealed class SettingsViewModel : ViewModelBase
     {
         get => pending.IsImageGenerationAllowed;
         set => Edit(settings => settings with { IsImageGenerationAllowed = value });
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the AI may edit images.
+    /// </summary>
+    public bool IsImageEditingAllowed
+    {
+        get => pending.IsImageEditingAllowed;
+        set => Edit(settings => settings with { IsImageEditingAllowed = value });
     }
 
     /// <summary>
@@ -318,20 +292,19 @@ internal sealed class SettingsViewModel : ViewModelBase
             return true;
         }
 
-        if (pending.Tracking != current.Tracking)
+        if (pending.IsTracked != current.IsTracked)
         {
             TrackingError = Error;
             Error = null;
-            TrackingMode kept = current.Tracking;
-            Edit(settings => settings with { Tracking = kept });
-            Raise(nameof(SelectedTracking));
+            bool kept = current.IsTracked;
+            Edit(settings => settings with { IsTracked = kept });
         }
 
         return false;
     }
 
     private bool Differs(WorkspaceSettings first, WorkspaceSettings second)
-        => (first.Model, first.ModelVersion, first.Effort, first.Tracking, first.AutoMerge, Blank(first.CommitName), Blank(first.CommitEmail), first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Model, second.ModelVersion, second.Effort, second.Tracking, second.AutoMerge, Blank(second.CommitName), Blank(second.CommitEmail), second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
+        => (first.Model, first.ModelVersion, first.Effort, first.IsTracked, Blank(first.CommitName), Blank(first.CommitEmail), first.IsSandboxed, first.IsWebAllowed, first.IsImageGenerationAllowed, (first.Instructions ?? string.Empty).Trim(), first.StatusMinutes, Blank(first.SessionFiles), Blank(first.SessionSetupScript)) != (second.Model, second.ModelVersion, second.Effort, second.IsTracked, Blank(second.CommitName), Blank(second.CommitEmail), second.IsSandboxed, second.IsWebAllowed, second.IsImageGenerationAllowed, (second.Instructions ?? string.Empty).Trim(), second.StatusMinutes, Blank(second.SessionFiles), Blank(second.SessionSetupScript))
             || !first.SavedPrompts.SequenceEqual(second.SavedPrompts)
             || !first.DisabledPrompts.ToHashSet().SetEquals(second.DisabledPrompts);
 
@@ -350,9 +323,8 @@ internal sealed class SettingsViewModel : ViewModelBase
         }
 
         Raise(nameof(HasPending));
-        Raise(nameof(IsManaged));
-        Raise(nameof(HasGuests));
         Raise(nameof(IsTracked));
+        Raise(nameof(ShowsCommitName));
     }
 
     private void ShowPrompts()
@@ -378,11 +350,6 @@ internal sealed class SettingsViewModel : ViewModelBase
     // Without the list the model is still shown by the name it is chosen by.
     private async Task ListModels()
     {
-        if (connection.Guest is not null)
-        {
-            return;
-        }
-
         try
         {
             ModelCatalog? listed = await connection.ListModels(null, workspaceId, CancellationToken.None);
@@ -399,11 +366,6 @@ internal sealed class SettingsViewModel : ViewModelBase
 
     private async Task Load()
     {
-        if (connection.Guest is not null)
-        {
-            return;
-        }
-
         WorkspaceSettings? read = null;
         int before = edits;
 
@@ -442,11 +404,8 @@ internal sealed class SettingsViewModel : ViewModelBase
     private void RaiseValues()
     {
         Run.Show(new RunChoice { Model = pending.Model, Version = pending.ModelVersion, Effort = pending.Effort });
-        Raise(nameof(SelectedTracking));
-        Raise(nameof(IsManaged));
-        Raise(nameof(HasGuests));
-        Raise(nameof(SelectedAutoMerge));
         Raise(nameof(IsTracked));
+        Raise(nameof(ShowsCommitName));
         Raise(nameof(CommitName));
         Raise(nameof(CommitEmail));
         Raise(nameof(GlobalCommitName));
@@ -454,6 +413,7 @@ internal sealed class SettingsViewModel : ViewModelBase
         Raise(nameof(IsSandboxed));
         Raise(nameof(IsWebAllowed));
         Raise(nameof(IsImageGenerationAllowed));
+        Raise(nameof(IsImageEditingAllowed));
         Raise(nameof(Instructions));
         Raise(nameof(StatusMinutes));
         Raise(nameof(GlobalStatusMinutes));

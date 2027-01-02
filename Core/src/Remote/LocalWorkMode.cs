@@ -7,7 +7,7 @@ namespace Markwardt.AutoRemote;
 public enum LocalWorkMode
 {
     /// <summary>
-    /// Only one local AI session works at a time: other work waits in a queue.
+    /// One prompt of the local AI runs at a time and others wait in line, except while a tool of it waits for something else.
     /// </summary>
     Yield,
 

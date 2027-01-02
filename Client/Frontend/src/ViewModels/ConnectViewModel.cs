@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The dialog that adds a server or changes a saved one: asks for its name, host, port and access key.
+/// The connect screen: asks for the server's host, port and access key.
 /// </summary>
 internal sealed class ConnectViewModel : ViewModelBase
 {
@@ -9,47 +9,29 @@ internal sealed class ConnectViewModel : ViewModelBase
     /// Initializes a new instance of the <see cref="ConnectViewModel" /> class.
     /// </summary>
     /// <param name="factory">Opens the connection.</param>
-    /// <param name="initial">The saved server to change, or <see langword="null" /> to add a new one.</param>
+    /// <param name="initial">The settings to prefill, which the screen can be left for again, or <see langword="null" /> when there is no server yet.</param>
     /// <param name="version">The product name and version to show.</param>
     /// <param name="locals">Finds the servers on this machine, or <see langword="null" /> when this client does not offer to connect to one.</param>
     /// <param name="rescan">How often to look for servers on this machine again, or <see langword="null" /> for every three seconds.</param>
-    public ConnectViewModel(IServerConnection.IFactory factory, SavedServer? initial, string version, ILocalServers? locals = null, TimeSpan? rescan = null)
+    public ConnectViewModel(IServerConnection.IFactory factory, ConnectionSettings? initial, string version, ILocalServers? locals = null, TimeSpan? rescan = null)
     {
         this.factory = factory;
         this.locals = locals;
         this.rescan = rescan ?? TimeSpan.FromSeconds(3);
-        this.initial = initial;
+        CanCancel = initial is not null;
         Version = version;
-        name = initial?.Name ?? string.Empty;
-        host = initial?.Connection.Host ?? string.Empty;
-        port = initial?.Connection.Port.ToString() ?? "52679";
-        accessKey = initial?.Connection.AccessKey ?? string.Empty;
+        host = initial?.Host ?? string.Empty;
+        port = initial?.Port.ToString() ?? "52679";
+        accessKey = initial?.AccessKey ?? string.Empty;
         ConnectCommand = new AsyncCommand(_ => Connect());
         CancelCommand = new AsyncCommand(_ =>
         {
             Cancelled?.Invoke();
             return Task.CompletedTask;
         });
-        RemoveCommand = new AsyncCommand(_ =>
-        {
-            IsConfirmingRemove = true;
-            return Task.CompletedTask;
-        });
-        KeepCommand = new AsyncCommand(_ =>
-        {
-            IsConfirmingRemove = false;
-            return Task.CompletedTask;
-        });
-        ConfirmRemoveCommand = new AsyncCommand(_ =>
-        {
-            Removed?.Invoke();
-            return Task.CompletedTask;
-        });
     }
 
     private readonly IServerConnection.IFactory factory;
-
-    private readonly SavedServer? initial;
 
     private readonly ILocalServers? locals;
 
@@ -57,30 +39,21 @@ internal sealed class ConnectViewModel : ViewModelBase
 
     private readonly CancellationTokenSource stopping = new();
 
-    private string name;
-
     private string host;
 
     private string port;
 
     private string accessKey;
 
-    private bool isConfirmingRemove;
-
     /// <summary>
-    /// Raised with the open connection and the server it was opened for; a changed server keeps its identifier.
+    /// Raised with the open connection and the settings that produced it.
     /// </summary>
-    public event Action<IServerConnection, SavedServer>? Connected;
+    public event Action<IServerConnection, ConnectionSettings>? Connected;
 
     /// <summary>
-    /// Raised when the dialog is closed without connecting.
+    /// Raised when the screen is left without connecting.
     /// </summary>
     public event Action? Cancelled;
-
-    /// <summary>
-    /// Raised when removing the server was confirmed.
-    /// </summary>
-    public event Action? Removed;
 
     /// <summary>
     /// Gets the product name and version.
@@ -88,48 +61,9 @@ internal sealed class ConnectViewModel : ViewModelBase
     public string Version { get; }
 
     /// <summary>
-    /// Gets a value indicating whether a saved server is changed, which can also be removed, rather than a new one added.
+    /// Gets a value indicating whether the screen can be left without connecting, which takes a server to go back to.
     /// </summary>
-    public bool IsEditing => initial is not null;
-
-    /// <summary>
-    /// Gets the title of the dialog.
-    /// </summary>
-    public string Title => IsEditing ? "Edit Server" : "Add Server";
-
-    /// <summary>
-    /// Gets or sets the name the server is listed under; the host name when left empty.
-    /// </summary>
-    public string Name
-    {
-        get => name;
-        set => Set(ref name, value);
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the user was asked to confirm removing the server.
-    /// </summary>
-    public bool IsConfirmingRemove
-    {
-        get => isConfirmingRemove;
-        private set
-        {
-            if (Set(ref isConfirmingRemove, value))
-            {
-                Raise(nameof(CanRemove));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the button that starts removing the server shows.
-    /// </summary>
-    public bool CanRemove => IsEditing && !isConfirmingRemove;
-
-    /// <summary>
-    /// Gets the question that asks to confirm removing the server.
-    /// </summary>
-    public string RemoveQuestion => $"Remove {initial?.Name} from this client?";
+    public bool CanCancel { get; }
 
     /// <summary>
     /// Gets or sets the server host name or address.
@@ -164,24 +98,9 @@ internal sealed class ConnectViewModel : ViewModelBase
     public AsyncCommand ConnectCommand { get; }
 
     /// <summary>
-    /// Gets the command that closes the dialog without connecting.
+    /// Gets the command that leaves the screen without connecting.
     /// </summary>
     public AsyncCommand CancelCommand { get; }
-
-    /// <summary>
-    /// Gets the command that asks whether to remove the server.
-    /// </summary>
-    public AsyncCommand RemoveCommand { get; }
-
-    /// <summary>
-    /// Gets the command that keeps the server after all.
-    /// </summary>
-    public AsyncCommand KeepCommand { get; }
-
-    /// <summary>
-    /// Gets the command that removes the server.
-    /// </summary>
-    public AsyncCommand ConfirmRemoveCommand { get; }
 
     /// <summary>
     /// Gets the buttons that connect to a server on this machine, one for each that allows this account.
@@ -192,12 +111,6 @@ internal sealed class ConnectViewModel : ViewModelBase
     /// Gets a value indicating whether a server on this machine can be connected to with one button.
     /// </summary>
     public bool HasLocalServers => LocalServers.Count > 0;
-
-    /// <summary>
-    /// Shows a failure, such as a failed automatic reconnect, on this screen.
-    /// </summary>
-    /// <param name="message">The failure message.</param>
-    public void Fail(string message) => Error = message;
 
     /// <summary>
     /// Looks for servers on this machine now and then again every few seconds, so that one that starts later shows up, until <see cref="Stop" /> is called. Does nothing without a way to find them.
@@ -252,11 +165,9 @@ internal sealed class ConnectViewModel : ViewModelBase
 
         if (await Attempt(async () => connection = await factory.Connect(settings, CancellationToken.None)) && connection is not null)
         {
-            Connected?.Invoke(connection, Save(settings, "Local Server"));
+            Connected?.Invoke(connection, settings);
         }
     }
-
-    private SavedServer Save(ConnectionSettings settings, string fallbackName) => new() { Id = initial?.Id ?? Guid.NewGuid(), Name = string.IsNullOrWhiteSpace(name) ? fallbackName : name.Trim(), Connection = settings };
 
     private async Task Connect()
     {
@@ -283,7 +194,7 @@ internal sealed class ConnectViewModel : ViewModelBase
 
         if (await Attempt(async () => connection = await factory.Connect(settings, CancellationToken.None)) && connection is not null)
         {
-            Connected?.Invoke(connection, Save(settings, settings.Host));
+            Connected?.Invoke(connection, settings);
         }
     }
 }

@@ -38,3 +38,4 @@ global using Avalonia.Data.Converters;
 global using Avalonia.Threading;
 global using Avalonia.VisualTree;
 global using Avalonia.Controls.ApplicationLifetimes;
+global using Avalonia.Interactivity;

@@ -31,17 +31,17 @@ public sealed class ToolDescriberTests
     [InlineData("liveai", "ask_user", """{"question":"Which one?"}""", "Ask the user: Which one?")]
     [InlineData("liveai", "respond", """{"answer":"fine"}""", "Respond")]
     [InlineData("notes", "add_note", """{"title":"Plan","text":"x","done":false,"deep":{"a":1}}""", "notes/add_note (title=Plan, text=x, done=False)")]
-    [InlineData("liveai", "unknown_tool", "not json", "unknown_tool")]
+    [InlineData("liveai", "unknown_tool", "\"no object\"", "unknown_tool")]
     public void Call_DescribesTheWorkInAFewWords(string? server, string name, string input, string expected)
-        => Assert.Equal(expected, describer.Call(server, name, input));
+        => Assert.Equal(expected, describer.Call(server, name, JsonElement.Parse(input)));
 
     [Fact]
     public void Call_NeverCarriesWhatWasWrittenOrTheTextThatWasReplaced()
     {
         string content = string.Join('\n', Enumerable.Range(0, 500).Select(line => $"line {line} of a big file"));
 
-        string written = describer.Call("liveai", "write_file", $$"""{"path":"big.txt","content":{{JsonSerializer.Serialize(content)}}}""");
-        string edited = describer.Call("liveai", "edit_file", $$"""{"path":"big.txt","old_string":{{JsonSerializer.Serialize(content)}},"new_string":"x"}""");
+        string written = describer.Call("liveai", "write_file", JsonElement.Parse($$"""{"path":"big.txt","content":{{JsonSerializer.Serialize(content)}}}"""));
+        string edited = describer.Call("liveai", "edit_file", JsonElement.Parse($$"""{"path":"big.txt","old_string":{{JsonSerializer.Serialize(content)}},"new_string":"x"}"""));
 
         Assert.Equal("Write big.txt (500 lines)", written);
         Assert.Equal("Edit big.txt", edited);
@@ -50,7 +50,7 @@ public sealed class ToolDescriberTests
     [Fact]
     public void Call_ClipsLongPathsAndCommands()
     {
-        string line = describer.Call("liveai", "shell", $$"""{"command":"{{new string('x', 400)}}"}""");
+        string line = describer.Call("liveai", "shell", JsonElement.Parse($$"""{"command":"{{new string('x', 400)}}"}"""));
 
         Assert.True(line.Length < 140);
         Assert.EndsWith("...", line);

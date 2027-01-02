@@ -65,7 +65,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
     private string Use(FakePromptSession session, string tool, object arguments)
     {
         PromptTool found = Assert.Single(session.Transient.Tools, candidate => candidate.Name == tool);
-        return Task.Run(() => found.Handler(JsonSerializer.SerializeToElement(arguments), CancellationToken.None)).GetAwaiter().GetResult();
+        return Task.Run(() => found.Handler(new PromptToolCall { Arguments = JsonSerializer.SerializeToElement(arguments) }, CancellationToken.None)).GetAwaiter().GetResult().Text;
     }
 
     private string IntegrationId(string request) => Regex.Match(request, "integration ([0-9a-f]{12})").Groups[1].Value;
@@ -185,7 +185,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         string? instructions = null;
         server.Ai = (session, _) =>
         {
-            instructions = session.Configuration.Instructions;
+            instructions = session.Transient.ApplicationInstructions;
             return [new PromptMessageEvent { Text = "It holds **one**." }];
         };
 
@@ -243,12 +243,15 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         (WorkspaceInfo workspace, string folder) = await Project();
         using ManualResetEventSlim release = new();
         held.Add(release);
+        using ManualResetEventSlim asked = new();
         server.Ai = (_, _) =>
         {
+            asked.Set();
             release.Wait(TimeSpan.FromSeconds(20));
             return [new PromptMessageEvent { Text = "too late" }];
         };
         await Connection.Speculate(workspace.Id, SideSessionStart.Files, "slow question", CancellationToken.None);
+        await TestServer.Until(() => Task.FromResult(asked.IsSet));
         await TestServer.Until(async () => (await Sessions()) is [{ Side.State: SideSessionState.Ready }]);
         server.Ai = Work;
 
@@ -324,7 +327,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         Assert.DoesNotContain("remember apples", chat);
         Assert.DoesNotContain("write side.txt", await Chat(workspace.Id));
         FakePromptSession working = server.Prompter.Sessions.Last(session => session.WorkspacePath == side.Folder);
-        Assert.Contains(side.Folder, working.Configuration.Instructions);
+        Assert.Contains(side.Folder, working.Transient.ApplicationInstructions);
         // Whether its work is done is told by how it ends, so it takes no tool to say so; every AI can say that it cannot finish.
         Assert.Equal(["finish_integration", "report_unfinished"], working.Transient.Tools.Select(tool => tool.Name).Where(name => name is "finish_integration" or "report_unfinished" or "mark_task_complete").Order(StringComparer.Ordinal));
     }
@@ -768,7 +771,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
             started.Set();
             release.Wait(TimeSpan.FromSeconds(10));
-            return how == "failed" ? throw new PromptSessionException("The model broke down.") : [new PromptMessageEvent { Text = how }];
+            return how == "failed" ? throw new PromptException(PromptFailureKind.Unknown, "The model broke down.") : [new PromptMessageEvent { Text = how }];
         };
 
         await Connection.Prompt(side.Id, "go on", CancellationToken.None);
@@ -795,7 +798,7 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
         if (how == "failed")
         {
             await Connection.StopWorkspace(side.Id, CancellationToken.None);
-            await Connection.ResumeAutomation(side.Id, CancellationToken.None);
+            await Connection.ResumeAutomation(side.Id, null, CancellationToken.None);
         }
 
         // Given more work that ends well, it is brought in.
@@ -1012,5 +1015,165 @@ public sealed class SideSessionEndToEndTests : IAsyncLifetime
 
         Assert.Empty(await Sessions());
         await NothingIsLeft(folder, side);
+    }
+
+    private void Rewrite(string name, Action<JsonObject> change)
+    {
+        string path = Path.Combine(server.Data, name);
+        JsonObject content = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        change(content);
+        File.WriteAllText(path, content.ToJsonString());
+    }
+
+    // As an earlier release left a managed workspace whose side sessions are changes.
+    private void MakeManaged(JsonObject content, bool isComplete, bool isMerging, bool isClosed)
+    {
+        content["version"] = 5;
+
+        foreach (JsonObject workspace in content["workspaces"]!.AsArray().Select(node => node!.AsObject()))
+        {
+            workspace.Remove("isTracked");
+            workspace["tracking"] = "Managed";
+
+            if (workspace["side"] is not JsonObject side)
+            {
+                workspace["autoMerge"] = "Off";
+                workspace["cycles"] = new JsonArray();
+                continue;
+            }
+
+            side["title"] = "Add a login page";
+            side["isComplete"] = isComplete;
+            side["isMerging"] = isMerging;
+            side["isClosed"] = isClosed;
+            side["autoComplete"] = true;
+            side["autoMerge"] = true;
+            side["error"] = isMerging ? "It could not be merged." : null;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, false, true)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, false, true, false)]
+    public async Task AChangeOfAnEarlierReleaseIsASideSessionThatIsUsedBroughtInAndDeletedLikeAnyOther(bool isComplete, bool isMerging, bool isClosed, bool bringIn)
+    {
+        (WorkspaceInfo workspace, string folder) = await Project();
+        WorkspaceInfo change = await Side(workspace.Id, "change-0123abc", SideSessionStart.Commit);
+        await Say(change.Id, "write one.txt before");
+        // A change had commits of its own on its branch, and its rebase could be cut off with no branch checked out.
+        await Git(change.Folder, "commit", "--allow-empty", "-m", "Add a login page");
+        await Git(change.Folder, "add", "-A");
+        await Git(change.Folder, "commit", "-m", "More of it");
+
+        if (isMerging)
+        {
+            await Git(change.Folder, "checkout", "--detach");
+        }
+
+        await server.Restart(() => Rewrite("workspaces.json", content => MakeManaged(content, isComplete, isMerging, isClosed)));
+
+        WorkspaceInfo side = Assert.Single(await Sessions());
+        Assert.Equal((change.Id, change.Folder, "Add a login page", SideSessionState.Ready, null), (side.Id, side.Folder, side.Side!.Name, side.Side.State, side.Side.Error));
+        Assert.True((await Connection.ListWorkspaces(CancellationToken.None)).Workspaces.Single().IsTracked);
+        Assert.Contains("did: write", await Chat(side.Id));
+        await Say(side.Id, "write two.txt after");
+        Assert.Equal(["one.txt", "two.txt"], (await Connection.GetSessionChanges(side.Id, CancellationToken.None)).Select(item => item.Path).Order(StringComparer.Ordinal));
+
+        if (bringIn)
+        {
+            integrate = CopyAndFinish;
+            await Connection.IntegrateSideSession(side.Id, CancellationToken.None);
+            await Gone(side);
+            await Idle(workspace.Id);
+            Assert.Equal(("before\n", "after\n"), (await File.ReadAllTextAsync(Path.Combine(folder, "one.txt")), await File.ReadAllTextAsync(Path.Combine(folder, "two.txt"))));
+        }
+        else
+        {
+            await Connection.DeleteSideSession(side.Id, CancellationToken.None);
+            Assert.Empty(await Sessions());
+            Assert.False(File.Exists(Path.Combine(folder, "one.txt")));
+        }
+
+        await NothingIsLeft(folder, side);
+    }
+
+    // Earlier releases kept who asked for each piece of work, as a name or as a person, with everything they kept about it.
+    private void AddSenders(JsonNode? node)
+    {
+        if (node is JsonArray list)
+        {
+            foreach (JsonNode? item in list)
+            {
+                AddSenders(item);
+            }
+        }
+        else if (node is JsonObject content)
+        {
+            foreach ((_, JsonNode? value) in content.ToList())
+            {
+                AddSenders(value);
+            }
+
+            if (content.ContainsKey("text") || content.ContainsKey("title"))
+            {
+                content["sender"] = content.ContainsKey("time") ? new JsonObject { ["name"] = "Ada", ["email"] = "ada@example.com", ["account"] = Guid.NewGuid().ToString() } : "Ada";
+                content["senders"] = new JsonArray(new JsonObject { ["guest"] = new JsonObject { ["name"] = "Ada", ["email"] = "ada@example.com" } });
+            }
+        }
+    }
+
+    [Fact]
+    public async Task WhatAnEarlierReleaseKeptWithWhoAskedForItIsReadWithoutThat()
+    {
+        (WorkspaceInfo workspace, _) = await Project();
+        bool failing = true;
+        server.Ai = (session, prompt) => failing ? [new PromptFailureEvent { Failure = new PromptFailure { Kind = PromptFailureKind.Unknown, Message = "boom" } }] : Work(session, prompt);
+        await Connection.QueueInput(workspace.Id, new() { Text = "broken" }, null, CancellationToken.None);
+        await TestServer.Until(async () => (await Connection.GetAgenda(workspace.Id, CancellationToken.None)).IsStopped);
+        await Connection.QueueInput(workspace.Id, new() { Text = "waiting" }, null, CancellationToken.None);
+        int found = 0;
+
+        await server.Restart(() =>
+        {
+            foreach (string file in Directory.EnumerateFiles(server.Data, "*.json", SearchOption.AllDirectories).Where(file => Path.GetFileName(Path.GetDirectoryName(file)) is "activity" or "inputs" || Path.GetFileName(file) == "automation.json"))
+            {
+                JsonNode content = JsonNode.Parse(File.ReadAllText(file))!;
+                AddSenders(content);
+                string text = content.ToJsonString();
+                Assert.Contains("\"sender\"", text);
+                File.WriteAllText(file, text);
+                found++;
+            }
+        });
+        failing = false;
+
+        Assert.Equal(3, found);
+        Assert.Equal("waiting", Assert.Single(await Connection.GetSavedInputs(workspace.Id, CancellationToken.None)).Text);
+        Assert.Contains(await Activity(workspace.Id), entry => entry.Title == "broken");
+        Assert.True((await Connection.GetAgenda(workspace.Id, CancellationToken.None)).IsStopped);
+        await Connection.ResumeAutomation(workspace.Id, null, CancellationToken.None);
+        await TestServer.Until(async () => AiGot("broken").Length == 2 && AiGot("waiting").Length == 1 && await Connection.GetWorkspaceState(workspace.Id, CancellationToken.None) == WorkspaceState.Ready);
+    }
+
+    [Fact]
+    public async Task CommitsAreMadeByTheOneTheWorkspaceNamesOrElseTheServerSettings()
+    {
+        (WorkspaceInfo workspace, string folder) = await Project();
+        await Connection.SetAiEnvironment(await Connection.GetAiEnvironment(CancellationToken.None) with { CommitName = "Global", CommitEmail = "global@example.com" }, CancellationToken.None);
+        string people = "--format=%an <%ae>, %cn <%ce>%(trailers)";
+
+        await Connection.GitCommit(workspace.Id, "by hand", CancellationToken.None);
+
+        Assert.Equal("Global <global@example.com>, Global <global@example.com>", await Git(folder, "log", "-1", people));
+
+        await Connection.SetWorkspaceSettings(workspace.Id, await Connection.GetWorkspaceSettings(workspace.Id, CancellationToken.None) with { CommitName = "Boss", CommitEmail = "boss@example.com" }, CancellationToken.None);
+        await Connection.QueueInput(workspace.Id, new() { Text = "write auto.txt committed by itself" }, null, CancellationToken.None);
+        await TestServer.Until(async () => await Git(folder, "log", "-1", "--format=%s") != "by hand");
+        await Idle(workspace.Id);
+
+        Assert.Equal("Boss <boss@example.com>, Boss <boss@example.com>", await Git(folder, "log", "-1", people));
+        Assert.Contains("auto.txt", await Git(folder, "show", "--name-only", "--format=", "HEAD"));
     }
 }

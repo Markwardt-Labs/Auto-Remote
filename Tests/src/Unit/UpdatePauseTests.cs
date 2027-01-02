@@ -8,8 +8,6 @@ public sealed class UpdatePauseTests : IDisposable
 
     private readonly Mock<IPromptService> prompts = new();
 
-    private readonly Mock<IWorkQueue> queue = new();
-
     private readonly Mock<IWindowGuard> guard = new();
 
     private readonly Mock<IFollowUps> followUps = new();
@@ -62,7 +60,7 @@ public sealed class UpdatePauseTests : IDisposable
 
     private async Task<UpdatePause> Open(TimeSpan? patience = null)
     {
-        UpdatePause pause = new(workspaces.Object, prompts.Object, queue.Object, activity, guard.Object, () => followUps.Object, events, Mock.Of<ILog>()) { CheckEvery = TimeSpan.FromMilliseconds(10), Patience = patience ?? TimeSpan.FromSeconds(20) };
+        UpdatePause pause = new(workspaces.Object, prompts.Object, activity, guard.Object, () => followUps.Object, events, Mock.Of<ILog>()) { CheckEvery = TimeSpan.FromMilliseconds(10), Patience = patience ?? TimeSpan.FromSeconds(20) };
         await pause.Open(temp.Path, stopping.Token);
         return pause;
     }
@@ -125,7 +123,6 @@ public sealed class UpdatePauseTests : IDisposable
         Assert.True(pause.IsSuspended(side.Id));
         Assert.False(pause.IsSuspended(idle.Id));
         Assert.All(Sent(), message => Assert.Equal("pause current work", message.Text));
-        queue.Verify(x => x.Suspend(), Times.Once);
         Ends(working.Id);
         await Task.Delay(60);
         Assert.False(pausing.IsCompleted);
@@ -221,27 +218,28 @@ public sealed class UpdatePauseTests : IDisposable
     }
 
     [Fact]
-    public async Task WorkOfTheLocalAiTakesItsTurnInTheQueueToResume()
+    public async Task WorkThatWaitsForTheLocalAi_IsToldToPauseAndWaitedForAndResumedWithTheModelItHad()
     {
         WorkspaceInfo local = Workspace(AiService.Local);
         Works(local.Id);
+        prompts.Setup(x => x.Waiting(local.Id)).Returns(new QueueStatus { Position = 1 });
         UpdatePause pause = await Open();
+
         Task pausing = pause.Pause();
         await Until(() => Sent().Count == 1);
+        await Task.Delay(60);
+
+        Assert.False(pausing.IsCompleted);
+        prompts.Verify(x => x.KeepRun(local.Id, "pause current work"), Times.Once);
+
         Ends(local.Id);
         await pausing;
-        queue.Setup(x => x.SubmitWhenFree(local.Id, "resume unfinished work", WorkSource.Direct, It.IsAny<Action>(), It.IsAny<CancellationToken>())).ReturnsAsync(() =>
-        {
-            Works(local.Id);
-            return new WorkTicket(false, Task.FromResult(true));
-        });
-
         UpdatePause restarted = await Open();
         restarted.Resume();
-
         await Until(() => !restarted.IsSuspended(local.Id));
-        queue.Verify(x => x.SubmitWhenFree(local.Id, "resume unfinished work", WorkSource.Direct, It.IsAny<Action>(), It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Single(Sent());
+
+        Assert.Equal((local.Id, "resume unfinished work"), Sent()[^1]);
+        prompts.Verify(x => x.KeepRun(local.Id, "resume unfinished work"), Times.Once);
     }
 
     [Fact]
@@ -273,7 +271,6 @@ public sealed class UpdatePauseTests : IDisposable
         await Assert.ThrowsAsync<IOException>(pause.Pause);
 
         Assert.False(pause.IsHolding);
-        queue.Verify(x => x.Resume(), Times.Once);
         await Until(() => Sent().Any(message => message.Text == "resume unfinished work"));
     }
 }

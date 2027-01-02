@@ -57,7 +57,7 @@ public enum ActivitySource
     Stop,
 
     /// <summary>
-    /// No AI work: someone did something to a side session, a change or the workspace's machine.
+    /// No AI work: something was done to a side session or the workspace's machine.
     /// </summary>
     Action
 }

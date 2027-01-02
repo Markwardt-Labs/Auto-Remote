@@ -311,21 +311,39 @@ public sealed class SettingsViewModelTests
     public async Task Apply_TakesBackARefusedTrackingAndSaysWhyBesideItWhileTheOtherEditsStay()
     {
         Session(Current);
-        connection.Setup(x => x.SetWorkspaceSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("Merge the pending changes first."));
+        connection.Setup(x => x.SetWorkspaceSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("Bring in the sessions first."));
         SettingsViewModel settings = Settings();
         await Until(() => settings.HasDetails);
-        settings.SelectedTracking = settings.Trackings.Single(choice => choice.Value == TrackingMode.None);
+        settings.IsTracked = false;
         settings.Instructions = "keep me";
 
         bool applied = await settings.Apply();
 
         Assert.False(applied);
-        Assert.Equal((TrackingMode.Full, "Merge the pending changes first.", (string?)null), (settings.SelectedTracking.Value, settings.TrackingError, settings.Error));
+        Assert.Equal((true, "Bring in the sessions first.", (string?)null), (settings.IsTracked, settings.TrackingError, settings.Error));
         Assert.Equal(("keep me", true), (settings.Instructions, settings.HasPending));
 
-        settings.SelectedTracking = settings.Trackings.Single(choice => choice.Value == TrackingMode.Managed);
+        settings.IsTracked = false;
 
         Assert.False(settings.HasTrackingError);
+    }
+
+    [Fact]
+    public async Task TheTrackingSwitch_IsSentAndOnlyShowsTheCommitNameOfATrackedWorkspaceItself()
+    {
+        Session(Current);
+        List<WorkspaceSettings> sent = [];
+        connection.Setup(x => x.SetWorkspaceSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).Callback((Guid _, WorkspaceSettings given, CancellationToken _) => sent.Add(given)).ReturnsAsync((Guid _, WorkspaceSettings given, CancellationToken _) => given);
+        SettingsViewModel settings = Settings();
+        await Until(() => settings.HasDetails);
+        Assert.Equal((true, true), (settings.IsTracked, settings.ShowsCommitName));
+
+        settings.IsTracked = false;
+
+        Assert.Equal((true, false), (settings.HasPending, settings.ShowsCommitName));
+        Assert.True(await settings.Apply());
+        Assert.False(Assert.Single(sent).IsTracked);
+        Assert.False(new SettingsViewModel(connection.Object, workspace with { Side = new SideSession { ParentId = Guid.NewGuid(), Name = "side" } }).ShowsCommitName);
     }
 
     [Fact]

@@ -18,32 +18,15 @@ public sealed class ConfigLoaderTests : IDisposable
     }
 
     [Theory]
-    [InlineData("", null)]
-    [InlineData("remote.example.com", "remote.example.com:8123")]
-    [InlineData("remote.example.com:443", "remote.example.com:443")]
-    [InlineData(" https://remote.example.com/ ", "remote.example.com:443")]
-    [InlineData("https://remote.example.com:9000", "remote.example.com:9000")]
-    [InlineData("[2001:db8::1]:9000", "[2001:db8::1]:9000")]
-    public async Task Load_ReadsThePublicAddressAsAHostAndPort(string written, string? expected)
+    [InlineData("remote.example.com")]
+    [InlineData("not an address")]
+    public async Task Load_PassesOverTheSettingsOfEarlierReleases(string publicAddress)
     {
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { port = 8123, key = "abc", publicAddress = written }));
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { port = 8123, key = "abc", publicAddress, guestKeysWithoutIsolation = true, historyDays = 7 }));
 
         ServerConfig config = await new ConfigLoader().Load(path, CancellationToken.None);
 
-        Assert.Equal(expected, config.PublicAddress);
-    }
-
-    [Theory]
-    [InlineData("remote.example.com/path")]
-    [InlineData("user@remote.example.com")]
-    [InlineData("remote.example.com:0")]
-    [InlineData("two words")]
-    [InlineData("http://remote.example.com")]
-    public async Task Load_RejectsAPublicAddressThatIsNotAHost(string written)
-    {
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { key = "abc", publicAddress = written }));
-
-        await Assert.ThrowsAsync<InvalidDataException>(() => new ConfigLoader().Load(path, CancellationToken.None));
+        Assert.Equal((8123, "abc", 7), (config.Port, config.Key, config.HistoryDays));
     }
 
     [Fact]

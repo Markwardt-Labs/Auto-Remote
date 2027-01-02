@@ -151,7 +151,7 @@ internal sealed class WorkspaceStore : IWorkspaceStore
     {
         this.maxMessages = maxMessages;
         this.maxBytes = maxBytes;
-        file = new StoredFile([UpgradeToTwo, UpgradeToThree, UpgradeToFour, UpgradeToFive]);
+        file = new StoredFile([UpgradeToTwo, UpgradeToThree, UpgradeToFour, UpgradeToFive, UpgradeToSix]);
     }
 
     private readonly JsonSerializerOptions options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
@@ -666,6 +666,68 @@ internal sealed class WorkspaceStore : IWorkspaceStore
             }
         }
     }
+
+    // Tracking became on or off, and the changes of the tracker became ordinary side sessions.
+    private void UpgradeToSix(JsonObject content)
+    {
+        List<JsonObject> workspaces = [.. (content["workspaces"] as JsonArray ?? []).OfType<JsonObject>()];
+
+        foreach (JsonObject workspace in workspaces)
+        {
+            workspace["isTracked"] = Text(workspace["tracking"]) != "None";
+
+            foreach (string name in new[] { "tracking", "autoMerge", "credit", "cycles" })
+            {
+                workspace.Remove(name);
+            }
+
+            if (workspace["side"] is JsonObject side)
+            {
+                if (Text(side["title"]) is { } title)
+                {
+                    side["name"] = ChangeName(title, side, [.. workspaces.Select(other => other["side"]).OfType<JsonObject>().Where(other => other != side && Text(other["parentId"]) == Text(side["parentId"])).Select(other => Text(other["name"]) ?? string.Empty)]);
+
+                    // Without a task that was never sent, the error was about merging.
+                    if (side["unsentTask"] is null)
+                    {
+                        side.Remove("error");
+                    }
+                }
+
+                foreach (string name in new[] { "title", "isComplete", "isMerging", "isClosed", "autoComplete", "autoCompleteByOwner", "completionDue", "autoMerge", "cycleId", "mergeTarget" })
+                {
+                    side.Remove(name);
+                }
+
+                (side["integration"] as JsonObject)?.Remove("senders");
+            }
+        }
+    }
+
+    private string ChangeName(string title, JsonObject side, IReadOnlyList<string> taken)
+    {
+        int limit = 60;
+        string name = Fit(string.Concat(title.Select(character => char.IsControl(character) ? ' ' : character)).Trim(), limit);
+
+        if (name.Length == 0 || name.Equals("main", StringComparison.OrdinalIgnoreCase))
+        {
+            return Text(side["name"]) ?? string.Empty;
+        }
+
+        string free = name;
+
+        for (int number = 2; taken.Contains(free, StringComparer.OrdinalIgnoreCase); number++)
+        {
+            string suffix = $" ({number})";
+            free = Fit(name, limit - suffix.Length) + suffix;
+        }
+
+        return free;
+    }
+
+    private string Fit(string text, int length) => text.Length <= length ? text : text[..(char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)].TrimEnd();
+
+    private string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
     private sealed class Parsed(List<ChatMessage> messages)
     {

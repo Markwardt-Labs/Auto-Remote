@@ -89,26 +89,6 @@ internal interface IGitService
     Task<bool> Commit(string folder, string message, CancellationToken cancellation);
 
     /// <summary>
-    /// Commits everything in the folder with a message, also when nothing changed: the commit is then empty. Nothing is pushed.
-    /// </summary>
-    /// <param name="folder">The repository folder.</param>
-    /// <param name="message">The commit message.</param>
-    /// <param name="cancellation">Cancels the call.</param>
-    /// <returns>A task that completes once the commit is made.</returns>
-    /// <exception cref="RequestException">The folder is not a repository, or git refused.</exception>
-    Task CommitAlways(string folder, string message, CancellationToken cancellation);
-
-    /// <summary>
-    /// Reads the history of the checked out branch alone, one commit after the other along its first parents, so that every commit is one change of the line and there are no other branches, tags or remotes to draw.
-    /// </summary>
-    /// <param name="folder">The repository folder.</param>
-    /// <param name="skip">How many commits to skip.</param>
-    /// <param name="limit">How many commits to return.</param>
-    /// <param name="cancellation">Cancels the call.</param>
-    /// <returns>The commits, newest first, each with at most its first parent.</returns>
-    Task<GitHistory> MainLine(string folder, int skip, int limit, CancellationToken cancellation);
-
-    /// <summary>
     /// Discards every change that is not committed, new files included.
     /// </summary>
     /// <param name="folder">The workspace folder.</param>
@@ -339,50 +319,6 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
         }
 
         return new GitHistory { Commits = [.. commits.Take(limit)], HasMore = commits.Count > limit };
-    }
-
-    /// <inheritdoc />
-    public async Task<GitHistory> MainLine(string folder, int skip, int limit, CancellationToken cancellation)
-    {
-        await RequireRepo(folder, cancellation);
-
-        if (!await HasCommits(folder, cancellation))
-        {
-            return new GitHistory { Commits = [] };
-        }
-
-        GitOutput result = Check(await Run(folder, ["log", "--first-parent", "HEAD", $"--skip={Math.Max(skip, 0)}", $"-n{limit + 1}", "--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%ae%x1f%cn%x1f%ce%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e"], cancellation));
-        List<GitCommit> commits = [];
-
-        foreach (string record in result.Output.Split('\u001e', StringSplitOptions.RemoveEmptyEntries))
-        {
-            string[] fields = record.Trim('\n', '\r').Split('\u001f');
-
-            if (fields.Length < 4)
-            {
-                continue;
-            }
-
-            commits.Add(WithPeople(new GitCommit
-            {
-                Hash = fields[0],
-                Author = fields[1],
-                Date = DateTimeOffset.Parse(fields[2], CultureInfo.InvariantCulture),
-                Refs = [],
-                Subject = fields[3],
-                Parents = fields.Length > 4 ? [.. fields[4].Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(1)] : [],
-            }, fields, 5));
-        }
-
-        return new GitHistory { Commits = [.. commits.Take(limit)], HasMore = commits.Count > limit };
-    }
-
-    /// <inheritdoc />
-    public async Task CommitAlways(string folder, string message, CancellationToken cancellation)
-    {
-        await RequireRepo(folder, cancellation);
-        Check(await Run(folder, ["add", "-A"], cancellation));
-        Check(await Run(folder, ["commit", "--allow-empty", "-m", message], cancellation));
     }
 
     /// <inheritdoc />
@@ -946,8 +882,8 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
 
     private string Message(GitOutput result) => (result.Error.Trim().Length > 0 ? result.Error : result.Output).Trim() is { Length: > 0 } text ? text : "Git failed.";
 
-    // The server names its own commits, so it does not take the names meant for the AI's (AgentCommits), which it may have inherited.
-    private void LeaveOutAgentCredit(ProcessStartInfo start)
+    // The server names its own commits, so it does not take the name meant for the AI's (AgentCommits), which it may have inherited.
+    private void LeaveOutAgentCommits(ProcessStartInfo start)
     {
         if (int.TryParse(start.Environment.TryGetValue("GIT_CONFIG_COUNT", out string? given) ? given : null, out int count) && count > 0 && start.Environment.TryGetValue($"GIT_CONFIG_VALUE_{count - 1}", out string? last) && last?.EndsWith("credit.gitconfig", StringComparison.Ordinal) == true)
         {
@@ -978,6 +914,11 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
     /// <inheritdoc />
     public async Task<GitOutput> Run(string folder, IReadOnlyList<string> arguments, IReadOnlyDictionary<string, string> environment, CancellationToken cancellation, TimeSpan? limit = null)
     {
+        if (isolation is not null)
+        {
+            await isolation.Use(folder, cancellation);
+        }
+
         ProcessStartInfo start = new("git")
         {
             WorkingDirectory = folder,
@@ -997,19 +938,14 @@ internal sealed class GitService(IIsolation? isolation = null, ICommitScope? sco
             start.ArgumentList.Add(argument);
         }
 
-        LeaveOutAgentCredit(start);
-        CommitSignature? signature = scope?.For(folder);
+        LeaveOutAgentCommits(start);
 
-        if (signature?.Author is { } author)
+        if (scope?.For(folder) is { } person)
         {
-            start.Environment["GIT_AUTHOR_NAME"] = author.Name;
-            start.Environment["GIT_AUTHOR_EMAIL"] = author.Email;
-        }
-
-        if (signature?.Committer is { } committer)
-        {
-            start.Environment["GIT_COMMITTER_NAME"] = committer.Name;
-            start.Environment["GIT_COMMITTER_EMAIL"] = committer.Email;
+            start.Environment["GIT_AUTHOR_NAME"] = person.Name;
+            start.Environment["GIT_AUTHOR_EMAIL"] = person.Email;
+            start.Environment["GIT_COMMITTER_NAME"] = person.Name;
+            start.Environment["GIT_COMMITTER_EMAIL"] = person.Email;
         }
 
         foreach ((string name, string value) in environment)

@@ -36,6 +36,10 @@ public sealed class RunChoiceTests
     }
 
     [Fact]
+    public void For_NamesTheStoredEffortOfAnEarlierReleaseAsTheProvidersDo()
+        => Assert.Equal(new RunChoice { Model = "sonnet", Effort = "high" }, new RunChoice { Capability = "Balanced", Effort = "High" }.For(AiService.ClaudeCode));
+
+    [Fact]
     public void Lines_CarryWhatIsChosenAndReadBackAsTheSame()
     {
         RunChoice chosen = new() { Model = "opus", Version = "5.5", Effort = "xhigh" };

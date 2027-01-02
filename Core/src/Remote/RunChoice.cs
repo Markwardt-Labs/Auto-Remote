@@ -130,9 +130,9 @@ public sealed record RunChoice
         : Effort is { } effort && !effortLevel.IsMatch(effort) ? "The effort level is not valid." : null;
 
     /// <summary>
-    /// Turns the capability of an earlier release into the model it stood for on a provider. A local server's models stood for no capability by themselves, so there it is left to the workspace's settings.
+    /// Turns the capability and effort of an earlier release into the model and the level they stood for on a provider. A local server's models stood for no capability by themselves, so there it is left to the workspace's settings.
     /// </summary>
     /// <param name="service">The provider the choice is run on.</param>
     /// <returns>The choice with a model in place of a capability.</returns>
-    public RunChoice For(AiService service) => Capability is null ? this : this with { Capability = null, Model = Model ?? service.ModelOf(Capability) };
+    public RunChoice For(AiService service) => Capability is null ? this : this with { Capability = null, Model = Model ?? service.ModelOf(Capability), Effort = Effort?.ToLowerInvariant() };
 }

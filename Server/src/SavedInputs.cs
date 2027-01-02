@@ -107,16 +107,6 @@ internal interface ISavedInputs
     Task PlaceLoop(Guid id, Func<SavedInput?> next, CancellationToken cancellation);
 
     /// <summary>
-    /// Saves a prompt that will not run, whatever its length, since waiting prompts joined together can be longer than a saved input a client may send.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="text">The prompt.</param>
-    /// <param name="cancellation">Cancels the save.</param>
-    /// <returns>The saved inputs now.</returns>
-    /// <exception cref="RequestException">No such workspace exists, or the text is empty.</exception>
-    Task<IReadOnlyList<SavedInput>> Keep(Guid id, string text, CancellationToken cancellation);
-
-    /// <summary>
     /// Adds an entry that is a recording being turned into text, and returns at once; the conversion goes on in the background and every client is told as the entry changes. When the text is ready the entry becomes a saved input like any other, and when it fails it stays with the reason until it is discarded.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -138,7 +128,7 @@ internal interface ISavedInputs
 }
 
 /// <inheritdoc />
-internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager workspaces, IEventHub events, ISpeechService speech, ISenderScope? senders = null) : ISavedInputs
+internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager workspaces, IEventHub events, ISpeechService speech) : ISavedInputs
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> gates = new();
 
@@ -246,31 +236,6 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
 
     /// <inheritdoc />
     public Task<IReadOnlyList<SavedInput>> Save(Guid id, InputOptions input, Guid? replaced, CancellationToken cancellation) => Put(id, input, replaced, false, cancellation);
-
-    /// <inheritdoc />
-    public async Task<IReadOnlyList<SavedInput>> Keep(Guid id, string text, CancellationToken cancellation)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            throw new RequestException("There is nothing to save.");
-        }
-
-        await workspaces.Get(id, cancellation);
-        SemaphoreSlim gate = Gate(id);
-        await gate.WaitAsync(cancellation);
-
-        try
-        {
-            SavedInput added = new() { Id = Guid.NewGuid(), Text = text, Time = DateTimeOffset.UtcNow };
-            IReadOnlyList<SavedInput> saved = Trim(Newest([.. await Load(id, cancellation), added]), added.Id);
-            await store.SaveInputs(id, saved, cancellation);
-            return Publish(id, Current(id, Track(id, saved)));
-        }
-        finally
-        {
-            gate.Release();
-        }
-    }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<SavedInput>> Move(Guid id, Guid inputId, int offset, CancellationToken cancellation)
@@ -398,9 +363,7 @@ internal sealed class SavedInputs(IWorkspaceStore store, IWorkspaceManager works
                 Parts = parts,
                 Repeat = input.Repeat is { } repeat ? repeat with { Prompt = input.Text, Parts = parts, AutoCommit = input.AutoCommit, CommitAtEnd = input.AutoCommit && repeat.CommitAtEnd } : null,
                 IsQueued = isQueued,
-                IsLoop = false,
-                // Whoever queues it is who it is sent for, which rewording one that is queued already does not change.
-                Sender = old?.IsQueued == true ? old.Sender : isQueued ? senders?.Current.FirstOrDefault()?.Guest : null
+                IsLoop = false
             };
 
             if (old is null)

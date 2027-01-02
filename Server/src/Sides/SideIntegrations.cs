@@ -82,7 +82,7 @@ internal interface ISideIntegrations
 }
 
 /// <inheritdoc />
-internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null, IFailureKinds? failures = null, ICommitCredits? credits = null, ISenderScope? senders = null) : ISideIntegrations
+internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessions sessions, ISideSessionRepository repository, IPromptService prompts, IWorkspaceActivity activity, IWorkspaceLoops loops, IScriptRunner scripts, IWindowGuard guard, IWorkspaceSnapshots snapshots, IEventHub events, ILog log, TimeSpan? interval = null, TimeSpan? retryDelay = null, Func<IFollowUps?>? following = null, IActivityLog? journal = null) : ISideIntegrations
 {
     private readonly TimeSpan every = interval ?? TimeSpan.FromSeconds(5);
 
@@ -103,8 +103,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
     private readonly int listedChanges = 200;
 
     private readonly int deliveryLimit = 2;
-
-    private readonly IFailureKinds kinds = failures ?? new FailureKinds();
 
     private readonly string restarted = "The server restarted while you were bringing this in. Check what is already here before you change anything, so nothing is brought in twice.";
 
@@ -133,8 +131,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             }
 
             Share(side, integration);
-            // The queue restores the work of the user, which a request may have been put together with.
-            await queue.Withdraw(side.ParentId, request);
 
             if (integration.InWork)
             {
@@ -172,7 +168,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
                 throw new RequestException(reason);
             }
 
-            await workspaces.UpdateSide(id, current => current with { State = SideSessionState.Integrating, Integration = new StoredIntegration { Id = integrationId, Senders = senders?.Current ?? [] }, MarkedComplete = false, Error = null, UnsentTask = null });
+            await workspaces.UpdateSide(id, current => current with { State = SideSessionState.Integrating, Integration = new StoredIntegration { Id = integrationId }, MarkedComplete = false, Error = null, UnsentTask = null });
 
             // A prompt takes the workspace before it looks at the state, so one of the two sees the other.
             if (Busy(id) is { } started)
@@ -314,11 +310,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             return "A loop runs in the side session. Cancel it first.";
         }
 
-        if (queue.Get(id) is not null)
-        {
-            return "Work of the side session waits for the local AI. Cancel it or let it run first.";
-        }
-
         if (guard.IsPaused(id))
         {
             return "The side session is paused at the usage limit and resumes by itself. Let it, or cancel the automatic resume, first.";
@@ -352,7 +343,6 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
         if (integration.Request is { } request)
         {
             prompts.Withdraw(side.ParentId, request);
-            await queue.Withdraw(side.ParentId, request);
         }
 
         try
@@ -444,10 +434,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
     {
         try
         {
-            await using (await queue.Reserve(id, cancellation))
-            {
-                return await prompts.Ask(id, handoffQuestion, cancellation);
-            }
+            return await prompts.Ask(id, handoffQuestion, cancellation);
         }
         catch (RequestException exception)
         {
@@ -570,9 +557,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
         string request = sessionsToBring.Count == 1
             ? sessionsToBring[0].Integration.Request!
             : $"Bring these {sessionsToBring.Count} side sessions into this workspace. Decide how to combine them, together or one after another, and confirm each one you finished.\n\n{string.Join("\n\n---\n\n", sessionsToBring.Select(entry => entry.Integration.Request))}";
-        IReadOnlyList<Contributor> askedBy = [.. sessionsToBring.SelectMany(entry => entry.Integration.Senders).Distinct()];
-        using IDisposable? from = senders?.As(askedBy);
-        WorkStep step = new() { Id = sessionsToBring[0].Integration.StepId, Source = ActivitySource.BringIn, Sender = askedBy.Label, Text = request, Commit = commit, Preface = sessionsToBring.Any(entry => entry.Integration.Interrupted) ? restarted : null };
+        WorkStep step = new() { Id = sessionsToBring[0].Integration.StepId, Source = ActivitySource.BringIn, Text = request, Commit = commit, Preface = sessionsToBring.Any(entry => entry.Integration.Interrupted) ? restarted : null };
 
         try
         {
@@ -588,39 +573,9 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
                 return;
             }
 
-            WorkspaceInfo main = await workspaces.Get(mainId, stopping);
-
-            foreach ((Guid brought, string _, StoredIntegration _) in credits is null ? [] : sessionsToBring)
-            {
-                await credits!.Bring(mainId, brought);
-            }
-
-            Task<bool> beginning = Task.FromResult(true);
-
-            if (main.Service == AiService.Local)
-            {
-                beginning = (await queue.SubmitWhenFree(mainId, request, WorkSource.Integration, () => Commits(mainId, commit), stopping)).Started;
-            }
-            else
-            {
-                await prompts.PromptWhenIdle(mainId, request, () => Commits(mainId, commit), stopping);
-            }
-
+            await prompts.PromptWhenIdle(mainId, request, () => Commits(mainId, commit), stopping);
             followed?.Sent(mainId, step.Id);
-
-            // A cancellation while it was on its way takes it out of the queue again.
-            foreach ((Guid _, string _, StoredIntegration integration) in sessionsToBring.Where(entry => IsCancelled(entry.Integration.Id)))
-            {
-                prompts.Withdraw(mainId, integration.Request!);
-                await queue.Withdraw(mainId, integration.Request!);
-            }
-
-            started = await beginning.WaitAsync(stopping);
-
-            if (!started)
-            {
-                await Ended(mainId, sessionsToBring, new WorkEnd(ActivityOutcome.Stopped));
-            }
+            started = true;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException && !stopping.IsCancellationRequested)
         {
@@ -628,13 +583,14 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
             log.Write($"A request to bring side sessions in could not be sent: {exception.Message}");
 
             // Work that got there first is not a failure; an AI that cannot run is waited for; anything else counts against it.
+            PromptFailureKind? kind = (exception as RequestException)?.Kind;
             bool busy = activity.Get(mainId) != WorkspaceState.Ready || prompts.IsBusy(mainId);
-            await Ended(mainId, sessionsToBring, new WorkEnd(busy || kinds.IsPassing(exception.Message) ? ActivityOutcome.Waiting : ActivityOutcome.Failed, !busy && kinds.IsPassing(exception.Message), exception.Message));
+            await Ended(mainId, sessionsToBring, new WorkEnd(busy || kind.IsPassing ? ActivityOutcome.Waiting : ActivityOutcome.Failed, !busy && kind.IsPassing, exception.Message));
 
             if (!busy)
             {
                 events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = mainId, Time = DateTimeOffset.UtcNow, Error = $"Side sessions could not be brought in, so the work is paused: {exception.Message}" });
-                followed?.Halt(mainId, exception.Message);
+                followed?.Halt(mainId, exception.Message, kind);
             }
         }
         catch (OperationCanceledException)
@@ -801,7 +757,7 @@ internal sealed class SideIntegrations(IWorkspaceManager workspaces, ISideSessio
         {
             _ = Task.Run(Pump, CancellationToken.None);
         }
-        else if (remoteEvent.Kind is RemoteEventKind.LoopChanged or RemoteEventKind.QueueChanged or RemoteEventKind.ScriptChanged or RemoteEventKind.LimitPauseChanged or RemoteEventKind.SavedInputsChanged)
+        else if (remoteEvent.Kind is RemoteEventKind.LoopChanged or RemoteEventKind.ScriptChanged or RemoteEventKind.LimitPauseChanged or RemoteEventKind.SavedInputsChanged)
         {
             if (workspaces.GetSide(remoteEvent.WorkspaceId) is { MarkedComplete: true } || remoteEvent.Kind == RemoteEventKind.LimitPauseChanged)
             {

@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Markwardt.AutoRemote.Client" x:Class="Markwardt.AutoRemote.Client.ProviderAccountView" x:DataType="local:ProviderAccountViewModel">
+  <StackPanel Spacing="8">
+    <local:FieldRow IsVisible="{Binding HasAccounts}">
+      <TextBlock Text="Account" Classes="muted" />
+      <ComboBox Name="AccountBox" ItemsSource="{Binding Accounts}" SelectedItem="{Binding SelectedAccount}" HorizontalAlignment="Stretch">
+        <ComboBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Name}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+    </local:FieldRow>
+    <TextBlock Name="SignedInLine" Text="{Binding SignedIn}" IsVisible="{Binding SignedIn, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" TextWrapping="Wrap" />
+    <TextBlock Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes="error" TextWrapping="Wrap" />
+    <WrapPanel IsVisible="{Binding !IsConfirming}">
+      <local:TouchButton Name="InstallButton" Content="{Binding InstallText}" Command="{Binding InstallCommand}" IsVisible="{Binding ShowInstall}" IsEnabled="{Binding !IsInstalling}" Margin="0,0,8,8" Classes="primary" />
+      <local:TouchButton Name="SignInButton" Content="Sign In" Command="{Binding SignInCommand}" IsVisible="{Binding ShowSignIn}" Margin="0,0,8,8" Classes="primary" />
+      <local:TouchButton Name="SignOutButton" Content="Sign Out" Command="{Binding SignOutCommand}" IsVisible="{Binding ShowSignOut}" Margin="0,0,8,8" />
+      <local:TouchButton Name="AddAccountButton" Content="Add Account" Command="{Binding BeginAddCommand}" IsVisible="{Binding ShowAdd}" Margin="0,0,8,8" />
+      <local:TouchButton Content="Remove Account" Command="{Binding RemoveCommand}" IsVisible="{Binding ShowRemove}" Margin="0,0,8,8" />
+      <local:TouchButton Content="Show Linked Services" Command="{Binding LinkedCommand}" IsVisible="{Binding ShowLinkedButton}" Margin="0,0,8,8" />
+    </WrapPanel>
+    <StackPanel Spacing="8" IsVisible="{Binding IsConfirming}">
+      <TextBlock Text="{Binding Question}" TextWrapping="Wrap" />
+      <WrapPanel>
+        <local:TouchButton Name="ConfirmButton" Content="{Binding ConfirmText}" Command="{Binding ConfirmCommand}" Margin="0,0,8,0" Classes.primary="{Binding IsInstallQuestion}" Classes.danger="{Binding !IsInstallQuestion}" />
+        <local:TouchButton Content="Cancel" Command="{Binding DismissCommand}" />
+      </WrapPanel>
+    </StackPanel>
+    <local:FieldRow IsVisible="{Binding IsAdding}">
+      <TextBlock Text="Account Name" Classes="muted" />
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <TextBox Name="AccountNameBox" Text="{Binding AccountName}" />
+        <local:TouchButton Grid.Column="1" Content="Add" Command="{Binding AddCommand}" />
+        <local:TouchButton Grid.Column="2" Content="Cancel" Command="{Binding BeginAddCommand}" />
+      </Grid>
+    </local:FieldRow>
+    <StackPanel Name="SignInPanel" Spacing="8" IsVisible="{Binding IsSigningIn}">
+      <local:TouchButton Content="Open Sign-In Page" Click="OpenPage" HorizontalAlignment="Left" Classes="primary" />
+      <SelectableTextBlock Text="{Binding SignInAddress}" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" />
+      <SelectableTextBlock Name="SignInCodeText" Text="{Binding SignInCode}" IsVisible="{Binding SignInCode, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" FontSize="22" />
+      <local:FieldRow IsVisible="{Binding NeedsCode}">
+        <TextBlock Text="Code" Classes="muted" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBox Name="EnteredCodeBox" Text="{Binding EnteredCode}" TextInputOptions.AutoCapitalization="False" />
+          <local:TouchButton Grid.Column="1" Content="Enter Code" Command="{Binding EnterCodeCommand}" />
+        </Grid>
+      </local:FieldRow>
+      <local:TouchButton Content="Cancel" Command="{Binding CancelSignInCommand}" HorizontalAlignment="Left" />
+    </StackPanel>
+    <TextBlock Text="{Binding SignInError}" IsVisible="{Binding SignInError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes="error" TextWrapping="Wrap" />
+    <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Classes="error" TextWrapping="Wrap" />
+    <StackPanel Spacing="4" IsVisible="{Binding HasLinked}">
+      <TextBlock Text="Linked Services" Classes="group" />
+      <ItemsControl ItemsSource="{Binding Linked}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="local:LinkedServiceViewModel">
+            <CheckBox IsChecked="{Binding IsChosen}" Content="{Binding Label}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </StackPanel>
+</UserControl>

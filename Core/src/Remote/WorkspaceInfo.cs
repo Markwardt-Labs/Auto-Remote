@@ -36,6 +36,11 @@ public sealed record WorkspaceInfo
     public AiService Service { get; init; } = AiService.ClaudeCode;
 
     /// <summary>
+    /// Gets the account of the provider the workspace works with, or <see langword="null" /> for the sign-in of the server's computer.
+    /// </summary>
+    public string? Account { get; init; }
+
+    /// <summary>
     /// Gets when the workspace's AI session was last loaded, which is what workspaces are ordered by in their group (the latest first), or <see langword="null" /> when it is not known.
     /// </summary>
     public DateTimeOffset? LastUpdated { get; init; }
@@ -85,18 +90,12 @@ public sealed record WorkspaceInfo
     public bool IsIsolated { get; init; }
 
     /// <summary>
-    /// Gets how the history of the workspace is tracked.
+    /// Gets a value indicating whether the git repository of the workspace is tracked: shown with its history and driven, with side sessions.
     /// </summary>
-    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+    public bool IsTracked { get; init; } = true;
 
     /// <summary>
-    /// Gets which pending changes are marked to be merged as soon as they are marked complete, which only applies to a workspace tracked in <see cref="TrackingMode.Managed" />.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public AutoMergeMode AutoMerge { get; init; }
-
-    /// <summary>
-    /// Gets the name the owner's commits are made with, or <see langword="null" /> to leave it to git.
+    /// Gets the name commits are made with, or <see langword="null" /> to leave it to git.
     /// </summary>
     public string? CommitName { get; init; }
 
@@ -109,12 +108,6 @@ public sealed record WorkspaceInfo
     /// Gets what makes the workspace a side session of another one, or <see langword="null" /> for a workspace of its own.
     /// </summary>
     public SideSession? Side { get; init; }
-
-    /// <summary>
-    /// Gets the cycles that start changes in the workspace, one that is tracked in managed mode.
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public IReadOnlyList<ChangeCycle>? Cycles { get; init; }
 
     /// <summary>
     /// Gets the workspace's display name: the name of <see cref="Folder" />, or for a side session the main workspace's name and its own.

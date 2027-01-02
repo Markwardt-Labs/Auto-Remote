@@ -79,7 +79,7 @@ internal interface IWorkspaceLoops
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, IWorkQueue? queue = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null, ICommitCredits? credits = null, ISenderScope? senders = null, ISavedInputs? inputs = null) : IWorkspaceLoops
+internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptService prompts, IWorkspaceActivity activity, IUsageService usage, IEventHub events, TimeSpan? pollInterval = null, TimeSpan? windowInterval = null, IWindowGuard? guard = null, Func<Guid, bool>? delivering = null, Func<IFollowUps?>? following = null, IWorkspaceSnapshots? snapshots = null, ISavedInputs? inputs = null) : IWorkspaceLoops
 {
     private readonly ConcurrentDictionary<Guid, LoopRun> loops = new();
 
@@ -138,7 +138,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
                 if (loops.TryAdd(id, run))
                 {
-                    prompts.Hold(id, true);
                     _ = Run(id, run);
                 }
             }
@@ -167,7 +166,8 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
     public async Task Check(Guid id, LoopSettings settings, CancellationToken cancellation)
     {
         Prompt(settings);
-        await Condition((await workspaces.Get(id, cancellation)).Service, settings, DateTimeOffset.UtcNow, cancellation);
+        WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
+        await Condition(new UsageSource(workspace.Service, workspace.Account), settings, DateTimeOffset.UtcNow, cancellation);
     }
 
     /// <inheritdoc />
@@ -176,7 +176,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         string prompt = Prompt(settings);
         WorkspaceInfo workspace = await workspaces.Get(id, cancellation);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        DateTimeOffset? deadline = await Condition(workspace.Service, settings, now, cancellation);
+        DateTimeOffset? deadline = await Condition(new UsageSource(workspace.Service, workspace.Account), settings, now, cancellation);
 
         // A commit that follows work ends by itself, and the loop's first run waits for it like for any work.
         if (activity.Get(id) is not (WorkspaceState.Ready or WorkspaceState.Working) && following?.Invoke()?.IsCommitting(id) != true)
@@ -198,7 +198,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     throw new RequestException("A loop already runs in this workspace.");
                 }
 
-                prompts.Hold(id, true);
                 Announce(id, run);
             }
         }
@@ -229,7 +228,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         }
 
         bool endsAsBefore = EndsAlike(run.Settings, settings);
-        DateTimeOffset? deadline = endsAsBefore ? run.Deadline : await Condition(run.Service, settings, DateTimeOffset.UtcNow, cancellation);
+        DateTimeOffset? deadline = endsAsBefore ? run.Deadline : await Condition(await Source(id, run.Service, cancellation), settings, DateTimeOffset.UtcNow, cancellation);
         int made = Volatile.Read(ref run.Runs);
 
         // With as many as were made, a run in progress that is one of them is the last; one that still waits to start is not counted yet.
@@ -397,8 +396,21 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         return latest.SequenceEqual(parts) ? settings : settings with { Prompt = PromptPart.Attach(PromptPart.Join(latest).Trim(), PromptPart.Split(settings.Prompt).Files), Parts = latest };
     }
 
+    // The limits are those of the account the workspace works with.
+    private async Task<UsageSource> Source(Guid id, AiService service, CancellationToken cancellation)
+    {
+        try
+        {
+            return new UsageSource(service, (await workspaces.Get(id, cancellation))?.Account);
+        }
+        catch (RequestException)
+        {
+            return service;
+        }
+    }
+
     // Checks the way the loop is to end, and tells when that is for the ways that end it at a time.
-    private async Task<DateTimeOffset?> Condition(AiService service, LoopSettings settings, DateTimeOffset now, CancellationToken cancellation)
+    private async Task<DateTimeOffset?> Condition(UsageSource source, LoopSettings settings, DateTimeOffset now, CancellationToken cancellation)
     {
         DateTimeOffset? deadline = Deadline(settings, now);
 
@@ -409,7 +421,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         if (settings.Condition == LoopCondition.UntilWindow)
         {
-            await Validate(service, settings, cancellation);
+            await Validate(source, settings, cancellation);
         }
 
         return deadline;
@@ -442,7 +454,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         return deadline;
     }
 
-    private async Task Validate(AiService service, LoopSettings settings, CancellationToken cancellation)
+    private async Task Validate(UsageSource source, LoopSettings settings, CancellationToken cancellation)
     {
         string name = settings.Window ?? throw new RequestException("Choose the usage window to watch.");
 
@@ -451,11 +463,11 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             throw new RequestException("The share of the usage limit must be between 1 and 100.");
         }
 
-        UsageStatus status = await usage.Get(service, cancellation);
+        UsageStatus status = await usage.Get(source, cancellation);
 
         if (status.Windows.All(window => window.Name != name))
         {
-            throw new RequestException($"{service.Label()} reports no usage window named {name}.");
+            throw new RequestException($"{source.Service.Label()} reports no usage window named {name}.");
         }
     }
 
@@ -477,7 +489,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             {
                 run.LastWindowCheck = DateTimeOffset.MinValue;
                 // A side session waiting to be brought in goes first, and so do a commit, work to try again and the queued inputs ahead of the run. A stopped chat and one waiting for delegated tasks wait.
-                string? reason = await Wait(run, () => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && queue?.Get(id) is null && guard?.IsPaused(id) != true && delivering?.Invoke(id) != true && !MustWait(id) && inputs?.IsAhead(id) != true);
+                string? reason = await Wait(run, () => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && guard?.IsPaused(id) != true && delivering?.Invoke(id) != true && !MustWait(id) && inputs?.IsAhead(id) != true);
 
                 if (run.Over || reason is not null)
                 {
@@ -514,9 +526,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                 Turn(id, run, true);
                 LoopSettings sent = run.Settings;
                 string? before = sent.IntervalSeconds == 0 ? await Fingerprint(id) : null;
-                // A run is from whoever set the loop.
-                IReadOnlyList<Contributor> setBy = [new Contributor { Guest = credits?.LoopSender(id) }];
-                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit && !sent.CommitAtEnd ? true : null, Sender = setBy.Label };
+                WorkStep step = new() { Source = ActivitySource.Loop, Text = sent.Prompt, Commit = sent.AutoCommit && !sent.CommitAtEnd ? true : null };
                 TaskCompletionSource<WorkEnd> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 IFollowUps? followed = following?.Invoke();
 
@@ -535,102 +545,25 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     return;
                 }
 
-                WorkTicket? ticket = null;
-                bool yielded = false;
-                bool began = true;
-                IReadOnlyList<Guid> tickets = [];
-
                 try
                 {
-                    // Recorded before the run is sent, so that what it changes is seen to be changed.
-                    tickets = credits is null ? [] : await credits.Run(id);
-                    using IDisposable? from = senders?.As(setBy);
-
-                    if (queue is null)
-                    {
-                        await prompts.Prompt(id, sent.Prompt, true, CancellationToken.None);
-                    }
-                    else
-                    {
-                        ticket = await queue.Submit(id, sent.Prompt, WorkSource.Loop, CancellationToken.None);
-                    }
-
+                    await prompts.Prompt(id, sent.Prompt, true, CancellationToken.None);
                     followed?.Sent(id, step.Id);
 
-                    // Cancelled while the run was on its way. One that came to wait in the line was not there yet to be taken out of it, and would be sent later.
                     if (run.Over)
                     {
-                        if (ticket is { Queued: true })
+                        // It was cancelled while the run was on its way, which is under way all the same and part of what the loop commits.
+                        if (run.CommitsAtEnd)
                         {
-                            await queue!.CancelLoop(id);
-
-                            // A run that was taken out of the line before it was said to be sent has nothing left to tell that its work will not come.
-                            if (ticket.Started is { IsCompletedSuccessfully: true, Result: false })
-                            {
-                                followed?.NotSent(id, step.Id);
-                            }
-                        }
-
-                        else if (run.CommitsAtEnd)
-                        {
-                            // It was cancelled while the run was on its way, which is under way all the same and part of what the loop commits.
                             followed?.CommitLoop(id);
                         }
 
                         return;
                     }
-
-                    if (ticket is { Queued: true })
-                    {
-                        reason = await Wait(run, () => ticket.Started.IsCompleted || GoesFirst(id) || delivering?.Invoke(id) == true || IsOutdated(run, sent));
-
-                        if (run.Over || reason is not null)
-                        {
-                            End(id, run, reason);
-                            return;
-                        }
-
-                        if (!ticket.Started.IsCompleted)
-                        {
-                            // The run gives up its place in the line, and takes a new one once what goes first is done, or with what the loop was changed to send.
-                            await queue!.YieldLoop(id);
-                            yielded = ticket.Started.IsCompleted;
-
-                            // A user's message that joined the waiting run keeps its place, and the run goes with it.
-                            if (!yielded)
-                            {
-                                reason = await Wait(run, () => ticket.Started.IsCompleted);
-
-                                if (run.Over || reason is not null)
-                                {
-                                    End(id, run, reason);
-                                    return;
-                                }
-                            }
-                        }
-
-                        began = await ticket.Started;
-
-                        // It may have been cancelled meanwhile, and one that was is not said to run.
-                        if (run.Over)
-                        {
-                            if (began && run.CommitsAtEnd)
-                            {
-                                followed?.CommitLoop(id);
-                            }
-
-                            return;
-                        }
-                    }
                 }
                 catch (Exception exception) when (exception is RequestException or IOException or UnauthorizedAccessException)
                 {
                     followed?.NotSent(id, step.Id);
-
-                    if (credits is not null)
-                    {
-                        await credits.Withdraw(id, tickets);
-                    }
 
                     if (run.Over)
                     {
@@ -641,26 +574,12 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
                     if (activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && followed is not null)
                     {
                         events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = $"A run of the loop could not be made, so the work is paused: {exception.Message}" });
-                        followed.Halt(id, exception.Message);
+                        followed.Halt(id, exception.Message, (exception as RequestException)?.Kind);
                     }
 
                     Turn(id, run, false);
                     await Task.Delay(poll);
                     continue;
-                }
-
-                if (!began)
-                {
-                    followed?.NotSent(id, step.Id);
-
-                    if (yielded)
-                    {
-                        Turn(id, run, false);
-                        continue;
-                    }
-
-                    End(id, run, "The loop stopped: its waiting run was cancelled.");
-                    return;
                 }
 
                 DateTimeOffset started = DateTimeOffset.UtcNow;
@@ -734,8 +653,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             End(id, run, $"The loop stopped: {exception.Message}", false);
         }
     }
-
-    private bool IsOutdated(LoopRun run, LoopSettings sent) => run.Settings.Prompt != sent.Prompt || run.Settings.AutoCommit != sent.AutoCommit || run.Settings.CommitAtEnd != sent.CommitAtEnd;
 
     private bool GoesFirst(Guid id) => following?.Invoke()?.GoesFirst(id) == true;
 
@@ -839,10 +756,10 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
 
         try
         {
-            UsageStatus status = await usage.Get(run.Service, CancellationToken.None);
+            UsageStatus status = await usage.Get(await Source(run.WorkspaceId, run.Service, CancellationToken.None), CancellationToken.None);
             return status.Windows.Any(window => window.Name == run.Settings.Window && window.PercentUsed >= run.Settings.Percent) ? $"{run.Settings.Window} reached {run.Settings.Percent:0.#}% of its limit, so the loop ended." : null;
         }
-        catch (Exception exception) when (exception is PromptSessionException or IOException)
+        catch (Exception exception) when (exception is PromptException or IOException)
         {
             return null;
         }
@@ -870,8 +787,6 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
             loops.TryRemove(id, out _);
             run.Over = true;
             _ = Keep();
-            _ = queue?.CancelLoop(id);
-            prompts.Hold(id, false);
             events.Publish(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = id, Text = reason });
             _ = Place(id);
             return true;
@@ -906,7 +821,7 @@ internal sealed class WorkspaceLoops(IWorkspaceManager workspaces, IPromptServic
         LoopSettings settings = run.Settings;
         return settings.Condition == LoopCondition.Runs && Volatile.Read(ref run.Runs) >= settings.Runs
             ? null
-            : new SavedInput { Id = Guid.NewGuid(), Text = settings.Prompt, Time = run.StartedAt, AutoCommit = settings.AutoCommit, Parts = settings.Parts, Repeat = settings, Sender = credits?.LoopSender(id) };
+            : new SavedInput { Id = Guid.NewGuid(), Text = settings.Prompt, Time = run.StartedAt, AutoCommit = settings.AutoCommit, Parts = settings.Parts, Repeat = settings };
     }
 
     private sealed class LoopRun(Guid workspaceId, LoopSettings initial, AiService service, DateTimeOffset startedAt, DateTimeOffset? deadline)

@@ -6,8 +6,6 @@ public sealed class LoopCancelRaceTests
 
     private readonly Mock<IPromptService> prompts = new();
 
-    private readonly Mock<IWorkQueue> queue = new();
-
     private readonly Mock<IFollowUps> following = new();
 
     private readonly Mock<IWindowGuard> guard = new();
@@ -19,7 +17,7 @@ public sealed class LoopCancelRaceTests
     // Every announcement of the loop, in the order clients get them.
     private readonly ConcurrentQueue<LoopInfo?> told = new();
 
-    private readonly TaskCompletionSource<WorkTicket> sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource sending = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private int submitted;
 
@@ -28,12 +26,11 @@ public sealed class LoopCancelRaceTests
     public LoopCancelRaceTests()
     {
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
-        queue.Setup(x => x.Submit(workspace.Id, "again", WorkSource.Loop, It.IsAny<CancellationToken>())).Returns(() =>
+        prompts.Setup(x => x.Prompt(workspace.Id, "again", true, It.IsAny<CancellationToken>())).Returns(() =>
         {
             Interlocked.Increment(ref submitted);
             return sending.Task;
         });
-        queue.Setup(x => x.CancelLoop(workspace.Id)).Returns(Task.CompletedTask);
         following.Setup(x => x.TryExpect(workspace.Id, It.IsAny<WorkStep>(), It.IsAny<Action<WorkEnd>?>(), It.IsAny<Func<string?>?>())).Returns(true);
         following.Setup(x => x.Describe(workspace.Id)).Returns(new FollowState(false, false, false, null, null, null, null, null, null));
         events.Subscribe(remoteEvent =>
@@ -46,7 +43,7 @@ public sealed class LoopCancelRaceTests
         });
     }
 
-    private WorkspaceLoops Create() => new(workspaces.Object, prompts.Object, new WorkspaceActivity(events), Mock.Of<IUsageService>(), events, TimeSpan.FromMilliseconds(10), guard: guard.Object, queue: queue.Object, following: () => following.Object);
+    private WorkspaceLoops Create() => new(workspaces.Object, prompts.Object, new WorkspaceActivity(events), Mock.Of<IUsageService>(), events, TimeSpan.FromMilliseconds(10), guard: guard.Object, following: () => following.Object);
 
     private async Task Until(Func<bool> condition)
     {
@@ -68,44 +65,22 @@ public sealed class LoopCancelRaceTests
         Assert.Null(told.Last());
     }
 
-    // The start of a run in the line, which the line already ended with nothing when it was dropped.
-    private Task<bool> Dropped(bool dropped) => dropped ? Task.FromResult(false) : new TaskCompletionSource<bool>().Task;
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ALoopCancelledWhileItsRunIsBeingSent_IsNotSaidToRunAgainOnceItWasSent(bool waits)
+    [Fact]
+    public async Task ALoopCancelledWhileItsRunIsBeingSent_IsNotSaidToRunAgainOnceItWasSent()
     {
         WorkspaceLoops loops = Create();
         await Start(loops);
         await Until(() => submitted == 1);
 
         await loops.Cancel(workspace.Id);
-        sending.SetResult(new WorkTicket(waits, waits ? new TaskCompletionSource<bool>().Task : Task.FromResult(true)));
+        sending.SetResult();
         await Task.Delay(200);
 
         StaysGone(loops);
         Assert.Equal(1, submitted);
-        // A run that came to wait in the line after the loop was cancelled is taken out of it again, or it would be sent later.
-        queue.Verify(x => x.CancelLoop(workspace.Id), Times.Exactly(waits ? 2 : 1));
-    }
-
-    [Theory]
-    [InlineData(true, 1)]
-    [InlineData(false, 0)]
-    public async Task ALoopCancelledWhileItsRunIsBeingSent_LeavesNoStepWaitingForWorkThatWasTakenOutOfTheLine(bool droppedMeanwhile, int closed)
-    {
-        WorkspaceLoops loops = Create();
-        await Start(loops);
-        await Until(() => submitted == 1);
-
-        await loops.Cancel(workspace.Id);
-        // The line dropped the run while it was being added, so no event is left that would say the work is not coming.
-        sending.SetResult(new WorkTicket(true, Dropped(droppedMeanwhile)));
-        await Task.Delay(200);
-
-        StaysGone(loops);
-        following.Verify(x => x.NotSent(workspace.Id, It.IsAny<Guid>()), Times.Exactly(closed));
+        // The run is under way all the same, and is followed as any other.
+        following.Verify(x => x.Sent(workspace.Id, It.IsAny<Guid>()), Times.Once);
+        following.Verify(x => x.NotSent(workspace.Id, It.IsAny<Guid>()), Times.Never);
     }
 
     [Fact]
@@ -121,6 +96,7 @@ public sealed class LoopCancelRaceTests
 
         StaysGone(loops);
         following.Verify(x => x.Tell(It.IsAny<Guid>(), It.IsAny<string>()), Times.Never);
+        following.Verify(x => x.NotSent(workspace.Id, It.IsAny<Guid>()), Times.Once);
     }
 
     [Fact]
@@ -222,7 +198,7 @@ public sealed class LoopCancelRaceTests
         await Start(loops);
         await Until(() => announced >= announcement);
         await cancelled;
-        sending.TrySetResult(new WorkTicket(false, Task.FromResult(true)));
+        sending.TrySetResult();
         await Task.Delay(200);
 
         StaysGone(loops);

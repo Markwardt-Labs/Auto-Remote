@@ -26,7 +26,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
             return Task.CompletedTask;
         });
         savedInputs = new SavedInputs(store.Object, workspaces.Object, events, Mock.Of<ISpeechService>());
-        queue.SetupGet(x => x.RestoredCommits).Returns(() => restored);
         prompts.Setup(x => x.IsBusy(workspace.Id)).Returns(() => busy);
         prompts.Setup(x => x.PromptWhenIdle(workspace.Id, It.IsAny<string>(), It.IsAny<Action>(), It.IsAny<CancellationToken>())).Returns((Guid _, string text, Action taken, CancellationToken _) =>
         {
@@ -66,8 +65,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
     private readonly Mock<IPromptService> prompts = new();
 
-    private readonly Mock<IWorkQueue> queue = new();
-
     private readonly Mock<IWorkspaceVersioning> versioning = new();
 
     private readonly Mock<IGitService> git = new();
@@ -95,8 +92,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
     private readonly CancellationTokenSource stopping = new();
 
     private readonly WorkspaceInfo workspace = new() { Id = Guid.NewGuid(), Folder = "/work/app" };
-
-    private readonly List<Guid> restored = [];
 
     private FollowUps followUps;
 
@@ -135,7 +130,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
     private FollowUps Create(IWorkspaceLoops? looping = null)
     {
         automation = new AutomationStore();
-        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, queue.Object, activity, versioning.Object, git.Object, looping ?? loops.Object, guard.Object, events, journal, automation, new FailureKinds(), _ => held, TimeSpan.FromMilliseconds(10), null, _ => updating);
+        return new FollowUps(workspaces.Object, savedInputs, prompts.Object, activity, versioning.Object, git.Object, looping ?? loops.Object, guard.Object, events, journal, automation, _ => held, TimeSpan.FromMilliseconds(10), null, _ => updating);
     }
 
     private Task Open() => followUps.Open(temp.Path, stopping.Token);
@@ -197,11 +192,11 @@ public sealed class FollowUpsTests : IAsyncLifetime
     // A message the user sends while the AI is free.
     private void Send(string text) => Take(text, null);
 
-    private void End(bool answered = true, bool failed = false, bool stopped = false, string? error = null)
+    private void End(bool answered = true, bool failed = false, bool stopped = false, string? error = null, PromptFailureKind? kind = null)
     {
         busy = false;
 
-        if (!followUps.Complete(workspace.Id, new WorkResult(answered, failed || !stopped && !answered, stopped, error, answered ? "Done, assuming the default." : null)))
+        if (!followUps.Complete(workspace.Id, new WorkResult(answered, failed || !stopped && !answered, stopped, error, answered ? "Done, assuming the default." : null, kind)))
         {
             activity.Leave(workspace.Id, WorkspaceState.Working);
         }
@@ -256,16 +251,33 @@ public sealed class FollowUpsTests : IAsyncLifetime
     {
         await Open();
 
-        int answer = await followUps.SendToCommit(workspace.Id, () =>
+        await followUps.SendToCommit(workspace.Id, () =>
         {
             Send("do it");
             End();
-            return Task.FromResult(7);
+            return Task.CompletedTask;
         });
 
         await Until(() => Commits() == 1);
-        Assert.Equal(7, answer);
         Assert.NotNull(Assert.Single(await Entries()).Commit);
+    }
+
+    [Fact]
+    public async Task SendToCommit_CommitsNothingWithTrackingOff()
+    {
+        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { IsTracked = false });
+        await Open();
+
+        await followUps.SendToCommit(workspace.Id, () =>
+        {
+            Send("do it");
+            End();
+            return Task.CompletedTask;
+        });
+
+        Assert.Null(Assert.Single(await Entries()).Commit);
+        Assert.Equal(0, Commits());
+        Assert.False(followUps.IsStopped(workspace.Id));
     }
 
     [Fact]
@@ -292,7 +304,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Send("long job");
         followUps.SetAutoCommit(workspace.Id, false);
 
-        await followUps.SendToCommit(workspace.Id, () => Task.FromResult(true));
+        await followUps.SendToCommit(workspace.Id, () => Task.CompletedTask);
         followUps.Reconsider(workspace.Id);
 
         Assert.Equal(AutoCommitState.On, followUps.Get(workspace.Id));
@@ -313,7 +325,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
             followUps.SetAutoCommit(workspace.Id, true);
         }
 
-        await Assert.ThrowsAsync<RequestException>(() => followUps.SendToCommit<bool>(workspace.Id, () => Task.FromException<bool>(new RequestException("refused"))));
+        await Assert.ThrowsAsync<RequestException>(() => followUps.SendToCommit(workspace.Id, () => Task.FromException(new RequestException("refused"))));
 
         Assert.Equal(committing ? AutoCommitState.On : AutoCommitState.Off, followUps.Get(workspace.Id));
         End();
@@ -331,16 +343,16 @@ public sealed class FollowUpsTests : IAsyncLifetime
         {
             Send("do it");
             followUps.SetAutoCommit(workspace.Id, false);
-            return Task.FromResult(true);
+            return Task.CompletedTask;
         });
 
         Assert.Equal(AutoCommitState.Off, followUps.Get(workspace.Id));
     }
 
-    private Task<bool> Sending(string text)
+    private Task Sending(string text)
     {
         Send(text);
-        return Task.FromResult(true);
+        return Task.CompletedTask;
     }
 
     [Fact]
@@ -460,9 +472,12 @@ public sealed class FollowUpsTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(false, "The connection to the service timed out.")]
-    [InlineData(true, "Failed to authenticate: this login reached its time limit.")]
-    public async Task AnError_PausesTheChatAndLeavesTheQueueUntilTheUserResumes(bool answered, string error)
+    [InlineData(false, "No answer.", PromptFailureKind.Connection, false)]
+    [InlineData(false, "Sign in again.", PromptFailureKind.Authentication, false)]
+    [InlineData(false, "The prompt is too long.", PromptFailureKind.InvalidRequest, true)]
+    [InlineData(false, "usage limit reached", null, true)]
+    [InlineData(true, "Sign in again.", PromptFailureKind.Authentication, true)]
+    public async Task AnError_PausesTheChatAndLeavesTheQueueUntilTheUserResumes(bool answered, string error, PromptFailureKind? kind, bool isToCheck)
     {
         await Open();
         await Queue("first");
@@ -470,7 +485,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Queue("second");
         await Queue("third");
 
-        End(answered, failed: true, error: error);
+        End(answered, failed: true, error: error, kind: kind);
         await Task.Delay(150);
 
         Assert.Equal(["first"], Sent());
@@ -485,7 +500,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
         Assert.Equal("first", Sent()[1]);
         // An AI that could not run did nothing there would be to check.
-        Assert.Equal(answered, briefs[1].Contains($"ended with an error: {error}", StringComparison.Ordinal));
+        Assert.Equal(isToCheck, briefs[1].Contains($"ended with an error: {error}", StringComparison.Ordinal));
         Assert.Null(followUps.Describe(workspace.Id).Error);
         End();
         await Until(() => Sent().Count == 3);
@@ -527,7 +542,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
         // A loop that goes on waits for its run, and counts it as under way meanwhile.
         loops.Setup(x => x.IsRunning(workspace.Id)).Returns(true);
-        End(answered, failed: true, error: "API Error: Can't reach the API server (EAI_AGAIN)");
+        End(answered, failed: true, error: "API Error: Can't reach the API server (EAI_AGAIN)", kind: PromptFailureKind.Connection);
         await Task.Delay(50);
         Assert.Single(Sent());
         Assert.Equal(run.Id, followUps.Describe(workspace.Id).Retry?.Id);
@@ -679,7 +694,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Until(() => Sent().Count == 1);
 
         limited = true;
-        End(answered: false, error: "You have reached your usage limit.");
+        End(answered: false, error: "No more for now.", kind: PromptFailureKind.UsageLimit);
 
         await Until(() => Sent().Count == 2);
         Assert.Equal(1, confirmed);
@@ -1122,33 +1137,19 @@ public sealed class FollowUpsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AQueuedInputOfALocalWorkspace_TakesItsTurnForTheLocalAi()
-    {
-        WorkspaceInfo local = workspace with { Service = AiService.Local };
-        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(local);
-        queue.Setup(x => x.SubmitWhenFree(workspace.Id, "next", It.IsAny<Action>(), It.IsAny<CancellationToken>())).ReturnsAsync(new WorkTicket(true, Task.FromResult(true)));
-        await Open();
-
-        await Queue("next");
-
-        await Until(() => inputs.Count == 0);
-        queue.Verify(x => x.SubmitWhenFree(workspace.Id, "next", It.IsAny<Action>(), It.IsAny<CancellationToken>()), Times.Once);
-        await Until(() => followUps.Describe(workspace.Id).Step is { Started: false });
-    }
-
-    [Fact]
     public async Task QueuedInputs_WaitWhileOtherWorkIsToBeBroughtInOrOnItsWayToTheAi()
     {
         await Open();
         held = true;
         await Queue("next");
         await Task.Delay(80);
-        queue.Setup(x => x.IsStarting(workspace.Id)).Returns(true);
+        // Work is starting in the workspace, which is not taken yet.
+        busy = true;
         held = false;
         await Task.Delay(80);
         Assert.Empty(Sent());
 
-        queue.Setup(x => x.IsStarting(workspace.Id)).Returns(false);
+        busy = false;
 
         await Until(() => Sent().Count == 1);
     }
@@ -1307,17 +1308,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
         Assert.Equal(AutoCommitState.Off, followUps.Get(workspace.Id));
     }
 
-    [Fact]
-    public async Task RestoredWorkThatIsToBeCommitted_HasItsCommitOnAgain()
-    {
-        restored.Add(workspace.Id);
-        queue.Setup(x => x.Get(workspace.Id)).Returns(new QueueStatus { Position = 1 });
-
-        await Open();
-
-        Assert.Equal(AutoCommitState.On, followUps.Get(workspace.Id));
-    }
-
     private async Task Earlier(StoredAutomation state)
     {
         AutomationStore earlier = new();
@@ -1433,6 +1423,103 @@ public sealed class FollowUpsTests : IAsyncLifetime
         prompts.Verify(x => x.NoteUser(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<string>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(true, "hello\nAttached file: /tmp/a.txt")]
+    [InlineData(false, "hello\nAttached file: /tmp/a.txt\nRun with model: haiku\nRun with effort: low")]
+    public async Task ResumeByUser_DoesFailedWorkAgainAsItWasChosenForItUnlessTheWorkspaceIsSetToSomethingElse(bool asSet, string expected)
+    {
+        await Open();
+        await Queue("hello\nAttached file: /tmp/a.txt\nRun with model: haiku\nRun with effort: low");
+        await Until(() => Sent().Count == 1);
+        End(answered: false, failed: true, error: "The service is overloaded.", kind: PromptFailureKind.Overloaded);
+        await Until(() => followUps.Describe(workspace.Id).Retry is not null);
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None, asSet);
+
+        await Until(() => Sent().Count == 2);
+        Assert.Equal(expected, Sent()[1]);
+    }
+
+    [Theory]
+    [InlineData(true, "second")]
+    [InlineData(false, "second\nRun with effort: low")]
+    public async Task ResumeByUser_AlsoSetsWhatWaitsBehindTheFailedWork(bool asSet, string expected)
+    {
+        WorkStep Failed(string text) => new() { Source = ActivitySource.Queue, Text = text };
+        await Earlier(new StoredAutomation { IsStopped = true, Error = "The service is overloaded.", Retry = Failed("first\nRun with model: haiku"), Backlog = [Failed("second\nRun with effort: low")] });
+        await Open();
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None, asSet);
+        await Until(() => Sent().Count == 1);
+        End();
+
+        await Until(() => Sent().Count == 2);
+        Assert.Equal([asSet ? "first" : "first\nRun with model: haiku", expected], Sent());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AfterARestart_WorkTheUserPausedIsOnlyToldToResumeAndNotAlsoSentAgain(bool hadPaused)
+    {
+        prompts.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).Returns((Guid _, string text, bool _, CancellationToken _) =>
+        {
+            if (busy)
+            {
+                Log($"sent:{text}");
+            }
+            else
+            {
+                Take(text, null);
+            }
+
+            return Task.CompletedTask;
+        });
+        await Open();
+        await Queue("long job");
+        await Until(() => Sent().Count == 1);
+        await followUps.PauseByUser(workspace.Id, CancellationToken.None);
+
+        // Restarted either once the AI had paused or while it was still doing so.
+        if (hadPaused)
+        {
+            End();
+            await Task.Delay(50);
+        }
+
+        await automation.Flush();
+        await stopping.CancelAsync();
+        busy = false;
+        activity.Leave(workspace.Id, WorkspaceState.Working);
+        using CancellationTokenSource again = new();
+        followUps = Create();
+
+        await followUps.Open(temp.Path, again.Token);
+        await Task.Delay(100);
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+        await Task.Delay(100);
+
+        Assert.Equal(["long job", "pause current work", "resume unfinished work"], Sent());
+        Assert.Null(followUps.Describe(workspace.Id).Retry);
+        End();
+        await Until(() => Commits() == 1);
+        ActivityEntry done = Assert.Single(await Entries(), entry => entry.Source == ActivitySource.Queue);
+        Assert.Equal(("long job", ActivityOutcome.Done), (done.Title, done.Outcome));
+        await again.CancelAsync();
+    }
+
+    [Fact]
+    public async Task AfterARestart_APausedBringInIsLeftToBeAskedForAgain()
+    {
+        await Earlier(new StoredAutomation { IsStopped = true, IsPaused = true, IsPausedAi = true, Step = new WorkStep { Source = ActivitySource.BringIn, Text = "bring it in", Started = true, IsSuspended = true } });
+        await Open();
+
+        await followUps.ResumeByUser(workspace.Id, CancellationToken.None);
+
+        prompts.Verify(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.False(followUps.IsStopped(workspace.Id));
+    }
+
     [Fact]
     public async Task AfterARestart_AWorkspaceThatTheUserPausedStaysPaused()
     {
@@ -1478,8 +1565,8 @@ public sealed class FollowUpsTests : IAsyncLifetime
             // The first retry begins and then cannot reach the tool.
             if (Interlocked.Increment(ref sends) == 2)
             {
-                End(answered: false, error: "The network is unreachable.");
-                return Task.FromException(new RequestException("The network is unreachable."));
+                End(answered: false, error: "The network is unreachable.", kind: PromptFailureKind.Connection);
+                return Task.FromException(new RequestException("The network is unreachable.") { Kind = PromptFailureKind.Connection });
             }
 
             return Task.CompletedTask;
@@ -1487,7 +1574,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
         await Queue("keep me");
         await Until(() => Sent().Count == 1);
 
-        End(answered: false, error: "The network is unreachable.");
+        End(answered: false, error: "The network is unreachable.", kind: PromptFailureKind.Connection);
         followUps.Resume(workspace.Id);
         await Until(() => Sent().Count == 2 && followUps.IsStopped(workspace.Id));
         await Task.Delay(80);
@@ -1495,24 +1582,6 @@ public sealed class FollowUpsTests : IAsyncLifetime
 
         await Until(() => Sent().Count == 3);
         Assert.All(Sent(), text => Assert.Equal("keep me", text));
-    }
-
-    [Fact]
-    public async Task WaitingWorkThatIsTakenBack_LeavesNoCommitToHoldEverythingElseBack()
-    {
-        await Open();
-        WorkStep run = new() { Source = ActivitySource.Loop, Text = "review" };
-        followUps.Expect(workspace.Id, run);
-        followUps.Sent(workspace.Id, run.Id);
-        queue.Setup(x => x.Get(workspace.Id)).Returns(new QueueStatus { Position = 1 });
-        await Queue("next");
-        Assert.Equal(AutoCommitState.On, followUps.Get(workspace.Id));
-        queue.Setup(x => x.Get(workspace.Id)).Returns((QueueStatus?)null);
-
-        // The loop gives up its place for the queued input.
-        followUps.NotSent(workspace.Id, run.Id);
-
-        await Until(() => Sent().Count == 1);
     }
 
     [Fact]
@@ -1530,7 +1599,7 @@ public sealed class FollowUpsTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AfterARestart_WorkThatWaitedToStartAndIsNotInTheLocalQueueAnyMoreIsSent()
+    public async Task AfterARestart_WorkThatWaitedToStartIsSent()
     {
         await Earlier(new StoredAutomation { Step = new WorkStep { Source = ActivitySource.Queue, Text = "was launching", Commit = true }, IsArmed = true });
 
@@ -1617,19 +1686,120 @@ public sealed class FollowUpsTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("You have hit your usage limit.", true)]
-    [InlineData("API Error: 529 overloaded_error", true)]
-    [InlineData("fetch failed: ECONNREFUSED", true)]
-    [InlineData("Please log in again", true)]
-    [InlineData("Claude Code could not be started: not found", true)]
-    [InlineData("The prompt is too long for the model.", false)]
-    [InlineData("The AI ended without a reply.", false)]
-    public void FailureKinds_TellWhatPassesByItself(string error, bool passing) => Assert.Equal(passing, new FailureKinds().IsPassing(error));
+    [InlineData(false, PromptFailureKind.Connection, false)]
+    [InlineData(false, PromptFailureKind.UsageLimit, false)]
+    [InlineData(false, PromptFailureKind.InvalidRequest, true)]
+    [InlineData(false, null, true)]
+    [InlineData(true, PromptFailureKind.Overloaded, false)]
+    [InlineData(true, PromptFailureKind.Unknown, true)]
+    public async Task SkippingFailedWork_TellsTheNextTurnOfItOnlyWhenTheAiMayHaveDoneSomething(bool restarts, PromptFailureKind? kind, bool isTold)
+    {
+        await Open();
+        await Queue("broken");
+        await Until(() => Sent().Count == 1);
+        End(answered: false, failed: true, error: "reason", kind: kind);
+        await Until(() => followUps.Describe(workspace.Id).Retry is not null);
+        using CancellationTokenSource again = new();
+
+        if (restarts)
+        {
+            await automation.Flush();
+            await stopping.CancelAsync();
+            followUps = Create();
+            await followUps.Open(temp.Path, again.Token);
+        }
+
+        Assert.True(followUps.StopRetries(workspace.Id));
+        Send("next");
+
+        Assert.Equal(isTold, briefs[^1].Contains("\"broken\" failed: reason What it changed is in the files", StringComparison.Ordinal));
+        await again.CancelAsync();
+    }
+
+    private Task EarlierQueue(params (Guid Id, string Text, string Source, bool Commit)[] entries)
+        => File.WriteAllTextAsync(temp.Combine("queue.json"), new JsonObject { ["version"] = 1, ["entries"] = new JsonArray([.. entries.Select(entry => new JsonObject { ["workspaceId"] = entry.Id, ["text"] = entry.Text, ["source"] = entry.Source, ["senders"] = new JsonArray(), ["autoCommit"] = entry.Commit })]) }.ToJsonString());
+
+    [Fact]
+    public async Task AMessageThatWaitedForTheLocalAiInAnEarlierRelease_BecomesAQueuedInputOnce()
+    {
+        workspaces.Setup(x => x.Get(It.Is<Guid>(id => id != workspace.Id), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("No such workspace."));
+        followUps.Pause(workspace.Id);
+        await EarlierQueue((Guid.NewGuid(), "of a workspace that is gone", "Direct", false), (workspace.Id, "write the docs", "Direct", true), (workspace.Id, "a round", "Loop", false), (workspace.Id, "bring it in", "Integration", false));
+
+        await Open();
+
+        SavedInput queued = Assert.Single(inputs);
+        Assert.Equal(("write the docs", true, true), (queued.Text, queued.IsQueued, queued.AutoCommit));
+        Assert.False(File.Exists(temp.Combine("queue.json")));
+    }
+
+    [Fact]
+    public async Task WorkThatWaitedForTheLocalAiInAnEarlierRelease_IsSentOnceWithWhatHadJoinedItAndARunOfALoopIsLeftToTheLoop()
+    {
+        WorkspaceInfo other = new() { Id = Guid.NewGuid(), Folder = "/work/other" };
+        workspaces.Setup(x => x.All(It.IsAny<CancellationToken>())).ReturnsAsync([workspace, other]);
+        workspaces.Setup(x => x.Get(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(other);
+        AutomationStore earlier = new();
+        await earlier.Open(temp.Path, CancellationToken.None);
+        earlier.Save(() => new Dictionary<Guid, StoredAutomation>
+        {
+            [workspace.Id] = new() { Step = new WorkStep { Source = ActivitySource.Queue, Text = "test it all\nAttached file: /tmp/a.txt", Commit = true }, IsArmed = true },
+            [other.Id] = new() { IsStopped = true, Step = new WorkStep { Source = ActivitySource.Loop, Text = "round" } }
+        });
+        await earlier.Flush();
+        List<SavedInput> others = [];
+        store.Setup(x => x.LoadInputs(other.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => [.. others]);
+        store.Setup(x => x.SaveInputs(other.Id, It.IsAny<IReadOnlyList<SavedInput>>(), It.IsAny<CancellationToken>())).Returns((Guid _, IReadOnlyList<SavedInput> saved, CancellationToken _) =>
+        {
+            others = [.. saved];
+            return Task.CompletedTask;
+        });
+        // What another workspace is asked may be part of it, which does not make it the same work.
+        await EarlierQueue((workspace.Id, "test it all\n\nand the docs\nAttached file: /tmp/a.txt", "Direct", true), (other.Id, "test", "Direct", false));
+
+        await Open();
+        await Until(() => Sent().Count == 1);
+        End();
+        await Until(() => Commits() == 1);
+        await Task.Delay(50);
+
+        Assert.Equal(["test it all\n\nand the docs\nAttached file: /tmp/a.txt"], Sent());
+        Assert.Empty(inputs);
+        Assert.Equal(["test"], others.Select(input => input.Text));
+        Assert.Null(followUps.Describe(other.Id).Retry);
+    }
+
+    [Fact]
+    public async Task AQueueOfAnEarlierReleaseThatCannotBeRead_DoesNotKeepTheServerFromStarting()
+    {
+        await File.WriteAllTextAsync(temp.Combine("queue.json"), "{ not json");
+
+        await Open();
+
+        Assert.Empty(inputs);
+    }
 
     [Theory]
-    [InlineData("You have hit your usage limit.", true)]
-    [InlineData("You've reached your weekly limit.", true)]
-    [InlineData("Failed to authenticate: this login reached its time limit.", false)]
-    [InlineData("fetch failed: ECONNREFUSED", false)]
-    public void FailureKinds_TellAUsageLimit(string error, bool limit) => Assert.Equal(limit, new FailureKinds().IsLimit(error));
+    [InlineData(null, false, false)]
+    [InlineData(PromptFailureKind.UsageLimit, true, true)]
+    [InlineData(PromptFailureKind.RateLimit, true, false)]
+    [InlineData(PromptFailureKind.Authentication, true, false)]
+    [InlineData(PromptFailureKind.Overloaded, true, false)]
+    [InlineData(PromptFailureKind.Connection, true, false)]
+    [InlineData(PromptFailureKind.ToolMissing, true, false)]
+    [InlineData(PromptFailureKind.InvalidRequest, false, false)]
+    [InlineData(PromptFailureKind.Configuration, false, false)]
+    [InlineData(PromptFailureKind.Unknown, false, false)]
+    public void TheKindOfAFailure_TellsWhetherItPassesAndWhetherItIsAUsageLimit(PromptFailureKind? kind, bool passes, bool isLimit) => Assert.Equal((passes, isLimit), (kind.IsPassing, kind.IsLimit));
+
+    [Fact]
+    public void AFailureOfTheAi_IsReportedWithItsKindAndAnyOtherWithout()
+    {
+        RequestException reported = new PromptException(PromptFailureKind.Overloaded, "busy").Reported();
+        RequestException own = new("no");
+
+        Assert.Equal(("busy", PromptFailureKind.Overloaded), (reported.Message, reported.Kind));
+        Assert.Null(new ArgumentException("bad").Reported().Kind);
+        Assert.Same(own, own.Reported());
+    }
 }

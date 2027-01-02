@@ -2,11 +2,27 @@ namespace Markwardt.AutoRemote.Tests.Integration;
 
 public sealed class SpeechServiceTests
 {
-    private readonly Mock<IWhisperEngine> engine = new();
+    private readonly Mock<ISpeechReader> reader = new();
+
+    private readonly Mock<IWhisperRuntime> runtime = new();
+
+    private readonly ConcurrentQueue<(string Folder, SpeechModel Model)> opened = new();
 
     private readonly SpeechService service;
 
-    public SpeechServiceTests() => service = new SpeechService(engine.Object);
+    public SpeechServiceTests()
+    {
+        service = new SpeechService(runtime.Object, (folder, model) =>
+        {
+            opened.Enqueue((folder, model));
+            return reader.Object;
+        });
+    }
+
+    private ServerConfig Config(string? model = "small.en") => new() { Port = 1, Key = "k", DataFolder = "/data", SpeechModel = model };
+
+    private void Hear(string text, Action<ReadOnlyMemory<byte>, string?>? heard = null)
+        => reader.Setup(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).Callback((ReadOnlyMemory<byte> wav, string? language, CancellationToken _) => heard?.Invoke(wav, language)).ReturnsAsync(text);
 
     private string Audio(int bytes = 4) => Convert.ToBase64String(new byte[bytes].Select((_, i) => (byte)(i + 1)).ToArray());
 
@@ -22,59 +38,125 @@ public sealed class SpeechServiceTests
         Assert.Equal("heard 10 bytes", text);
     }
 
-    [Fact]
-    public async Task Transcribe_WithoutASpeechCommandUsesTheBuiltInEngineAndTrimsItsText()
+    [Theory]
+    [InlineData("small.en", SpeechModel.Small, "en")]
+    [InlineData("tiny", SpeechModel.Tiny, null)]
+    [InlineData(" Base.EN ", SpeechModel.Base, "en")]
+    [InlineData("medium", SpeechModel.Medium, null)]
+    [InlineData("LARGE", SpeechModel.Large, null)]
+    public async Task Transcribe_WithoutASpeechCommandReadsWithTheNamedModelInEnglishWhenItsNameSaysSoAndTrimsTheText(string name, SpeechModel model, string? language)
     {
-        ReadOnlyMemory<byte> heard = default;
-        engine.Setup(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).Callback((ReadOnlyMemory<byte> wav, CancellationToken _) => heard = wav).ReturnsAsync(" built in ");
-        service.Configure(new ServerConfig { Port = 1, Key = "k" });
+        byte[] recording = [];
+        string? asked = "none";
+        Hear(" built in ", (wav, given) => (recording, asked) = (wav.ToArray(), given));
+        service.Configure(Config(name));
 
         string text = await service.Transcribe(Audio(6), CancellationToken.None);
+        await service.Transcribe(Audio(6), CancellationToken.None);
 
         Assert.Equal("built in", text);
-        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, heard.ToArray());
+        Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6 }, recording);
+        Assert.Equal(language, asked);
+        Assert.Equal((Path.Combine("/data", "models"), model), Assert.Single(opened));
+        runtime.Verify(x => x.Install(Path.Combine("/data", "native"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("huge")]
+    [InlineData("1")]
+    [InlineData(".en")]
+    [InlineData("/models/ggml-small.bin")]
+    public async Task Transcribe_NamesTheModelsThereAreWhenTheSetOneIsUnknown(string name)
+    {
+        service.Configure(Config(name));
+
+        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Transcribe(Audio(), CancellationToken.None));
+
+        Assert.StartsWith($"The speech model {name} is none of tiny, base, small, medium, large.", exception.Message);
+        Assert.Empty(opened);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public async Task Transcribe_SaysThatVoiceInputIsOffWithoutAModelAndACommand(string? name)
+    {
+        service.Configure(Config(name));
+
+        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Transcribe(Audio(), CancellationToken.None));
+
+        Assert.Contains("turned off", exception.Message);
     }
 
     [Fact]
-    public async Task Transcribe_WithASpeechCommandLeavesTheBuiltInEngineAlone()
+    public async Task Configure_WithAnotherModelOpensThatOne()
+    {
+        Hear("x");
+        service.Configure(Config("tiny"));
+        await service.Transcribe(Audio(), CancellationToken.None);
+
+        service.Configure(Config("base"));
+        await service.Transcribe(Audio(), CancellationToken.None);
+
+        Assert.Equal([SpeechModel.Tiny, SpeechModel.Base], opened.Select(item => item.Model));
+    }
+
+    [Fact]
+    public async Task Transcribe_WithASpeechCommandLeavesTheBuiltInModelAlone()
     {
         Use("echo command");
 
         string text = await service.Transcribe(Audio(), CancellationToken.None);
 
         Assert.Equal("command", text);
-        engine.Verify(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()), Times.Never);
-        engine.Verify(x => x.Prepare(It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(opened);
+        runtime.Verify(x => x.Install(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task Transcribe_PassesOnWhyTheBuiltInEngineCannotTranscribe()
+    [Theory]
+    [InlineData(typeof(InvalidDataException), "The recording could not be read: reason")]
+    [InlineData(typeof(HttpRequestException), "The speech model could not be downloaded: reason")]
+    [InlineData(typeof(InvalidOperationException), "The speech could not be turned into text: reason")]
+    public async Task Transcribe_SaysWhyTheBuiltInModelCannotTranscribe(Type failure, string expected)
     {
-        engine.Setup(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("model missing"));
-        service.Configure(new ServerConfig { Port = 1, Key = "k" });
+        reader.Setup(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync((Exception)Activator.CreateInstance(failure, "reason")!);
+        service.Configure(Config());
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Transcribe(Audio(), CancellationToken.None));
 
-        Assert.Equal("model missing", exception.Message);
+        Assert.Equal(expected, exception.Message);
     }
 
     [Fact]
-    public void Configure_StartsDownloadingTheModelOnlyWhenTheBuiltInEngineIsUsed()
+    public async Task Transcribe_SaysThatTheLibrariesCouldNotBeWrittenAndTriesAgainTheNextTime()
     {
-        service.Configure(new ServerConfig { Port = 1, Key = "k" });
-        service.Configure(new ServerConfig { Port = 1, Key = "k", SpeechModel = "" });
-        service.Configure(new ServerConfig { Port = 1, Key = "k", SpeechCommand = "sh" });
+        Hear("heard");
+        bool isFull = true;
+        runtime.Setup(x => x.Install(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(() => isFull ? Task.FromException(new IOException("No space left")) : Task.CompletedTask);
+        service.Configure(Config());
 
-        engine.Verify(x => x.Prepare(It.IsAny<CancellationToken>()), Times.Once);
-        engine.Verify(x => x.Configure(It.IsAny<ServerConfig>()), Times.Exactly(3));
+        RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Transcribe(Audio(), CancellationToken.None));
+        isFull = false;
+
+        Assert.Equal("The speech libraries could not be written: No space left", exception.Message);
+        Assert.Equal("heard", await service.Transcribe(Audio(), CancellationToken.None));
     }
 
     [Fact]
-    public void Configure_IgnoresAFailedDownloadSoTheServerStillStarts()
+    public async Task Configure_StartsDownloadingTheModelOnlyWhenTheBuiltInOneIsUsed()
     {
-        engine.Setup(x => x.Prepare(It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("offline"));
+        TaskCompletionSource prepared = new();
+        reader.Setup(x => x.Prepare(It.IsAny<CancellationToken>())).Callback(prepared.SetResult).Returns(Task.CompletedTask);
 
-        service.Configure(new ServerConfig { Port = 1, Key = "k" });
+        service.Configure(Config(""));
+        service.Configure(Config() with { SpeechCommand = "sh" });
+        await Task.Delay(50);
+        Assert.Empty(opened);
+
+        service.Configure(Config());
+        await prepared.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        reader.Verify(x => x.Prepare(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Theory]
@@ -98,14 +180,14 @@ public sealed class SpeechServiceTests
         try
         {
             TaskCompletionSource prepared = new();
-            engine.Setup(x => x.Prepare(It.IsAny<CancellationToken>())).Returns(() =>
+            reader.Setup(x => x.Prepare(It.IsAny<CancellationToken>())).Returns(() =>
             {
                 prepared.SetResult();
                 return Task.FromException((Exception)Activator.CreateInstance(failure, "speech-probe")!);
             });
-            engine.Setup(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The speech model could not be downloaded."));
+            reader.Setup(x => x.Transcribe(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("offline"));
 
-            service.Configure(new ServerConfig { Port = 1, Key = "k" });
+            service.Configure(Config());
             await prepared.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(100);
             GC.Collect();
@@ -134,13 +216,13 @@ public sealed class SpeechServiceTests
     }
 
     [Fact]
-    public async Task Transcribe_ReportsACommandThatCannotBeStarted()
+    public async Task Transcribe_NamesACommandThatCannotBeStarted()
     {
         service.Configure(new ServerConfig { Port = 1, Key = "k", SpeechCommand = "/no/such/speech-command" });
 
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => service.Transcribe(Audio(), CancellationToken.None));
 
-        Assert.Contains("could not be started", exception.Message);
+        Assert.Contains("/no/such/speech-command", exception.Message);
     }
 
     [Theory]
@@ -174,5 +256,25 @@ public sealed class SpeechServiceTests
 
         string recording = (await File.ReadAllTextAsync(temp.Combine("path"))).Trim();
         Assert.False(File.Exists(recording));
+    }
+
+    [Fact]
+    public async Task Install_WritesTheLibrariesWhisperLoadsOnceAndMakesADamagedOneAnew()
+    {
+        using TempFolder temp = new();
+        WhisperRuntime libraries = new();
+
+        await libraries.Install(temp.Path, CancellationToken.None);
+
+        string[] files = Directory.GetFiles(temp.Path, "*", SearchOption.AllDirectories);
+        Assert.NotEmpty(files);
+        Assert.DoesNotContain(files, file => file.EndsWith(".partial", StringComparison.Ordinal));
+        Assert.All(files, file => Assert.Contains(OperatingSystem.IsWindows() ? "win-x64" : Path.Combine("runtimes", "vulkan", "linux-x64"), file));
+        Dictionary<string, long> sizes = files.ToDictionary(file => file, file => new FileInfo(file).Length);
+        await File.WriteAllTextAsync(files[0], "cut off");
+
+        await libraries.Install(temp.Path, CancellationToken.None);
+
+        Assert.Equal(sizes, files.ToDictionary(file => file, file => new FileInfo(file).Length));
     }
 }

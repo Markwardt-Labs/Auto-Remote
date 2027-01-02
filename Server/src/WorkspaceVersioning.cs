@@ -58,26 +58,6 @@ internal interface IWorkspaceVersioning
     Task<string> CommitMessage(WorkspaceInfo workspace, CancellationToken cancellation);
 
     /// <summary>
-    /// Asks the AI of a workspace for the title of the change a request asks for.
-    /// </summary>
-    /// <param name="workspace">The workspace whose AI is asked.</param>
-    /// <param name="request">The request, as the user wrote it.</param>
-    /// <param name="cancellation">Cancels the action.</param>
-    /// <returns>The title, of eight words or less.</returns>
-    /// <exception cref="RequestException">The AI gave no title.</exception>
-    Task<string> ChangeTitle(WorkspaceInfo workspace, string request, CancellationToken cancellation);
-
-    /// <summary>
-    /// Asks the AI of a session that makes a change for the title of the whole change as it now stands.
-    /// </summary>
-    /// <param name="workspace">The session.</param>
-    /// <param name="previous">The title the change had.</param>
-    /// <param name="cancellation">Cancels the action.</param>
-    /// <returns>The title, of eight words or less.</returns>
-    /// <exception cref="RequestException">The AI gave no title.</exception>
-    Task<string> ChangeRetitle(WorkspaceInfo workspace, string previous, CancellationToken cancellation);
-
-    /// <summary>
     /// Deletes a branch locally and on the remote.
     /// </summary>
     /// <param name="workspace">The workspace.</param>
@@ -156,7 +136,7 @@ internal interface IWorkspaceVersioning
 }
 
 /// <inheritdoc />
-internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompts, IEventHub events, IWorkspaceActivity activity, IWorkQueue? queue = null, IGitSafeguards? guards = null, ICommitScope? scope = null) : IWorkspaceVersioning
+internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompts, IEventHub events, IWorkspaceActivity activity, IGitSafeguards? guards = null) : IWorkspaceVersioning
 {
     private readonly IGitSafeguards safeguards = guards ?? new GitSafeguards(git);
 
@@ -182,33 +162,18 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
     internal TimeSpan MessagePatience { get; init; } = TimeSpan.FromMinutes(20);
 
     /// <inheritdoc />
-    public Task<string> CommitMessage(WorkspaceInfo workspace, CancellationToken cancellation)
-        => Phrase(workspace, async () => Request(await git.Pending(workspace.Folder, cancellation)), "commit message", cancellation);
-
-    /// <inheritdoc />
-    public Task<string> ChangeTitle(WorkspaceInfo workspace, string request, CancellationToken cancellation)
-        => Phrase(workspace, () => Task.FromResult($"Write a title of {messageWords} words or less for the change that the request below asks for. Describe what the change does to the project, as a title in a list of changes would: not the request itself, not who asked. It must be one complete phrase that stands on its own, so aim for about {aimWords} words, count them, and rephrase it shorter rather than letting it run on. Answer with the title only, on one line, without quotes or a full stop.\n\n{request}"), "change title", cancellation);
-
-    /// <inheritdoc />
-    public Task<string> ChangeRetitle(WorkspaceInfo workspace, string previous, CancellationToken cancellation)
-        => Phrase(workspace, () => Task.FromResult($"This session is making a change to the project, titled \"{previous}\" so far. Write a title of {messageWords} words or less for the whole change as it now stands: everything this session has done, from the conversation and the files, as a title in a list of changes would describe it. Keep the title above when it still fits. It must be one complete phrase that stands on its own, so aim for about {aimWords} words, count them, and rephrase it shorter rather than letting it run on. Answer with the title only, on one line, without quotes or a full stop."), "change title", cancellation);
-
-    private async Task<string> Phrase(WorkspaceInfo workspace, Func<Task<string>> asking, string what, CancellationToken cancellation)
+    public async Task<string> CommitMessage(WorkspaceInfo workspace, CancellationToken cancellation)
     {
-        string request = await asking();
+        string request = Request(await git.Pending(workspace.Folder, cancellation));
         string? message = null;
         int count = 0;
-        await using IAsyncDisposable? turn = queue is null ? null : await queue.Reserve(workspace.Id, cancellation);
-        string latest = await asking();
-
-        if (latest != request)
-        {
-            request = latest;
-        }
-
-        // Nothing else can end a question that hangs, and while it holds the local AI no other work starts.
+        // Nothing else can end a question that hangs. One for the local AI may wait for the work of others before it, however long that takes.
         using CancellationTokenSource patience = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        patience.CancelAfter(MessagePatience);
+
+        if (workspace.Service != AiService.Local)
+        {
+            patience.CancelAfter(MessagePatience);
+        }
 
         for (int attempt = 0; attempt < messageAttempts && (message is null || count > messageWords); attempt++)
         {
@@ -220,7 +185,7 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
             }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             {
-                throw new RequestException($"The AI took too long to write a {what}.");
+                throw new RequestException($"The AI took too long to write a commit message.");
             }
 
             string line = answer.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
@@ -235,10 +200,10 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
 
         if (message is null)
         {
-            throw new RequestException($"The AI gave no {what}.");
+            throw new RequestException($"The AI gave no commit message.");
         }
 
-        return count >= rejectWords ? throw new RequestException($"The AI wrote a {what} of {count} words, which is too long.") : message;
+        return count >= rejectWords ? throw new RequestException($"The AI wrote a commit message of {count} words, which is too long.") : message;
     }
 
     /// <inheritdoc />
@@ -1142,7 +1107,6 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
 
             try
             {
-                await using IAsyncDisposable? turn = queue is null ? null : await queue.Reserve(workspace.Id, cancellation);
                 await prompts.Prompt(workspace.Id, instruction(files), cancellation);
                 await Idle(workspace.Id, cancellation);
                 // Stopping the action also stops the AI, which must not be prompted again then.
@@ -1273,23 +1237,8 @@ internal sealed class WorkspaceVersioning(IGitService git, IPromptService prompt
             return false;
         }
 
-        CommitSignature? signature = scope?.Current is { IsWhole: true } whole ? whole : await SquashSignature(folder, mergeBase, tip, cancellation);
-        using IDisposable? signed = signature is null ? null : scope?.Use(signature);
-        string created = await Text(folder, ["commit-tree", $"{tip}^{{tree}}", "-p", mergeBase, "-m", signature?.Message(message) ?? message], cancellation);
+        string created = await Text(folder, ["commit-tree", $"{tip}^{{tree}}", "-p", mergeBase, "-m", message], cancellation);
         return created.Length > 0 && await Ok(folder, ["update-ref", $"refs/heads/{branch}", created, tip], cancellation);
-    }
-
-    // A squash is the work of those whose commits it replaces: the first of them stays its author.
-    private async Task<CommitSignature?> SquashSignature(string folder, string mergeBase, string tip, CancellationToken cancellation)
-    {
-        if (scope is null)
-        {
-            return null;
-        }
-
-        string log = await Text(folder, ["log", "--reverse", "--topo-order", "--format=%an <%ae>%x1d%(trailers:key=Co-authored-by,valueonly,separator=%x1d)%x1e", $"{mergeBase}..{tip}"], cancellation);
-        List<GitPerson> people = [.. log.Split(['\u001e', '\u001d', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(text => text.AsPerson).DistinctBy(person => person.Email, StringComparer.OrdinalIgnoreCase)];
-        return new() { Author = people.FirstOrDefault(), Committer = scope.For(folder)?.Committer, CoAuthors = [.. people.Skip(1)] };
     }
 
     private async Task<bool> FastForward(string folder, string target, string source, CancellationToken cancellation)

@@ -15,7 +15,7 @@ public sealed class UsageViewModelTests
     };
 
     [Fact]
-    public async Task Show_ListsEveryWindowTheServiceReportsAndColorsOnlyTheSessionByPaceWhenItIsOver()
+    public async Task Show_ListsEveryWindowTheServiceReportsWithItsShareAndHowLongUntilItResets()
     {
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(Status(80, 150, 10) with { Windows = [.. Status(80, 150, 10).Windows, new UsagePeriod { Name = "Week (Opus)", PercentUsed = 0, WindowMinutes = 10080 }] });
         using UsageViewModel model = new(connection.Object);
@@ -25,13 +25,101 @@ public sealed class UsageViewModelTests
         Assert.True(model.HasLimits);
         Assert.Equal("Claude Code", model.ServiceName);
         Assert.Equal(["Session", "Week", "Week (Opus)"], model.Windows.Select(line => line.Name).ToList());
-        Assert.Equal(["80% used", "10% used", "0% used"], model.Windows.Select(line => line.Text).ToList());
-        Assert.Equal(["VeryHigh", "Even", "Even"], model.Windows.Select(line => line.Pace).ToList());
-        Assert.StartsWith("Resets in 2h", model.Windows[0].Reset);
-        Assert.EndsWith("(50%)", model.Windows[0].Reset);
-        Assert.StartsWith("Resets in 2d", model.Windows[1].Reset);
-        Assert.Equal(string.Empty, model.Windows[2].Reset);
+        Assert.Equal(["80%", "10%", "0%"], model.Windows.Select(line => line.Percent).ToList());
+        Assert.Equal([80, 10, 0], model.Windows.Select(line => line.Used).ToList());
+        Assert.StartsWith("2h ", model.Windows[0].Left);
+        Assert.StartsWith("2d ", model.Windows[1].Left);
+        Assert.StartsWith("Resets ", model.Windows[0].Reset);
+        Assert.Equal(string.Empty, model.Windows[2].Left);
+        Assert.Null(model.Windows[2].Reset);
     }
+
+    [Theory]
+    [InlineData(300, 150, 50)]
+    [InlineData(300, 75, 75)]
+    [InlineData(0, 150, null)]
+    [InlineData(300, null, null)]
+    [InlineData(300, -5, null)]
+    public async Task Show_MarksHowFarThroughItsTimeAWindowIsOnlyWhenThatCanBeTold(int length, int? left, int? passed)
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(One(new UsagePeriod { Name = "Session", PercentUsed = 40, WindowMinutes = length, ResetsAt = left is { } minutes ? DateTimeOffset.UtcNow.AddMinutes(minutes).AddSeconds(-1) : null }));
+        using UsageViewModel model = new(connection.Object);
+
+        await model.Show(AiService.ClaudeCode);
+
+        Assert.Equal(passed, model.Windows[0].Passed);
+        Assert.Equal(passed is null ? "40% used" : $"40% used, {passed}% of time passed", model.Windows[0].Said);
+    }
+
+    [Theory]
+    [InlineData(2 * 1440 + 3 * 60, "2d 3h")]
+    [InlineData(2 * 60 + 10, "2h 10m")]
+    [InlineData(45, "45m")]
+    [InlineData(-10, "0m")]
+    public async Task Show_SaysInFewCharactersHowLongUntilAWindowResets(int minutes, string left)
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(One(new UsagePeriod { Name = "Session", PercentUsed = 1, WindowMinutes = 300, ResetsAt = DateTimeOffset.UtcNow.AddMinutes(minutes).AddSeconds(30) }));
+        using UsageViewModel model = new(connection.Object);
+
+        await model.Show(AiService.ClaudeCode);
+
+        Assert.Equal(left, model.Windows[0].Left);
+    }
+
+    [Theory]
+    [InlineData(89, false, 89, "89%")]
+    [InlineData(90, true, 90, "90%")]
+    [InlineData(120, true, 100, "120%")]
+    public async Task Show_WarnsOfAWindowNearlyUsedUp(int used, bool high, int filled, string percent)
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(One(new UsagePeriod { Name = "Session", PercentUsed = used, WindowMinutes = 300 }));
+        using UsageViewModel model = new(connection.Object);
+
+        await model.Show(AiService.ClaudeCode);
+
+        Assert.Equal(high, model.Windows[0].IsHigh);
+        Assert.Equal(filled, model.Windows[0].Used);
+        Assert.Equal(percent, model.Windows[0].Percent);
+    }
+
+    [Fact]
+    public async Task Show_PutsTheWindowsForAllModelsFirstAndCallsThoseForSomeByTheirModels()
+    {
+        connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(One(
+            new UsagePeriod { Name = "Week (Sonnet)", PercentUsed = 1, WindowMinutes = 10080, Scope = "Sonnet" },
+            new UsagePeriod { Name = "Unknown", PercentUsed = 1, WindowMinutes = 0 },
+            new UsagePeriod { Name = "Week", PercentUsed = 1, WindowMinutes = 10080 },
+            new UsagePeriod { Name = "Week (Opus)", PercentUsed = 1, WindowMinutes = 10080, Scope = "Opus" },
+            new UsagePeriod { Name = "Session", PercentUsed = 1, WindowMinutes = 300 },
+            new UsagePeriod { Name = "Session (Opus)", PercentUsed = 1, WindowMinutes = 300, Scope = "Opus" }));
+        using UsageViewModel model = new(connection.Object);
+
+        await model.Show(AiService.ClaudeCode);
+
+        Assert.Equal(["Session", "Week", "Unknown", "Session (Opus)", "Week (Opus)", "Sonnet"], model.Windows.Select(line => line.Name).ToList());
+        Assert.Equal([false, false, false, true, true, true], model.Windows.Select(line => line.IsScoped).ToList());
+    }
+
+    [Fact]
+    public async Task Reveal_ShowsWhenOneWindowResetsAtATimeAndAnotherServiceForgetsIt()
+    {
+        connection.Setup(x => x.GetUsage(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(50, 150, 10));
+        using UsageViewModel model = new(connection.Object);
+        await model.Show(AiService.ClaudeCode);
+
+        model.Windows[0].Reveal.Execute(null);
+
+        Assert.Equal([true, false], model.Windows.Select(line => line.IsRevealed).ToList());
+        model.Windows[1].Reveal.Execute(null);
+        Assert.Equal([false, true], model.Windows.Select(line => line.IsRevealed).ToList());
+        model.Windows[1].Reveal.Execute(null);
+        Assert.Equal([false, false], model.Windows.Select(line => line.IsRevealed).ToList());
+        model.Windows[0].Reveal.Execute(null);
+        await model.Show(AiService.Codex);
+        Assert.Equal([false, false], model.Windows.Select(line => line.IsRevealed).ToList());
+    }
+
+    private UsageStatus One(params UsagePeriod[] windows) => new() { Service = AiService.ClaudeCode, Windows = windows };
 
     [Fact]
     public async Task Show_FallsBackToTheWeekWhenThereIsNoSessionWindow()
@@ -49,9 +137,9 @@ public sealed class UsageViewModelTests
 
         await model.Show(AiService.ClaudeCode);
 
-        Assert.Equal(["Even", "VeryHigh"], model.Windows.Select(line => line.Pace).ToList());
         Assert.Equal("VeryHigh", model.IconPace);
-        Assert.EndsWith("(29%)", model.Windows[1].Reset);
+        Assert.Equal(["Week", "Unknown"], model.Windows.Select(line => line.Name).ToList());
+        Assert.Equal(28, model.Windows[0].Passed);
     }
 
     [Fact]
@@ -77,7 +165,6 @@ public sealed class UsageViewModelTests
         connection.Setup(x => x.GetUsage(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ReturnsAsync(Status(10, 150, 100));
         await model.Show(AiService.ClaudeCode);
         Assert.Equal("Even", model.IconPace);
-        Assert.Equal(["Even", "Even"], model.Windows.Select(line => line.Pace).ToList());
     }
 
     [Fact]
@@ -105,7 +192,7 @@ public sealed class UsageViewModelTests
 
         await model.Show(AiService.ClaudeCode);
 
-        Assert.Equal("50% used", model.Windows[0].Text);
+        Assert.Equal("50%", model.Windows[0].Percent);
     }
 
     private async Task Until(Func<bool> condition)
@@ -147,11 +234,11 @@ public sealed class UsageViewModelTests
         using UsageViewModel model = new(connection.Object, TimeSpan.FromMilliseconds(10));
         await model.Show(AiService.ClaudeCode);
         await failed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal("12% used", model.Windows[0].Text);
+        Assert.Equal("12%", model.Windows[0].Percent);
 
         session = 45;
 
-        await Until(() => model.Windows[0].Text == "45% used");
+        await Until(() => model.Windows[0].Percent == "45%");
     }
 
     [Fact]
@@ -163,7 +250,7 @@ public sealed class UsageViewModelTests
 
         connection.Raise(x => x.Reconnected += null);
 
-        Assert.Equal(["45% used", "17% used"], model.Windows.Select(line => line.Text).ToList());
+        Assert.Equal(["45%", "17%"], model.Windows.Select(line => line.Percent).ToList());
     }
 
     [Fact]

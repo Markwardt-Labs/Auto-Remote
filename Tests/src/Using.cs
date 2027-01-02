@@ -27,6 +27,7 @@ global using Avalonia.Controls.Documents;
 global using System.Diagnostics;
 global using Markwardt.LiveAi;
 global using Markwardt.LiveAi.Testing;
+global using Markwardt.LiveAi.Speech;
 global using System.Globalization;
 global using System.IO.Compression;
 global using System.Reflection;

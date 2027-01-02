@@ -106,11 +106,6 @@ internal sealed class GitCommitViewModel : ViewModelBase
     public IBrush GraphBrush => new SolidColorBrush(colors.At(graph?.Color ?? 0));
 
     /// <summary>
-    /// Gets a value indicating whether the hash shows, which it does not where Auto Remote manages the repository.
-    /// </summary>
-    public bool ShowDetails => !git.IsManaged;
-
-    /// <summary>
     /// Gets the author's name.
     /// </summary>
     public string Author => Commit.Author;

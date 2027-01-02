@@ -56,15 +56,6 @@ internal interface IWorkCompletion
     Task Abandon(Guid id);
 
     /// <summary>
-    /// Takes back waiting work that could not start, to try it again later.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <param name="text">The work that could not start.</param>
-    /// <param name="error">Why it could not start.</param>
-    /// <returns><see langword="true" /> if it is tried again, so its text does not need to be kept otherwise.</returns>
-    bool TakeBack(Guid id, string text, string error);
-
-    /// <summary>
     /// Takes the AI's word that it cannot finish the work under way. While that work is paused at the usage limit it does not count, since the work goes on when it is resumed.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>

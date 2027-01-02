@@ -41,7 +41,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
         });
         git.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(GitViewModel.IsRepo) or nameof(GitViewModel.ShowVersion))
+            if (args.PropertyName == nameof(GitViewModel.IsRepo))
             {
                 Raise(nameof(ShowCommitChoice));
             }
@@ -129,7 +129,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
     /// <summary>
     /// Gets a value indicating whether it can be chosen when the loop commits, which a git repository offers.
     /// </summary>
-    public bool ShowCommitChoice => git.ShowVersion;
+    public bool ShowCommitChoice => git.IsRepo;
 
     /// <summary>
     /// Gets or sets a value indicating whether the changes are committed once, when the loop ends. Setting it to <see langword="false" /> changes nothing.
@@ -303,7 +303,7 @@ internal sealed class LoopEditorViewModel : ViewModelBase, IAttaching
         }
 
         // Where nothing is committed there is no choice, and what the loop has stays.
-        settings = settings.Committing(git.ShowVersion ? commits : loop.Settings.Commit);
+        settings = settings.Committing(git.IsRepo ? commits : loop.Settings.Commit);
         int mine = turn;
         bool saved = await Attempt(() => connection.UpdateLoop(workspace.Id, settings, loop.StartedAt, CancellationToken.None));
 

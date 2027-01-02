@@ -44,9 +44,6 @@ public sealed class RequestHandlerTests
 
     private readonly Mock<ILog> log = new();
 
-    private readonly Mock<IWorkQueue> queue = new();
-
-
     private readonly Mock<ISideSessions> sideSessions = new();
 
     private readonly Mock<ISideIntegrations> integrations = new();
@@ -63,6 +60,8 @@ public sealed class RequestHandlerTests
 
     private readonly Mock<IFinishedWork> finishedWork = new();
 
+    private readonly Mock<IProviderAccounts> providers = new();
+
     private readonly object owner = new();
 
     private readonly RequestHandler handler;
@@ -75,18 +74,12 @@ public sealed class RequestHandlerTests
     {
         git.Setup(x => x.Commit(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         activity = new WorkspaceActivity(events.Object);
-        queue.Setup(x => x.Submit(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<WorkSource>(), It.IsAny<CancellationToken>())).Returns(async (Guid id, string text, WorkSource _, CancellationToken cancellation) =>
-        {
-            await prompts.Object.Prompt(id, text, cancellation);
-            return new WorkTicket(false, Task.FromResult(true));
-        });
-        queue.SetupGet(x => x.Waiting).Returns([]);
         sideRepository.SetupGet(x => x.BranchPrefix).Returns("auto-remote/session/");
         workspaces.Setup(x => x.Sides(It.IsAny<Guid?>())).Returns([]);
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
         versioning.Setup(x => x.Perform(It.IsAny<WorkspaceInfo>(), It.IsAny<bool>(), It.IsAny<Func<CancellationToken, Task>>(), It.IsAny<CancellationToken>(), It.IsAny<bool>())).Returns((WorkspaceInfo _, bool _, Func<CancellationToken, Task> action, CancellationToken cancellation, bool _) => action(cancellation));
         finishedWork.Setup(x => x.List()).Returns([]);
-        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, queue.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object, updates.Object);
+        handler = new RequestHandler(workspaces.Object, folders.Object, files.Object, git.Object, versioning.Object, savedInputs.Object, errors.Object, guard.Object, prompts.Object, diagrams.Object, scripts.Object, usage.Object, activity, control.Object, speech.Object, host.Object, loops.Object, watcher.Object, updater.Object, log.Object, sideSessions.Object, integrations.Object, sideRepository.Object, resources.Object, followUps.Object, journal.Object, agenda.Object, finishedWork.Object, updates.Object, providers: providers.Object);
     }
 
     [Fact]
@@ -196,7 +189,7 @@ public sealed class RequestHandlerTests
 
         Assert.Equal(moved, response.Workspace);
         Assert.Contains("needs a path", missing.Error);
-        prompts.Verify(x => x.Release(workspace.Id), Times.AtLeastOnce);
+        prompts.Verify(x => x.Reopen(workspace.Id), Times.AtLeastOnce);
         watcher.Verify(x => x.Forget(workspace.Id), Times.AtLeastOnce);
     }
 
@@ -293,14 +286,13 @@ public sealed class RequestHandlerTests
     }
 
     [Fact]
-    public async Task Handle_SetAiEnvironment_GivesOpenSessionsTheirInstructionsAgain()
+    public async Task Handle_SetAiEnvironment_AnswersWhatIsKeptAndGivesTheLoopsTheirSavedPromptsAgain()
     {
         host.Setup(x => x.Set(It.IsAny<AiEnvironment>(), It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { StatusMinutes = 9 });
 
         RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.SetAiEnvironment, AiEnvironment = new AiEnvironment { StatusMinutes = 9 } }, owner, CancellationToken.None);
 
         Assert.Equal(9, response.AiEnvironment?.StatusMinutes);
-        prompts.Verify(x => x.RefreshInstructions(It.IsAny<CancellationToken>()), Times.Once);
         loops.Verify(x => x.FollowSavedPrompts(), Times.Once);
     }
 
@@ -341,21 +333,18 @@ public sealed class RequestHandlerTests
         prompts.Verify(x => x.Prompt(workspace.Id, "go", It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Handle_CancelQueuedWork_AnswersWhatWaitedAndKeepsItAsASavedInputOnlyWhenAsked(bool keep)
+    [Fact]
+    public async Task Handle_GetQueuedWork_AnswersThePlaceOfTheWorkInTheLineForTheLocalAi()
     {
-        QueueStatus waiting = new() { Position = 1, Text = "later" };
-        queue.Setup(x => x.Get(workspace.Id)).Returns(waiting);
-        queue.Setup(x => x.Cancel(workspace.Id)).ReturnsAsync(waiting);
+        prompts.Setup(x => x.Waiting(workspace.Id)).Returns(new QueueStatus { Position = 2 });
+        RemoteRequest request = new() { Id = 1, Command = RemoteCommand.GetQueuedWork, WorkspaceId = workspace.Id };
 
-        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.CancelQueuedWork, WorkspaceId = workspace.Id, Keep = keep }, owner, CancellationToken.None);
+        RemoteResponse waiting = await handler.Handle(request, owner, CancellationToken.None);
+        prompts.Setup(x => x.Waiting(workspace.Id)).Returns((QueueStatus?)null);
+        RemoteResponse running = await handler.Handle(request, owner, CancellationToken.None);
 
-        followUps.Verify(x => x.Abandon(workspace.Id), Times.Once);
-
-        Assert.Equal(waiting, response.Queue);
-        savedInputs.Verify(x => x.Keep(workspace.Id, "later", It.IsAny<CancellationToken>()), keep ? Times.Once() : Times.Never());
+        Assert.Equal(new QueueStatus { Position = 2 }, waiting.Queue);
+        Assert.Equal((null, null), (running.Error, running.Queue));
     }
 
     private LimitPause Pause() => new() { Window = "5h", PercentUsed = 96, MaxPercent = 95, PausedAt = DateTimeOffset.UtcNow, NextCheckAt = DateTimeOffset.UtcNow.AddMinutes(15) };
@@ -991,12 +980,12 @@ public sealed class RequestHandlerTests
     [InlineData(true, 1)]
     public async Task Handle_Prompt_IsSentToBeCommittedOnlyWhenAskedTo(bool? asked, int committed)
     {
-        followUps.Setup(x => x.SendToCommit(workspace.Id, It.IsAny<Func<Task<WorkTicket>>>())).Returns((Guid _, Func<Task<WorkTicket>> send) => send());
+        followUps.Setup(x => x.SendToCommit(workspace.Id, It.IsAny<Func<Task>>())).Returns((Guid _, Func<Task> send) => send());
 
         RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.Prompt, WorkspaceId = workspace.Id, Text = "go", AutoCommit = asked }, owner, CancellationToken.None);
 
         Assert.Null(response.Error);
-        followUps.Verify(x => x.SendToCommit(workspace.Id, It.IsAny<Func<Task<WorkTicket>>>()), Times.Exactly(committed));
+        followUps.Verify(x => x.SendToCommit(workspace.Id, It.IsAny<Func<Task>>()), Times.Exactly(committed));
         followUps.Verify(x => x.Arm(It.IsAny<Guid>()), Times.Never);
         followUps.Verify(x => x.SetAutoCommit(It.IsAny<Guid>(), It.IsAny<bool>()), Times.Never);
     }
@@ -1051,6 +1040,104 @@ public sealed class RequestHandlerTests
 
         Assert.Null(resumed.Error);
         followUps.Verify(x => x.ResumeByUser(workspace.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private RemoteRequest Resume(RunChoice? run) => new() { Id = 1, Command = RemoteCommand.ResumeAutomation, WorkspaceId = workspace.Id, Run = run };
+
+    [Theory]
+    [InlineData("haiku", null, null, "haiku", null, "high")]
+    [InlineData("haiku", "4.5", "low", "haiku", "4.5", "low")]
+    [InlineData(null, "5.6", null, "opus", "5.6", "high")]
+    [InlineData(null, null, "max", "opus", "5.5", "max")]
+    public async Task Handle_ResumeAutomation_SetsTheWorkspaceToTheGivenRunBeforeItGoesOn(string? model, string? version, string? effort, string expectedModel, string? expectedVersion, string expectedEffort)
+    {
+        WorkspaceSettings before = new() { Model = "opus", ModelVersion = "5.5", Effort = "high", Instructions = "be brief", IsSandboxed = true };
+        List<string> order = [];
+        WorkspaceSettings? set = null;
+        prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(before);
+        prompts.Setup(x => x.SetSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).Returns((Guid _, WorkspaceSettings wanted, CancellationToken _) =>
+        {
+            order.Add("set");
+            set = wanted;
+            return Task.FromResult(wanted);
+        });
+        followUps.Setup(x => x.ResumeByUser(workspace.Id, It.IsAny<CancellationToken>(), true)).Callback(() => order.Add("resume")).Returns(Task.CompletedTask);
+
+        RemoteResponse resumed = await handler.Handle(Resume(new RunChoice { Model = model, Version = version, Effort = effort }), owner, CancellationToken.None);
+
+        Assert.Null(resumed.Error);
+        Assert.Equal(["set", "resume"], order);
+        Assert.Equal(before with { Model = expectedModel, ModelVersion = expectedVersion, Effort = expectedEffort }, set);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_ResumeAutomation_WithoutARunLeavesTheSettingsAlone(bool named)
+    {
+        RemoteResponse resumed = await handler.Handle(Resume(named ? new RunChoice() : null), owner, CancellationToken.None);
+
+        Assert.Null(resumed.Error);
+        prompts.Verify(x => x.SetSettings(It.IsAny<Guid>(), It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+        followUps.Verify(x => x.ResumeByUser(workspace.Id, It.IsAny<CancellationToken>(), false), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_ResumeAutomation_WithARunThatIsRefusedResumesNothing()
+    {
+        prompts.Setup(x => x.GetSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "opus", Effort = "high" });
+        prompts.Setup(x => x.SetSettings(workspace.Id, It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The model has no such effort."));
+
+        RemoteResponse refused = await handler.Handle(Resume(new RunChoice { Effort = "huge" }), owner, CancellationToken.None);
+
+        Assert.Equal("The model has no such effort.", refused.Error);
+        followUps.Verify(x => x.ResumeByUser(It.IsAny<Guid>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_ResumeAutomation_WithARunWaitsUntilTheAiHasPaused()
+    {
+        followUps.Setup(x => x.IsPausedByUser(workspace.Id)).Returns(true);
+        prompts.Setup(x => x.IsBusy(workspace.Id)).Returns(true);
+
+        RemoteResponse refused = await handler.Handle(Resume(new RunChoice { Model = "haiku" }), owner, CancellationToken.None);
+        RemoteResponse plain = await handler.Handle(Resume(null), owner, CancellationToken.None);
+
+        Assert.Contains("still pausing", refused.Error);
+        Assert.Null(plain.Error);
+        prompts.Verify(x => x.SetSettings(It.IsAny<Guid>(), It.IsAny<WorkspaceSettings>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_SetTracking_TurnsItOnOrOffForAWorkspaceAndNotForASideSession(bool enabled)
+    {
+        Guid side = Guid.NewGuid();
+        workspaces.Setup(x => x.SetTracking(workspace.Id, enabled, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { IsTracked = enabled });
+        workspaces.Setup(x => x.Get(side, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { Id = side });
+        workspaces.Setup(x => x.GetSide(side)).Returns(new StoredSideSession { ParentId = workspace.Id, Name = "fix", Service = AiService.ClaudeCode, State = SideSessionState.Ready, StartedFrom = SideSessionStart.Files, Root = "/s", Folder = "/s/fix" });
+
+        RemoteResponse set = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.SetTracking, WorkspaceId = workspace.Id, Enabled = enabled }, owner, CancellationToken.None);
+        RemoteResponse refused = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.SetTracking, WorkspaceId = side, Enabled = enabled }, owner, CancellationToken.None);
+
+        Assert.Equal(enabled, set.Workspace?.IsTracked);
+        Assert.NotNull(refused.Error);
+        workspaces.Verify(x => x.SetTracking(side, It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_GitOfAWorkspaceThatIsNotTracked_IsRefusedAndItsStatusIsThatOfNoRepository()
+    {
+        workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace with { IsTracked = false });
+
+        RemoteResponse status = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GetGitStatus, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+        RemoteResponse commit = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.GitCommit, WorkspaceId = workspace.Id, Text = "x" }, owner, CancellationToken.None);
+        RemoteResponse history = await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.GetGitHistory, WorkspaceId = workspace.Id }, owner, CancellationToken.None);
+
+        Assert.False(status.Git?.IsRepo);
+        Assert.Equal(("This workspace does not track changes.", "This workspace does not track changes."), (commit.Error, history.Error));
+        git.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -1122,7 +1209,7 @@ public sealed class RequestHandlerTests
     }
 
     [Fact]
-    public async Task Handle_StopAndCancelWorkspace_GoToTheControlAndGetStateReadsTheTracker()
+    public async Task Handle_StopAndCancelWorkspace_GoToTheControlAndGetStateReadsTheActivity()
     {
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
         activity.TryEnter(workspace.Id, WorkspaceState.Managing);
@@ -1433,5 +1520,34 @@ public sealed class RequestHandlerTests
         Assert.Null(response.Error);
         Assert.Null(response.Models!.Workspace);
         Assert.NotEmpty(response.Models.Models);
+    }
+
+    [Fact]
+    public async Task Handle_ProviderCommands_GoToTheAccounts()
+    {
+        providers.Setup(x => x.Status(AiService.Codex, string.Empty, It.IsAny<CancellationToken>())).ReturnsAsync(new ProviderStatus { Service = AiService.Codex, IsInstalled = true });
+        providers.Setup(x => x.Add(AiService.Codex, "Work", It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment { Accounts = [new ProviderAccount { Service = AiService.Codex, Id = "work", Name = "Work" }] });
+
+        RemoteResponse status = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.GetProviderStatus, Service = AiService.Codex }, owner, CancellationToken.None);
+        RemoteResponse added = await handler.Handle(new RemoteRequest { Id = 2, Command = RemoteCommand.AddAccount, Service = AiService.Codex, Name = "Work" }, owner, CancellationToken.None);
+        RemoteResponse unnamed = await handler.Handle(new RemoteRequest { Id = 3, Command = RemoteCommand.GetProviderStatus }, owner, CancellationToken.None);
+
+        Assert.True(status.Provider!.IsInstalled);
+        Assert.Equal("Work", Assert.Single(added.AiEnvironment!.Accounts).Name);
+        Assert.NotNull(unnamed.Error);
+    }
+
+    [Theory]
+    [InlineData("work", true)]
+    [InlineData("other", false)]
+    public async Task Handle_RemoveAccount_KeepsAnAccountThatWorkspacesUse(string account, bool used)
+    {
+        workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Groups = [], Workspaces = [workspace with { Service = AiService.Codex, Account = "work" }] });
+        providers.Setup(x => x.Remove(AiService.Codex, account, It.IsAny<CancellationToken>())).ReturnsAsync(new AiEnvironment());
+
+        RemoteResponse response = await handler.Handle(new RemoteRequest { Id = 1, Command = RemoteCommand.RemoveAccount, Service = AiService.Codex, Account = account }, owner, CancellationToken.None);
+
+        Assert.Equal(used, response.Error is not null);
+        providers.Verify(x => x.Remove(AiService.Codex, account, It.IsAny<CancellationToken>()), used ? Times.Never() : Times.Once());
     }
 }

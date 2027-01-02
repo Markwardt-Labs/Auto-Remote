@@ -153,7 +153,7 @@ public sealed class WindowGuardTests : IDisposable
     {
         busy = false;
         prompts.Setup(x => x.Model(workspace.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(model);
-        reading = new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Week (Opus)", PercentUsed = 99, WindowMinutes = 10080, ResetsAt = time.GetUtcNow().AddDays(1) }] };
+        reading = new() { Service = AiService.ClaudeCode, Windows = [new UsagePeriod { Name = "Week (Opus)", Scope = "Opus", PercentUsed = 99, WindowMinutes = 10080, ResetsAt = time.GetUtcNow().AddDays(1) }] };
 
         Assert.Equal(holds, await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None, text));
     }
@@ -209,7 +209,7 @@ public sealed class WindowGuardTests : IDisposable
         reading = Status(94);
         Assert.False(await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None));
 
-        usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("offline"));
+        usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ThrowsAsync(new PromptException(PromptFailureKind.Connection, "offline"));
         Assert.False(await guard.Hold(workspace.Id, AiService.ClaudeCode, CancellationToken.None));
 
         Assert.False(guard.IsPaused(workspace.Id));
@@ -261,7 +261,7 @@ public sealed class WindowGuardTests : IDisposable
 
         time.Advance(TimeSpan.FromSeconds(119));
         await guard.Sweep(CancellationToken.None);
-        usage.Verify(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>()), Times.Never);
+        usage.Verify(x => x.Refresh(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>()), Times.Never);
 
         time.Advance(TimeSpan.FromSeconds(1));
         await guard.Sweep(CancellationToken.None);
@@ -509,7 +509,7 @@ public sealed class WindowGuardTests : IDisposable
     [Fact]
     public async Task Sweep_SkipsAProviderWhoseWindowsCannotBeRead()
     {
-        usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("offline"));
+        usage.Setup(x => x.Get(AiService.ClaudeCode, It.IsAny<CancellationToken>())).ThrowsAsync(new PromptException(PromptFailureKind.Connection, "offline"));
         Works();
 
         await guard.Sweep(CancellationToken.None);
@@ -547,7 +547,7 @@ public sealed class WindowGuardTests : IDisposable
         RequestException refused = await Assert.ThrowsAsync<RequestException>(() => guard.Continue(workspace.Id, CancellationToken.None));
 
         Assert.Contains("not paused", refused.Message);
-        usage.Verify(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>()), Times.Never);
+        usage.Verify(x => x.Refresh(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>()), Times.Never);
         Resumed(Times.Never());
     }
 

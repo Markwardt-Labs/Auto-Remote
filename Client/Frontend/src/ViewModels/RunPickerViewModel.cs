@@ -171,7 +171,8 @@ internal sealed class RunPickerViewModel(bool hasDefault) : ViewModelBase
             levels.Add(new(picked, picked.EffortName()));
         }
 
-        Replace(ref models, hasDefault ? [new(null, leave), .. listed] : listed, nameof(Models));
+        // Copilot picks a model itself when none is named.
+        Replace(ref models, hasDefault || catalog?.Service == AiService.Copilot ? [new(null, leave), .. listed] : listed, nameof(Models));
         Replace(ref versions, numbered, nameof(Versions));
         Replace(ref efforts, hasDefault ? [new(null, leave), .. levels] : levels, nameof(Efforts));
         Raise(nameof(SelectedModel));

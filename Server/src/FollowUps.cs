@@ -71,11 +71,10 @@ internal interface IFollowUps : IWorkCompletion
     /// <summary>
     /// Sends a message of the user whose work is to be committed. The commit is turned on before the message is on its way, so that its work cannot end ahead of it; a message that joins work has that work committed. A send that fails leaves the commit as it was.
     /// </summary>
-    /// <typeparam name="T">What sending answers.</typeparam>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="send">Sends the message.</param>
-    /// <returns>What <paramref name="send" /> answered.</returns>
-    Task<T> SendToCommit<T>(Guid id, Func<Task<T>> send);
+    /// <returns>A task that completes once it is sent.</returns>
+    Task SendToCommit(Guid id, Func<Task> send);
 
     /// <summary>
     /// Queues an input. One that is to be committed has the work under way committed before it too, so the two stay apart, unless a loop runs, whose own choice stands, the user turned that work's commit off, or it is a queued step that is kept uncommitted to go with the next.
@@ -112,7 +111,8 @@ internal interface IFollowUps : IWorkCompletion
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="error">The error.</param>
-    void Halt(Guid id, string error);
+    /// <param name="kind">What kind of failure of the AI it was, or <see langword="null" /> when the AI did not fail.</param>
+    void Halt(Guid id, string error, PromptFailureKind? kind = null);
 
     /// <summary>
     /// Drops everything kept about a workspace that was deleted: what follows its work, its queued inputs' count and its activity.
@@ -154,9 +154,10 @@ internal interface IFollowUps : IWorkCompletion
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
     /// <param name="cancellation">Cancels the wait.</param>
+    /// <param name="asSet">Whether unfinished work goes on with what the workspace's settings say, in place of a <see cref="RunChoice" /> it was sent with.</param>
     /// <returns>A task that completes once the AI was told.</returns>
     /// <exception cref="RequestException">The AI could not be told, so the workspace stays paused.</exception>
-    Task ResumeByUser(Guid id, CancellationToken cancellation);
+    Task ResumeByUser(Guid id, CancellationToken cancellation, bool asSet = false);
 
     /// <summary>
     /// Checks whether what runs by itself is held until resumed, since the user stopped it or an error paused it.
@@ -254,7 +255,7 @@ internal interface IFollowUps : IWorkCompletion
 }
 
 /// <inheritdoc />
-internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkQueue queue, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, IFailureKinds kinds, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? updating = null, ICommitCredits? credits = null, ISenderScope? senders = null) : IFollowUps
+internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs savedInputs, IPromptService prompts, IWorkspaceActivity activity, IWorkspaceVersioning versioning, IGitService git, IWorkspaceLoops loops, IWindowGuard guard, IEventHub events, IActivityLog journal, IAutomationStore store, Func<Guid, bool>? held = null, TimeSpan? interval = null, Func<Guid, Task>? reopen = null, Func<Guid, bool>? updating = null) : IFollowUps
 {
     private readonly Lock gate = new();
 
@@ -331,14 +332,9 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
         }
 
+        await TakeQueue(Path.Combine(dataFolder, "queue.json"), cancellation);
         subscription?.Dispose();
         subscription = events.Subscribe(Follow);
-
-        // Work that was waiting for the local AI is restored and still runs, so it is committed as it was to be.
-        foreach (Guid id in queue.RestoredCommits.Where(id => queue.Get(id) is not null))
-        {
-            Arm(id);
-        }
 
         // What the server does while it shuts down is not written, so the next start goes on from before it.
         cancellation.Register(() =>
@@ -423,10 +419,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         Wake();
     }
 
+    /// <inheritdoc />
     public void SetAutoCommit(Guid id, bool enabled)
     {
         bool suspended = Suspended(id);
-        bool waiting = queue.Get(id) is not null;
 
         activity.Together(() =>
         {
@@ -448,7 +444,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 if (enabled && !entry.IsArmed)
                 {
-                    if (state != WorkspaceState.Working && !suspended && !(waiting && entry.Step is { Started: false }) && entry.Retry is null)
+                    if (state != WorkspaceState.Working && !suspended && entry.Retry is null)
                     {
                         throw new RequestException("The AI is not working.");
                     }
@@ -488,7 +484,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
-    public async Task<T> SendToCommit<T>(Guid id, Func<Task<T>> send)
+    public async Task SendToCommit(Guid id, Func<Task> send)
     {
         bool wasArmed;
         bool wasByQueue;
@@ -502,11 +498,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
 
         Keep();
-        T sent;
 
         try
         {
-            sent = await send();
+            await send();
         }
         catch
         {
@@ -546,7 +541,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         });
 
         Keep();
-        return sent;
     }
 
     /// <inheritdoc />
@@ -632,7 +626,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     /// <inheritdoc />
     public async Task PauseByUser(Guid id, CancellationToken cancellation)
     {
-        IReadOnlyList<Contributor> by = senders?.Current ?? [];
         bool working = activity.Get(id) == WorkspaceState.Working || prompts.IsBusy(id);
         bool wasStopped;
 
@@ -656,12 +649,12 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         if (!working)
         {
-            MarkUser(id, false, "Paused by you.", by);
+            MarkUser(id, false, "Paused by you.");
             return;
         }
 
         prompts.KeepRun(id, pausePrompt);
-        prompts.ShowAs(id, pausePrompt, () => MarkUser(id, false, "Paused by you.", by));
+        prompts.ShowAs(id, pausePrompt, () => MarkUser(id, false, "Paused by you."));
 
         try
         {
@@ -695,13 +688,22 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
-    public async Task ResumeByUser(Guid id, CancellationToken cancellation)
+    public async Task ResumeByUser(Guid id, CancellationToken cancellation, bool asSet = false)
     {
-        IReadOnlyList<Contributor> by = senders?.Current ?? [];
         bool tell;
 
         lock (gate)
         {
+            if (asSet && following.TryGetValue(id, out Following? held))
+            {
+                // Work that is on its way to the AI is known by its text, so that is left alone.
+                held.Step = held.Step is { Started: true } open ? AsSet(open) : held.Step;
+                held.Retry = held.Retry is { } retry && held.Sending != retry.Id ? AsSet(retry) : held.Retry;
+                List<WorkStep> waiting = [.. held.Backlog.Select(AsSet)];
+                held.Backlog.Clear();
+                held.Backlog.AddRange(waiting);
+            }
+
             tell = following.TryGetValue(id, out Following? entry) && entry.IsPaused && entry.IsPausedAi;
         }
 
@@ -711,7 +713,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             return;
         }
 
-        if (tell && await Find(id) is { } workspace)
+        if (tell && await Find(id) is not null)
         {
             // The work goes on from here, so it is no longer paused work.
             lock (gate)
@@ -720,19 +722,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
 
             prompts.KeepRun(id, resumePrompt);
-            prompts.ShowAs(id, resumePrompt, () => MarkUser(id, true, "Resumed by you.", by));
+            prompts.ShowAs(id, resumePrompt, () => MarkUser(id, true, "Resumed by you."));
 
             try
             {
-                // Work of the local AI takes its turn like any other.
-                if (workspace.Service == AiService.Local)
-                {
-                    await queue.SubmitWhenFree(id, resumePrompt, WorkSource.Direct, () => { }, cancellation);
-                }
-                else
-                {
-                    await prompts.Prompt(id, resumePrompt, false, cancellation);
-                }
+                await prompts.Prompt(id, resumePrompt, false, cancellation);
             }
             catch (Exception exception) when (exception is RequestException or IOException)
             {
@@ -748,18 +742,29 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
         else
         {
-            MarkUser(id, true, "Resumed by you.", by);
+            MarkUser(id, true, "Resumed by you.");
         }
 
         Resume(id);
     }
 
-    private void MarkUser(Guid id, bool resumed, string text, IReadOnlyList<Contributor> by)
+    // The work without what it says about how it is to run.
+    private WorkStep AsSet(WorkStep step)
     {
-        using IDisposable? from = senders?.As(by);
+        if (RunChoice.Of(step.Text) == RunChoice.Default)
+        {
+            return step;
+        }
+
+        (string body, string lines) = PromptPart.Split(step.Text);
+        return step with { Text = PromptPart.Attach(body, string.Join('\n', lines.Split('\n').Where(line => !RunChoice.IsLine(line.TrimEnd('\r'))))) };
+    }
+
+    private void MarkUser(Guid id, bool resumed, string text)
+    {
         prompts.NoteUser(id, resumed, text);
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.UserResume : ActivitySource.UserPause, Sender = by.Label, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
+        journal.Add(id, new ActivityEntry { Id = Guid.NewGuid(), StartedAt = now, EndedAt = now, Source = resumed ? ActivitySource.UserResume : ActivitySource.UserPause, Title = Cut(text, textLimit), Outcome = ActivityOutcome.Done });
     }
 
     /// <inheritdoc />
@@ -773,7 +778,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
 
             // What the work left behind is still there, which the AI is told as of other work that failed.
-            if (entry.RetryReason is { } reason && !kinds.IsPassing(reason))
+            if (entry is { RetryReason: { } reason, RetryPasses: false })
             {
                 Remember(entry, $"\"{entry.Retry.Title}\" failed: {reason} What it changed is in the files and was not committed.");
             }
@@ -838,7 +843,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
-    public void Halt(Guid id, string error)
+    public void Halt(Guid id, string error, PromptFailureKind? kind = null)
     {
         lock (gate)
         {
@@ -849,7 +854,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         Wake();
 
         // A usage limit that is confirmed is shown as the pause it becomes.
-        if (kinds.IsLimit(error))
+        if (kind.IsLimit)
         {
             _ = Task.Run(() => AwaitLimit(id, error), CancellationToken.None);
         }
@@ -961,7 +966,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             }
         }
 
-        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && !loops.IsRunning(id) && queue.Get(id) is null && !queue.IsStarting(id) && !Suspended(id);
+        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && !loops.IsRunning(id) && !Suspended(id);
     }
 
     /// <inheritdoc />
@@ -1021,12 +1026,9 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             entry.Sending = null;
             (early, entry.Early) = (entry.Early, null);
 
-            // Not taken up yet, so it waits for the local AI.
-            if (entry.Expected is { } waiting && waiting.Id == stepId)
+            if (entry.Expected?.Id == stepId)
             {
                 entry.Expected = null;
-                entry.Step = waiting;
-                Record(id, waiting, ActivityOutcome.Waiting, "Waiting for the local AI.");
             }
 
             // Only the very work that was sent: one that failed meanwhile and waits again is another.
@@ -1097,7 +1099,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         lock (gate)
         {
             Following entry = Entry(id);
-            WorkStep step = Upcoming(entry, text) ?? new WorkStep { Source = ActivitySource.Send, Text = text ?? "Work the AI started by itself", Sender = text is null ? null : senders?.Current.Label };
+            WorkStep step = Upcoming(entry, text) ?? new WorkStep { Source = ActivitySource.Send, Text = text ?? "Work the AI started by itself" };
 
             // A commit still to be made for earlier work goes along with this work, which takes the workspace first.
             if (entry is { Committed: { } earlier, IsCommitting: false })
@@ -1183,7 +1185,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         {
             if (following.TryGetValue(id, out Following? entry) && entry.Step is { } step)
             {
-                journal.Note(id, step.Id, SenderLabel.AlsoSent(senders?.Current.Label, Cut(text, 300)));
+                journal.Note(id, step.Id, $"Also sent: {Cut(text, 300)}");
             }
         }
     }
@@ -1276,50 +1278,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     }
 
     /// <inheritdoc />
-    public bool TakeBack(Guid id, string text, string error)
-    {
-        bool kept;
-
-        lock (gate)
-        {
-            if (!following.TryGetValue(id, out Following? entry))
-            {
-                return false;
-            }
-
-            // Work that failed once it was taken up waits to be tried again already.
-            if (new[] { entry.Retry }.Concat(entry.Backlog).Any(retry => retry?.Text == text))
-            {
-                return true;
-            }
-
-            if ((entry.Step is { Started: false } waiting ? waiting : entry.Expected) is not { } step || !text.Contains(step.Text, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            entry.Step = null;
-            entry.Expected = null;
-
-            kept = Resumable(entry, step);
-
-            Hold(entry, error);
-
-            if (kept)
-            {
-                PutOff(id, entry, step, error, step.Preface);
-            }
-            else
-            {
-                Close(id, entry, step, new WorkEnd(ActivityOutcome.Failed, kinds.IsPassing(error), error), error);
-            }
-        }
-
-        Halt(id, error);
-        return kept;
-    }
-
-    /// <inheritdoc />
     public string Unfinished(Guid id, string reason)
     {
         string why = string.IsNullOrWhiteSpace(reason) ? "No reason was given." : Cut(reason.Trim(), 1000);
@@ -1409,7 +1367,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         return entry;
     }
 
-    // The work that the AI takes up with what it is sent: what is on its way or waits for the local AI, when that is what is sent, or what waits for the usage limit, which goes on with any message. A message of a user that got there first is not the expected work.
+    // The work that the AI takes up with what it is sent: what is on its way, when that is what is sent, or what waits for the usage limit, which goes on with any message. A message of a user that got there first is not the expected work.
     private WorkStep? Upcoming(Following entry, string? text)
     {
         if (entry.Expected is { } expected && (text is null || text.Contains(expected.Text, StringComparison.Ordinal)))
@@ -1417,7 +1375,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             return expected;
         }
 
-        return entry.Step is { } open && (open.IsSuspended || !open.Started && (text is null || text.Contains(open.Text, StringComparison.Ordinal))) ? open : null;
+        return entry.Step is { IsSuspended: true } open ? open : null;
     }
 
     // Called with the lock held: the work that was tried again is on its way, so the next one that waits comes up.
@@ -1432,6 +1390,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         entry.RetryAt = entry.Retry is null ? null : DateTimeOffset.UtcNow;
         entry.RetryReason = null;
+        entry.RetryPasses = false;
     }
 
     private AutoCommitState State(Guid id)
@@ -1476,7 +1435,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     private void ArmForQueue(Guid id)
     {
         bool suspended = Suspended(id);
-        bool waiting = queue.Get(id) is not null;
 
         activity.Together(() =>
         {
@@ -1499,7 +1457,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 WorkspaceState state = activity.Get(id);
 
-                if (state == WorkspaceState.Working || suspended || waiting && step is { Started: false })
+                if (state == WorkspaceState.Working || suspended)
                 {
                     entry.IsDue = state == WorkspaceState.Ready && suspended;
                     entry.IsArmedByQueue = true;
@@ -1673,7 +1631,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
 
         // A failure that passes while the work is paused at the usage limit leaves it paused, to go on when the AI is told to resume.
-        if (failed && !(suspended && kinds.IsPassing(result.Error)))
+        if (failed && !(suspended && result.Kind.IsPassing))
         {
             Fail(id, step, result);
             return false;
@@ -1688,7 +1646,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 if (suspended)
                 {
                     // The work is not over: it waits for the usage limit, and is committed once nothing of it is left.
-                    entry.IsDue |= entry.IsArmed || IsChange(id);
+                    entry.IsDue |= entry.IsArmed;
 
                     if (entry.Step is { } open)
                     {
@@ -1707,7 +1665,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                 entry.UserChoice = null;
 
-                if ((entry.IsArmed || IsChange(id) || IsLoopCommitReady(entry)) && activity.Pass(id, WorkspaceState.Working, WorkspaceState.Managing))
+                if ((entry.IsArmed || IsLoopCommitReady(entry)) && activity.Pass(id, WorkspaceState.Working, WorkspaceState.Managing))
                 {
                     entry.Committed = step;
                     entry.Step = null;
@@ -1732,7 +1690,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     private void Fail(Guid id, WorkStep? step, WorkResult result)
     {
         string reason = result.Error ?? "The AI ended without a reply.";
-        bool passing = !result.Answered && kinds.IsPassing(result.Error);
+        bool passing = !result.Answered && result.Kind.IsPassing;
         bool armed;
 
         lock (gate)
@@ -1759,7 +1717,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             if (Resumable(entry, step))
             {
                 string? preface = result.Answered || !passing ? $"The previous attempt at this ended with an error: {reason} Check what was already done, and then finish it." : step.Preface;
-                PutOff(id, entry, step with { Commit = armed || step.Commit == true && choice != false }, reason, preface);
+                PutOff(id, entry, step with { Commit = armed || step.Commit == true && choice != false }, reason, result.Kind, preface);
             }
             else
             {
@@ -1777,11 +1735,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         Keep();
         Wake();
-        Halt(id, reason);
+        Halt(id, reason, result.Kind);
     }
 
     // Called with the lock held. The work waits, flagged for the user, until it is resumed.
-    private void PutOff(Guid id, Following entry, WorkStep step, string reason, string? preface)
+    private void PutOff(Guid id, Following entry, WorkStep step, string reason, PromptFailureKind? kind, string? preface)
     {
         if (entry.Retry is { } other && other.Id != step.Id)
         {
@@ -1791,6 +1749,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         entry.Retry = step with { Started = false, IsSuspended = false, Preface = preface };
         entry.RetryAt = DateTimeOffset.UtcNow;
         entry.RetryReason = reason;
+        entry.RetryPasses = kind.IsPassing;
         Record(id, entry.Retry, ActivityOutcome.Waiting, reason);
         journal.Change(id, step.Id, current => current with { NeedsAttention = true });
         journal.Note(id, step.Id, $"It ended with an error and waits to be resumed: {reason}");
@@ -1806,7 +1765,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         if (entry.Logged.Add(step.Id))
         {
-            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Sender = step.Sender, Title = step.Title, Text = Cut(step.Text, textLimit), Outcome = outcome, Reason = reason });
+            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Title = step.Title, Text = Cut(step.Text, textLimit), Outcome = outcome, Reason = reason });
         }
 
         journal.Change(id, step.Id, current => current with { Outcome = outcome, Reason = reason, EndedAt = null });
@@ -1817,7 +1776,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
     {
         if (entry.Logged.Add(step.Id))
         {
-            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Sender = step.Sender, Title = step.Title, Text = Cut(step.Text, textLimit) });
+            journal.Add(id, new ActivityEntry { Id = step.Id, StartedAt = DateTimeOffset.UtcNow, Source = step.Source, Title = step.Title, Text = Cut(step.Text, textLimit) });
         }
 
         journal.Change(id, step.Id, current => current with { Outcome = end.Outcome, Reason = reason, EndedAt = DateTimeOffset.UtcNow, NeedsAttention = needsAttention || end.Outcome != ActivityOutcome.Done && current.NeedsAttention });
@@ -1877,37 +1836,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         _ = Task.Run(() => Commit(id), CancellationToken.None);
     }
 
-    private bool IsChange(Guid id) => workspaces.GetSide(id)?.Title is not null;
-
-    private async Task CommitChange(Guid id, Action handedOver, Action<string> titled)
-    {
-        WorkspaceInfo workspace = await workspaces.Get(id, stopping);
-        string previous = workspaces.GetSide(id)?.Title ?? workspace.Name;
-        bool changed = await git.HasChangesToCommit(workspace.Folder, stopping);
-
-        RequireNotStopped(id);
-        handedOver();
-        await versioning.PerformClaimed(workspace, async token =>
-        {
-            RequireNotStopped(id);
-            string title = await versioning.ChangeRetitle(workspace, previous, token);
-
-            if (!changed && title == previous)
-            {
-                return;
-            }
-
-            using (credits?.Use(await credits.Automatic(id, token)))
-            {
-                await git.CommitAlways(workspace.Folder, title, token);
-            }
-
-            await workspaces.UpdateSide(id, side => side with { Title = title });
-            titled(title);
-            prompts.NoteCommit(id, title);
-        }, stopping);
-    }
-
     private async Task Commit(Guid id)
     {
         bool claimed = true;
@@ -1919,17 +1847,11 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         try
         {
-            if (IsChange(id))
-            {
-                await CommitChange(id, () => claimed = false, title => subject = title);
-                return;
-            }
-
             WorkspaceInfo workspace = await workspaces.Get(id, stopping);
             GitStatus status = await git.Status(workspace.Folder, stopping);
 
             // Work that leaves nothing a commit would take gets none, and the AI is not asked to describe it.
-            if (status is { IsRepo: true, HasChanges: true } && await git.HasChangesToCommit(workspace.Folder, stopping))
+            if (workspace.IsTracked && status is { IsRepo: true, HasChanges: true } && await git.HasChangesToCommit(workspace.Folder, stopping))
             {
                 if (!status.HasIdentity)
                 {
@@ -1954,16 +1876,10 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                         throw;
                     }
 
-
-                    CommitSignature? signature = credits is null ? null : await credits.Automatic(id, token);
-
                     // The changes may be gone by now, also by what a hook of the repository does with them.
-                    using (signature is null ? null : credits!.Use(signature))
+                    if (!await git.Commit(workspace.Folder, message, token))
                     {
-                        if (!await git.Commit(workspace.Folder, signature?.Message(message) ?? message, token))
-                        {
-                            return;
-                        }
+                        return;
                     }
 
                     subject = message;
@@ -1971,11 +1887,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     // Last, since a commit that is stopped or fails before here is undone.
                     prompts.NoteCommit(id, message);
                 }, stopping);
-
-                if (subject is not null && credits is not null)
-                {
-                    await credits.Committed(id);
-                }
             }
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
@@ -2067,6 +1978,68 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
     }
 
+    // An earlier release kept what waited for the local AI in a file of its own. What is not known as work here becomes a queued input.
+    private async Task TakeQueue(string file, CancellationToken cancellation)
+    {
+        if (!File.Exists(file))
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (JsonNode? entry in JsonNode.Parse(await File.ReadAllTextAsync(file, cancellation))?["entries"] as JsonArray ?? [])
+            {
+                string text = entry?["text"]?.GetValue<string>() ?? string.Empty;
+
+                if (entry?["source"]?.GetValue<string>() == "Direct" && Guid.TryParse(entry["workspaceId"]?.GetValue<string>(), out Guid id) && text.Length > 0 && !TakeWaiting(id, text))
+                {
+                    try
+                    {
+                        await savedInputs.Queue(id, new InputOptions { Text = text, AutoCommit = entry["autoCommit"]?.GetValue<bool>() ?? false }, null, cancellation);
+                    }
+                    catch (RequestException)
+                    {
+                    }
+                }
+            }
+
+            File.Delete(file);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException or IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    // Work that is known already is not queued beside itself; a message that had joined it while it waited goes with it.
+    private bool TakeWaiting(Guid id, string text)
+    {
+        bool IsIn(WorkStep step) => !step.Started && (step.Text == text || PromptPart.Split(text).Body.StartsWith($"{PromptPart.Split(step.Text).Body}\n\n", StringComparison.Ordinal));
+
+        lock (gate)
+        {
+            if (!following.TryGetValue(id, out Following? entry))
+            {
+                return false;
+            }
+
+            if (entry.Retry is { } retry && IsIn(retry))
+            {
+                entry.Retry = retry with { Text = text };
+                return true;
+            }
+
+            int index = entry.Backlog.FindIndex(IsIn);
+
+            if (index >= 0)
+            {
+                entry.Backlog[index] = entry.Backlog[index] with { Text = text };
+            }
+
+            return index >= 0;
+        }
+    }
+
     private void Restore(Guid id, StoredAutomation state)
     {
         lock (gate)
@@ -2083,6 +2056,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             entry.Backlog.AddRange(state.Backlog);
             entry.RetryAt = state.RetryAt;
             entry.RetryReason = state.RetryReason;
+            entry.RetryPasses = state.RetryPasses;
             entry.Notices.AddRange(state.Notices);
 
             foreach (WorkStep known in new[] { state.Step, state.Retry }.OfType<WorkStep>().Concat(state.Backlog))
@@ -2090,10 +2064,18 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 entry.Logged.Add(known.Id);
             }
 
-            // Work an update paused stays as it is, and goes on when it is told to resume.
-            if (state.Step is { IsSuspended: true, Source: not ActivitySource.BringIn } left && updating?.Invoke(id) == true)
+            bool pausedByUser = state is { IsPaused: true, IsPausedAi: true, IsCommitDue: false };
+
+            // Work that the user or an update paused stays as it is, and goes on when the AI is told to resume, so it is not also sent again.
+            if (state.Step is { Source: not ActivitySource.BringIn } left && (pausedByUser && left.Started || left.IsSuspended && updating?.Invoke(id) == true))
             {
-                entry.Step = left;
+                if (!left.IsSuspended)
+                {
+                    journal.Change(id, left.Id, current => current with { Outcome = ActivityOutcome.Waiting, Reason = "The server restarted." });
+                    journal.Note(id, left.Id, "The server restarted while this was pausing.");
+                }
+
+                entry.Step = left with { IsSuspended = true };
                 entry.IsArmed = state.IsArmed;
                 entry.IsDue = state.IsArmed;
                 entry.IsArmedByQueue = state.IsArmedByQueue;
@@ -2115,14 +2097,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 return;
             }
 
-            if (!step.Started && queue.Get(id) is not null)
-            {
-                // It waited for the local AI, whose queue restores it.
-                entry.Step = step;
-                entry.IsArmed = state.IsArmed;
-                entry.UserChoice = state.UserChoice;
-                return;
-            }
+            // What is sent or asked for again below is not also told to resume.
+            entry.IsPausedAi = false;
 
             if (step.Source == ActivitySource.BringIn)
             {
@@ -2131,8 +2107,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 return;
             }
 
-            // One that was waiting and is not in the local queue any more never ran: queued and resumed work is sent again, and whoever else asked for it asks again.
-            if (!step.Started && !Retryable(step))
+            // An earlier release kept work that waited for the local AI as not started yet: it is sent, and a loop asks for its run again.
+            if (!step.Started && step.Source == ActivitySource.Loop)
             {
                 journal.Change(id, step.Id, current => current with { Outcome = ActivityOutcome.Stopped, EndedAt = DateTimeOffset.UtcNow, Reason = "The server restarted before it started." });
                 return;
@@ -2203,6 +2179,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                 Backlog = [.. pair.Value.Backlog],
                 RetryAt = pair.Value.RetryAt,
                 RetryReason = pair.Value.RetryReason,
+                RetryPasses = pair.Value.RetryPasses,
                 Notices = [.. pair.Value.Notices]
             })).Where(pair => pair.State.IsStopped || pair.State.IsArmed || pair.State.IsCommitDue || pair.State.IsLoopCommit || pair.State.Step is not null || pair.State.Retry is not null || pair.State.Notices.Count > 0).ToDictionary(pair => pair.Key, pair => pair.State);
         }
@@ -2241,19 +2218,6 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             Disarm(remoteEvent.WorkspaceId);
         }
 
-        // Waiting work that was taken out of the line never ends.
-        if (remoteEvent is { Kind: RemoteEventKind.QueueChanged, Queue: null, Text: "dropped" } && !prompts.IsBusy(remoteEvent.WorkspaceId))
-        {
-            lock (gate)
-            {
-                if (following.TryGetValue(remoteEvent.WorkspaceId, out Following? entry) && entry.Step is { Started: false } waiting)
-                {
-                    Close(remoteEvent.WorkspaceId, entry, waiting, new WorkEnd(ActivityOutcome.Stopped), "It was taken out of the line.");
-                }
-            }
-
-            Disarm(remoteEvent.WorkspaceId);
-        }
     }
 
     private void Wake()
@@ -2427,7 +2391,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
 
         // Work that is tried again goes before what waits to be brought in, which in turn waits for it, so only the queue is held back by that.
-        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && (loopRun || !loops.IsRunning(id)) && queue.Get(id) is null && !queue.IsStarting(id) && !IsSending(id) && (isRetry || held?.Invoke(id) != true);
+        return activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && (loopRun || !loops.IsRunning(id)) && !IsSending(id) && (isRetry || held?.Invoke(id) != true);
     }
 
     private bool IsSending(Guid id)
@@ -2525,13 +2489,13 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
                     if (waits)
                     {
-                        PutOff(id, entry, entry.Retry!, exception.Message, entry.Retry!.Preface);
+                        PutOff(id, entry, entry.Retry!, exception.Message, (exception as RequestException)?.Kind, entry.Retry!.Preface);
                     }
                 }
 
                 if (waits)
                 {
-                    PauseOnError(id, "Work could not be sent again", exception.Message);
+                    PauseOnError(id, "Work could not be sent again", exception);
                 }
             }
         }
@@ -2590,23 +2554,9 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
                     return await Repeat(workspace, input, repeat);
                 }
 
-                IReadOnlyList<Contributor> queuedBy = [new Contributor { Guest = input.Sender }];
-                step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit, Sender = queuedBy.Label };
+                step = new WorkStep { Source = ActivitySource.Queue, Text = input.Text, Commit = input.AutoCommit };
                 Expect(id, step);
-                // Recorded before it is sent, so that what it changes is seen to be changed.
-                IReadOnlyList<Guid> tickets = credits is null ? [] : await credits.Sent(id, input.Id, input.Sender);
-                using IDisposable? from = senders?.As(queuedBy);
-
-                try
-                {
-                    await Send(workspace, step);
-                }
-                catch when (credits is not null)
-                {
-                    await credits.Withdraw(id, tickets);
-                    throw;
-                }
-
+                await Send(workspace, step);
                 return true;
             }, stopping);
 
@@ -2642,7 +2592,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             // A loop started meanwhile is not an error either: a queued one waits for it.
             if (IsError(id) && (step is not null || loops.Get(id) is null))
             {
-                PauseOnError(id, "A queued input could not be sent", exception.Message);
+                PauseOnError(id, "A queued input could not be sent", exception);
             }
         }
         catch (OperationCanceledException)
@@ -2660,7 +2610,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         }
     }
 
-    // Starts the loop a queued input is repeated as, which is from whoever queued it. One whose end passed while it waited can no longer run as it was chosen, so it is set aside.
+    // Starts the loop a queued input is repeated as. One whose end passed while it waited can no longer run as it was chosen, so it is set aside.
     private async Task<bool> Repeat(WorkspaceInfo workspace, SavedInput input, LoopSettings repeat)
     {
         Guid id = workspace.Id;
@@ -2676,28 +2626,17 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
             await reopen(id);
         }
 
-        IReadOnlyList<Contributor> previous = credits is null ? [] : await credits.RecordLoop(id, new Contributor { Guest = input.Sender }, true);
-
-        try
-        {
-            await loops.Start(id, repeat, stopping);
-        }
-        catch when (credits is not null)
-        {
-            await credits.SetLoop(id, previous);
-            throw;
-        }
-
+        await loops.Start(id, repeat, stopping);
         return true;
     }
 
     // Whether a send that failed is an error: not when other work got there first, or when the usage limit or a server update holds the workspace.
-    private bool IsError(Guid id) => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && queue.Get(id) is null && !queue.IsStarting(id) && !guard.IsPaused(id) && updating?.Invoke(id) != true;
+    private bool IsError(Guid id) => activity.Get(id) == WorkspaceState.Ready && !prompts.IsBusy(id) && !guard.IsPaused(id) && updating?.Invoke(id) != true;
 
-    private void PauseOnError(Guid id, string what, string error)
+    private void PauseOnError(Guid id, string what, Exception error)
     {
-        events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = $"{what}, so the work is paused: {error}" });
-        Halt(id, error);
+        events.Publish(new RemoteEvent { Kind = RemoteEventKind.Failed, WorkspaceId = id, Time = DateTimeOffset.UtcNow, Error = $"{what}, so the work is paused: {error.Message}" });
+        Halt(id, error.Message, (error as RequestException)?.Kind);
     }
 
     private async Task Send(WorkspaceInfo workspace, WorkStep step)
@@ -2728,14 +2667,7 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
 
         try
         {
-            if (workspace.Service == AiService.Local)
-            {
-                await queue.SubmitWhenFree(id, step.Text, Taken, stopping);
-            }
-            else
-            {
-                await prompts.PromptWhenIdle(id, step.Text, Taken, stopping);
-            }
+            await prompts.PromptWhenIdle(id, step.Text, Taken, stopping);
         }
         catch (Exception)
         {
@@ -2799,6 +2731,8 @@ internal sealed class FollowUps(IWorkspaceManager workspaces, ISavedInputs saved
         public DateTimeOffset? RetryAt { get; set; }
 
         public string? RetryReason { get; set; }
+
+        public bool RetryPasses { get; set; }
 
         public DateTimeOffset? HoldUntil { get; set; }
 

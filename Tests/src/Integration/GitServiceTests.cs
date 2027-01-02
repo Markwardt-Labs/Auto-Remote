@@ -125,7 +125,7 @@ public sealed class GitServiceTests
         File.WriteAllText(temp.Combine("a.txt"), "a");
         GitService hurried = new() { WriteLimit = TimeSpan.FromSeconds(1) };
 
-        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => hurried.CommitAlways(temp.Path, "Add a", CancellationToken.None));
+        RequestException refused = await Assert.ThrowsAsync<RequestException>(() => hurried.Commit(temp.Path, "Add a", CancellationToken.None));
 
         Assert.Equal("Git commit took too long.", refused.Message);
     }
@@ -570,37 +570,5 @@ public sealed class GitServiceTests
         RequestException exception = await Assert.ThrowsAsync<RequestException>(() => git.Pending(temp.Path, CancellationToken.None));
 
         Assert.Contains("nothing to commit", exception.Message);
-    }
-
-    [Fact]
-    public async Task MainLine_ListsOnlyTheCommitsOnTheFirstParentLineWithoutRefsOrSideParents()
-    {
-        using TempFolder temp = new();
-        Run(temp.Path, "init", "-b", "main");
-        await git.CommitAlways(temp.Path, "Start", CancellationToken.None);
-        Run(temp.Path, "checkout", "-b", "feature");
-        await git.CommitAlways(temp.Path, "On the branch", CancellationToken.None);
-        Run(temp.Path, "checkout", "main");
-        await git.CommitAlways(temp.Path, "On main", CancellationToken.None);
-        Run(temp.Path, "merge", "--no-ff", "-m", "Merged", "feature");
-
-        GitHistory history = await git.MainLine(temp.Path, 0, 10, CancellationToken.None);
-
-        Assert.Equal(["Merged", "On main", "Start"], history.Commits.Select(commit => commit.Subject));
-        Assert.All(history.Commits, commit => Assert.Empty(commit.Refs));
-        Assert.All(history.Commits, commit => Assert.True(commit.Parents.Count <= 1));
-        Assert.False(history.HasMore);
-    }
-
-    [Fact]
-    public async Task CommitAlways_MakesAnEmptyCommitWithTheMessage()
-    {
-        using TempFolder temp = new();
-        Run(temp.Path, "init", "-b", "main");
-        await git.CommitAlways(temp.Path, "First", CancellationToken.None);
-        await git.CommitAlways(temp.Path, "Second", CancellationToken.None);
-
-        Assert.Equal("Second", Output(temp.Path, "log", "-1", "--format=%s"));
-        Assert.Equal("2", Output(temp.Path, "rev-list", "--count", "HEAD"));
     }
 }

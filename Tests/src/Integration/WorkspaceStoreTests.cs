@@ -57,7 +57,7 @@ public sealed class WorkspaceStoreTests
         await store.Save(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = Guid.NewGuid(), SessionId = session }] }, CancellationToken.None);
 
         JsonObject workspace = JsonNode.Parse(await File.ReadAllTextAsync(path))!["workspaces"]![0]!.AsObject();
-        Assert.Equal(["id", "sessionId", "groupId", "tracking"], workspace.Select(pair => pair.Key));
+        Assert.Equal(["id", "sessionId", "groupId", "isTracked"], workspace.Select(pair => pair.Key));
         Assert.Equal(session, workspace["sessionId"]!.GetValue<string>());
     }
 
@@ -301,7 +301,7 @@ public sealed class WorkspaceStoreTests
         Assert.Equal((null, "/work/two", AiService.Local), (loaded.Workspaces[1].SessionId, loaded.Workspaces[1].Folder, loaded.Workspaces[1].Service));
         Assert.Equal((null, "/work/three"), (loaded.Workspaces[2].SessionId, loaded.Workspaces[2].Folder));
         JsonObject stored = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
-        Assert.Equal(5, stored["version"]!.GetValue<int>());
+        Assert.Equal(6, stored["version"]!.GetValue<int>());
         Assert.All(stored["workspaces"]!.AsArray(), workspace => Assert.True(workspace!["model"] is null && workspace["effort"] is null && workspace["aiSessionId"] is null));
         Assert.Equal(original, await File.ReadAllTextAsync(path + ".v1.bak"));
     }
@@ -353,7 +353,7 @@ public sealed class WorkspaceStoreTests
     }
 
     [Fact]
-    public async Task Load_ReadsTheSimpleTrackingModeAsManaged()
+    public async Task Load_TurnsTheTrackingModesIntoTrackedOrNot()
     {
         using TempFolder temp = new();
         string path = temp.Combine("workspaces.json");
@@ -361,6 +361,7 @@ public sealed class WorkspaceStoreTests
             { "version": 4, "groups": [], "workspaces": [
               { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "tracking": "Simple" },
               { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "tracking": "None" },
+              { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "tracking": "Full" },
               { "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}" } ] }
             """;
         await File.WriteAllTextAsync(path, original);
@@ -369,9 +370,59 @@ public sealed class WorkspaceStoreTests
 
         StoredCatalog loaded = await store.Load(CancellationToken.None);
 
-        Assert.Equal([TrackingMode.Managed, TrackingMode.None, TrackingMode.Full], loaded.Workspaces.Select(workspace => workspace.Tracking));
-        Assert.DoesNotContain("Simple", await File.ReadAllTextAsync(path));
+        Assert.Equal([true, false, true, true], loaded.Workspaces.Select(workspace => workspace.IsTracked));
+        Assert.DoesNotContain("\"tracking\"", await File.ReadAllTextAsync(path));
         Assert.Equal(original, await File.ReadAllTextAsync(path + ".v4.bak"));
+    }
+
+    [Fact]
+    public async Task Load_TurnsTheChangesOfAManagedWorkspaceIntoOrdinarySideSessions()
+    {
+        using TempFolder temp = new();
+        string path = temp.Combine("workspaces.json");
+        Guid main = Guid.NewGuid();
+        string Change(string name, string fields, string state = "Ready") => $$"""
+            {
+              "id": "{{Guid.NewGuid()}}", "sessionId": "{{Guid.NewGuid():N}}", "tracking": "Managed",
+              "credit": { "contributors": [ { "guest": { "name": "Ada", "email": "ada@example.com", "account": "{{Guid.NewGuid()}}" } } ], "pending": [], "asked": [ {} ], "asker": {}, "settled": false, "queued": {}, "loop": [] },
+              "side": {
+                "parentId": "{{main}}", "name": "{{name}}", "service": "ClaudeCode", "state": "{{state}}", "startedFrom": "Commit", "root": "/data/sessions", "folder": "/data/sessions/{{name}}",
+                "startCommit": "{{new string('a', 40)}}", "baseTree": "{{new string('b', 40)}}", "integrateWhenFinished": false, "markedComplete": true, "commitBringIn": true, "isSpeculation": false, "question": null,
+                {{fields}}
+              }
+            }
+            """;
+        string flags = "\"autoComplete\": true, \"autoCompleteByOwner\": true, \"completionDue\": true, \"autoMerge\": true";
+        string original = $$"""
+            { "version": 5, "groups": [], "workspaces": [
+              {
+                "id": "{{main}}", "sessionId": "{{Guid.NewGuid():N}}", "linkName": "app", "tracking": "Managed", "autoMerge": "All", "commitName": "Boss", "commitEmail": "boss@example.com",
+                "cycles": [ { "cycle": { "id": "{{Guid.NewGuid()}}", "settings": { "repeat": { "prompt": "tidy up", "intervalSeconds": 60, "condition": "Forever" }, "autoComplete": true }, "created": 3, "isPaused": false }, "author": { "guest": null }, "byOwner": true, "title": "Tidy up" } ]
+              },
+              {{Change("change-0000001", $"\"title\": \"Add a login page\", \"isComplete\": false, \"isMerging\": false, \"isClosed\": false, \"error\": null, \"unsentTask\": null, \"cycleId\": \"{Guid.NewGuid()}\", {flags}")}},
+              {{Change("change-0000002", $"\"title\": \"add a login page\", \"isComplete\": true, \"isMerging\": true, \"isClosed\": false, \"error\": \"It could not be merged.\", \"unsentTask\": null, \"mergeTarget\": \"main\", {flags}")}},
+              {{Change("change-0000003", $"\"title\": \"{new string('x', 59)}\\ud83d\\ude00 and more\", \"isComplete\": true, \"isMerging\": false, \"isClosed\": true, \"error\": null, \"unsentTask\": null, {flags}")}},
+              {{Change("change-0000004", $"\"title\": \" Main \", \"isComplete\": false, \"isMerging\": false, \"isClosed\": false, \"error\": \"The first task was not sent.\", \"unsentTask\": \"do it\", {flags}")}},
+              {{Change("fix-login", $"\"title\": null, \"isComplete\": false, \"isMerging\": false, \"isClosed\": false, \"error\": \"Needs attention\", \"unsentTask\": null, \"integration\": {{ \"senders\": [ {{}} ], \"id\": \"0123456789ab\", \"deliveries\": 1, \"inWork\": true }}, {flags}", "Integrating")}} ] }
+            """;
+        await File.WriteAllTextAsync(path, original);
+        WorkspaceStore store = new();
+        store.Open(path);
+
+        StoredCatalog loaded = await store.Load(CancellationToken.None);
+
+        Assert.All(loaded.Workspaces, workspace => Assert.True(workspace.IsTracked));
+        Assert.Equal(("app", "Boss", "boss@example.com"), (loaded.Workspaces[0].LinkName, loaded.Workspaces[0].CommitName, loaded.Workspaces[0].CommitEmail));
+        StoredSideSession[] sides = [.. loaded.Workspaces.Skip(1).Select(workspace => workspace.Side!)];
+        // A name as long as one may be is not cut within a character.
+        Assert.Equal(["Add a login page", "add a login page (2)", new string('x', 59), "change-0000004", "fix-login"], sides.Select(side => side.Name));
+        Assert.Equal([null, null, null, "The first task was not sent.", "Needs attention"], sides.Select(side => side.Error));
+        Assert.Equal([SideSessionState.Ready, SideSessionState.Ready, SideSessionState.Ready, SideSessionState.Ready, SideSessionState.Integrating], sides.Select(side => side.State));
+        Assert.All(sides, side => Assert.Equal((main, new string('a', 40), new string('b', 40), SideSessionStart.Commit), (side.ParentId, side.StartCommit, side.BaseTree, side.StartedFrom)));
+        Assert.Equal(("0123456789ab", 1, true), (sides[4].Integration!.Id, sides[4].Integration!.Deliveries, sides[4].Integration!.InWork));
+        string stored = await File.ReadAllTextAsync(path);
+        Assert.All(["tracking", "credit", "cycles", "autoMerge", "title", "isComplete", "isMerging", "isClosed", "autoComplete", "autoCompleteByOwner", "completionDue", "cycleId", "mergeTarget", "senders"], name => Assert.DoesNotContain($"\"{name}\"", stored));
+        Assert.Equal(original, await File.ReadAllTextAsync(path + ".v5.bak"));
     }
 
     [Fact]
@@ -385,7 +436,7 @@ public sealed class WorkspaceStoreTests
         await store.Save(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = Guid.NewGuid(), SessionId = Guid.NewGuid().ToString("N") }] }, CancellationToken.None);
         StoredCatalog loaded = await store.Load(CancellationToken.None);
 
-        Assert.Equal(5, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
+        Assert.Equal(6, JsonNode.Parse(await File.ReadAllTextAsync(path))!["version"]!.GetValue<int>());
         Assert.Single(loaded.Workspaces);
         Assert.Empty(Directory.GetFiles(temp.Path, "*.bak"));
     }

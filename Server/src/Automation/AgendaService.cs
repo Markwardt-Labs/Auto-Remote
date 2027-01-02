@@ -21,7 +21,7 @@ internal interface IAgendaService
 }
 
 /// <inheritdoc />
-internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps followUps, ISavedInputs savedInputs, IWorkspaceLoops loops, IWorkQueue queue, IWindowGuard guard, IWorkspaceActivity activity, IEventHub events, Func<Guid, IReadOnlyList<BringInItem>> bringIns, TimeSpan? interval = null, Func<Guid, bool>? updating = null) : IAgendaService
+internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps followUps, ISavedInputs savedInputs, IWorkspaceLoops loops, IPromptService prompts, IWindowGuard guard, IWorkspaceActivity activity, IEventHub events, Func<Guid, IReadOnlyList<BringInItem>> bringIns, TimeSpan? interval = null, Func<Guid, bool>? updating = null) : IAgendaService
 {
     private readonly TimeSpan every = interval ?? TimeSpan.FromMilliseconds(500);
 
@@ -42,7 +42,7 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
         DateTimeOffset now = DateTimeOffset.UtcNow;
         FollowState state = followUps.Describe(id);
         LoopInfo? loop = loops.Get(id);
-        QueueStatus? local = queue.Get(id);
+        QueueStatus? local = prompts.Waiting(id);
         List<AgendaItem> items = [];
 
         if (updating?.Invoke(id) == true)
@@ -90,7 +90,7 @@ internal sealed class AgendaService(IWorkspaceManager workspaces, IFollowUps fol
 
         if (local is not null)
         {
-            items.Add(new AgendaItem { Kind = AgendaKind.LocalAi, Title = Title(local.Text), Waiting = $"Waiting for the local AI, position {local.Position}" });
+            items.Add(new AgendaItem { Kind = AgendaKind.LocalAi, Title = Title(state.Step?.Text ?? "Work"), Waiting = $"Waiting for the local AI, position {local.Position}" });
         }
 
         return new Agenda { Items = items, IsStopped = state.IsStopped, IsPaused = state.IsPaused, Error = state.IsStopped ? state.Error : null, Status = Status(id, state, items, local, now, loop) };

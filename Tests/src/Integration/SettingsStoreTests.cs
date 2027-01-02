@@ -52,63 +52,80 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Null(await new SettingsStore(path).LoadUpdateStart(CancellationToken.None));
     }
 
-    private static SavedServer Server(string name, ConnectionSettings connection) => new() { Id = Guid.NewGuid(), Name = name, Connection = connection };
-
-    [Fact]
-    public async Task Load_IsEmptyWithoutAFile()
+    private async Task<(ConnectionSettings? Loaded, string Written)> Read(string content)
     {
-        ClientSettings settings = await new SettingsStore(temp.Combine("settings.json")).Load(CancellationToken.None);
-
-        Assert.Empty(settings.Servers);
-        Assert.Null(settings.Selected);
+        string path = temp.Combine("settings.json");
+        await File.WriteAllTextAsync(path, content);
+        ConnectionSettings? loaded = await new SettingsStore(path).Load(CancellationToken.None);
+        return (loaded, await File.ReadAllTextAsync(path));
     }
 
     [Fact]
-    public async Task Save_KeepsEveryServerAndTheSelectedOneAndWritesAnOrdinaryConnectionWithoutTheLocalFieldsAndKeepsALocalOneWithoutAKey()
+    public async Task Load_IsEmptyWithoutAFileOrWithAnUnreadableOne()
     {
-        string path = temp.Combine("settings.json");
-        SettingsStore store = new(path);
-        SavedServer ordinary = Server("Work", new ConnectionSettings { Host = "box", Port = 5, AccessKey = "k" });
-        SavedServer local = Server("Local Server", new ConnectionSettings { Host = "127.0.0.1", Port = 6, AccessKey = string.Empty, Local = true });
+        Assert.Null(await new SettingsStore(temp.Combine("settings.json")).Load(CancellationToken.None));
+        Assert.Null((await Read("not json")).Loaded);
+    }
 
-        await store.Save(new ClientSettings { Servers = [ordinary] }, CancellationToken.None);
+    [Fact]
+    public async Task Save_WritesAnOrdinaryConnectionWithoutTheLocalFieldAndKeepsALocalOneWithoutAKey()
+    {
+        string path = temp.Combine("sub/settings.json");
+        SettingsStore store = new(path);
+        ConnectionSettings ordinary = new() { Host = "box", Port = 5, AccessKey = "k" };
+        ConnectionSettings local = new() { Host = "127.0.0.1", Port = 6, AccessKey = string.Empty, Local = true };
+
+        await store.Save(ordinary, CancellationToken.None);
         string written = await File.ReadAllTextAsync(path);
-        await store.Save(new ClientSettings { Servers = [ordinary, local], Selected = local.Id }, CancellationToken.None);
-        ClientSettings loaded = await new SettingsStore(path).Load(CancellationToken.None);
 
+        Assert.Equal(ordinary, await new SettingsStore(path).Load(CancellationToken.None));
         Assert.DoesNotContain("local", written);
-        Assert.DoesNotContain("fingerprint", written);
-        Assert.Equal([ordinary, local], loaded.Servers);
-        Assert.Equal(local.Id, loaded.Selected);
-        Assert.DoesNotContain("fingerprint", await File.ReadAllTextAsync(path));
+
+        await store.Save(local, CancellationToken.None);
+
+        Assert.Equal(local, await new SettingsStore(path).Load(CancellationToken.None));
     }
 
     [Fact]
-    public async Task Load_ReadsAFileOfASingleServerAsAListOfThatServerAndKeepsItsIdentifierAcrossLoads()
+    public async Task Load_TakesTheSelectedServerOfAFileThatListsThemAndWritesItInTheirPlace()
     {
-        string path = temp.Combine("settings.json");
-        await File.WriteAllTextAsync(path, """{ "host": "box", "port": 5, "accessKey": "k" }""");
-        SettingsStore store = new(path);
+        (ConnectionSettings? loaded, string written) = await Read("""
+            {
+              "servers": [
+                { "id": "11111111-1111-1111-1111-111111111111", "name": "Work", "connection": { "host": "work", "port": 1, "accessKey": "a" } },
+                { "id": "22222222-2222-2222-2222-222222222222", "name": "Home", "connection": { "host": "home", "port": 2, "accessKey": "b" } }
+              ],
+              "selected": "22222222-2222-2222-2222-222222222222"
+            }
+            """);
 
-        ClientSettings first = await store.Load(CancellationToken.None);
-        ClientSettings second = await store.Load(CancellationToken.None);
-
-        SavedServer server = Assert.Single(first.Servers);
-        Assert.Equal(("box", new ConnectionSettings { Host = "box", Port = 5, AccessKey = "k" }), (server.Name, server.Connection));
-        Assert.Equal(server.Id, first.Selected);
-        Assert.Equal(first.Servers[0].Id, second.Servers[0].Id);
+        Assert.Equal(new ConnectionSettings { Host = "home", Port = 2, AccessKey = "b" }, loaded);
+        Assert.DoesNotContain("servers", written);
+        Assert.Equal(loaded, await new SettingsStore(temp.Combine("settings.json")).Load(CancellationToken.None));
     }
 
-    [Fact]
-    public async Task Load_NamesALegacyLocalServerAndIgnoresAnUnreadableFile()
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"11111111-1111-1111-1111-111111111111\"")]
+    public async Task Load_TakesTheFirstServerThatWasNoGuestsWhereTheSelectedOneIsNoneToGoOnWith(string selected)
     {
-        string path = temp.Combine("settings.json");
-        await File.WriteAllTextAsync(path, """{ "host": "127.0.0.1", "port": 5, "accessKey": "", "local": true }""");
+        (ConnectionSettings? loaded, _) = await Read($$"""
+            {
+              "servers": [
+                { "id": "11111111-1111-1111-1111-111111111111", "name": "Guest", "connection": { "host": "theirs", "port": 1, "accessKey": "", "guestKey": "g" } },
+                { "id": "22222222-2222-2222-2222-222222222222", "name": "Mine", "connection": { "host": "127.0.0.1", "port": 2, "accessKey": "", "local": true } },
+                { "id": "33333333-3333-3333-3333-333333333333", "name": "Other", "connection": { "host": "other", "port": 3, "accessKey": "c" } }
+              ],
+              "selected": {{selected}},
+              "shared": [{ "id": "44444444-4444-4444-4444-444444444444", "name": "Shared", "connection": { "host": "shared", "port": 4, "accessKey": "", "guestKey": "h" } }]
+            }
+            """);
 
-        Assert.Equal("Local Server", Assert.Single((await new SettingsStore(path).Load(CancellationToken.None)).Servers).Name);
-
-        await File.WriteAllTextAsync(path, "not json");
-
-        Assert.Empty((await new SettingsStore(path).Load(CancellationToken.None)).Servers);
+        Assert.Equal(new ConnectionSettings { Host = "127.0.0.1", Port = 2, AccessKey = string.Empty, Local = true }, loaded);
     }
+
+    [Theory]
+    [InlineData("""{ "servers": [], "selected": null }""")]
+    [InlineData("""{ "servers": [], "shared": [{ "id": "44444444-4444-4444-4444-444444444444", "name": "Shared", "connection": { "host": "shared", "port": 4, "accessKey": "", "guestKey": "h" } }] }""")]
+    public async Task Load_IsEmptyForAListWithNoServerToGoOnWith(string content) => Assert.Null((await Read(content)).Loaded);
 }

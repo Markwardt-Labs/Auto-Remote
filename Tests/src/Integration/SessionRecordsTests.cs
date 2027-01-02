@@ -4,36 +4,26 @@ public sealed class SessionRecordsTests : IDisposable
 {
     public SessionRecordsTests()
     {
-        workspace = new() { Id = Guid.NewGuid(), Folder = temp.Combine("app"), SessionId = current };
-        Use(workspace);
-        workspaces.Setup(x => x.Sides()).Returns([]);
-        host.Setup(x => x.Get()).Returns(new AiEnvironment { ClaudeConfigFolder = temp.Combine("claude"), CodexConfigFolder = temp.Combine("codex") });
-        host.Setup(x => x.SessionStore).Returns(temp.Combine("liveai"));
-        host.Setup(x => x.Prompter).Returns(prompter.Object);
-        prompter.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(() => [.. stored]);
-        prompter.Setup(x => x.Delete(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync((string id, CancellationToken _) =>
+        foreach (string folder in (string[])["app", "other", "gone"])
         {
-            deleted.Add(id);
-            return true;
-        });
+            Directory.CreateDirectory(temp.Combine(folder));
+        }
+
+        prompter = new() { Time = time };
+        workspaces.Setup(x => x.Sides(It.IsAny<Guid?>())).Returns([]);
+        host.Setup(x => x.Prompter).Returns(prompter);
         records = new(host.Object, workspaces.Object);
     }
 
     private readonly TempFolder temp = new();
 
-    private readonly string current = Guid.NewGuid().ToString("N");
+    private readonly TestTime time = new(DateTimeOffset.UtcNow.AddDays(-10));
 
-    private readonly WorkspaceInfo workspace;
+    private readonly FakePrompter prompter;
 
     private readonly Mock<IWorkspaceManager> workspaces = new();
 
     private readonly Mock<IPrompterHost> host = new();
-
-    private readonly Mock<IPrompter> prompter = new();
-
-    private readonly List<PromptSessionInfo> stored = [];
-
-    private readonly List<string> deleted = [];
 
     private readonly SessionRecords records;
 
@@ -41,73 +31,92 @@ public sealed class SessionRecordsTests : IDisposable
 
     private void Use(params WorkspaceInfo[] all) => workspaces.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceCatalog { Workspaces = all, Groups = [] });
 
-    private void Store(string id, string folder, int daysAgo = 0) => stored.Add(new() { Id = id, Provider = PromptProvider.Claude, WorkspacePath = folder, LastLoaded = DateTimeOffset.UtcNow.AddDays(-daysAgo) });
+    private WorkspaceInfo Workspace(string folder, string? session = null) => new() { Id = Guid.NewGuid(), Folder = temp.Combine(folder), SessionId = session };
 
-    private string Make(string name)
+    private async Task<string> Store(string folder)
     {
-        string path = temp.Combine(name);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, "x");
-        return path;
+        await using IPromptSession session = await prompter.Create(new ClaudeSetup { WorkspacePath = temp.Combine(folder) });
+        return session.Id;
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Forget_DeletesEveryConversationOfTheFolderAndWhatTheToolsKeepBesideThem(bool usedOtherwise)
+    private IEnumerable<string> Left => prompter.Sessions.Select(session => session.Id);
+
+    [Fact]
+    public async Task Forget_DeletesEveryConversationOfTheFolder()
     {
-        string replaced = Guid.NewGuid().ToString("N");
-        Store(current, workspace.Folder);
-        Store(replaced, workspace.Folder);
-        Store(Guid.NewGuid().ToString("N"), temp.Combine("other"));
-        Make($"liveai/Sessions/{current}.json");
-        File.WriteAllText(temp.Combine($"liveai/Sessions/{current}.json"), """{"aiSessionId":"abc-1"}""");
-        string[] beside = [Make("claude/file-history/abc-1/a"), Make("claude/session-env/abc-1/a"), Make("claude/debug/abc-1.txt"), Make("codex/shell_snapshots/abc-1.2.sh")];
-        string memory = Make("claude/projects/-app/memory/note.md");
-        string transcript = Make("claude/projects/-app/abc-1.jsonl");
-        string users = usedOtherwise ? Make("claude/projects/-app/mine.jsonl") : string.Empty;
-        // Live AI removes the transcript itself.
-        prompter.Setup(x => x.Delete(current, It.IsAny<CancellationToken>())).ReturnsAsync(() =>
-        {
-            deleted.Add(current);
-            File.Delete(transcript);
-            return true;
-        });
+        string current = await Store("app");
+        await Store("app");
+        string other = await Store("other");
+        WorkspaceInfo workspace = Workspace("app", current);
+        Use(workspace);
 
         await records.Forget(workspace, CancellationToken.None);
 
-        Assert.Equal([current, replaced], deleted);
-        Assert.All(beside, path => Assert.False(File.Exists(path), path));
-        Assert.Equal(usedOtherwise, File.Exists(memory));
+        Assert.Equal([other], Left);
     }
 
     [Fact]
     public async Task Forget_LeavesTheOtherConversationsOfAFolderAnotherWorkspaceUses()
     {
-        Use(workspace, new WorkspaceInfo { Id = Guid.NewGuid(), Folder = workspace.Folder });
-        Store(current, workspace.Folder);
-        Store(Guid.NewGuid().ToString("N"), workspace.Folder);
+        string current = await Store("app");
+        string other = await Store("app");
+        WorkspaceInfo workspace = Workspace("app", current);
+        Use(workspace, Workspace("app"));
 
         await records.Forget(workspace, CancellationToken.None);
 
-        Assert.Equal([current], deleted);
+        Assert.Equal([other], Left);
     }
 
     [Fact]
-    public async Task Prune_DeletesTheConversationsNoWorkspaceHasAnyMore()
+    public async Task Forget_AConversationThatCannotBeDeleted_StillDeletesTheOthersAndDoesNotFail()
     {
-        string orphan = Guid.NewGuid().ToString("N");
-        Store(current, temp.Combine("moved"), 10);
-        Store(Guid.NewGuid().ToString("N"), workspace.Folder, 10);
-        Store(Guid.NewGuid().ToString("N"), temp.Combine("gone"));
-        Store(orphan, temp.Combine("gone"), 10);
+        Mock<IPrompter> failing = new();
+        failing.Setup(x => x.List(It.IsAny<CancellationToken>())).ReturnsAsync([new PromptSessionInfo { Id = "second", Provider = PromptProvider.Claude, WorkspacePath = temp.Combine("app"), LastLoaded = DateTimeOffset.UtcNow, LastUsed = DateTimeOffset.UtcNow }]);
+        failing.Setup(x => x.Delete("first", It.IsAny<CancellationToken>())).ThrowsAsync(new PromptException(PromptFailureKind.Connection, "no answer"));
+        host.Setup(x => x.Prompter).Returns(failing.Object);
+        WorkspaceInfo workspace = Workspace("app", "first");
+        Use(workspace);
+
+        await records.Forget(workspace, CancellationToken.None);
+
+        failing.Verify(x => x.Delete("second", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Prune_DeletesTheConversationsNoWorkspaceHasAnyMoreOnceTheyWereUnusedLongEnough()
+    {
+        string moved = await Store("gone");
+        string beside = await Store("app");
+        string side = await Store("other");
+        string orphan = await Store("gone");
+        time.Advance(TimeSpan.FromDays(10));
+        string recent = await Store("gone");
+        WorkspaceInfo session = Workspace("other", side);
+        workspaces.Setup(x => x.Sides(It.IsAny<Guid?>())).Returns([(session.Id, (StoredSideSession)null!)]);
+        workspaces.Setup(x => x.Get(session.Id, It.IsAny<CancellationToken>())).ReturnsAsync(session);
+        Use(Workspace("app", moved));
 
         await records.Prune(TimeSpan.FromDays(1), TimeSpan.FromDays(30), CancellationToken.None);
-        Assert.Equal([orphan], deleted);
 
-        deleted.Clear();
+        Assert.Equal([moved, beside, side, recent], Left);
+        Assert.DoesNotContain(orphan, Left);
+    }
+
+    [Fact]
+    public async Task Prune_WithoutAnyWorkspaceWaitsFarLonger()
+    {
+        string lost = await Store("gone");
         Use();
+        time.Advance(TimeSpan.FromDays(10));
+
         await records.Prune(TimeSpan.FromDays(1), TimeSpan.FromDays(30), CancellationToken.None);
-        Assert.Empty(deleted);
+
+        Assert.Equal([lost], Left);
+        time.Advance(TimeSpan.FromDays(25));
+
+        await records.Prune(TimeSpan.FromDays(1), TimeSpan.FromDays(30), CancellationToken.None);
+
+        Assert.Empty(Left);
     }
 }

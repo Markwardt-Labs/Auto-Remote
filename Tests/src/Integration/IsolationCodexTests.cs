@@ -57,12 +57,9 @@ public sealed class IsolationCodexTests
             (int code, string output) = await isolation.Run(id, "/work", string.Join(" && ", planting), none);
             Assert.True(code == 0, output);
 
-            Prompter prompter = new(Path.Combine(data, "ai"))
-            {
-                Environment = new PromptEnvironment { ToolProcesses = isolation, IsShellAllowed = true, IsWebAllowed = true }
-            };
-            PromptSetup setup = new PrompterHost(toolProcesses: isolation).Setup(AiService.Codex) with { WorkspacePath = machine.MountFolder };
-            await using IPromptSession session = await prompter.Create(setup, none);
+            await using Prompter prompter = new(Path.Combine(data, "ai"), environment: new PromptEnvironment { ToolProcesses = isolation, FileToolCommand = isolation.FileToolCommand });
+            PromptSetup setup = new PrompterHost(isolation: isolation).Setup(AiService.Codex) with { WorkspacePath = machine.MountFolder };
+            await using IPromptSession session = await prompter.Create(setup, new() { IsShellAllowed = true, IsWebAllowed = true, TempFolder = isolation.TempFolder(machine.MountFolder) }, none);
 
             try
             {

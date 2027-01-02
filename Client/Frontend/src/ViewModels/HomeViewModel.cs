@@ -337,36 +337,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public UsageViewModel Usage { get; }
 
     /// <summary>
-    /// Gets the dropdown that switches between servers, shown in the drawer, or <see langword="null" /> when the client keeps a single connection.
-    /// </summary>
-    public ServerSwitcherViewModel? Switcher { get; init; }
-
-    /// <summary>
-    /// Gets a value indicating whether the drawer shows the dropdown of servers.
-    /// </summary>
-    public bool HasSwitcher => Switcher is not null;
-
-    /// <summary>
-    /// Gets a value indicating whether the connection is a guest's, which reaches one workspace and shows none of the controls that change settings, workspaces, servers or keys.
-    /// </summary>
-    public bool IsGuest => connection.Guest is not null;
-
-    /// <summary>
-    /// Gets a value indicating whether the controls that manage workspaces and settings show, which they do not for a guest.
-    /// </summary>
-    public bool CanManage => connection.Guest is null;
-
-    /// <summary>
-    /// Gets a value indicating whether the button for the sessions of the workspace shows.
-    /// </summary>
-    public bool HasSessionsButton => HasSelection;
-
-    /// <summary>
-    /// Gets a value indicating whether the drawer offers to change the shown server, which a shared workspace has none to change.
-    /// </summary>
-    public bool CanChangeServer => HasSwitcher && CanManage;
-
-    /// <summary>
     /// Gets what the workspaces take of the server's computer, which the workspace settings show for the focused workspace and the workspace list for the working ones.
     /// </summary>
     public ResourcesViewModel Resources { get; }
@@ -390,11 +360,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// Gets a value indicating whether the main session of the selected workspace is on screen.
     /// </summary>
     public bool IsMainSession => !IsSideSession;
-
-    /// <summary>
-    /// Gets a value indicating whether the marker of a side session shows, which a pending change does not have.
-    /// </summary>
-    public bool ShowSideMarker => IsSideSession && active?.Workspace.Side?.Title is null;
 
     /// <summary>
     /// Gets a value indicating whether the selected workspace can be renamed, moved or sandboxed, which an isolated one cannot.
@@ -449,10 +414,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             Active = value is null ? null : Open(Shown(value));
             BeginStopCommand.Refresh();
             _ = Active?.Focus();
-            _ = Usage.Show(value?.Service);
+            _ = Usage.Show(value?.Service, value?.Account);
 
             Raise(nameof(HasSelection));
-            Raise(nameof(HasSessionsButton));
             RaiseSession();
             RefreshSessions();
 
@@ -489,15 +453,11 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                     before.PromptCombiner.IsOpen = false;
                     before.PromptEditor.IsOpen = false;
                     before.SendOptions.IsOpen = false;
+                    before.Chat.ResumeOptions.IsOpen = false;
                     before.LoopEditor.IsOpen = false;
                 }
 
                 Resources.IsSectionShown = value?.ShowSettings ?? false;
-
-                if (value is { Settings.HasGuests: false } && SettingsTabs.Selected == "Guests")
-                {
-                    SettingsTabs.Selected = "General";
-                }
 
                 Raise(nameof(IsAiWorking));
                 Raise(nameof(IsWorking));
@@ -507,9 +467,9 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     }
 
     /// <summary>
-    /// Gets a value indicating whether the button that turns the ready notification on and off shows: the app can notify, and the focused workspace has work that is not over, being busy, looping, having more to come by itself, waiting for the local AI, or its notification is on.
+    /// Gets a value indicating whether the button that turns the ready notification on and off shows: the app can notify, and the focused workspace has work that is not over, being busy, looping, having more to come by itself, or its notification is on.
     /// </summary>
-    public bool CanNotify => notifier is not null && active is { } view && (view.NotifyWhenReady || view.State != WorkspaceState.Ready || view.IsLooping || view.HasMoreToCome);
+    public bool CanNotify => notifier is not null && active is { } view && (view.NotifyWhenReady || view.State != WorkspaceState.Ready || view.IsLooping || view.IsHeldBack);
 
     /// <summary>
     /// Gets a value indicating whether the user is told once the work of the focused workspace is over.
@@ -574,7 +534,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     /// <summary>
     /// Gets the header text: the name of the focused workspace, with that of the side session on screen, and a note while the server is out of reach.
     /// </summary>
-    public string Title => (selected is null ? "Auto Remote" : sideSessions.FirstOrDefault(session => session.Id == active?.Workspace.Id) is { Side.Title: null } shown ? shown.Name : selected.Name) + (isOffline ? " (reconnecting…)" : string.Empty);
+    public string Title => (selected is null ? "Auto Remote" : sideSessions.FirstOrDefault(session => session.Id == active?.Workspace.Id) is { } shown ? shown.Name : selected.Name) + (isOffline ? " (reconnecting…)" : string.Empty);
 
     /// <summary>
     /// Gets or sets a value indicating whether the workspace list drawer is open. It is always open while no workspace is.
@@ -867,13 +827,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     public AsyncCommand CancelEditCommand { get; }
 
     /// <summary>
-    /// Tells whether the server of this screen has a workspace or side session.
-    /// </summary>
-    /// <param name="id">The workspace identifier.</param>
-    /// <returns><see langword="true" /> if the workspace is known.</returns>
-    public bool Knows(Guid id) => Workspace(id) is not null;
-
-    /// <summary>
     /// Brings a workspace to the front, as opening its notification does: it is focused with the drawer and any dialog closed, and the workspaces are read again when it is not known yet.
     /// </summary>
     /// <param name="id">The workspace identifier.</param>
@@ -1002,7 +955,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         Raise(nameof(Title));
         Raise(nameof(IsSideSession));
         Raise(nameof(IsMainSession));
-        Raise(nameof(ShowSideMarker));
         Raise(nameof(CanRelocate));
         BeginRenameCommand.Refresh();
         MoveWorkspaceToFolderCommand.Refresh();
@@ -1052,22 +1004,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        bool managed = (Workspace(selected.Id) ?? selected).Tracking == TrackingMode.Managed;
-        Sessions.IsManaged = managed;
-        List<SessionEntry> rows = [managed ? Row(selected, "New Change", null) with { IsNewChange = true } : Row(selected, "Main", null)];
-        IEnumerable<WorkspaceInfo> mine = sideSessions.Where(session => session.Side!.ParentId == selected.Id);
-
-        if (managed)
-        {
-            mine = mine.OrderByDescending(session => session.Side!.IsComplete);
-
-            if (mine.Any(session => session.Side!.IsMerging))
-            {
-                rows.Insert(0, new SessionEntry { Id = Guid.Empty, Name = "Integrating...", Status = string.Empty, IsIntegration = true, IsWorking = true });
-            }
-        }
-
-        rows.AddRange(mine.Select(session => Row(session, session.Side!.Title ?? session.Side.Name, session.Side)));
+        List<SessionEntry> rows = [Row(selected, "Main", null), .. sideSessions.Where(session => session.Side!.ParentId == selected.Id).Select(session => Row(session, session.Side!.Name, session.Side))];
         Sessions.Show(selected, rows);
     }
 
@@ -1103,11 +1040,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             SideSessionState.Integrating => "Bringing In",
             SideSessionState.Deleting => "Deleting",
             _ when side?.IsSpeculation == true => "Answering",
-            _ when side?.IsMerging == true => "Waiting to Merge",
-            _ when side?.IsClosed == true => "Closed",
-            _ when side is { IsComplete: true, Error: not null } && !busy.Contains(session.Id) => "Merge Failed",
-            _ when side?.IsComplete == true && !busy.Contains(session.Id) => "Complete",
-            _ => busy.Contains(session.Id) ? "Working" : waiting.Contains(session.Id) ? "Waiting for Local AI" : looping.Contains(session.Id) ? "Loop" : "Ready"
+            _ => waiting.Contains(session.Id) ? "Waiting for Local AI" : busy.Contains(session.Id) ? "Working" : looping.Contains(session.Id) ? "Loop" : "Ready"
         }
     };
 
@@ -1415,8 +1348,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         {
             if (Workspace(id) is { } known)
             {
-                view.ShowTracking(known.Tracking, known.Side?.Title);
-                view.Cycles.Show(known.Cycles ?? [], sideSessions.Where(session => session.Side!.ParentId == id));
+                view.Git.SetTracking(known.IsTracked);
             }
 
             if (sideSessions.FirstOrDefault(session => session.Id == id) is { } side)
@@ -1460,7 +1392,6 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
         }
 
         WorkspaceViewModel created = new(connection, workspace, layout, drafts, recorder, preferences);
-        created.Cycles.Show(workspace.Cycles ?? [], sideSessions.Where(session => session.Side!.ParentId == workspace.Id));
         created.SessionMade += Await;
         created.SessionNames = () => sideSessions.Where(session => session.Side!.ParentId == MainOf(workspace.Id)).Select(session => session.Side!.Name);
         // What was edited in main's settings applies to the session made next.
@@ -1504,13 +1435,13 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
                 bool ranOut = wasHeldBack && !created.IsHeldBack;
                 wasHeldBack = created.IsHeldBack;
 
-                if (ranOut && created.State == WorkspaceState.Ready && !created.Chat.IsQueued && created.NotifyWhenReady)
+                if (ranOut && created.State == WorkspaceState.Ready && created.NotifyWhenReady)
                 {
                     Conclude(created, workspace);
                 }
             }
 
-            if (created == active && args.PropertyName is nameof(WorkspaceViewModel.State) or nameof(WorkspaceViewModel.IsLooping) or nameof(WorkspaceViewModel.NotifyWhenReady) or nameof(WorkspaceViewModel.HasMoreToCome))
+            if (created == active && args.PropertyName is nameof(WorkspaceViewModel.State) or nameof(WorkspaceViewModel.IsLooping) or nameof(WorkspaceViewModel.NotifyWhenReady) or nameof(WorkspaceViewModel.IsHeldBack))
             {
                 RaiseNotify();
             }
@@ -1570,7 +1501,7 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
             Conclude(view, workspace);
         }
 
-        if (!view.HasMoreToCome && wasLong)
+        if (!view.IsHeldBack && wasLong)
         {
             chime?.Play();
         }
@@ -1579,8 +1510,8 @@ internal sealed class HomeViewModel : ViewModelBase, IDisposable
     // Tells the user that the work they wait for is over, unless more of it is still to come.
     private void Conclude(WorkspaceViewModel view, WorkspaceInfo workspace)
     {
-        // The work is not over while more is to come by itself, such as queued inputs, a retry or the next run of a loop, unless it is all held until resumed, or while work waits for the local AI.
-        if (view.HasMoreToCome)
+        // The work is not over while more is to come by itself, such as queued inputs, a retry or the next run of a loop, unless it is all held until resumed.
+        if (view.IsHeldBack)
         {
             return;
         }

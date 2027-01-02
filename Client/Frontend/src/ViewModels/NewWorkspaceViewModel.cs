@@ -83,22 +83,17 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
     public GroupPickerViewModel Group { get; }
 
     /// <summary>
-    /// Gets the ways a workspace can track its history.
+    /// Gets or sets a value indicating whether the git repository of the new workspace is tracked, which is what new workspaces default to until chosen.
     /// </summary>
-    public IReadOnlyList<Choice<TrackingMode>> Trackings { get; } = [.. Enum.GetValues<TrackingMode>().Select(value => new Choice<TrackingMode>(value, value.ToString()))];
-
-    /// <summary>
-    /// Gets or sets how the new workspace tracks its history, which is what new workspaces default to until chosen.
-    /// </summary>
-    public Choice<TrackingMode> SelectedTracking
+    public bool IsTracked
     {
-        get => Trackings.First(choice => choice.Value == (tracking ?? TrackingMode.Full));
+        get => tracked ?? Provider.Defaults.IsTracked;
         set
         {
-            if (value is not null && tracking != value.Value)
+            if (IsTracked != value)
             {
-                tracking = value.Value;
-                Raise(nameof(SelectedTracking));
+                tracked = value;
+                Raise(nameof(IsTracked));
             }
         }
     }
@@ -318,6 +313,7 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
     public async Task Open()
     {
         await Provider.Load();
+        Raise(nameof(IsTracked));
         await Group.Load(connection);
         await Browser.Start();
         IsolationStatus? status = null;
@@ -346,7 +342,7 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
 
     private bool isolated;
 
-    private TrackingMode? tracking;
+    private bool? tracked;
 
     private string? notice;
 
@@ -356,6 +352,9 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
         Raise(nameof(IsCloning));
         SubmitCommand.Refresh();
     }
+
+    private RemoteRequest Request(RemoteCommand command, string path)
+        => new() { Id = 0, Command = command, Path = path, Service = Provider.Service, ApiKey = Provider.Key, Account = Provider.Account, GroupId = Group.GroupId, Isolated = isolated ? true : null };
 
     private async Task Submit()
     {
@@ -381,6 +380,12 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
             if (chosen == WorkspaceSource.Repository)
             {
                 string? folderName = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+                if (Provider.Account is not null)
+                {
+                    workspace = await connection.CreateForAccount(Request(RemoteCommand.CloneWorkspace, parent) with { Url = url.Trim(), Name = folderName }, CancellationToken.None);
+                    return;
+                }
+
                 workspace = isolated
                     ? await connection.CloneIsolatedWorkspace(url.Trim(), parent, folderName, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None)
                     : await connection.CloneWorkspace(url.Trim(), parent, folderName, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None);
@@ -392,6 +397,12 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
                 made = await connection.CreateFolder(parent, name.Trim(), CancellationToken.None);
             }
 
+            if (Provider.Account is not null)
+            {
+                workspace = await connection.CreateForAccount(Request(RemoteCommand.CreateWorkspace, made?.Path ?? parent), CancellationToken.None);
+                return;
+            }
+
             workspace = isolated
                 ? await connection.CreateIsolatedWorkspace(made?.Path ?? parent, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None)
                 : await connection.CreateWorkspace(made?.Path ?? parent, Provider.Service, Provider.Key, Group.GroupId, CancellationToken.None);
@@ -399,7 +410,7 @@ internal sealed class NewWorkspaceViewModel : ViewModelBase
 
         SetSubmitting(false);
 
-        if (done && workspace is not null && tracking is { } wanted && wanted != workspace.Tracking)
+        if (done && workspace is not null && tracked is { } wanted && wanted != workspace.IsTracked)
         {
             done = await Attempt(async () => workspace = await connection.SetTracking(workspace.Id, wanted, CancellationToken.None));
         }

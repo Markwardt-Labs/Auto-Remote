@@ -1,30 +1,27 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The screen for a server that is not connected, or for no server at all: the workspace sidebar with nothing to list, and what the connection is doing.
+/// The screen while the server is not connected: the workspace sidebar with nothing to list, and what the connection is doing.
 /// </summary>
 internal sealed class OfflineViewModel : ViewModelBase
 {
     /// <summary>
     /// Initializes a new instance of the <see cref="OfflineViewModel" /> class.
     /// </summary>
-    /// <param name="switcher">The dropdown of servers shown in the sidebar.</param>
-    /// <param name="hasServer">Whether the screen stands for a saved server, which can be tried again, rather than for none.</param>
-    /// <param name="layout">How a focused workspace lays out its conversation and files.</param>
-    /// <param name="canEdit">Whether the saved server can be changed, which a shared workspace cannot.</param>
-    public OfflineViewModel(ServerSwitcherViewModel switcher, bool hasServer, ClientLayout layout, bool canEdit = true)
+    public OfflineViewModel()
     {
-        CanEdit = hasServer && canEdit;
-        Switcher = switcher;
-        HasServer = hasServer;
-        IsDesktop = layout == ClientLayout.Panels;
         RetryCommand = new AsyncCommand(
             _ =>
             {
                 RetryRequested?.Invoke();
                 return Task.CompletedTask;
             },
-            () => HasServer && !isConnecting);
+            () => CanRetry);
+        ChangeServerCommand = new AsyncCommand(_ =>
+        {
+            ChangeServerRequested?.Invoke();
+            return Task.CompletedTask;
+        });
     }
 
     private bool isConnecting;
@@ -37,24 +34,9 @@ internal sealed class OfflineViewModel : ViewModelBase
     public event Action? RetryRequested;
 
     /// <summary>
-    /// Gets the dropdown of servers.
+    /// Raised when the user asks to connect to a different server.
     /// </summary>
-    public ServerSwitcherViewModel Switcher { get; }
-
-    /// <summary>
-    /// Gets a value indicating whether the screen stands for a saved server.
-    /// </summary>
-    public bool HasServer { get; }
-
-    /// <summary>
-    /// Gets a value indicating whether the button that changes the saved server shows.
-    /// </summary>
-    public bool CanEdit { get; }
-
-    /// <summary>
-    /// Gets a value indicating whether the client is a desktop one, whose sidebar sits beside the content rather than covering it.
-    /// </summary>
-    public bool IsDesktop { get; }
+    public event Action? ChangeServerRequested;
 
     /// <summary>
     /// Gets a value indicating whether the server is being reached.
@@ -75,7 +57,7 @@ internal sealed class OfflineViewModel : ViewModelBase
     /// <summary>
     /// Gets a value indicating whether the button that tries the server again shows.
     /// </summary>
-    public bool CanRetry => HasServer && !isConnecting;
+    public bool CanRetry => !isConnecting;
 
     /// <summary>
     /// Gets what the connection is doing, or why it failed.
@@ -101,6 +83,11 @@ internal sealed class OfflineViewModel : ViewModelBase
     /// Gets the command that tries the server again.
     /// </summary>
     public AsyncCommand RetryCommand { get; }
+
+    /// <summary>
+    /// Gets the command that asks to change server.
+    /// </summary>
+    public AsyncCommand ChangeServerCommand { get; }
 
     /// <summary>
     /// Shows that the server is being reached.

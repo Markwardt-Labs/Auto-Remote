@@ -49,7 +49,7 @@ public sealed class ReadyNotificationViewModelTests
 
     private void Saved(params SavedInput[] inputs) => Raise(new RemoteEvent { Kind = RemoteEventKind.SavedInputsChanged, WorkspaceId = workspace.Id, SavedInputs = inputs });
 
-    private void Queued(QueueStatus? status, string? text = null) => Raise(new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspace.Id, Queue = status, Text = text });
+    private void Queued(QueueStatus? status) => Raise(new RemoteEvent { Kind = RemoteEventKind.QueueChanged, WorkspaceId = workspace.Id, Queue = status });
 
     private void Looping(bool looping) => Raise(new RemoteEvent { Kind = RemoteEventKind.LoopChanged, WorkspaceId = workspace.Id, Loop = looping ? new LoopInfo { Settings = new LoopSettings { Prompt = "x" }, StartedAt = DateTimeOffset.UnixEpoch } : null });
 
@@ -70,85 +70,21 @@ public sealed class ReadyNotificationViewModelTests
 
     private void Refuse() => connection.Setup(x => x.Prompt(workspace.Id, It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
 
-    // A queued input of the local AI starts to wait there before it leaves the list.
-    private async Task<WorkspaceViewModel> WaitingForTheLocalAi()
+    [Fact]
+    public async Task Notification_WaitsWhileTheWorkWaitsForTheLocalAi()
     {
         WorkspaceViewModel view = await Started();
         Working(true);
         model.ToggleNotifyCommand.Execute(null);
-        Told(UpNext());
-        Working(false);
-        Queued(new QueueStatus { Position = 1, Text = "next" });
-        Told(new Agenda());
-        return view;
-    }
-
-    [Fact]
-    public async Task Notification_WaitsWhileAQueuedInputWaitsForTheLocalAi()
-    {
-        WorkspaceViewModel view = await WaitingForTheLocalAi();
+        Queued(new QueueStatus { Position = 1 });
+        Queued(null);
 
         NeverNotified();
         Assert.True(view.NotifyWhenReady);
 
-        Queued(null);
-        NeverNotified();
-        Working(true);
         Working(false);
 
         notifier.Verify(x => x.Notify(workspace.Id, "app"), Times.Once);
-    }
-
-    [Fact]
-    public async Task DroppedWaitingWork_WithNothingElseToComeTurnsTheNotificationOff()
-    {
-        WorkspaceViewModel view = await WaitingForTheLocalAi();
-
-        Queued(null, "dropped");
-
-        Assert.False(view.NotifyWhenReady);
-        keeper.Verify(x => x.Release(workspace.Id), Times.Once);
-        NeverNotified();
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DroppedWaitingWork_KeepsTheNotificationWhileALoopOrQueuedInputsAreStillToCome(bool loop)
-    {
-        WorkspaceViewModel view = await Started();
-
-        if (loop)
-        {
-            Looping(true);
-        }
-        else
-        {
-            Told(UpNext());
-        }
-
-        // It was off before the prompt was sent, which does not matter once the prompt was taken to wait.
-        await Send("do it");
-        Queued(new QueueStatus { Position = 1, Text = "do it" });
-
-        Queued(null, "dropped");
-
-        Assert.True(view.NotifyWhenReady);
-        NeverNotified();
-    }
-
-    [Fact]
-    public async Task DroppedWaitingWork_DoesNotTurnOnANotificationThatWasTurnedOff()
-    {
-        WorkspaceViewModel view = await Started();
-        Looping(true);
-        await Send("do it");
-        Queued(new QueueStatus { Position = 1, Text = "do it" });
-        model.ToggleNotifyCommand.Execute(null);
-
-        Queued(null, "dropped");
-
-        Assert.False(view.NotifyWhenReady);
     }
 
     [Theory]
@@ -221,6 +157,7 @@ public sealed class ReadyNotificationViewModelTests
         Working(true);
         model.ToggleNotifyCommand.Execute(null);
         connection.Setup(x => x.GetQueuedWork(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new QueueStatus { Position = 1 });
+        Stored(new ChatHistory { Messages = [], Working = true });
 
         await Reconnect();
 

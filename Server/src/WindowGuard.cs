@@ -99,9 +99,6 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
 
     private readonly double wholeWindow = 100;
 
-    // The models a provider is known to limit by themselves.
-    private readonly string[] families = ["haiku", "sonnet", "opus", "fable"];
-
     // Reset times of one window differ a little with where they are read from, which is not a new window.
     private readonly TimeSpan resetSlack = TimeSpan.FromMinutes(10);
 
@@ -152,7 +149,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             return false;
         }
 
-        UsageStatus? status = await Read(async () => await usage.Get(service, cancellation));
+        UsageStatus? status = await Read(async () => await usage.Get(await Source(id, service, cancellation), cancellation));
         status = await Applying(id, service, status, Limit(id, max), true, text, cancellation);
         EndIfReset(id, status, max);
         double limit = Limit(id, max);
@@ -166,7 +163,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
         IReadOnlyList<UsagePeriod> over = Holding(status!, limit, [], now);
         LimitPause info = new() { Window = window.Name, PercentUsed = window.PercentUsed, MaxPercent = limit, PausedAt = now, NextCheckAt = NextCheck(over, now) };
 
-        if (held.TryAdd(id, new Held(service, info, info.NextCheckAt, over, Idle: true)))
+        if (held.TryAdd(id, new Held(await Source(id, service, cancellation), info, info.NextCheckAt, over, Idle: true)))
         {
             Announce(id, info);
             mark?.Invoke(id, false, Paused(info));
@@ -199,7 +196,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             continued.TryRemove(id, out _);
         }
 
-        UsageStatus? status = await Read(async () => await usage.Get(service, cancellation));
+        UsageStatus? status = await Read(async () => await usage.Get(await Source(id, service, cancellation), cancellation));
         status = await Applying(id, service, status, Limit(id, max), true, text, cancellation);
         EndIfReset(id, status, max);
         double limit = Limit(id, max);
@@ -237,8 +234,8 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             }
 
             // Read from the provider, since the reading of the pause can be 2 minutes old.
-            UsageStatus? status = await Read(async () => await usage.Refresh(pause.Service, cancellation));
-            status = await Applying(id, pause.Service, status, host.Get().MaxWindowPercentOf(pause.Service) ?? wholeWindow, pause.Idle, null, cancellation);
+            UsageStatus? status = await Read(async () => await usage.Refresh(pause.Source, cancellation));
+            status = await Applying(id, pause.Source.Service, status, host.Get().MaxWindowPercentOf(pause.Source.Service) ?? wholeWindow, pause.Idle, null, cancellation);
 
             // Looked at again, since the work may have been stopped meanwhile.
             if (!held.TryGetValue(id, out pause))
@@ -253,14 +250,14 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
                 if (full is not null)
                 {
                     DateTimeOffset now = clock.GetUtcNow();
-                    IReadOnlyList<UsagePeriod> over = Holding(status!, host.Get().MaxWindowPercentOf(pause.Service) ?? wholeWindow, pause.Over, now);
+                    IReadOnlyList<UsagePeriod> over = Holding(status!, host.Get().MaxWindowPercentOf(pause.Source.Service) ?? wholeWindow, pause.Over, now);
                     Renew(id, pause, pause.Info with { Window = full.Name, PercentUsed = full.PercentUsed, NextCheckAt = NextCheck(over, now) }, over);
                 }
 
                 throw new RequestException($"The {full?.Name ?? pause.Info.Window} usage window is used up, so the AI cannot go on until it resets.");
             }
 
-            string window = (host.Get().MaxWindowPercentOf(pause.Service) is { } max ? Past(status, max)?.Name : null) ?? pause.Info.Window;
+            string window = (host.Get().MaxWindowPercentOf(pause.Source.Service) is { } max ? Past(status, max)?.Name : null) ?? pause.Info.Window;
             continued[id] = new Continued(window);
             cancelled.TryRemove(id, out _);
 
@@ -323,7 +320,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     {
         DateTimeOffset began = clock.GetUtcNow();
         AiEnvironment environment = host.Get();
-        Dictionary<AiService, UsageStatus?> readings = [];
+        Dictionary<UsageSource, UsageStatus?> readings = [];
 
         foreach (Guid id in continued.Keys)
         {
@@ -337,10 +334,12 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
                 continue;
             }
 
-            if (!readings.TryGetValue(service, out UsageStatus? status))
+            UsageSource source = await Source(id, service, cancellation);
+
+            if (!readings.TryGetValue(source, out UsageStatus? status))
             {
-                status = await Read(async () => await usage.Get(service, cancellation));
-                readings[service] = status;
+                status = await Read(async () => await usage.Get(source, cancellation));
+                readings[source] = status;
             }
 
             UsageStatus? applying = await Applying(id, service, status, Limit(id, max), false, null, cancellation);
@@ -359,9 +358,9 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             await Service(id, cancellation);
         }
 
-        foreach (AiService service in held.Values.Select(pause => pause.Service).Distinct().ToArray())
+        foreach (UsageSource source in held.Values.Select(pause => pause.Source).Distinct().ToArray())
         {
-            await Recheck(service, environment.MaxWindowPercentOf(service) ?? wholeWindow, began, cancellation);
+            await Recheck(source, environment.MaxWindowPercentOf(source.Service) ?? wholeWindow, began, cancellation);
         }
     }
 
@@ -432,28 +431,37 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
         }
     }
 
+    // The limits are those of the account the workspace works with.
+    private async Task<UsageSource> Source(Guid id, AiService service, CancellationToken cancellation)
+    {
+        try
+        {
+            return new UsageSource(service, (await workspaces.Get(id, cancellation))?.Account);
+        }
+        catch (RequestException)
+        {
+            return service;
+        }
+    }
+
     private async Task<UsageStatus?> Read(Func<Task<UsageStatus?>> reading)
     {
         try
         {
             return await reading();
         }
-        catch (Exception exception) when (exception is PromptSessionException or IOException or RequestException)
+        catch (Exception exception) when (exception is PromptException or RequestException)
         {
             return null;
         }
     }
 
-    // The model a per-model window such as "Week (Opus)" is of, when it names one that is known.
-    private string? Named(string window)
-        => window.IndexOf('(') is >= 0 and int open ? families.FirstOrDefault(family => window[open..].Contains(family, StringComparison.OrdinalIgnoreCase)) : null;
-
-    private bool Applies(UsagePeriod window, string model) => Named(window.Name) is not { } named || model.Contains(named, StringComparison.OrdinalIgnoreCase);
+    private bool Applies(UsagePeriod window, string model) => new PromptWindow { Name = window.Name, Used = window.PercentUsed / 100, ReadAt = DateTimeOffset.UnixEpoch, Scope = window.Scope }.Covers(model);
 
     // The windows that count for the model. It is only asked for when the window of some model is at the maximum, and every window counts while it cannot be told.
     private async Task<UsageStatus?> Applying(Guid id, AiService service, UsageStatus? status, double max, bool next, string? text, CancellationToken cancellation)
     {
-        if (status is null || !status.Windows.Any(window => window.PercentUsed >= max && Named(window.Name) is not null))
+        if (status is null || !status.Windows.Any(window => window.PercentUsed >= max && window.Scope is not null))
         {
             return status;
         }
@@ -502,21 +510,21 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
             return;
         }
 
-        if (held.TryAdd(id, new Held(service, info, info.NextCheckAt, over)))
+        if (held.TryAdd(id, new Held(await Source(id, service, CancellationToken.None), info, info.NextCheckAt, over)))
         {
             Announce(id, info);
         }
     }
 
     // One reading serves every paused workspace of a provider, so a check that is due for one of them is done for all of them.
-    private async Task Recheck(AiService service, double max, DateTimeOffset now, CancellationToken cancellation)
+    private async Task Recheck(UsageSource source, double max, DateTimeOffset now, CancellationToken cancellation)
     {
         await resuming.WaitAsync(cancellation);
 
         try
         {
             // Looked up here, since the user may have let a workspace go on while this waited.
-            KeyValuePair<Guid, Held>[] paused = [.. held.Where(entry => entry.Value.Service == service)];
+            KeyValuePair<Guid, Held>[] paused = [.. held.Where(entry => entry.Value.Source == source)];
 
             // Those found ready to resume that the workspace could not take yet need no reading.
             foreach ((Guid id, Held pause) in paused.Where(entry => entry.Value.Below && entry.Value.Due <= now))
@@ -531,14 +539,14 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
                 return;
             }
 
-            UsageStatus? status = await Read(async () => await usage.Refresh(service, cancellation));
+            UsageStatus? status = await Read(async () => await usage.Refresh(source, cancellation));
 
             foreach ((Guid id, Held pause) in waiting)
             {
                 // The work may have been stopped or its resume cancelled while the windows were read.
                 if (held.TryGetValue(id, out Held? current) && current == pause)
                 {
-                    string? model = pause.Over.Any(window => Named(window.Name) is not null) ? await prompts.Model(id, pause.Idle, cancellation) : null;
+                    string? model = pause.Over.Any(window => window.Scope is not null) ? await prompts.Model(id, pause.Idle, cancellation) : null;
                     await CheckAgain(id, pause, status, model, max, now);
                 }
             }
@@ -720,7 +728,7 @@ internal sealed class WindowGuard(IWorkspaceManager workspaces, IPromptService p
     private void Announce(Guid id, LimitPause? info) => events.Publish(new RemoteEvent { Kind = RemoteEventKind.LimitPauseChanged, WorkspaceId = id, LimitPause = info });
 
     // Over holds the windows that hold the work back. LowSince is set while a reading below the maximum waits for a second one.
-    private sealed record Held(AiService Service, LimitPause Info, DateTimeOffset Due, IReadOnlyList<UsagePeriod> Over, bool Below = false, bool Idle = false, DateTimeOffset? LowSince = null);
+    private sealed record Held(UsageSource Source, LimitPause Info, DateTimeOffset Due, IReadOnlyList<UsagePeriod> Over, bool Below = false, bool Idle = false, DateTimeOffset? LowSince = null);
 
     // The window the workspace was paused for, and whether the last check found nothing of its work left.
     private sealed record Continued(string Window, bool IsQuiet = false);

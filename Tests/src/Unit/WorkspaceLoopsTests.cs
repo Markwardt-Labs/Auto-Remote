@@ -47,8 +47,8 @@ public sealed class WorkspaceLoopsTests : IDisposable
         prompts = new PromptService(workspaces.Object, store.Object, host.Object, hub, activity, snapshots.Object);
         prompts.Configure(stopping.Token);
         prompter.OnCreate = session => session.ReplyWith(prompt => [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
-        usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(10));
-        usage.Setup(x => x.Refresh(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(10));
+        usage.Setup(x => x.Get(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(10));
+        usage.Setup(x => x.Refresh(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>())).ReturnsAsync(Status(10));
     }
 
     public void Dispose()
@@ -326,7 +326,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
     [Fact]
     public async Task Start_EndsBeforeTheNextRunWhenTheWindowHasReachedItsShare()
     {
-        usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Status(prompter.Sessions.Count > 0 && Session.Prompts.Count >= 2 ? 80 : 10));
+        usage.Setup(x => x.Get(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Status(prompter.Sessions.Count > 0 && Session.Prompts.Count >= 2 ? 80 : 10));
         WorkspaceLoops loops = Create();
 
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 1, Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 75 }, CancellationToken.None);
@@ -342,7 +342,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         TaskCompletionSource release = new();
         prompter.OnCreate = session => session.ReplyWith(prompt => Slow(release.Task, "done"));
         double used = 10;
-        usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Status(used));
+        usage.Setup(x => x.Get(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Status(used));
         WorkspaceLoops loops = Create();
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 50 }, CancellationToken.None);
         await Until(() => prompts.IsBusy(workspace.Id));
@@ -366,7 +366,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
     {
         WorkspaceLoops loops = Create();
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 50 }, CancellationToken.None);
-        usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("offline"));
+        usage.Setup(x => x.Get(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("offline"));
 
         await Until(() => Session.Prompts.Count >= 3);
 
@@ -459,7 +459,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_SteersAPromptSentDuringARunIntoItAndFollowsItUpBeforeTheNextRun()
+    public async Task Start_LetsAPromptSentDuringARunJoinItAndGoesOnWithTheNextRun()
     {
         TaskCompletionSource release = new();
         prompter.OnCreate = session => session.ReplyWith(prompt => prompt.Text == "go" && release.Task.IsCompleted is false ? Slow(release.Task, "first run") : [new PromptMessageEvent { Text = "reply to " + prompt.Text }]);
@@ -472,7 +472,8 @@ public sealed class WorkspaceLoopsTests : IDisposable
         release.SetResult();
         await Until(() => loops.Get(workspace.Id) is null);
 
-        Assert.Equal(["go", "also this", "go"], Session.Prompts.Select(prompt => prompt.Text).ToList());
+        Assert.Equal(["go", "go"], Session.Prompts.Select(prompt => prompt.Text).ToList());
+        Assert.Equal(["also this"], Session.Prompts[0].Steered);
     }
 
     [Fact]
@@ -532,7 +533,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
     [Fact]
     public async Task ARunThatFails_NeverEndsTheLoop()
     {
-        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptFailureEvent { Message = "boom" }]);
+        prompter.OnCreate = session => session.ReplyWith(_ => [new PromptFailureEvent { Failure = new PromptFailure { Kind = PromptFailureKind.Unknown, Message = "boom" } }]);
         WorkspaceLoops loops = Create();
 
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", Condition = LoopCondition.Runs, Runs = 3 }, CancellationToken.None);
@@ -974,7 +975,7 @@ public sealed class WorkspaceLoopsTests : IDisposable
         RequestException none = await Assert.ThrowsAsync<RequestException>(() => loops.Update(workspace.Id, new LoopSettings { Prompt = "go" }, null, CancellationToken.None));
         await loops.Start(workspace.Id, new LoopSettings { Prompt = "go", IntervalSeconds = 3600 }, CancellationToken.None);
         TaskCompletionSource<UsageStatus> reading = new();
-        usage.Setup(x => x.Get(It.IsAny<AiService>(), It.IsAny<CancellationToken>())).Returns(reading.Task);
+        usage.Setup(x => x.Get(It.IsAny<UsageSource>(), It.IsAny<CancellationToken>())).Returns(reading.Task);
         Task changing = loops.Update(workspace.Id, new LoopSettings { Prompt = "new", Condition = LoopCondition.UntilWindow, Window = "5 hours", Percent = 50 }, null, CancellationToken.None);
 
         await loops.Cancel(workspace.Id);

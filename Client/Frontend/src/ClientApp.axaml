@@ -177,8 +177,49 @@
     <Style Selector="Border.usageBacking"><Setter Property="Background" Value="Transparent" /></Style>
     <Style Selector="Border.usageBacking[Tag=High]"><Setter Property="Background" Value="{DynamicResource PaceBackingHigh}" /></Style>
     <Style Selector="Border.usageBacking[Tag=VeryHigh]"><Setter Property="Background" Value="{DynamicResource PaceBackingVeryHigh}" /></Style>
-    <Style Selector="TextBlock.usageText[Tag=High]"><Setter Property="Foreground" Value="{DynamicResource PaceHigh}" /></Style>
-    <Style Selector="TextBlock.usageText[Tag=VeryHigh]"><Setter Property="Foreground" Value="{DynamicResource PaceVeryHigh}" /></Style>
+
+    <!-- A line to each usage window: its name, how much of it is used with a tick for how far through it is, and when it resets. -->
+    <Style Selector="StackPanel.usageWindow.scoped">
+      <Setter Property="Margin" Value="12.8,0,0,0" />
+    </Style>
+    <Style Selector="StackPanel.usageWindow TextBlock">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontFeatures" Value="tnum" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.usageName">
+      <Setter Property="MaxWidth" Value="110" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="TextBlock.usageFigure">
+      <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+    <Style Selector="StackPanel.usageWindow TextBlock.usageExact">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+    <Style Selector="local|UsageBar">
+      <Setter Property="Track" Value="{DynamicResource Border}" />
+      <Setter Property="Fill" Value="{DynamicResource Accent}" />
+      <Setter Property="Tick" Value="{DynamicResource Text}" />
+    </Style>
+    <Style Selector="local|UsageBar.high">
+      <Setter Property="Fill" Value="{DynamicResource Danger}" />
+    </Style>
+    <Style Selector="Button.usageReset">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Right" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <!-- It reads as text, so neither the pointer nor a press paints behind it. -->
+    <Style Selector="Button.flat.usageReset:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.flat.usageReset:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
 
     <Style Selector="Border.topbar">
       <Setter Property="Background" Value="{DynamicResource Elevated}" />
@@ -268,27 +309,6 @@
     <!-- What is on or chosen keeps showing it while hovered. -->
     <Style Selector="ToggleButton.icon:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="{DynamicResource Selection}" />
-    </Style>
-    <!-- A mark on a change, which looks like the buttons beside it and is outlined while it is set. -->
-    <Style Selector="ToggleButton.mark">
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Background" Value="{DynamicResource Control}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="Foreground" Value="{DynamicResource Text}" />
-    </Style>
-    <Style Selector="ToggleButton.mark:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Selection}" />
-    </Style>
-    <Style Selector="ToggleButton.mark:checked /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Control}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-      <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentHover}" />
-    </Style>
-    <Style Selector="ToggleButton.mark:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource Selection}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
-      <Setter Property="TextElement.Foreground" Value="{DynamicResource AccentHover}" />
     </Style>
     <!-- A button that stays on, as the auto commit button does. -->
     <Style Selector="Button.action.toggled /template/ ContentPresenter#PART_ContentPresenter, Button.icon.toggled /template/ ContentPresenter#PART_ContentPresenter">
@@ -608,8 +628,6 @@
       <SolidColorBrush x:Key="Danger" Color="#C74E39" />
       <SolidColorBrush x:Key="Warning" Color="#D7A52B" />
       <SolidColorBrush x:Key="PaceLow" Color="#569CD6" />
-      <SolidColorBrush x:Key="PaceHigh" Color="#E0A458" />
-      <SolidColorBrush x:Key="PaceVeryHigh" Color="#E57373" />
       <SolidColorBrush x:Key="PaceBackingHigh" Color="#A85D00" />
       <SolidColorBrush x:Key="PaceBackingVeryHigh" Color="#C62828" />
       <SolidColorBrush x:Key="Scrim" Color="#99000000" />

@@ -276,6 +276,24 @@ public sealed class QueuedInputViewModelTests
     }
 
     [Fact]
+    public async Task ARefusedResume_SaysWhyInTheChatWithTheStoredInputsOutOfTheWay()
+    {
+        await Started();
+        Told(new Agenda { IsStopped = true, IsPaused = true });
+        connection.Setup(x => x.GetWorkspaceSettings(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkspaceSettings { Model = "opus", Effort = "high" });
+        connection.Setup(x => x.ResumeAutomation(workspace.Id, new RunChoice { Model = "opus", Effort = "low" }, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("The AI is still pausing."));
+        Chat.IsStoredInputsOpen = true;
+        Chat.ResumeOptions.OpenCommand.Execute(null);
+        await Task.Delay(50);
+        Chat.ResumeOptions.Run.Show(new RunChoice { Model = "opus", Effort = "low" });
+
+        Chat.ResumeOptions.ResumeCommand.Execute(null);
+        await Task.Delay(50);
+
+        Assert.Equal(("The AI is still pausing.", false, false, true), (Chat.Error, Chat.IsStoredInputsOpen, Chat.ResumeOptions.IsOpen, Chat.IsPaused));
+    }
+
+    [Fact]
     public async Task Resume_AsksTheServerAndWaitsForTheWorkLikeQueuingDoes()
     {
         WorkspaceViewModel view = await Started();
@@ -284,7 +302,7 @@ public sealed class QueuedInputViewModelTests
         Chat.ResumeAutomationCommand.Execute(null);
         await Task.Delay(50);
 
-        connection.Verify(x => x.ResumeAutomation(workspace.Id, It.IsAny<CancellationToken>()), Times.Once);
+        connection.Verify(x => x.ResumeAutomation(workspace.Id, null, It.IsAny<CancellationToken>()), Times.Once);
         Assert.True(view.NotifyWhenReady);
         keeper.Verify(x => x.Hold(workspace.Id, "app"), Times.Once);
     }
@@ -293,7 +311,7 @@ public sealed class QueuedInputViewModelTests
     public async Task Resume_ThatIsRefusedWaitsForNothing()
     {
         WorkspaceViewModel view = await Started();
-        connection.Setup(x => x.ResumeAutomation(workspace.Id, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
+        connection.Setup(x => x.ResumeAutomation(workspace.Id, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RemoteException("refused"));
 
         Chat.ResumeAutomationCommand.Execute(null);
         await Task.Delay(50);

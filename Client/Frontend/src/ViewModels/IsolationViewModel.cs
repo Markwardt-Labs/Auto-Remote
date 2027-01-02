@@ -1,7 +1,7 @@
 namespace Markwardt.AutoRemote.Client;
 
 /// <summary>
-/// The isolation of one workspace, as the owner sees it in its settings: moving the workspace into its own virtual machine, the machine's snapshots and the git login kept inside it.
+/// The isolation of one workspace in its settings: moving the workspace into its own virtual machine, the machine's snapshots and the git login kept inside it.
 /// </summary>
 internal sealed class IsolationViewModel : ViewModelBase
 {
@@ -14,7 +14,6 @@ internal sealed class IsolationViewModel : ViewModelBase
     {
         this.connection = connection;
         this.workspaceId = workspaceId;
-        CanManage = connection.Guest is null;
         MakeCommand = new AsyncCommand(_ =>
         {
             Ask("Make this workspace isolated?", "It will work on a copy of the folder inside a virtual machine. This cannot be undone.", "Make Isolated", Make);
@@ -74,16 +73,6 @@ internal sealed class IsolationViewModel : ViewModelBase
     private string? progress;
 
     private Func<Task>? pending;
-
-    /// <summary>
-    /// Raised once the workspace was moved into its own machine.
-    /// </summary>
-    public event Action? Isolated;
-
-    /// <summary>
-    /// Gets a value indicating whether isolation can be managed, which a guest's connection cannot.
-    /// </summary>
-    public bool CanManage { get; }
 
     /// <summary>
     /// Gets the snapshots of the workspace's machine.
@@ -277,11 +266,6 @@ internal sealed class IsolationViewModel : ViewModelBase
     /// <returns>A task that completes once it is read.</returns>
     public async Task Load()
     {
-        if (!CanManage)
-        {
-            return;
-        }
-
         IsolationStatus? read = null;
 
         if (await Attempt(async () => read = await connection.GetIsolation(workspaceId, CancellationToken.None)) && read is not null)
@@ -313,7 +297,6 @@ internal sealed class IsolationViewModel : ViewModelBase
         if (succeeded && made is not null)
         {
             await Load();
-            Isolated?.Invoke();
         }
     }
 

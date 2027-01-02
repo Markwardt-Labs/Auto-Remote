@@ -6,8 +6,6 @@ public sealed class LoopNoChangeTests
 
     private readonly Mock<IPromptService> prompts = new();
 
-    private readonly Mock<IWorkQueue> queue = new();
-
     private readonly Mock<IWorkspaceSnapshots> snapshots = new();
 
     private readonly Mock<IFollowUps> following = new();
@@ -31,13 +29,11 @@ public sealed class LoopNoChangeTests
     public LoopNoChangeTests()
     {
         workspaces.Setup(x => x.Get(workspace.Id, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
-        queue.Setup(x => x.CancelLoop(workspace.Id)).Returns(Task.CompletedTask);
-        queue.Setup(x => x.Submit(workspace.Id, "again", WorkSource.Loop, It.IsAny<CancellationToken>())).Returns(async () =>
+        prompts.Setup(x => x.Prompt(workspace.Id, "again", true, It.IsAny<CancellationToken>())).Returns(async () =>
         {
             await Task.Delay(20);
             Interlocked.Increment(ref submitted);
             expected?.Invoke(new WorkEnd(outcome));
-            return new WorkTicket(true, Task.FromResult(true));
         });
         following.Setup(x => x.GoesFirst(workspace.Id)).Returns(false);
         following.Setup(x => x.TryExpect(workspace.Id, It.IsAny<WorkStep>(), It.IsAny<Action<WorkEnd>?>(), It.IsAny<Func<string?>?>())).Callback((Guid _, WorkStep _, Action<WorkEnd>? end, Func<string?>? _) => expected = end).Returns(true);
@@ -49,7 +45,7 @@ public sealed class LoopNoChangeTests
                 ends.Enqueue(remoteEvent.Text);
             }
         });
-        loops = new WorkspaceLoops(workspaces.Object, prompts.Object, new WorkspaceActivity(events), Mock.Of<IUsageService>(), events, TimeSpan.FromMilliseconds(10), queue: queue.Object, following: () => following.Object, snapshots: snapshots.Object);
+        loops = new WorkspaceLoops(workspaces.Object, prompts.Object, new WorkspaceActivity(events), Mock.Of<IUsageService>(), events, TimeSpan.FromMilliseconds(10), following: () => following.Object, snapshots: snapshots.Object);
     }
 
     private async Task Until(Func<bool> condition)

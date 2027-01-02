@@ -2,14 +2,6 @@ namespace Markwardt.AutoRemote.Tests.Unit;
 
 public sealed class SessionEntryTests
 {
-    private SessionEntry Complete(bool merging) => new()
-    {
-        Id = Guid.NewGuid(),
-        Name = "Add login",
-        Status = "Complete",
-        Side = new SideSession { ParentId = Guid.NewGuid(), Name = "change", Title = "Add login", IsComplete = true, IsMerging = merging }
-    };
-
     [Fact]
     public void ASpeculationCanNeitherBeOpenedNorManagedButCanBeDeleted()
     {
@@ -18,12 +10,5 @@ public sealed class SessionEntryTests
 
         Assert.Equal((false, false, true, true), (speculation.CanOpen, speculation.CanManage, speculation.CanDelete, speculation.HasActions));
         Assert.Equal((true, true), (ordinary.CanOpen, ordinary.CanManage));
-    }
-
-    [Fact]
-    public void ACompleteChangeCanBeMergedUnlessItAlreadyIs()
-    {
-        Assert.True(Complete(false).CanMerge);
-        Assert.False(Complete(true).CanMerge);
     }
 }

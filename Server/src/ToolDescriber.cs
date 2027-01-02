@@ -12,14 +12,14 @@ internal interface IToolDescriber
     /// <param name="name">The name of the tool.</param>
     /// <param name="input">The arguments of the call, as JSON.</param>
     /// <returns>One short line.</returns>
-    string Call(string? server, string name, string input);
+    string Call(string? server, string name, JsonElement input);
 
     /// <summary>
     /// Reads the command a call of the shell tool runs.
     /// </summary>
     /// <param name="input">The arguments of the call.</param>
     /// <returns>The command, or <see langword="null" /> when the arguments name none.</returns>
-    string? Command(string input);
+    string? Command(JsonElement input);
 
     /// <summary>
     /// Describes what a tool gave back, which is a count or a short line and never more.
@@ -41,9 +41,9 @@ internal sealed class ToolDescriber : IToolDescriber
     private readonly string ownServer = "liveai";
 
     /// <inheritdoc />
-    public string Call(string? server, string name, string input)
+    public string Call(string? server, string name, JsonElement input)
     {
-        JsonElement? arguments = Parse(input);
+        JsonElement? arguments = Object(input);
         string Text(string key) => Argument(arguments, key);
 
         switch (name.ToLowerInvariant())
@@ -100,7 +100,7 @@ internal sealed class ToolDescriber : IToolDescriber
     }
 
     /// <inheritdoc />
-    public string? Command(string input) => Argument(Parse(input), "command") is { Length: > 0 } command ? command : null;
+    public string? Command(JsonElement input) => Argument(Object(input), "command") is { Length: > 0 } command ? command : null;
 
     /// <inheritdoc />
     public string Result(string? name, string output, bool isError)
@@ -129,18 +129,7 @@ internal sealed class ToolDescriber : IToolDescriber
         };
     }
 
-    private JsonElement? Parse(string input)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(input);
-            return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    private JsonElement? Object(JsonElement input) => input.ValueKind == JsonValueKind.Object ? input : null;
 
     private string Argument(JsonElement? arguments, string key)
         => arguments is { } found && found.TryGetProperty(key, out JsonElement value) ? value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : value.ToString() : string.Empty;

@@ -31,17 +31,12 @@ public sealed record WorkspaceSettings
     public bool IsSandboxed { get; init; }
 
     /// <summary>
-    /// Gets how the history of the workspace is tracked. Switching to <see cref="TrackingMode.Managed" /> makes the folder a repository when it is none.
+    /// Gets a value indicating whether the git repository of the workspace is tracked: shown with its history and driven, with side sessions.
     /// </summary>
-    public TrackingMode Tracking { get; init; } = TrackingMode.Full;
+    public bool IsTracked { get; init; } = true;
 
     /// <summary>
-    /// Gets which pending changes are marked to be merged as soon as they are marked complete, in a workspace tracked in <see cref="TrackingMode.Managed" />.
-    /// </summary>
-    public AutoMergeMode AutoMerge { get; init; }
-
-    /// <summary>
-    /// Gets the name the owner's commits and those the server makes by itself are made with; empty leaves it to git.
+    /// Gets the name commits are made with; empty leaves it to git.
     /// </summary>
     public string? CommitName { get; init; }
 
@@ -69,6 +64,11 @@ public sealed record WorkspaceSettings
     /// Gets a value indicating whether the AI may make images, which needs image generation in the environment.
     /// </summary>
     public bool IsImageGenerationAllowed { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether the AI may edit images, which sends files to the image service.
+    /// </summary>
+    public bool IsImageEditingAllowed { get; init; }
 
     /// <summary>
     /// Gets custom instructions for the AI, or <see langword="null" /> for none.

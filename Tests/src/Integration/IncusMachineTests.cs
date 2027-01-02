@@ -16,7 +16,8 @@ public sealed class IncusMachineTests
 
         try
         {
-            await incus.Create(name, none);
+            await incus.Create(name, new IsolationLimits().Image, "/tmp/auto-remote-test", none);
+            Assert.Equal("/tmp/auto-remote-test", await incus.Owner(name, none));
             await Ready(incus, name);
             await Exec(incus, name, "echo before > /root/note");
             await incus.Snapshot(name, "base", none);
@@ -25,8 +26,21 @@ public sealed class IncusMachineTests
             Assert.Contains("base", await incus.Snapshots(name, none));
 
             await incus.Restore(name, "base", none);
+
+            if (!await incus.IsRunning(name, none))
+            {
+                await incus.Start(name, none);
+            }
+
             await Ready(incus, name);
             Assert.Equal("before", (await Exec(incus, name, "cat /root/note")).Trim());
+
+            await incus.Stop(name, none);
+            Assert.False(await incus.IsRunning(name, none));
+            Assert.Empty(await incus.Apply(name, none));
+            await incus.Start(name, none);
+            await Ready(incus, name);
+            Assert.True(await incus.FreeSpace(none) > 0);
 
             await incus.Clone(name, copy, none);
             Assert.Empty(await incus.Snapshots(copy, none));

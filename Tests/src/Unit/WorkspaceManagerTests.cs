@@ -1,7 +1,9 @@
 namespace Markwardt.AutoRemote.Tests.Unit;
 
-public sealed class WorkspaceManagerTests
+public sealed class WorkspaceManagerTests : IDisposable
 {
+    private readonly TempFolder temp = new();
+
     private readonly Mock<IWorkspaceStore> store = new();
 
     private readonly Mock<IFolderBrowser> folders = new();
@@ -22,13 +24,23 @@ public sealed class WorkspaceManagerTests
         manager = new WorkspaceManager(store.Object, folders.Object, events.Object, host.Object);
     }
 
+    public void Dispose() => temp.Dispose();
+
+    // A session needs its folder to exist, so a test's folders are made in its temporary one.
+    private string At(string path)
+    {
+        string full = temp.Path + path;
+        Directory.CreateDirectory(full);
+        return full;
+    }
+
     private async Task<string> Session(string folder, AiService service = AiService.ClaudeCode) => await host.Object.CreateSession(folder, service, null, CancellationToken.None);
 
     [Fact]
     public async Task Open_ReadsTheFolderAndProviderOfEachWorkspaceFromItsSession()
     {
-        string first = await Session("/work/b", AiService.Codex);
-        string second = await Session("/work/a");
+        string first = await Session(At("/work/b"), AiService.Codex);
+        string second = await Session(At("/work/a"));
         Guid group = Guid.NewGuid();
         StoredWorkspace one = new() { Id = Guid.NewGuid(), SessionId = first, GroupId = group, LinkName = "b" };
         StoredWorkspace two = new() { Id = Guid.NewGuid(), SessionId = second, LinkName = "a" };
@@ -38,7 +50,7 @@ public sealed class WorkspaceManagerTests
 
         store.Verify(x => x.Open("workspaces.json"), Times.Once);
         WorkspaceCatalog catalog = await manager.List(CancellationToken.None);
-        Assert.Equal([new WorkspaceInfo { Id = one.Id, LinkName = "b", Folder = "/work/b", Service = AiService.Codex, SessionId = first, GroupId = group }, new WorkspaceInfo { Id = two.Id, LinkName = "a", Folder = "/work/a", Service = AiService.ClaudeCode, SessionId = second }], catalog.Workspaces.Select(workspace => workspace with { LastUpdated = null }));
+        Assert.Equal([new WorkspaceInfo { Id = one.Id, LinkName = "b", Folder = At("/work/b"), Service = AiService.Codex, SessionId = first, GroupId = group }, new WorkspaceInfo { Id = two.Id, LinkName = "a", Folder = At("/work/a"), Service = AiService.ClaudeCode, SessionId = second }], catalog.Workspaces.Select(workspace => workspace with { LastUpdated = null }));
         Assert.All(catalog.Workspaces, workspace => Assert.NotNull(workspace.LastUpdated));
         Assert.Single(catalog.Groups);
         store.Verify(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -47,8 +59,8 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Open_NamesTheWorkspacesThatHaveNoLinkNameAndLeavesTheNamesInUseAlone()
     {
-        string first = await Session("/work/app");
-        string second = await Session("/other/app");
+        string first = await Session(At("/work/app"));
+        string second = await Session(At("/other/app"));
         StoredWorkspace unnamed = new() { Id = Guid.NewGuid(), SessionId = first };
         StoredWorkspace also = new() { Id = Guid.NewGuid(), SessionId = second };
         StoredWorkspace lost = new() { Id = Guid.NewGuid(), SessionId = "0123456789abcdef0123456789abcdef", LinkName = "app" };
@@ -63,18 +75,17 @@ public sealed class WorkspaceManagerTests
     }
 
     [Fact]
-    public async Task SetLinkName_ChangesTheNameAWorkspaceIsFoundByAndAnnouncesIt()
+    public async Task SetLinkName_ChangesTheNameAWorkspaceIsOpenedByAndAnnouncesIt()
     {
-        WorkspaceInfo first = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo second = await manager.Create("/other/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo first = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo second = await manager.Create(At("/other/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         Assert.Equal(("app", "app-2"), (first.LinkName, second.LinkName));
         events.Invocations.Clear();
 
         WorkspaceInfo renamed = await manager.SetLinkName(second.Id, " web-2 ", CancellationToken.None);
 
         Assert.Equal("web-2", renamed.LinkName);
-        Assert.Equal(second.Id, await manager.FindLink("web-2", CancellationToken.None));
-        Assert.Null(await manager.FindLink("app-2", CancellationToken.None));
+        Assert.Equal(["app", "web-2"], (await manager.List(CancellationToken.None)).Workspaces.Select(workspace => workspace.LinkName));
         VerifyAnnounced(1);
     }
 
@@ -87,8 +98,8 @@ public sealed class WorkspaceManagerTests
     [InlineData("app")]
     public async Task SetLinkName_RefusesANameNoLinkTakesOrAnotherWorkspaceHas(string name)
     {
-        await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo other = await manager.Create("/work/other", AiService.ClaudeCode, null, null, CancellationToken.None);
+        await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo other = await manager.Create(At("/work/other"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await Assert.ThrowsAsync<RequestException>(() => manager.SetLinkName(other.Id, name, CancellationToken.None));
 
@@ -98,7 +109,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Open_GivesAWorkspaceAnOlderReleaseStoredWithoutASessionItsFirstOneAndStoresIt()
     {
-        StoredWorkspace pending = new() { Id = Guid.NewGuid(), Folder = "/work/old", Service = AiService.Codex };
+        StoredWorkspace pending = new() { Id = Guid.NewGuid(), Folder = At("/work/old"), Service = AiService.Codex };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [pending] });
         StoredCatalog? saved = null;
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved = catalog).Returns(Task.CompletedTask);
@@ -106,7 +117,7 @@ public sealed class WorkspaceManagerTests
         await manager.Open("workspaces.json", CancellationToken.None);
 
         WorkspaceInfo workspace = Assert.Single((await manager.List(CancellationToken.None)).Workspaces);
-        Assert.Equal((pending.Id, "/work/old", AiService.Codex), (workspace.Id, workspace.Folder, workspace.Service));
+        Assert.Equal((pending.Id, At("/work/old"), AiService.Codex), (workspace.Id, workspace.Folder, workspace.Service));
         Assert.IsType<CodexSetup>(Assert.Single(prompter.Created));
         StoredWorkspace stored = Assert.Single(saved!.Workspaces);
         Assert.Equal((workspace.SessionId, null, null), (stored.SessionId, stored.Folder, stored.Service));
@@ -116,7 +127,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Open_KeepsAWorkspaceWhoseSessionIsGoneInTheFileButDoesNotListItAndKeepsItWhenSaving()
     {
-        string known = await Session("/work/a");
+        string known = await Session(At("/work/a"));
         StoredWorkspace lost = new() { Id = Guid.NewGuid(), SessionId = "0123456789abcdef0123456789abcdef" };
         StoredWorkspace kept = new() { Id = Guid.NewGuid(), SessionId = known };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [lost, kept] });
@@ -133,7 +144,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Open_GivesASessionAnOlderReleaseStoredWhatTheServerRunsSessionsWithAndClearsTheMark()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         StoredWorkspace stored = new() { Id = Guid.NewGuid(), SessionId = session, Adopt = true };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [stored] });
         StoredCatalog? saved = null;
@@ -150,7 +161,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Open_KeepsTheMarkOfASessionThatCannotBeAdoptedYetAndStillListsTheWorkspace()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         StoredWorkspace stored = new() { Id = Guid.NewGuid(), SessionId = session, Adopt = true };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [stored] });
         host.Mock.Setup(x => x.Adopt(session, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The workspace folder does not exist."));
@@ -167,9 +178,9 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Open_LeavesAPendingWorkspaceForNextTimeWhenItsSessionCannotBeMade()
     {
-        StoredWorkspace pending = new() { Id = Guid.NewGuid(), Folder = "/work/old", Service = AiService.Local };
+        StoredWorkspace pending = new() { Id = Guid.NewGuid(), Folder = At("/work/old"), Service = AiService.Local };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [pending] });
-        host.Mock.Setup(x => x.CreateSession("/work/old", AiService.Local, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Local needs a model for every capability."));
+        host.Mock.Setup(x => x.CreateSession(At("/work/old"), AiService.Local, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("Local needs a model for every capability."));
 
         await manager.Open("workspaces.json", CancellationToken.None);
 
@@ -180,7 +191,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task RequireDeletable_RefusesAFolderThatIsNeverDeletedBeforeAnythingElseOfTheWorkspaceGoes()
     {
-        WorkspaceInfo created = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo created = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         folders.Setup(x => x.RequireRemovable(created.Folder)).Throws(new RequestException("This folder is too important to delete."));
 
         await Assert.ThrowsAsync<RequestException>(() => manager.RequireDeletable(created.Id, true, CancellationToken.None));
@@ -190,9 +201,9 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Create_StoresWorkspaceNamedAfterFolder()
     {
-        WorkspaceInfo created = await manager.Create("/work/app/", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo created = await manager.Create(At("/work/app/"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
-        Assert.Equal("/work/app", created.Folder);
+        Assert.Equal(At("/work/app"), created.Folder);
         Assert.Equal("app", created.Name);
         store.Verify(x => x.Save(It.Is<StoredCatalog>(catalog => catalog.Workspaces.Count == 1), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -203,10 +214,10 @@ public sealed class WorkspaceManagerTests
         StoredCatalog? saved = null;
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved = catalog).Returns(Task.CompletedTask);
 
-        WorkspaceInfo created = await manager.Create("/work/app", AiService.Codex, "sk-1", null, CancellationToken.None);
+        WorkspaceInfo created = await manager.Create(At("/work/app"), AiService.Codex, "sk-1", null, CancellationToken.None);
 
         CodexSetup setup = Assert.IsType<CodexSetup>(Assert.Single(prompter.Created));
-        Assert.Equal(("/work/app", "sk-1"), (setup.WorkspacePath, setup.ApiKey));
+        Assert.Equal((At("/work/app"), "sk-1"), (setup.WorkspacePath, setup.ApiKey));
         Assert.Equal((AiService.Codex, prompter.Sessions[0].Id), (created.Service, created.SessionId));
         StoredWorkspace stored = Assert.Single(saved!.Workspaces);
         Assert.Equal((created.Id, created.SessionId, null, null), (stored.Id, stored.SessionId, stored.Folder, stored.Service));
@@ -217,7 +228,7 @@ public sealed class WorkspaceManagerTests
     {
         host.Mock.Setup(x => x.CreateSession(It.IsAny<string>(), It.IsAny<AiService>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The provider takes no key."));
 
-        await Assert.ThrowsAsync<RequestException>(() => manager.Create("/work/app", AiService.Local, "sk-1", null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.Create(At("/work/app"), AiService.Local, "sk-1", null, CancellationToken.None));
 
         Assert.Empty((await manager.List(CancellationToken.None)).Workspaces);
         store.Verify(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -228,7 +239,7 @@ public sealed class WorkspaceManagerTests
     {
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("disk full"));
 
-        await Assert.ThrowsAsync<IOException>(() => manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None));
+        await Assert.ThrowsAsync<IOException>(() => manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None));
 
         Assert.Empty(prompter.Sessions);
         Assert.Empty((await manager.List(CancellationToken.None)).Workspaces);
@@ -237,25 +248,25 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Create_RejectsMissingFolder()
     {
-        folders.Setup(x => x.Exists("/nope", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        folders.Setup(x => x.Exists(At("/nope"), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
-        await Assert.ThrowsAsync<RequestException>(() => manager.Create("/nope", AiService.ClaudeCode, null, null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.Create(At("/nope"), AiService.ClaudeCode, null, null, CancellationToken.None));
     }
 
     [Fact]
     public async Task Create_RejectsFolderAlreadyHostingWorkspace()
     {
-        await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
-        await Assert.ThrowsAsync<RequestException>(() => manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None));
     }
 
     [Fact]
     public async Task List_KeepsCreationOrderAndRenameKeepsPlace()
     {
-        await manager.Create("/work/zeta", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo alpha = await manager.Create("/work/Alpha", AiService.ClaudeCode, null, null, CancellationToken.None);
-        folders.Setup(x => x.Rename("/work/Alpha", "omega", It.IsAny<CancellationToken>())).ReturnsAsync("/work/omega");
+        await manager.Create(At("/work/zeta"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo alpha = await manager.Create(At("/work/Alpha"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        folders.Setup(x => x.Rename(At("/work/Alpha"), "omega", It.IsAny<CancellationToken>())).ReturnsAsync(At("/work/omega"));
 
         await manager.Rename(alpha.Id, "omega", CancellationToken.None);
 
@@ -267,8 +278,8 @@ public sealed class WorkspaceManagerTests
     {
         WorkspaceGroup group = await manager.CreateGroup("Work", null, CancellationToken.None);
 
-        WorkspaceInfo filed = await manager.Create("/work/a", AiService.ClaudeCode, null, group.Id, CancellationToken.None);
-        await Assert.ThrowsAsync<RequestException>(() => manager.Create("/work/b", AiService.ClaudeCode, null, Guid.NewGuid(), CancellationToken.None));
+        WorkspaceInfo filed = await manager.Create(At("/work/a"), AiService.ClaudeCode, null, group.Id, CancellationToken.None);
+        await Assert.ThrowsAsync<RequestException>(() => manager.Create(At("/work/b"), AiService.ClaudeCode, null, Guid.NewGuid(), CancellationToken.None));
 
         Assert.Equal(group.Id, filed.GroupId);
         Assert.Single(prompter.Created);
@@ -277,8 +288,8 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task List_ReadsWhenEachSessionWasLastLoadedAgainSoTheOrderFollowsTheLatestWork()
     {
-        WorkspaceInfo a = await manager.Create("/work/a", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo b = await manager.Create("/work/b", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo a = await manager.Create(At("/work/a"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo b = await manager.Create(At("/work/b"), AiService.ClaudeCode, null, null, CancellationToken.None);
         WorkspaceInfo[] before = [.. (await manager.List(CancellationToken.None)).Workspaces];
 
         await using (IPromptSession loaded = await prompter.Load(a.SessionId!))
@@ -295,7 +306,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task SetOverrides_StoresTheSavedPromptsOfTheWorkspaceAndThoseItTurnedOffAndWritesNothingWhenNothingChanged()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         Guid id = Guid.NewGuid();
         Guid off = Guid.NewGuid();
         SavedPrompt old = new() { Id = Guid.NewGuid(), Name = "old", Prompt = "old prompt" };
@@ -326,23 +337,46 @@ public sealed class WorkspaceManagerTests
     }
 
     [Fact]
-    public async Task SetOwnRun_StoresWhatASessionRunningWithAChoiceHasOfItsOwnAndClearsIt()
+    public async Task SetLastRun_StoresWhatTheLastWorkWasChosenToRunWithReadsItBackAndClearsIt()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         Guid id = Guid.NewGuid();
-        RunChoice own = new() { Model = "haiku", Effort = "low" };
-        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session }] });
+        RunChoice earlier = new() { Model = "opus" };
+        RunChoice run = new() { Model = "haiku", Effort = "low" };
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LastRun = earlier }] });
         List<StoredCatalog> saved = [];
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
         await manager.Open("workspaces.json", CancellationToken.None);
-        Assert.Null(manager.GetOwnRun(id));
+        Assert.Equal(earlier, manager.GetLastRun(id));
 
-        await manager.SetOwnRun(id, own, CancellationToken.None);
+        await manager.SetLastRun(id, run, CancellationToken.None);
 
+        Assert.Equal(run, manager.GetLastRun(id));
+        Assert.Equal(run, Assert.Single(saved[^1].Workspaces).LastRun);
+
+        await manager.SetLastRun(id, null, CancellationToken.None);
+
+        Assert.Null(manager.GetLastRun(id));
+        Assert.Null(Assert.Single(saved[^1].Workspaces).LastRun);
+    }
+
+    [Fact]
+    public async Task ForgetOwnRun_ForgetsWhatAnEarlierReleaseKeptOnceTheSessionHoldsItAgain()
+    {
+        string session = await Session(At("/work/a"));
+        Guid id = Guid.NewGuid();
+        RunChoice own = new() { Model = "haiku", Effort = "low" };
+        store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, OwnRun = own }] });
+        List<StoredCatalog> saved = [];
+        store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved.Add(catalog)).Returns(Task.CompletedTask);
+        await manager.Open("workspaces.json", CancellationToken.None);
         Assert.Equal(own, manager.GetOwnRun(id));
+
+        // Anything else that is saved before then keeps it.
+        await manager.SetLastRun(id, new RunChoice { Model = "opus" }, CancellationToken.None);
         Assert.Equal(own, Assert.Single(saved[^1].Workspaces).OwnRun);
 
-        await manager.SetOwnRun(id, null, CancellationToken.None);
+        await manager.ForgetOwnRun(id, CancellationToken.None);
 
         Assert.Null(manager.GetOwnRun(id));
         Assert.Null(Assert.Single(saved[^1].Workspaces).OwnRun);
@@ -351,7 +385,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task SetShowWork_StoresTheChoiceWithTheWorkspaceTellsEveryClientOnceAndReadsItBackOnTheNextStart()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         Guid id = Guid.NewGuid();
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LinkName = "a" }] });
         List<StoredCatalog> saved = [];
@@ -395,7 +429,7 @@ public sealed class WorkspaceManagerTests
     {
         host.Mock.Setup(x => x.Get()).Returns(new AiEnvironment { NewWorkspaces = new WorkspaceDefaults { ShowWork = show } });
 
-        WorkspaceInfo created = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo created = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         Assert.Equal(show, created.ShowWork);
         store.Verify(x => x.Save(It.Is<StoredCatalog>(catalog => catalog.Workspaces.Single().ShowWork == show), It.IsAny<CancellationToken>()), Times.Once);
@@ -404,7 +438,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task SetOverrides_StoresTheStatusIntervalWithTheWorkspaceAndClearsIt()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         Guid id = Guid.NewGuid();
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [new StoredWorkspace { Id = id, SessionId = session, LinkName = "a", StatusMinutes = 15 }] });
         List<StoredCatalog> saved = [];
@@ -431,9 +465,9 @@ public sealed class WorkspaceManagerTests
     public async Task Move_PutsWorkspaceAtTheEndOfTheGroup()
     {
         WorkspaceGroup group = await manager.CreateGroup("Work", null, CancellationToken.None);
-        WorkspaceInfo a = await manager.Create("/work/a", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo b = await manager.Create("/work/b", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo c = await manager.Create("/work/c", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo a = await manager.Create(At("/work/a"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo b = await manager.Create(At("/work/b"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo c = await manager.Create(At("/work/c"), AiService.ClaudeCode, null, null, CancellationToken.None);
         await manager.Move(c.Id, group.Id, CancellationToken.None);
 
         await manager.Move(a.Id, group.Id, CancellationToken.None);
@@ -463,8 +497,8 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Rename_RenamesFolderAndUpdatesWorkspace()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/old", AiService.ClaudeCode, null, null, CancellationToken.None);
-        folders.Setup(x => x.Rename("/work/old", "fresh", It.IsAny<CancellationToken>())).ReturnsAsync("/work/fresh");
+        WorkspaceInfo workspace = await manager.Create(At("/work/old"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        folders.Setup(x => x.Rename(At("/work/old"), "fresh", It.IsAny<CancellationToken>())).ReturnsAsync(At("/work/fresh"));
 
         WorkspaceInfo renamed = await manager.Rename(workspace.Id, "fresh", CancellationToken.None);
 
@@ -476,48 +510,48 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Rename_MovesTheSessionToTheRenamedFolder()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/old", AiService.ClaudeCode, null, null, CancellationToken.None);
-        folders.Setup(x => x.Rename("/work/old", "fresh", It.IsAny<CancellationToken>())).ReturnsAsync("/work/fresh");
+        WorkspaceInfo workspace = await manager.Create(At("/work/old"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        folders.Setup(x => x.Rename(At("/work/old"), "fresh", It.IsAny<CancellationToken>())).ReturnsAsync(At("/work/fresh"));
 
         await manager.Rename(workspace.Id, "fresh", CancellationToken.None);
 
-        host.Mock.Verify(x => x.MoveSession(workspace.SessionId!, "/work/fresh", It.IsAny<CancellationToken>()), Times.Once);
+        host.Mock.Verify(x => x.MoveSession(workspace.SessionId!, At("/work/fresh"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task Rename_PutsTheFolderBackWhenTheSessionCannotBeMoved()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/old", AiService.ClaudeCode, null, null, CancellationToken.None);
-        folders.Setup(x => x.Rename("/work/old", "fresh", It.IsAny<CancellationToken>())).ReturnsAsync("/work/fresh");
+        WorkspaceInfo workspace = await manager.Create(At("/work/old"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        folders.Setup(x => x.Rename(At("/work/old"), "fresh", It.IsAny<CancellationToken>())).ReturnsAsync(At("/work/fresh"));
         host.Mock.Setup(x => x.MoveSession(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The session is in use."));
 
         await Assert.ThrowsAsync<RequestException>(() => manager.Rename(workspace.Id, "fresh", CancellationToken.None));
 
-        folders.Verify(x => x.Rename("/work/fresh", "old", It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal("/work/old", (await manager.Get(workspace.Id, CancellationToken.None)).Folder);
+        folders.Verify(x => x.Rename(At("/work/fresh"), "old", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal(At("/work/old"), (await manager.Get(workspace.Id, CancellationToken.None)).Folder);
     }
 
     [Fact]
     public async Task MoveToFolder_TellsTheSessionTheWorkspaceIsThereNowAndKeepsItsIdentifierPlaceAndGroup()
     {
-        WorkspaceInfo first = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
-        WorkspaceInfo other = await manager.Create("/work/other", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo first = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo other = await manager.Create(At("/work/other"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
-        WorkspaceInfo moved = await manager.MoveToFolder(first.Id, "/archive/app/", CancellationToken.None);
+        WorkspaceInfo moved = await manager.MoveToFolder(first.Id, At("/archive/app/"), CancellationToken.None);
 
-        Assert.Equal(("/archive/app", "app", first.Id, first.SessionId), (moved.Folder, moved.Name, moved.Id, moved.SessionId));
-        host.Mock.Verify(x => x.MoveSession(first.SessionId!, "/archive/app", It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Equal((At("/archive/app"), "app", first.Id, first.SessionId), (moved.Folder, moved.Name, moved.Id, moved.SessionId));
+        host.Mock.Verify(x => x.MoveSession(first.SessionId!, At("/archive/app"), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal([first.Id, other.Id], (await manager.List(CancellationToken.None)).Workspaces.Select(workspace => workspace.Id));
-        Assert.Equal("/archive/app", (await manager.Get(first.Id, CancellationToken.None)).Folder);
+        Assert.Equal(At("/archive/app"), (await manager.Get(first.Id, CancellationToken.None)).Folder);
     }
 
     [Fact]
     public async Task MoveToFolder_StoresTheMoveAndAnnouncesIt()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         folders.Invocations.Clear();
 
-        await manager.MoveToFolder(workspace.Id, "/archive/app", CancellationToken.None);
+        await manager.MoveToFolder(workspace.Id, At("/archive/app"), CancellationToken.None);
 
         store.Verify(x => x.Save(It.Is<StoredCatalog>(catalog => catalog.Workspaces.Single().Id == workspace.Id), It.IsAny<CancellationToken>()), Times.Exactly(2));
         VerifyAnnounced(2);
@@ -526,9 +560,9 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task MoveToFolder_ToTheFolderItIsInAlreadyChangesNothing()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
-        WorkspaceInfo moved = await manager.MoveToFolder(workspace.Id, "/work/app/", CancellationToken.None);
+        WorkspaceInfo moved = await manager.MoveToFolder(workspace.Id, At("/work/app/"), CancellationToken.None);
 
         Assert.Equal(workspace, moved);
         host.Mock.Verify(x => x.MoveSession(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -537,34 +571,34 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task MoveToFolder_KeepsEverythingWhenTheSessionCannotBeMoved()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         host.Mock.Setup(x => x.MoveSession(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ThrowsAsync(new RequestException("The session is in use."));
 
-        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(workspace.Id, "/archive/app", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(workspace.Id, At("/archive/app"), CancellationToken.None));
 
-        Assert.Equal("/work/app", (await manager.Get(workspace.Id, CancellationToken.None)).Folder);
+        Assert.Equal(At("/work/app"), (await manager.Get(workspace.Id, CancellationToken.None)).Folder);
     }
 
     [Fact]
     public async Task MoveToFolder_RefusesAFolderThatIsMissingOrAlreadyHostsAnotherWorkspaceOrAnUnknownWorkspace()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
-        await manager.Create("/work/other", AiService.ClaudeCode, null, null, CancellationToken.None);
-        folders.Setup(x => x.Exists("/nope", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        await manager.Create(At("/work/other"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        folders.Setup(x => x.Exists(At("/nope"), It.IsAny<CancellationToken>())).ReturnsAsync(false);
 
-        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(workspace.Id, "/nope", CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(workspace.Id, "/work/other", CancellationToken.None));
-        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(Guid.NewGuid(), "/archive/app", CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(workspace.Id, At("/nope"), CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(workspace.Id, At("/work/other"), CancellationToken.None));
+        await Assert.ThrowsAsync<RequestException>(() => manager.MoveToFolder(Guid.NewGuid(), At("/archive/app"), CancellationToken.None));
 
         host.Mock.Verify(x => x.MoveSession(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        Assert.Equal("/work/app", (await manager.Get(workspace.Id, CancellationToken.None)).Folder);
+        Assert.Equal(At("/work/app"), (await manager.Get(workspace.Id, CancellationToken.None)).Folder);
     }
 
     [Fact]
     public async Task Rename_RejectsWhenAnotherWorkspaceLivesInsideFolder()
     {
-        WorkspaceInfo outer = await manager.Create("/work/outer", AiService.ClaudeCode, null, null, CancellationToken.None);
-        await manager.Create("/work/outer/inner", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo outer = await manager.Create(At("/work/outer"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        await manager.Create(At("/work/outer/inner"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await Assert.ThrowsAsync<RequestException>(() => manager.Rename(outer.Id, "x", CancellationToken.None));
         folders.Verify(x => x.Rename(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -573,11 +607,11 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Delete_WithFolderRemovesFolderWorkspaceAndAttachments()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await manager.Delete(workspace.Id, true, CancellationToken.None);
 
-        folders.Verify(x => x.Delete("/work/app", It.IsAny<CancellationToken>()), Times.Once);
+        folders.Verify(x => x.Delete(At("/work/app"), It.IsAny<CancellationToken>()), Times.Once);
         store.Verify(x => x.DeleteAttachments(workspace.Id), Times.Once);
         store.Verify(x => x.DeleteMessages(workspace.Id), Times.Once);
         store.Verify(x => x.DeleteInputs(workspace.Id), Times.Once);
@@ -587,7 +621,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Delete_WithoutFolderKeepsFolder()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await manager.Delete(workspace.Id, false, CancellationToken.None);
 
@@ -598,8 +632,8 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Delete_WithFolderRejectsFolderSharedWithAnotherWorkspace()
     {
-        WorkspaceInfo outer = await manager.Create("/work/outer", AiService.ClaudeCode, null, null, CancellationToken.None);
-        await manager.Create("/work/outer/inner", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo outer = await manager.Create(At("/work/outer"), AiService.ClaudeCode, null, null, CancellationToken.None);
+        await manager.Create(At("/work/outer/inner"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await Assert.ThrowsAsync<RequestException>(() => manager.Delete(outer.Id, true, CancellationToken.None));
         Assert.Equal(2, (await manager.List(CancellationToken.None)).Workspaces.Count);
@@ -608,8 +642,8 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Create_StoresTheProviderTheWorkspaceRunsOnForGood()
     {
-        WorkspaceInfo codex = await manager.Create("/work/codex", AiService.Codex, null, null, CancellationToken.None);
-        WorkspaceInfo local = await manager.Create("/work/local", AiService.Local, null, null, CancellationToken.None);
+        WorkspaceInfo codex = await manager.Create(At("/work/codex"), AiService.Codex, null, null, CancellationToken.None);
+        WorkspaceInfo local = await manager.Create(At("/work/local"), AiService.Local, null, null, CancellationToken.None);
 
         Assert.Equal((AiService.Codex, AiService.Local), (codex.Service, local.Service));
         Assert.Equal(AiService.Codex, (await manager.Get(codex.Id, CancellationToken.None)).Service);
@@ -618,7 +652,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task NewWorkspace_StartsOnClaudeCode()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         Assert.Equal(AiService.ClaudeCode, workspace.Service);
         Assert.Matches("^[0-9a-f]{32}$", workspace.SessionId);
@@ -627,7 +661,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task AttachSession_StoresIt()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         string attached = Guid.NewGuid().ToString("N");
 
         await manager.AttachSession(workspace.Id, attached, CancellationToken.None);
@@ -686,7 +720,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Move_PutsWorkspaceInGroupAndBackOut()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         WorkspaceGroup group = await manager.CreateGroup("Work", null, CancellationToken.None);
 
         Assert.Equal(group.Id, (await manager.Move(workspace.Id, group.Id, CancellationToken.None)).GroupId);
@@ -696,7 +730,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task Move_RejectsUnknownGroup()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await Assert.ThrowsAsync<RequestException>(() => manager.Move(workspace.Id, Guid.NewGuid(), CancellationToken.None));
     }
@@ -704,7 +738,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task DeleteGroup_KeepsItsWorkspacesAndMovesThemOut()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         WorkspaceGroup group = await manager.CreateGroup("Work", null, CancellationToken.None);
         await manager.Move(workspace.Id, group.Id, CancellationToken.None);
 
@@ -719,7 +753,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task DeleteGroup_MovesItsContentsIntoItsParent()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         WorkspaceGroup outer = await manager.CreateGroup("Outer", null, CancellationToken.None);
         WorkspaceGroup middle = await manager.CreateGroup("Middle", outer.Id, CancellationToken.None);
         WorkspaceGroup inner = await manager.CreateGroup("Inner", middle.Id, CancellationToken.None);
@@ -750,7 +784,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task EveryChangeToTheWorkspacesOrGroupsIsAnnouncedToTheClients()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
         WorkspaceGroup group = await manager.CreateGroup("Work", null, CancellationToken.None);
         VerifyAnnounced(2);
 
@@ -767,7 +801,7 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task AttachingASessionIsNotAnnouncedAndARefusalIsNot()
     {
-        WorkspaceInfo workspace = await manager.Create("/work/app", AiService.ClaudeCode, null, null, CancellationToken.None);
+        WorkspaceInfo workspace = await manager.Create(At("/work/app"), AiService.ClaudeCode, null, null, CancellationToken.None);
 
         await manager.AttachSession(workspace.Id, Guid.NewGuid().ToString("N"), CancellationToken.None);
         await Assert.ThrowsAsync<RequestException>(() => manager.CreateGroup("  ", null, CancellationToken.None));
@@ -778,26 +812,23 @@ public sealed class WorkspaceManagerTests
     [Fact]
     public async Task SetCommitIdentity_IsKeptForTheWorkspaceAndRefusesHalfOfOne()
     {
-        string session = await Session("/work/a");
+        string session = await Session(At("/work/a"));
         StoredWorkspace stored = new() { Id = Guid.NewGuid(), SessionId = session };
         store.Setup(x => x.Load(It.IsAny<CancellationToken>())).ReturnsAsync(new StoredCatalog { Workspaces = [stored] });
         StoredCatalog? saved = null;
         store.Setup(x => x.Save(It.IsAny<StoredCatalog>(), It.IsAny<CancellationToken>())).Callback<StoredCatalog, CancellationToken>((catalog, _) => saved = catalog).Returns(Task.CompletedTask);
         await manager.Open("workspaces.json", CancellationToken.None);
-        Assert.Null(manager.GetOwner(stored.Id));
+        Assert.Null(manager.OwnerAt(At("/work/a")));
 
         await manager.SetCommitIdentity(stored.Id, " Boss ", "boss@example.com", CancellationToken.None);
-        await manager.UpdateCredit(stored.Id, _ => new StoredCredit { Contributors = [new Contributor { Guest = new("Ada", "ada@example.com") }] });
 
-        Assert.Equal(new GitPerson("Boss", "boss@example.com"), manager.GetOwner(stored.Id));
-        Assert.Equal(new GitPerson("Boss", "boss@example.com"), manager.OwnerAt("/work/a"));
+        Assert.Equal(new GitPerson("Boss", "boss@example.com"), manager.OwnerAt(At("/work/a")));
         Assert.Equal(("Boss", "boss@example.com"), (saved!.Workspaces[0].CommitName, saved.Workspaces[0].CommitEmail));
-        Assert.Equal("Ada", saved.Workspaces[0].Credit!.Contributors[0].Guest!.Name);
         await Assert.ThrowsAsync<RequestException>(() => manager.SetCommitIdentity(stored.Id, "Boss", " ", CancellationToken.None));
         await Assert.ThrowsAsync<RequestException>(() => manager.SetCommitIdentity(stored.Id, "Boss <x>", "boss@example.com", CancellationToken.None));
         await Assert.ThrowsAsync<RequestException>(() => manager.SetCommitIdentity(stored.Id, "Boss", "boss", CancellationToken.None));
         await manager.SetCommitIdentity(stored.Id, string.Empty, string.Empty, CancellationToken.None);
-        Assert.Null(manager.GetOwner(stored.Id));
-        Assert.Null(manager.OwnerAt("/work/a"));
+        Assert.Null(manager.OwnerAt(At("/work/a")));
+        Assert.Null(manager.OwnerAt(At("/work/a")));
     }
 }

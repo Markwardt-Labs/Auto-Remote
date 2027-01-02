@@ -21,7 +21,7 @@ public sealed record RemoteResponse
     public WorkspaceCatalog? Catalog { get; init; }
 
     /// <summary>
-    /// Gets the workspace answering <see cref="RemoteCommand.CreateWorkspace" />, <see cref="RemoteCommand.CloneWorkspace" />, <see cref="RemoteCommand.RenameWorkspace" />, <see cref="RemoteCommand.MoveWorkspace" />, <see cref="RemoteCommand.MoveWorkspaceToFolder" />, <see cref="RemoteCommand.SetShowWork" />, <see cref="RemoteCommand.CreateSideSession" /> or <see cref="RemoteCommand.RenameSideSession" />.
+    /// Gets the workspace answering <see cref="RemoteCommand.CreateWorkspace" />, <see cref="RemoteCommand.CloneWorkspace" />, <see cref="RemoteCommand.RenameWorkspace" />, <see cref="RemoteCommand.MoveWorkspace" />, <see cref="RemoteCommand.MoveWorkspaceToFolder" />, <see cref="RemoteCommand.SetShowWork" />, <see cref="RemoteCommand.SetTracking" />, <see cref="RemoteCommand.SetLinkName" />, <see cref="RemoteCommand.MakeIsolated" />, <see cref="RemoteCommand.CreateSideSession" /> or <see cref="RemoteCommand.RenameSideSession" />.
     /// </summary>
     public WorkspaceInfo? Workspace { get; init; }
 
@@ -161,7 +161,7 @@ public sealed record RemoteResponse
     public string? Diagram { get; init; }
 
     /// <summary>
-    /// Gets the work waiting for the local AI, answering <see cref="RemoteCommand.GetQueuedWork" /> and a <see cref="RemoteCommand.Prompt" /> that had to wait, and the work <see cref="RemoteCommand.CancelQueuedWork" /> removed; <see langword="null" /> when nothing waits.
+    /// Gets the work waiting for the local AI, answering <see cref="RemoteCommand.GetQueuedWork" />; <see langword="null" /> when nothing waits.
     /// </summary>
     public QueueStatus? Queue { get; init; }
 
@@ -181,11 +181,6 @@ public sealed record RemoteResponse
     public ActivityPage? Activity { get; init; }
 
     /// <summary>
-    /// Gets the guest keys of a workspace, answering <see cref="RemoteCommand.ListGuestKeys" />, <see cref="RemoteCommand.CreateGuestKey" /> and <see cref="RemoteCommand.RevokeGuestKey" />.
-    /// </summary>
-    public IReadOnlyList<GuestKeyInfo>? GuestKeys { get; init; }
-
-    /// <summary>
     /// Gets what the server can do about isolation, answering <see cref="RemoteCommand.GetIsolation" />, <see cref="RemoteCommand.CreateSnapshot" />, <see cref="RemoteCommand.ResetToSnapshot" /> and <see cref="RemoteCommand.DeleteSnapshot" />.
     /// </summary>
     public IsolationStatus? Isolation { get; init; }
@@ -196,47 +191,7 @@ public sealed record RemoteResponse
     public IsolationSetup? IsolationSetup { get; init; }
 
     /// <summary>
-    /// Gets the secret of the key that <see cref="RemoteCommand.CreateGuestKey" /> made, which is shown only once.
+    /// Gets what is known of a provider's account, answering <see cref="RemoteCommand.GetProviderStatus" /> and the other requests about one.
     /// </summary>
-    public string? GuestKey { get; init; }
-
-    /// <summary>
-    /// Gets the address guests reach the server at, as <c>host:port</c>, when the server's config names one: answering <see cref="RemoteCommand.CreateGuestKey" />, and <see cref="RemoteCommand.ListWorkspaces" /> and <see cref="RemoteCommand.ListChanges" /> for the owner, for the links they make.
-    /// </summary>
-    public string? PublicAddress { get; init; }
-
-    /// <summary>
-    /// Gets the link name of the workspace a key was made for, answering <see cref="RemoteCommand.CreateGuestKey" />, for the link that carries the key.
-    /// </summary>
-    public string? LinkName { get; init; }
-
-    /// <summary>
-    /// Gets the tracker, answering <see cref="RemoteCommand.ListChanges" />.
-    /// </summary>
-    public TrackerBoard? Board { get; init; }
-
-    /// <summary>
-    /// Gets the change, answering the commands of the tracker that are about one.
-    /// </summary>
-    public ChangeDetail? Change { get; init; }
-
-    /// <summary>
-    /// Gets the accounts, invite links and access settings of a workspace.
-    /// </summary>
-    public AccountDirectory? Accounts { get; init; }
-
-    /// <summary>
-    /// Gets the secret of a password reset link that was made.
-    /// </summary>
-    public string? ResetToken { get; init; }
-
-    /// <summary>
-    /// Gets the changes a search found.
-    /// </summary>
-    public IReadOnlyList<Guid>? ChangeIds { get; init; }
-
-    /// <summary>
-    /// Gets a file of a change.
-    /// </summary>
-    public UploadedFile? File { get; init; }
+    public ProviderStatus? Provider { get; init; }
 }

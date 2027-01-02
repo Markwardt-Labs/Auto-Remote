@@ -4,8 +4,6 @@ public sealed class RequestRecordsTests
 {
     private readonly Guid id = Guid.NewGuid();
 
-    private readonly Contributor owner = new();
-
     private readonly Mock<IActivityLog> journal = new();
 
     private readonly Mock<IWorkspaceActivity> activity = new();
@@ -19,7 +17,7 @@ public sealed class RequestRecordsTests
     private Action? Prepare(RemoteCommand command, Func<RemoteRequest, RemoteRequest>? with = null)
     {
         RemoteRequest request = new() { Id = 1, Command = command, WorkspaceId = id };
-        return Records().Prepare(with?.Invoke(request) ?? request, owner);
+        return Records().Prepare(with?.Invoke(request) ?? request);
     }
 
     [Fact]
@@ -32,7 +30,7 @@ public sealed class RequestRecordsTests
 
         (Guid chat, ActivityEntry entry) = Assert.Single(added);
         Assert.Equal(id, chat);
-        Assert.Equal((ActivitySource.Git, "Merged feature into main", ActivityOutcome.Done, string.Empty), (entry.Source, entry.Title, entry.Outcome, entry.Sender));
+        Assert.Equal((ActivitySource.Git, "Merged feature into main", ActivityOutcome.Done), (entry.Source, entry.Title, entry.Outcome));
         Assert.Equal(entry.StartedAt, entry.EndedAt);
     }
 

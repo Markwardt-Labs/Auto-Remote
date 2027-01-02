@@ -16,9 +16,14 @@ public sealed record UsagePeriod
     public required double PercentUsed { get; init; }
 
     /// <summary>
-    /// Gets the length of the window in minutes.
+    /// Gets the length of the window in minutes, or 0 when the service does not say.
     /// </summary>
     public required int WindowMinutes { get; init; }
+
+    /// <summary>
+    /// Gets the model or models the window is for, as the service names them, or <see langword="null" /> when it is for all.
+    /// </summary>
+    public string? Scope { get; init; }
 
     /// <summary>
     /// Gets when the window resets, or <see langword="null" /> if the service did not say.

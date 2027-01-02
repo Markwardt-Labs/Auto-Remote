@@ -17,6 +17,11 @@ public enum AiService
     Codex,
 
     /// <summary>
+    /// GitHub Copilot.
+    /// </summary>
+    Copilot,
+
+    /// <summary>
     /// Models on this machine or the network, run through OpenCode and a model server such as Ollama.
     /// </summary>
     Local
@@ -36,6 +41,7 @@ public static class AiServiceExtensions
         public string Label() => service switch
         {
             AiService.Codex => "OpenAI Codex",
+            AiService.Copilot => "GitHub Copilot",
             AiService.Local => "Local",
             _ => "Claude Code"
         };
@@ -60,7 +66,7 @@ public static class AiServiceExtensions
         /// <summary>
         /// Gets a value indicating whether a session of the service can run on an API key of its own.
         /// </summary>
-        /// <returns><see langword="true" /> for Claude Code and Codex.</returns>
+        /// <returns><see langword="true" /> for Claude Code, Codex and Copilot.</returns>
         public bool TakesApiKey() => service != AiService.Local;
 
         /// <summary>

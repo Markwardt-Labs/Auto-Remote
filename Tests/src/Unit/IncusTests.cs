@@ -21,9 +21,9 @@ public sealed class IncusTests
     [Fact]
     public async Task Create_MakesAVirtualMachineWithItsOwnDiskOnTheIsolatedBridgeWithLimits()
     {
-        await incus.Create("arm-one", CancellationToken.None);
+        await incus.Create("arm-one", "images:ubuntu/24.04", "/data", CancellationToken.None);
 
-        Assert.Equal("incus init images:ubuntu/24.04 arm-one --vm --network armbr0 -c limits.cpu=2 -c limits.memory=4GiB -d root,size=20GiB", calls[0]);
+        Assert.Equal("incus init images:ubuntu/24.04 arm-one --vm --network armbr0 -c limits.cpu=2 -c limits.memory=4GiB -c user.auto-remote.data=/data -d root,size=20GiB", calls[0]);
         Assert.Equal("incus config device set arm-one eth0 security.port_isolation=true", calls[1]);
         Assert.Equal("incus start arm-one", calls[2]);
         Assert.DoesNotContain(calls, call => call.Contains("disk add", StringComparison.Ordinal) || call.Contains("source=", StringComparison.Ordinal));
@@ -58,7 +58,7 @@ public sealed class IncusTests
         await incus.Snapshot("arm-one", "before", CancellationToken.None);
         await incus.Restore("arm-one", "before", CancellationToken.None);
 
-        Assert.Equal(["incus exec arm-one -- sync", "incus snapshot create arm-one before", "incus snapshot restore arm-one before", "incus start arm-one"], calls);
+        Assert.Equal(["incus exec arm-one -- sync", "incus snapshot create arm-one before", "incus snapshot restore arm-one before"], calls);
         Assert.Equal(["snap0", "snap1"], await incus.Snapshots("arm-one", CancellationToken.None));
     }
 
@@ -106,5 +106,88 @@ public sealed class IncusTests
         string? notice = await incus.Check(CancellationToken.None);
 
         Assert.Contains("incus-admin", notice, StringComparison.Ordinal);
+    }
+
+    // Answers commands that hold a text with an exit code and an output.
+    private void Answer(string holding, int code, string output) =>
+        runner.Setup(x => x.Run("incus", It.Is<IReadOnlyList<string>>(arguments => string.Join(' ', arguments).Contains(holding)), It.IsAny<CancellationToken>())).ReturnsAsync((code, output));
+
+    [Theory]
+    [InlineData(0, "/data\n", "/data")]
+    [InlineData(0, "\n", "")]
+    [InlineData(1, "Error: not found", null)]
+    public async Task Owner_IsTheMarkOfAMachine(int code, string output, string? owner)
+    {
+        Answer("config get", code, output);
+
+        Assert.Equal(owner, await incus.Owner("arm-one", CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("Name: arm-one\nStatus: RUNNING\n", true)]
+    [InlineData("Name: arm-one\nStatus: STOPPED\n", false)]
+    public async Task IsRunning_ReadsTheStatus(string output, bool running)
+    {
+        Answer("info arm-one", 0, output);
+
+        Assert.Equal(running, await incus.IsRunning("arm-one", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Stop_ForcesAMachineThatDoesNotShutDown()
+    {
+        List<string> forced = [];
+        Answer("--timeout", 1, "timed out");
+        runner.Setup(x => x.Run("incus", It.Is<IReadOnlyList<string>>(arguments => arguments.Contains("--force")), It.IsAny<CancellationToken>())).ReturnsAsync((0, string.Empty)).Callback(() => forced.Add("forced"));
+
+        await incus.Stop("arm-one", CancellationToken.None);
+
+        Assert.Single(forced);
+    }
+
+    [Fact]
+    public async Task Apply_GivesTheLimitsAndTellsWhichCouldNotBeChanged()
+    {
+        Answer("limits.memory", 1, "cannot shrink");
+
+        IReadOnlyList<string> failed = await incus.Apply("arm-one", CancellationToken.None);
+
+        Assert.Equal("limits.memory=4GiB: cannot shrink", Assert.Single(failed));
+        runner.Verify(x => x.Run("incus", It.Is<IReadOnlyList<string>>(arguments => string.Join(' ', arguments) == "config device set arm-one eth0 security.port_isolation=true"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Apply_FailsWhenTheMachineCannotBeKeptFromTheOthers()
+    {
+        Answer("port_isolation", 1, "no such device");
+
+        await Assert.ThrowsAsync<IOException>(() => incus.Apply("arm-one", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ImageMade_IsWhenAnImageWasPublished()
+    {
+        Answer("image get-property one", 0, "2027-01-02T03:04:05.0000000+00:00\n");
+        Answer("image get-property none", 1, "Image not found");
+
+        Assert.Equal(new DateTimeOffset(2027, 1, 2, 3, 4, 5, TimeSpan.Zero), await incus.ImageMade("one", CancellationToken.None));
+        Assert.Null(await incus.ImageMade("none", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task FreeSpace_IsWhatThePoolHasLeft()
+    {
+        Answer("profile device get", 0, "fast\n");
+        Answer("storage info fast", 0, "info:\n  driver: zfs\n  space used: \"300\"\n  total space: \"1000\"\n");
+
+        Assert.Equal(700, await incus.FreeSpace(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task FreeSpace_IsUnknownWhenThePoolCannotBeRead()
+    {
+        Answer("storage info", 1, "no");
+
+        Assert.Null(await incus.FreeSpace(CancellationToken.None));
     }
 }

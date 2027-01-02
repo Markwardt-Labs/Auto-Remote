@@ -20,7 +20,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         this.drafts = drafts;
         SendCommand = new AsyncCommand(_ => Send(false), () => blockReason is null && HasContent);
         PauseCommand = new AsyncCommand(_ => Attempt(() => connection.PauseWorkspace(workspaceId, CancellationToken.None)), () => !IsPaused && !HasContent);
-        ResumeCommand = new AsyncCommand(_ => ResumeAutomation(), () => IsPaused);
+        ResumeCommand = new AsyncCommand(_ => ResumeAutomation(null), () => IsPaused);
+        ResumeOptions = new ResumeOptionsViewModel(connection, workspaceId, ResumeAutomation);
         Messages.CollectionChanged += (_, _) => Raise(nameof(PauseNote));
         ConfirmOverLimitCommand = new AsyncCommand(_ => ConfirmOverLimit());
         QueueOverLimitCommand = new AsyncCommand(_ => QueueOverLimit());
@@ -31,7 +32,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         });
         CancelLimitPauseCommand = new AsyncCommand(_ => CancelLimitPause());
         ContinueLimitPauseCommand = new AsyncCommand(_ => ContinueLimitPause(), () => CanContinueLimitPause);
-        CancelQueuedCommand = new AsyncCommand(_ => CancelQueued());
         RemoveAttachmentCommand = new AsyncCommand(parameter => Remove(parameter), null);
         ToggleStoredInputsCommand = new AsyncCommand(_ =>
         {
@@ -50,9 +50,9 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         });
         ToggleAgendaCommitCommand = new AsyncCommand(ToggleAgendaCommit, null, false);
         // What is typed can be queued whatever the workspace is doing, a commit included.
-        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => HasContent && !isRefused);
+        QueueCommand = new AsyncCommand(_ => QueueTyped(), () => HasContent);
         ToggleAutoCommitCommand = new AsyncCommand(_ => ToggleAutoCommit());
-        ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation());
+        ResumeAutomationCommand = new AsyncCommand(_ => ResumeAutomation(null));
         StopRetryingCommand = new AsyncCommand(_ => Attempt(() => connection.StopWorkspace(workspaceId, CancellationToken.None)));
         AskDeleteSavedInputCommand = new AsyncCommand(parameter =>
         {
@@ -128,8 +128,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
     private string? blockReason;
 
-    private bool isRefused;
-
     private bool loaded;
 
     private bool autoScroll = true;
@@ -145,8 +143,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     private string? continueError;
 
     private QueueStatus? queue;
-
-    private readonly List<MessageParts> submitted = [];
 
     private OverLimitAsk? overLimit;
 
@@ -171,11 +167,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     /// Raised when a submitted prompt could not be sent, so no work started.
     /// </summary>
     public event Action? PromptFailed;
-
-    /// <summary>
-    /// Raised when work that waited for the local AI will never start, right before <see cref="PromptFailed" /> is raised for it. No submission led to it, so there is no earlier wait to go back to.
-    /// </summary>
-    public event Action? QueuedWorkDropped;
 
     /// <summary>
     /// Raised once the stored conversation is shown, so the view can start at its end.
@@ -218,29 +209,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     public bool IsAiWorking
     {
         get => isAiWorking;
-        private set
-        {
-            // What was sent before the work began is in it or done with it, so none of it can be what waits later.
-            if (Set(ref isAiWorking, value) && value)
-            {
-                submitted.Clear();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Gets or sets a value indicating whether what is written can not even be queued, as with a change that is complete, being merged or closed.
-    /// </summary>
-    public bool IsRefused
-    {
-        get => isRefused;
-        set
-        {
-            if (Set(ref isRefused, value))
-            {
-                QueueCommand.Refresh();
-            }
-        }
+        private set => Set(ref isAiWorking, value);
     }
 
     /// <summary>
@@ -402,46 +371,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     public string QueueStoppedText => IsPaused ? "Paused" : IsPausedByError ? "Paused after an error" : "Stopped";
 
     /// <summary>
-    /// Gets a value indicating whether no change is focused in a workspace that tracks changes simply, so that no conversation shows and a message starts a change.
-    /// </summary>
-    public bool IsNoChange { get; private set; }
-
-    /// <summary>
-    /// Gets the title of the pending change this conversation belongs to, or <see langword="null" />.
-    /// </summary>
-    public string? ChangeTitle { get; private set; }
-
-    /// <summary>
-    /// Gets a value indicating whether a pending change title shows above the conversation.
-    /// </summary>
-    public bool HasChangeTitle => !string.IsNullOrWhiteSpace(ChangeTitle);
-
-    /// <summary>
-    /// Gets a value indicating whether the conversation shows.
-    /// </summary>
-    public bool ShowsMessages => !IsNoChange;
-
-    /// <summary>
-    /// Takes what the workspace tracks and which change this conversation belongs to.
-    /// </summary>
-    /// <param name="noChange">Whether no change is focused.</param>
-    /// <param name="title">The title of the pending change, or <see langword="null" />.</param>
-    public void ShowChange(bool noChange, string? title)
-    {
-        if (IsNoChange == noChange && ChangeTitle == title)
-        {
-            return;
-        }
-
-        IsNoChange = noChange;
-        ChangeTitle = title;
-        Raise(nameof(IsNoChange));
-        Raise(nameof(ShowsMessages));
-        Raise(nameof(ChangeTitle));
-        Raise(nameof(HasChangeTitle));
-    }
-
-    /// <summary>
     /// Gets a value indicating whether the status line shows above the conversation.
     /// </summary>
     public bool HasStatusLine => agenda.Status is not null || IsStopped || HasLimitPause || IsQueued;
@@ -454,7 +383,7 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     /// <summary>
     /// Gets a value indicating whether the status line has any button.
     /// </summary>
-    public bool HasStatusButtons => IsStopped || IsRetrying || HasLimitPause || IsQueued;
+    public bool HasStatusButtons => IsStopped || IsRetrying || HasLimitPause;
 
     /// <summary>
     /// Gets a value indicating whether work that failed or was interrupted waits to be done again, which the status line offers to skip.
@@ -730,22 +659,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         get => queue;
         private set
         {
-            if (queue is not null && value is null)
-            {
-                submitted.Clear();
-            }
-
-            if (value is { Text.Length: > 0 })
-            {
-                // A prompt that has to wait is shown by what is up next; it is a message once its work starts.
-                MessageParts waiting = MessageParts.Parse(value.Text);
-
-                foreach (ChatMessage echo in Messages.Where(message => message.IsPending && Holds(waiting, MessageParts.Parse(message.Text))).ToList())
-                {
-                    Withdraw(echo);
-                }
-            }
-
             if (Set(ref queue, value))
             {
                 Raise(nameof(IsQueued));
@@ -758,11 +671,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     /// Gets a value indicating whether work of the workspace waits for the local AI.
     /// </summary>
     public bool IsQueued => queue is not null;
-
-    /// <summary>
-    /// Gets the command that removes the waiting work. A prompt this client sent comes back to the message box without replacing what is typed there; one sent from elsewhere is kept as a draft.
-    /// </summary>
-    public AsyncCommand CancelQueuedCommand { get; }
 
     /// <summary>
     /// Gets what the automatic pause says: which window is at what share of its limit, what the maximum is and when the server looks again.
@@ -848,6 +756,11 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     /// Gets the command that resumes a workspace the user paused: the AI picks up its unfinished work and what runs by itself goes on; it is available while the workspace is paused.
     /// </summary>
     public AsyncCommand ResumeCommand { get; }
+
+    /// <summary>
+    /// Gets the panel that resumes the workspace with another model, which asking any button that resumes it for its options opens.
+    /// </summary>
+    public ResumeOptionsViewModel ResumeOptions { get; }
 
     /// <summary>
     /// Gets a value indicating whether the user paused the workspace and did not resume it.
@@ -1291,7 +1204,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
             QueueStatus? waiting = null;
 
-            // Known before the state, since work that waits for the local AI keeps the workspace from counting as ready.
             if (await Attempt(async () => waiting = await connection.GetQueuedWork(workspaceId, CancellationToken.None)))
             {
                 Queue = waiting;
@@ -1332,11 +1244,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         bool workingChanged = isAiWorking != working;
         autoCommit = committing;
         isAiWorking = working;
-
-        if (workingChanged && working)
-        {
-            submitted.Clear();
-        }
 
         if (commitChanged)
         {
@@ -1434,13 +1341,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
                 break;
             case RemoteEventKind.QueueChanged:
                 Queue = remoteEvent.Queue;
-
-                if (remoteEvent is { Queue: null, Text: "dropped" } && !IsAiWorking)
-                {
-                    QueuedWorkDropped?.Invoke();
-                    PromptFailed?.Invoke();
-                }
-
                 break;
             case RemoteEventKind.LimitPauseChanged:
                 LimitPause = remoteEvent.LimitPause;
@@ -1483,6 +1383,8 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
         Raise(nameof(PauseNote));
         Raise(nameof(IsPausedByError));
         Raise(nameof(QueueStoppedText));
+        // Resumed from elsewhere, there is nothing left to choose about.
+        ResumeOptions.IsOpen &= IsStopped || IsPaused;
         RefreshQuick();
         RaiseStatus();
         Raise(nameof(Agenda));
@@ -1793,13 +1695,15 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
     }
 
     // Resuming gives the workspace work like queuing does, so its end is waited for in the same way.
-    private async Task ResumeAutomation()
+    private async Task ResumeAutomation(RunChoice? run)
     {
         Notice = null;
         PromptStarted?.Invoke();
 
-        if (!await Attempt(() => connection.ResumeAutomation(workspaceId, CancellationToken.None)))
+        if (!await Attempt(() => connection.ResumeAutomation(workspaceId, run, CancellationToken.None)))
         {
+            // The list of stored inputs would hide why.
+            IsStoredInputsOpen = false;
             PromptFailed?.Invoke();
         }
     }
@@ -1985,8 +1889,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
             try
             {
-                submitted.Add(MessageParts.Parse(prompt));
-
                 await (commit ? connection.PromptWithCommit(workspaceId, prompt, false, CancellationToken.None) : connection.Prompt(workspaceId, prompt, CancellationToken.None));
             }
             catch (RemoteException exception) when (exception.OverLimit is { } pause)
@@ -2188,54 +2090,6 @@ internal sealed class ChatViewModel : ViewModelBase, IDisposable, IAttaching
 
         return (cleared, taken);
     }
-
-    private async Task CancelQueued()
-    {
-        if (queue is not { } waiting)
-        {
-            return;
-        }
-
-        bool own = Submitted(MessageParts.Parse(waiting.Text));
-        QueueStatus? removed = null;
-
-        if (!await Attempt(async () => removed = await connection.CancelQueuedWork(workspaceId, !own, CancellationToken.None)))
-        {
-            return;
-        }
-
-        Queue = null;
-
-        if (removed is not { Text.Length: > 0 })
-        {
-            return;
-        }
-
-        if (!own)
-        {
-            Notice = "The waiting prompt was kept as a draft.";
-            return;
-        }
-
-        MessageParts parts = MessageParts.Parse(removed.Text);
-
-        foreach (AttachedFile file in parts.Files)
-        {
-            Attachments.Add(new ChatAttachment { Name = file.Name, Data = ReadOnlyMemory<byte>.Empty, ServerPath = file.Path });
-        }
-
-        if (parts.Body.Length > 0)
-        {
-            Input = HasText ? parts.Body + "\n" + input : parts.Body;
-        }
-    }
-
-    private bool Submitted(MessageParts queued) => submitted.Any(sent => Holds(queued, sent));
-
-    // The server joins waiting prompts as paragraphs and keeps their attachment lines at the end.
-    private bool Holds(MessageParts queued, MessageParts sent) => sent.Body.Length > 0
-        ? $"\n\n{queued.Body}\n\n".Contains($"\n\n{sent.Body}\n\n", StringComparison.Ordinal)
-        : sent.Files.Any(file => queued.Files.Any(other => other.Path == file.Path));
 
     // It gives the workspace work as resuming does, so its end is waited for in the same way.
     private async Task ContinueLimitPause()

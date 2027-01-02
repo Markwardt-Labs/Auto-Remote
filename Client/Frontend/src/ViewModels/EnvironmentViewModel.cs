@@ -29,6 +29,10 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         });
         RefreshLocalModelsCommand = new AsyncCommand(_ => RefreshLocal());
         RefreshImageModelsCommand = new AsyncCommand(_ => RefreshImage());
+        ClaudeAccount = new ProviderAccountViewModel(connection, AiService.ClaudeCode, Apart);
+        CodexAccount = new ProviderAccountViewModel(connection, AiService.Codex, Apart);
+        CopilotAccount = new ProviderAccountViewModel(connection, AiService.Copilot, Apart);
+        LocalAccount = new ProviderAccountViewModel(connection, AiService.Local, Apart);
     }
 
     private readonly IServerConnection connection;
@@ -63,13 +67,37 @@ internal sealed class EnvironmentViewModel : ViewModelBase
 
     private string? localVersion;
 
+    private string? copilotVersion;
+
+    private string claudeBaseUrl = string.Empty;
+
+    private string codexBaseUrl = string.Empty;
+
+    private string copilotCommand = string.Empty;
+
+    private string copilotConfigFolder = string.Empty;
+
+    private string copilotApiKey = string.Empty;
+
+    private bool hasCopilotApiKey;
+
+    private bool clearCopilotApiKey;
+
+    private decimal? copilotMaxWindowPercent = 95;
+
+    private string openAiImageUrl = string.Empty;
+
+    private string openAiFastModel = string.Empty;
+
+    private string openAiStrongModel = string.Empty;
+
+    private string toolVariables = string.Empty;
+
     private string localCommand = string.Empty;
 
     private string localServer = string.Empty;
 
     private string ollamaCommand = string.Empty;
-
-    private string? localServerNote;
 
     private string openAiApiKey = string.Empty;
 
@@ -181,6 +209,153 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     public RunPickerViewModel LocalRun { get; } = new(false);
 
     /// <summary>
+    /// Gets what new GitHub Copilot workspaces start with.
+    /// </summary>
+    public RunPickerViewModel CopilotRun { get; } = new(false);
+
+    /// <summary>
+    /// Gets the tool and accounts of Claude Code.
+    /// </summary>
+    public ProviderAccountViewModel ClaudeAccount { get; }
+
+    /// <summary>
+    /// Gets the tool and accounts of OpenAI Codex.
+    /// </summary>
+    public ProviderAccountViewModel CodexAccount { get; }
+
+    /// <summary>
+    /// Gets the tool and accounts of GitHub Copilot.
+    /// </summary>
+    public ProviderAccountViewModel CopilotAccount { get; }
+
+    /// <summary>
+    /// Gets the tool of the local models.
+    /// </summary>
+    public ProviderAccountViewModel LocalAccount { get; }
+
+    /// <summary>
+    /// Gets the installed version of GitHub Copilot.
+    /// </summary>
+    public string? CopilotVersion => copilotVersion;
+
+    /// <summary>
+    /// Gets or sets the server Claude Code sends its requests to, empty for Anthropic's.
+    /// </summary>
+    public string ClaudeBaseUrl
+    {
+        get => claudeBaseUrl;
+        set => Set(ref claudeBaseUrl, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the server Codex sends its requests to, empty for OpenAI's.
+    /// </summary>
+    public string CodexBaseUrl
+    {
+        get => codexBaseUrl;
+        set => Set(ref codexBaseUrl, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the command that runs GitHub Copilot.
+    /// </summary>
+    public string CopilotCommand
+    {
+        get => copilotCommand;
+        set => Set(ref copilotCommand, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the configuration folder of GitHub Copilot.
+    /// </summary>
+    public string CopilotConfigFolder
+    {
+        get => copilotConfigFolder;
+        set => Set(ref copilotConfigFolder, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets a GitHub token to set.
+    /// </summary>
+    public string CopilotApiKey
+    {
+        get => copilotApiKey;
+        set => Set(ref copilotApiKey, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the server holds a GitHub token.
+    /// </summary>
+    public bool HasCopilotApiKey => hasCopilotApiKey;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the GitHub token is removed.
+    /// </summary>
+    public bool ClearCopilotApiKey
+    {
+        get => clearCopilotApiKey;
+        set => Set(ref clearCopilotApiKey, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the share of a GitHub Copilot usage window at which the AI pauses.
+    /// </summary>
+    public decimal? CopilotMaxWindowPercent
+    {
+        get => copilotMaxWindowPercent;
+        set => Set(ref copilotMaxWindowPercent, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the server OpenAI images are asked of, empty for OpenAI's.
+    /// </summary>
+    public string OpenAiImageUrl
+    {
+        get => openAiImageUrl;
+        set => Set(ref openAiImageUrl, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the OpenAI image model for fast pictures, empty for the default.
+    /// </summary>
+    public string OpenAiFastModel
+    {
+        get => openAiFastModel;
+        set => Set(ref openAiFastModel, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the OpenAI image model for strong pictures, empty for the default.
+    /// </summary>
+    public string OpenAiStrongModel
+    {
+        get => openAiStrongModel;
+        set => Set(ref openAiStrongModel, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the environment variables the AI's tools get.
+    /// </summary>
+    public string ToolVariables
+    {
+        get => toolVariables;
+        set => Set(ref toolVariables, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the AI of new workspaces may edit images.
+    /// </summary>
+    public bool NewIsImageEditingAllowed
+    {
+        get => defaults.IsImageEditingAllowed;
+        set
+        {
+            defaults = defaults with { IsImageEditingAllowed = value };
+            Raise(nameof(NewIsImageEditingAllowed));
+        }
+    }
+
+    /// <summary>
     /// Gets or sets the model new local workspaces start with; empty when none is chosen, without which there is no local workspace.
     /// </summary>
     public string LocalModel
@@ -215,9 +390,9 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     public string? LocalVersion => localVersion;
 
     /// <summary>
-    /// Gets the rows for the checkpoint of the local image server for each capability.
+    /// Gets the rows for the checkpoints of the local image server: the one for a quick image and the one for a fine image.
     /// </summary>
-    public IReadOnlyList<CapabilityRowViewModel> ImageRows { get; } = [new("Fast"), new("Balanced"), new("Strong"), new("Max")];
+    public IReadOnlyList<ImageModelRowViewModel> ImageRows { get; } = [new("Fast"), new("Strong")];
 
     /// <summary>
     /// Gets the command that closes the screen, which first sends what was changed to the server; the screen stays open, showing why, when the server refuses it.
@@ -280,23 +455,15 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets the ways a workspace can track its history.
+    /// Gets or sets a value indicating whether the git repository of new workspaces is tracked.
     /// </summary>
-    public IReadOnlyList<Choice<TrackingMode>> Trackings { get; } = [.. Enum.GetValues<TrackingMode>().Select(value => new Choice<TrackingMode>(value, value.ToString()))];
-
-    /// <summary>
-    /// Gets or sets how new workspaces track their history.
-    /// </summary>
-    public Choice<TrackingMode> NewTracking
+    public bool NewIsTracked
     {
-        get => Trackings.First(choice => choice.Value == defaults.Tracking);
+        get => defaults.IsTracked;
         set
         {
-            if (value is not null)
-            {
-                defaults = defaults with { Tracking = value.Value };
-                Raise(nameof(NewTracking));
-            }
+            defaults = defaults with { IsTracked = value };
+            Raise(nameof(NewIsTracked));
         }
     }
 
@@ -475,16 +642,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets what the server says about the Ollama of the local models (that Auto Remote started it, or that it could not), or <see langword="null" /> when there is nothing.
-    /// </summary>
-    public string? LocalServerNote => localServerNote;
-
-    /// <summary>
-    /// Gets a value indicating whether the server has something to say about the Ollama of the local models.
-    /// </summary>
-    public bool HasLocalServerNote => !string.IsNullOrEmpty(localServerNote);
-
-    /// <summary>
     /// Gets or sets the image generation service.
     /// </summary>
     public Choice<ImageGenerationKind> SelectedImage
@@ -558,7 +715,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     public SavedPromptListViewModel SavedPrompts { get; } = new();
 
     /// <summary>
-    /// Gets or sets the name the owner's commits are made with in workspaces that set none.
+    /// Gets or sets the name commits are made with in workspaces that set none.
     /// </summary>
     public string CommitName
     {
@@ -611,7 +768,7 @@ internal sealed class EnvironmentViewModel : ViewModelBase
     /// Reads the environment from the server.
     /// </summary>
     /// <returns>A task that completes once the read has finished.</returns>
-    public Task Load() => Task.WhenAll(Read(), IsolationSetup.Load(), ListModels(AiService.ClaudeCode), ListModels(AiService.Codex), ListModels(AiService.Local));
+    public Task Load() => Task.WhenAll(Read(), IsolationSetup.Load(), ListModels(AiService.ClaudeCode), ListModels(AiService.Codex), ListModels(AiService.Local), ListModels(AiService.Copilot), ClaudeAccount.Load(), CodexAccount.Load(), CopilotAccount.Load(), LocalAccount.Load());
 
     /// <summary>
     /// Sends the edits still pending, as is done before the screen gives way to another.
@@ -644,6 +801,11 @@ internal sealed class EnvironmentViewModel : ViewModelBase
                 claudeVersion = listed.ToolVersion;
                 ClaudeRun.List(listed);
                 Raise(nameof(ClaudeVersion));
+                break;
+            case AiService.Copilot:
+                copilotVersion = listed.ToolVersion;
+                CopilotRun.List(listed);
+                Raise(nameof(CopilotVersion));
                 break;
             case AiService.Codex:
                 codexVersion = listed.ToolVersion;
@@ -687,8 +849,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
 
     private string? Blank(string text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
-    private CapabilityNames Names(IReadOnlyList<CapabilityRowViewModel> rows) => new() { Fast = rows[0].Model.Trim(), Balanced = rows[1].Model.Trim(), Strong = rows[2].Model.Trim(), Max = rows[3].Model.Trim() };
-
     private AiEnvironment Build()
     {
         return new AiEnvironment
@@ -706,8 +866,17 @@ internal sealed class EnvironmentViewModel : ViewModelBase
             ImageGeneration = selectedImage.Value,
             OpenAiApiKey = KeyUpdate(openAiApiKey, clearOpenAiApiKey),
             LocalImageServer = localImageServer.Trim(),
-            LocalImageModels = Names(ImageRows),
-            NewWorkspaces = defaults with { Instructions = defaults.Instructions.Trim(), ClaudeRun = ClaudeRun.Choice, CodexRun = CodexRun.Choice, LocalRun = LocalRun.Choice },
+            LocalImageModels = new() { Fast = ImageRows[0].Model.Trim(), Strong = ImageRows[1].Model.Trim() },
+            ClaudeBaseUrl = claudeBaseUrl.Trim(),
+            CodexBaseUrl = codexBaseUrl.Trim(),
+            CopilotCommand = copilotCommand.Trim(),
+            CopilotConfigFolder = Blank(copilotConfigFolder),
+            CopilotApiKey = KeyUpdate(copilotApiKey, clearCopilotApiKey),
+            CopilotMaxWindowPercent = Percent(copilotMaxWindowPercent),
+            OpenAiImageUrl = openAiImageUrl.Trim(),
+            OpenAiImageModels = new() { Fast = openAiFastModel.Trim(), Strong = openAiStrongModel.Trim() },
+            ToolVariables = toolVariables.Trim(),
+            NewWorkspaces = defaults with { Instructions = defaults.Instructions.Trim(), ClaudeRun = ClaudeRun.Choice, CodexRun = CodexRun.Choice, LocalRun = LocalRun.Choice, CopilotRun = CopilotRun.Choice },
             StatusMinutes = statusMinutes is { } minutes ? (int)Math.Clamp(Math.Round(minutes), 1, 1440) : 5,
             LocalWorkMode = selectedWorkMode.Value,
             ClaudeMaxWindowPercent = Percent(claudeMaxWindowPercent),
@@ -735,7 +904,6 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         localCommand = environment.LocalCommand;
         localServer = environment.LocalServer;
         ollamaCommand = environment.OllamaCommand;
-        localServerNote = environment.LocalServerNote;
         openAiApiKey = string.Empty;
         hasOpenAiApiKey = environment.HasOpenAiApiKey;
         clearOpenAiApiKey = false;
@@ -751,13 +919,26 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         ClaudeRun.Show(defaults.ClaudeRun);
         CodexRun.Show(defaults.CodexRun);
         LocalRun.Show(defaults.LocalRun);
-        string[] images = [environment.LocalImageModels.Fast, environment.LocalImageModels.Balanced, environment.LocalImageModels.Strong, environment.LocalImageModels.Max];
+        CopilotRun.Show(defaults.CopilotRun);
+        claudeBaseUrl = environment.ClaudeBaseUrl;
+        codexBaseUrl = environment.CodexBaseUrl;
+        copilotCommand = environment.CopilotCommand;
+        copilotConfigFolder = environment.CopilotConfigFolder ?? string.Empty;
+        copilotApiKey = string.Empty;
+        hasCopilotApiKey = environment.HasCopilotApiKey;
+        clearCopilotApiKey = false;
+        copilotMaxWindowPercent = (decimal)environment.CopilotMaxWindowPercent;
+        openAiImageUrl = environment.OpenAiImageUrl;
+        openAiFastModel = environment.OpenAiImageModels.Fast;
+        openAiStrongModel = environment.OpenAiImageModels.Strong;
+        toolVariables = environment.ToolVariables;
 
-        for (int index = 0; index < ImageRows.Count; index++)
+        foreach (ProviderAccountViewModel account in (ProviderAccountViewModel[])[ClaudeAccount, CodexAccount, CopilotAccount, LocalAccount])
         {
-            ImageRows[index].Model = images[index];
+            account.Show(environment.Accounts);
         }
-
+        ImageRows[0].Model = environment.LocalImageModels.Fast;
+        ImageRows[1].Model = environment.LocalImageModels.Strong;
         baseline = Build();
         Raise(null);
     }
@@ -782,6 +963,15 @@ internal sealed class EnvironmentViewModel : ViewModelBase
         }
 
         return false;
+    }
+
+    private async Task Apart(Func<Task> change)
+    {
+        if (await Apply())
+        {
+            await change();
+            await Read();
+        }
     }
 
     private async Task RefreshLocal()

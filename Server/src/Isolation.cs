@@ -1,10 +1,15 @@
 namespace Markwardt.AutoRemote.Server;
 
 /// <summary>
-/// Isolated workspaces: each has its own Incus virtual machine with its own disk, which holds the workspace's files. The server reaches the files through a mount of the machine's workspace folder, and runs the AI's commands, git and scripts inside the machine, so nothing the AI or a guest runs touches the server's computer.
+/// Isolated workspaces: each has its own Incus virtual machine with its own disk, which holds the workspace's files. The server reaches the files through a mount of the machine's workspace folder, and runs the AI's commands, git and scripts inside the machine, so nothing the AI runs touches the server's computer.
 /// </summary>
 internal interface IIsolation : IToolProcessStarter
 {
+    /// <summary>
+    /// Gets the command line that starts the file program of Live AI in a machine.
+    /// </summary>
+    string FileToolCommand { get; }
+
     /// <summary>
     /// Takes the settings of the server.
     /// </summary>
@@ -100,11 +105,42 @@ internal interface IIsolation : IToolProcessStarter
     bool Contains(string folder);
 
     /// <summary>
-    /// Tells whether an isolated workspace's files are mounted and its machine is not being made or reset, so work may run in it.
+    /// Says how the server tells whether a workspace has work going, and how it lets go of what holds the files of a machine that is about to stop.
+    /// </summary>
+    /// <param name="inUse">Whether a workspace, or one of its side sessions, has work going.</param>
+    /// <param name="closing">Closes what is open in a workspace and its side sessions without work going.</param>
+    void Guard(Func<Guid, bool> inUse, Func<Guid, Task> closing);
+
+    /// <summary>
+    /// Makes the files of an isolated workspace reachable, starting its virtual machine if it is stopped, and counts it as in use. Does nothing for a workspace that is not isolated.
     /// </summary>
     /// <param name="id">The workspace.</param>
-    /// <returns><see langword="true" /> when it is ready.</returns>
-    bool IsReady(Guid id);
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>A task that ends once the files can be reached.</returns>
+    /// <exception cref="RequestException">The machine could not be started or its files mounted.</exception>
+    Task Use(Guid id, CancellationToken cancellation);
+
+    /// <summary>
+    /// Does what <see cref="Use(Guid, CancellationToken)" /> does for the isolated workspace a folder belongs to, if any.
+    /// </summary>
+    /// <param name="folder">The folder on the host.</param>
+    /// <param name="cancellation">Cancels the call.</param>
+    /// <returns>A task that ends once the files can be reached.</returns>
+    /// <exception cref="RequestException">The machine could not be started or its files mounted.</exception>
+    Task Use(string folder, CancellationToken cancellation);
+
+    /// <summary>
+    /// Notes that something changed the files of a workspace.
+    /// </summary>
+    /// <param name="id">The workspace.</param>
+    void Touched(Guid id);
+
+    /// <summary>
+    /// Tells whether the files behind a folder of a machine may be changing, which raises no file system events.
+    /// </summary>
+    /// <param name="folder">The folder on the host.</param>
+    /// <returns>Whether work is going there or just was.</returns>
+    bool IsChanging(string folder);
 
     /// <summary>
     /// Turns a path that a program in a machine reported into the path on the host.
@@ -120,19 +156,32 @@ internal interface IIsolation : IToolProcessStarter
     /// <param name="start">What would be started.</param>
     /// <returns>What to start instead.</returns>
     ProcessStartInfo Place(ProcessStartInfo start);
+
+    /// <summary>
+    /// Makes an empty folder for the temporary files of the AI session of an isolated workspace, beside the workspace in its machine.
+    /// </summary>
+    /// <param name="folder">The folder of the workspace.</param>
+    /// <returns>The folder as this server sees it, or <see langword="null" /> when the workspace is not isolated.</returns>
+    string? TempFolder(string folder);
 }
 
 /// <summary>
 /// The default <see cref="IIsolation" />.
 /// </summary>
+/// <remarks>Machines are started when their files or commands are needed and stopped after a while without, and only ones marked as made by this server's data folder are touched.</remarks>
 /// <param name="create">Makes the Incus layer for the settings of the server.</param>
 /// <param name="runner">Runs the helper commands that are not Incus.</param>
 /// <param name="log">Where the server tells what it does.</param>
-internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunner runner, ILog log) : IIsolation, IDisposable
+/// <param name="files">The program of Live AI that looks through the files in the machines, or <see langword="null" /> for the one this server holds.</param>
+/// <param name="mounting">Makes what mounts the files of machines, or <see langword="null" /> for the one that uses Incus.</param>
+/// <param name="time">The clock, or <see langword="null" /> for the system's.</param>
+internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunner runner, ILog log, IFilesProgram? files = null, Func<ServerConfig, IMachineMounts>? mounting = null, TimeProvider? time = null) : IIsolation, IDisposable
 {
     private readonly string workFolder = "/work";
 
     private readonly string initialSnapshot = "initial";
+
+    private readonly IFilesProgram files = files ?? new FilesProgram();
 
     // Incus leaves a program in the machine running when its client is killed, so each one says in the machine whether it is still running and a watcher on the host, which is no child of the client and so outlives it, ends what was started if the client goes first.
     private readonly string tether = "run=$1; incus=$2; machine=$3; cleanup=$4; shift 4; ( ( while kill -0 $$ 2>/dev/null; do sleep 1; done; sleep 1; \"$incus\" exec \"$machine\" -- sh -c \"$cleanup\" sh \"$run\" ) </dev/null >/dev/null 2>&1 & ); exec \"$incus\" \"$@\"";
@@ -143,19 +192,36 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
     private readonly ConcurrentDictionary<Guid, IsolatedWorkspace> workspaces = new();
 
-    private readonly ConcurrentDictionary<string, Process> mounts = new();
+    // Machines that are up with their files mounted.
+    private readonly ConcurrentDictionary<Guid, bool> awake = new();
 
-    private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> used = new();
+
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> changed = new();
+
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> locks = new();
+
+    private readonly SemaphoreSlim shared = new(1, 1);
 
     private readonly CancellationTokenSource stopping = new();
+
+    private readonly TimeProvider time = time ?? TimeProvider.System;
+
+    private readonly TimeSpan settling = TimeSpan.FromSeconds(15);
+
+    private readonly ConcurrentDictionary<Guid, bool> busy = new();
 
     private ServerConfig? settings;
 
     private IIncus? incus;
 
-    private readonly ConcurrentDictionary<Guid, bool> busy = new();
+    private IMachineMounts? mounts;
 
-    private bool networkReady;
+    private IMachineSetup? setup;
+
+    private Func<Guid, bool>? inUse;
+
+    private Func<Guid, Task>? closing;
 
     private Task? watching;
 
@@ -164,9 +230,20 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     /// <inheritdoc />
     public void Open(ServerConfig config)
     {
-        settings = config;
-        incus = create(config);
+        // The folder marks the machines this server made, so it is written one way.
+        settings = config with { DataFolder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(config.DataFolder)) };
+        incus = create(settings);
+        mounts?.Dispose();
+        mounts = mounting?.Invoke(settings) ?? new MachineMounts(runner, settings);
+        setup = new MachineSetup(incus, runner, settings, files, log, time);
         watching ??= Watch();
+    }
+
+    /// <inheritdoc />
+    public void Guard(Func<Guid, bool> inUse, Func<Guid, Task> closing)
+    {
+        this.inUse = inUse;
+        this.closing = closing;
     }
 
     /// <inheritdoc />
@@ -200,39 +277,53 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
         try
         {
-            using (await Lock(cancellation))
+            await RequireSpace(await Task.Run(() => Size(hostFolder), cancellation), cancellation);
+            string? image;
+
+            using (await Take(shared, cancellation))
             {
-                if (!networkReady)
+                await Machines().PrepareNetwork(Config.Port, cancellation);
+                image = await Setup().BaseImage(cancellation);
+            }
+
+            // A machine of this name that no workspace has is left over from an attempt the server did not finish.
+            if (await Machines().Exists(isolated.Instance, cancellation))
+            {
+                if (await Machines().Owner(isolated.Instance, cancellation) != Config.DataFolder)
                 {
-                    await Machines().PrepareNetwork(Config.Port, cancellation);
-                    networkReady = true;
+                    throw new RequestException($"A virtual machine named {isolated.Instance} already exists that this server did not make. Delete it with 'incus delete {isolated.Instance} --force' if it is not needed.");
                 }
 
-                // A machine of this name that no workspace has is left over from an attempt the server did not finish.
-                if (await Machines().Exists(isolated.Instance, cancellation))
+                log.Write($"Removing the unfinished machine {isolated.Instance}");
+                await Machines().Delete(isolated.Instance, cancellation);
+            }
+
+            try
+            {
+                log.Write($"Making the isolated workspace {isolated.Instance}");
+                await Machines().Create(isolated.Instance, image ?? Config.Isolation.Image, Config.DataFolder, cancellation);
+                await Setup().Wait(isolated.Instance, cancellation);
+
+                if (image is null)
                 {
-                    log.Write($"Removing the unfinished machine {isolated.Instance}");
-                    await Machines().Delete(isolated.Instance, cancellation);
+                    await Setup().Install(isolated.Instance, cancellation);
                 }
 
-                try
-                {
-                    log.Write($"Making the isolated workspace {isolated.Instance}");
-                    await Machines().Create(isolated.Instance, cancellation);
-                    await WaitUntilReady(isolated.Instance, cancellation);
-                    await Provision(isolated.Instance, cancellation);
-                    await Push(isolated.Instance, hostFolder, cancellation);
-                    await Mount(isolated, cancellation);
-                    await Machines().Snapshot(isolated.Instance, initialSnapshot, cancellation);
-                }
-                catch
-                {
-                    await Discard(isolated);
-                    throw;
-                }
+                await Setup().Identify(isolated.Instance, cancellation);
+                await Setup().Equip(isolated.Instance, cancellation);
+                await Push(isolated.Instance, hostFolder, cancellation);
+                await Mounts().Mount(isolated.Instance, isolated.Root, cancellation);
+                await Machines().Snapshot(isolated.Instance, initialSnapshot, cancellation);
+            }
+            catch
+            {
+                await Discard(isolated);
+                throw;
             }
 
             workspaces[id] = isolated;
+            used[id] = time.GetUtcNow();
+            awake[id] = true;
             return isolated;
         }
         finally
@@ -242,7 +333,60 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     }
 
     /// <inheritdoc />
-    public bool IsReady(Guid id) => workspaces.TryGetValue(id, out IsolatedWorkspace? isolated) && !busy.ContainsKey(id) && IsMounted(isolated.Root);
+    public async Task Use(Guid id, CancellationToken cancellation)
+    {
+        if (!workspaces.TryGetValue(id, out IsolatedWorkspace? isolated))
+        {
+            return;
+        }
+
+        used[id] = time.GetUtcNow();
+
+        if (awake.ContainsKey(id) && Mounts().IsHealthy(isolated.Root))
+        {
+            return;
+        }
+
+        using (await Take(id, cancellation))
+        {
+            if (workspaces.ContainsKey(id) && !(awake.ContainsKey(id) && Mounts().IsHealthy(isolated.Root)))
+            {
+                await Wake(id, isolated, cancellation);
+            }
+
+            used[id] = time.GetUtcNow();
+        }
+    }
+
+    /// <inheritdoc />
+    public Task Use(string folder, CancellationToken cancellation) => Find(folder) is { } id ? Use(id, cancellation) : Task.CompletedTask;
+
+    /// <inheritdoc />
+    public void Touched(Guid id) => changed[id] = time.GetUtcNow();
+
+    /// <inheritdoc />
+    public bool IsChanging(string folder) => Find(folder) is { } id && awake.ContainsKey(id) && (InUse(id) || (changed.TryGetValue(id, out DateTimeOffset last) && time.GetUtcNow() - last < settling));
+
+    /// <inheritdoc />
+    public string FileToolCommand => Setup().FileToolCommand;
+
+    /// <inheritdoc />
+    public string? TempFolder(string folder)
+    {
+        if (Locate(folder) is not { } isolated)
+        {
+            return null;
+        }
+
+        string temporary = Path.Combine(isolated.Root, ".temp", Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)));
+
+        if (Directory.Exists(temporary))
+        {
+            Directory.Delete(temporary, true);
+        }
+
+        return Directory.CreateDirectory(temporary).FullName;
+    }
 
     /// <inheritdoc />
     public bool Confines(string workspaceFolder) => Locate(workspaceFolder) is not null;
@@ -264,7 +408,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     public void Attach(Guid id, IsolatedWorkspace isolated)
     {
         workspaces[id] = isolated;
-        _ = Revive(isolated);
+        _ = Adopt(id, isolated);
     }
 
     /// <inheritdoc />
@@ -281,30 +425,46 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
             throw new RequestException($"The virtual machine cannot be deleted. {notice}");
         }
 
-        workspaces.TryRemove(id, out _);
-        await Unmount(isolated.Root);
-
-        if (await Machines().Exists(isolated.Instance, cancellation))
+        using (await Take(id, cancellation))
         {
-            await Machines().Delete(isolated.Instance, cancellation);
-        }
+            bool exists = await Machines().Exists(isolated.Instance, cancellation);
 
-        TryDelete(isolated.Root);
+            if (exists ? await Refusal(isolated, cancellation) is { } refusal : !IsOwnFolder(isolated))
+            {
+                log.Write($"The virtual machine {isolated.Instance} of the deleted workspace is not this server's and is left alone.");
+                workspaces.TryRemove(id, out _);
+                return;
+            }
+
+            workspaces.TryRemove(id, out _);
+            awake.TryRemove(id, out _);
+            await Mounts().Unmount(isolated.Root);
+
+            if (exists)
+            {
+                await Machines().Delete(isolated.Instance, cancellation);
+            }
+
+            TryDelete(isolated.Root);
+        }
     }
 
     /// <inheritdoc />
     public async Task Snapshot(Guid id, string name, CancellationToken cancellation)
     {
         IsolatedWorkspace isolated = Find(id);
-        await Machines().Snapshot(isolated.Instance, Checked(name), cancellation);
+        string checkedName = Checked(name);
+        await RequireOwn(isolated, cancellation);
+        await RequireSpace(0, cancellation);
+        await Machines().Snapshot(isolated.Instance, checkedName, cancellation);
     }
 
     /// <inheritdoc />
     public async Task Reset(Guid id, string name, CancellationToken cancellation)
     {
         IsolatedWorkspace isolated = Find(id);
-
         string checkedName = Checked(name);
+        await RequireOwn(isolated, cancellation);
 
         if (!busy.TryAdd(id, true))
         {
@@ -313,13 +473,17 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
         try
         {
-            using (await Lock(cancellation))
+            using (await Take(id, cancellation))
             {
-                await Unmount(isolated.Root);
+                awake.TryRemove(id, out _);
+                await Mounts().Unmount(isolated.Root);
                 await Machines().Restore(isolated.Instance, checkedName, cancellation);
-                await WaitUntilReady(isolated.Instance, cancellation);
-                await Mount(isolated, cancellation);
+                // Restoring brings back the settings of the time of the snapshot, among them the mark and the limits.
+                await Machines().Claim(isolated.Instance, Config.DataFolder, cancellation);
+                await Wake(id, isolated, cancellation);
             }
+
+            Touched(id);
         }
         finally
         {
@@ -328,7 +492,13 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     }
 
     /// <inheritdoc />
-    public Task DeleteSnapshot(Guid id, string name, CancellationToken cancellation) => Machines().DeleteSnapshot(Find(id).Instance, Checked(name), cancellation);
+    public async Task DeleteSnapshot(Guid id, string name, CancellationToken cancellation)
+    {
+        IsolatedWorkspace isolated = Find(id);
+        string checkedName = Checked(name);
+        await RequireOwn(isolated, cancellation);
+        await Machines().DeleteSnapshot(isolated.Instance, checkedName, cancellation);
+    }
 
     /// <inheritdoc />
     public async Task SetGitCredential(Guid id, string address, string user, string secret, CancellationToken cancellation)
@@ -336,8 +506,10 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         IsolatedWorkspace isolated = Find(id);
         string host = Uri.TryCreate(address.Contains("://", StringComparison.Ordinal) ? address : $"https://{address}", UriKind.Absolute, out Uri? uri) ? uri.Authority : throw new RequestException("The host of the repository is not valid.");
         string line = $"{uri.Scheme}://{Uri.EscapeDataString(user)}:{Uri.EscapeDataString(secret)}@{host}";
-        IReadOnlyList<string> arguments = Machines().Exec(isolated.Instance, "/root", new Dictionary<string, string> { ["AR_CREDENTIAL"] = line, ["AR_HOST"] = host }, ["sh", "-c", "umask 077; git config --global credential.helper store; grep -v \"@$AR_HOST\\$\" ~/.git-credentials > ~/.git-credentials.new 2>/dev/null; printf '%s\\n' \"$AR_CREDENTIAL\" >> ~/.git-credentials.new; mv ~/.git-credentials.new ~/.git-credentials"]);
-        (int code, string output) = await runner.Run(Config.IncusCommand, arguments, cancellation);
+        await Use(id, cancellation);
+        // The secret goes in through standard input, as every user of the computer can read command lines.
+        IReadOnlyList<string> arguments = Machines().Exec(isolated.Instance, "/root", new Dictionary<string, string>(), ["sh", "-c", "IFS= read -r AR_HOST; IFS= read -r AR_CREDENTIAL; umask 077; git config --global credential.helper store; grep -v \"@$AR_HOST\\$\" ~/.git-credentials > ~/.git-credentials.new 2>/dev/null; printf '%s\\n' \"$AR_CREDENTIAL\" >> ~/.git-credentials.new; mv ~/.git-credentials.new ~/.git-credentials"]);
+        (int code, string output) = await runner.Feed(Config.IncusCommand, arguments, $"{host}\n{line}\n", cancellation);
 
         if (code != 0)
         {
@@ -346,7 +518,12 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     }
 
     /// <inheritdoc />
-    public async Task<(int ExitCode, string Output)> Run(Guid id, string folder, string command, CancellationToken cancellation) => await runner.Run(Config.IncusCommand, Machines().Exec(Find(id).Instance, folder, new Dictionary<string, string>(), ["sh", "-c", command]), cancellation);
+    public async Task<(int ExitCode, string Output)> Run(Guid id, string folder, string command, CancellationToken cancellation)
+    {
+        IsolatedWorkspace isolated = Find(id);
+        await Use(id, cancellation);
+        return await runner.Run(Config.IncusCommand, Machines().Exec(isolated.Instance, folder, new Dictionary<string, string>(), ["sh", "-c", command]), cancellation);
+    }
 
     /// <inheritdoc />
     public bool Contains(string folder) => Locate(folder) is not null;
@@ -360,6 +537,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         }
 
         Dictionary<string, string> environment = [];
+        Count(isolated);
 
         foreach (KeyValuePair<string, string?> pair in start.Environment)
         {
@@ -381,28 +559,22 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     }
 
     /// <inheritdoc />
-    public Process Start(string workspaceFolder, string workingFolder, string command)
+    public Process Start(PromptToolCommand command)
     {
-        ProcessStartInfo start = new("/bin/sh") { WorkingDirectory = workspaceFolder, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("-c");
-        start.ArgumentList.Add(command);
+        IsolatedWorkspace isolated = Locate(command.WorkspaceFolder) ?? throw new InvalidOperationException("The workspace is not isolated.");
+        string folder = Mapped(isolated, Path.GetFullPath(Path.Combine(command.WorkspaceFolder, command.WorkingFolder)));
+        Count(isolated);
+        Dictionary<string, string> variables = command.Variables.Where(variable => variable.Value is not null).ToDictionary(variable => variable.Key, variable => Mapped(isolated, variable.Value!));
 
-        if (Locate(workspaceFolder) is { } isolated)
+        if (command.TempFolder is { } temporary)
         {
-            string folder = Path.IsPathRooted(workingFolder) ? Mapped(isolated, workingFolder) : Path.GetRelativePath("/", Path.Combine(isolated.Inside, workingFolder));
-            string inside = Path.IsPathRooted(folder) ? folder : $"/{folder}";
-            ProcessStartInfo placed = Tethered(isolated, inside, new Dictionary<string, string>(), ["/bin/sh", "-c", command]);
-            placed.RedirectStandardInput = true;
-            placed.RedirectStandardOutput = true;
-            placed.RedirectStandardError = true;
-
-            start = placed;
-        }
-        else
-        {
-            start.WorkingDirectory = workingFolder;
+            variables["LIVEAI_TEMP"] = Mapped(isolated, temporary);
         }
 
+        ProcessStartInfo start = Tethered(isolated, folder, variables, ["/bin/sh", "-c", command.Command]);
+        start.RedirectStandardInput = true;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
         Process process = new() { StartInfo = start.Apart() };
 
         try
@@ -423,14 +595,52 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     {
         stopping.Cancel();
 
-        foreach (Process process in mounts.Values)
+        foreach (Guid id in awake.Keys)
         {
-            Kill(process);
+            if (workspaces.TryGetValue(id, out IsolatedWorkspace? isolated))
+            {
+                _ = Mounts().Unmount(isolated.Root);
+            }
         }
 
-        foreach (IsolatedWorkspace isolated in workspaces.Values)
+        mounts?.Dispose();
+    }
+
+    /// <summary>
+    /// Goes over the machines that are up: mounts again what dropped, and stops those that have gone unused.
+    /// </summary>
+    /// <param name="cancellation">Cancels the pass.</param>
+    /// <returns>A task that ends once each was seen to.</returns>
+    public async Task Tend(CancellationToken cancellation)
+    {
+        TimeSpan idle = TimeSpan.FromMinutes(Config.Isolation.IdleMinutes);
+
+        foreach (Guid id in awake.Keys.Where(id => !busy.ContainsKey(id)).ToList())
         {
-            _ = Unmount(isolated.Root);
+            if (!workspaces.TryGetValue(id, out IsolatedWorkspace? isolated))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (!Mounts().IsHealthy(isolated.Root))
+                {
+                    await Recover(id, isolated, cancellation);
+                }
+                else if (InUse(id))
+                {
+                    used[id] = changed[id] = time.GetUtcNow();
+                }
+                else if (idle > TimeSpan.Zero && Unused(id) >= idle)
+                {
+                    await Sleep(id, isolated, idle, cancellation);
+                }
+            }
+            catch (Exception exception) when (exception is RequestException or IOException or Win32Exception)
+            {
+                log.Write($"The isolated workspace {isolated.Instance} could not be looked after: {exception.Message}");
+            }
         }
     }
 
@@ -450,7 +660,226 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
     private IIncus Machines() => incus ?? throw new InvalidOperationException("Isolation is not set up yet.");
 
+    private IMachineMounts Mounts() => mounts ?? throw new InvalidOperationException("Isolation is not set up yet.");
+
+    private IMachineSetup Setup() => setup ?? throw new InvalidOperationException("Isolation is not set up yet.");
+
     private IsolatedWorkspace Find(Guid id) => workspaces.TryGetValue(id, out IsolatedWorkspace? isolated) ? isolated : throw new RequestException("The workspace is not isolated.");
+
+    private Guid? Find(string folder) => Locate(folder) is { } isolated ? workspaces.FirstOrDefault(pair => pair.Value == isolated).Key : null;
+
+    private bool InUse(Guid id) => busy.ContainsKey(id) || inUse?.Invoke(id) == true;
+
+    private TimeSpan Unused(Guid id) => time.GetUtcNow() - used.GetValueOrDefault(id);
+
+    // A copy of a data folder still names the mount folders and machines of the original, which are the original's.
+    private bool IsOwnFolder(IsolatedWorkspace isolated) => isolated.Root.StartsWith(Path.Combine(Config.DataFolder, "isolated") + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    private async Task<string?> Refusal(IsolatedWorkspace isolated, CancellationToken cancellation)
+    {
+        string? owner = await Machines().Owner(isolated.Instance, cancellation);
+
+        if (owner is null)
+        {
+            return $"The virtual machine {isolated.Instance} could not be found.";
+        }
+
+        // A machine from before they were marked is this server's when the workspace is kept in its own data folder.
+        if (owner.Length == 0 && IsOwnFolder(isolated))
+        {
+            await Machines().Claim(isolated.Instance, Config.DataFolder, cancellation);
+            return null;
+        }
+
+        return owner == Config.DataFolder && IsOwnFolder(isolated) ? null : $"The virtual machine {isolated.Instance} belongs to another data folder of Auto Remote and is left alone.";
+    }
+
+    private async Task RequireOwn(IsolatedWorkspace isolated, CancellationToken cancellation)
+    {
+        if (await Refusal(isolated, cancellation) is { } refusal)
+        {
+            throw new RequestException(refusal);
+        }
+    }
+
+    private async Task Wake(Guid id, IsolatedWorkspace isolated, CancellationToken cancellation)
+    {
+        awake.TryRemove(id, out _);
+
+        if (await Machines().Check(cancellation) is { } notice)
+        {
+            throw new RequestException(notice);
+        }
+
+        await RequireOwn(isolated, cancellation);
+
+        try
+        {
+            // The rules and limits are given again each time, so that a change of the settings or of the host's addresses reaches old machines.
+            using (await Take(shared, cancellation))
+            {
+                await Machines().PrepareNetwork(Config.Port, cancellation);
+            }
+
+            bool running = await Machines().IsRunning(isolated.Instance, cancellation);
+
+            foreach (string failure in await Machines().Apply(isolated.Instance, cancellation))
+            {
+                log.Write($"A setting could not be changed on {isolated.Instance}: {failure}");
+            }
+
+            if (!running)
+            {
+                log.Write($"Starting the virtual machine {isolated.Instance}");
+                await Machines().Start(isolated.Instance, cancellation);
+            }
+
+            await Setup().Wait(isolated.Instance, cancellation);
+            await Setup().Equip(isolated.Instance, cancellation);
+            await Mounts().Mount(isolated.Instance, isolated.Root, cancellation);
+        }
+        catch (Exception exception) when (exception is IOException or Win32Exception)
+        {
+            throw new RequestException($"The workspace's virtual machine could not be started: {exception.Message}");
+        }
+
+        used[id] = time.GetUtcNow();
+        awake[id] = true;
+    }
+
+    // A machine still up when the server starts is mounted at once; one that is stopped waits until it is needed.
+    private async Task Adopt(Guid id, IsolatedWorkspace isolated)
+    {
+        try
+        {
+            using (await Take(id, stopping.Token))
+            {
+                if (await Refusal(isolated, stopping.Token) is { } refusal)
+                {
+                    log.Write(refusal);
+                }
+                else if (await Machines().IsRunning(isolated.Instance, stopping.Token))
+                {
+                    await Wake(id, isolated, stopping.Token);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is RequestException or IOException or OperationCanceledException or Win32Exception)
+        {
+            log.Write($"Could not bring the isolated workspace {isolated.Instance} up: {exception.Message}");
+        }
+    }
+
+    private async Task Recover(Guid id, IsolatedWorkspace isolated, CancellationToken cancellation)
+    {
+        using (await Take(id, cancellation))
+        {
+            if (!awake.ContainsKey(id) || Mounts().IsHealthy(isolated.Root))
+            {
+                return;
+            }
+
+            if (await Machines().IsRunning(isolated.Instance, cancellation))
+            {
+                log.Write($"Mounting {isolated.Instance} again");
+                await Mounts().Mount(isolated.Instance, isolated.Root, cancellation);
+            }
+            else
+            {
+                // Stopped from outside the server, which is left so until the workspace is needed.
+                awake.TryRemove(id, out _);
+                await Mounts().Unmount(isolated.Root);
+            }
+        }
+    }
+
+    private async Task Sleep(Guid id, IsolatedWorkspace isolated, TimeSpan idle, CancellationToken cancellation)
+    {
+        // A command still running in the machine, such as one the AI left going, keeps it up.
+        if ((await runner.Run(Config.IncusCommand, Machines().Exec(isolated.Instance, "/", new Dictionary<string, string>(), ["sh", "-c", "ls /run/auto-remote-* >/dev/null 2>&1"]), cancellation)).ExitCode == 0)
+        {
+            used[id] = time.GetUtcNow();
+            return;
+        }
+
+        // Outside the lock, since what is being closed may be waiting to use the machine.
+        if (closing is not null)
+        {
+            await closing(id);
+        }
+
+        using (await Take(id, cancellation))
+        {
+            // Taken from the awake before looking again, so that a use that comes now waits for the lock and starts the machine.
+            if (!awake.TryRemove(id, out _))
+            {
+                return;
+            }
+
+            if (Unused(id) < idle || InUse(id))
+            {
+                awake[id] = true;
+                return;
+            }
+
+            log.Write($"Stopping the unused virtual machine {isolated.Instance}");
+            await Mounts().Unmount(isolated.Root);
+            await Machines().Stop(isolated.Instance, cancellation);
+        }
+    }
+
+    private async Task RequireSpace(long extra, CancellationToken cancellation)
+    {
+        long minimum = Bytes(Config.Isolation.MinimumFreeDisk) + extra;
+
+        if (await Machines().FreeSpace(cancellation) is { } free && free < minimum)
+        {
+            throw new RequestException($"Only {Gibibytes(free)} is free where virtual machines are stored, and {Gibibytes(minimum)} is needed. Free some space, or lower isolation.minimumFreeDisk in the server's settings.");
+        }
+    }
+
+    private string Gibibytes(long bytes) => $"{(bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.InvariantCulture)} GiB";
+
+    private long Bytes(string size)
+    {
+        Match match = Regex.Match(size, "^\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(?:([KMGT])(i)?)?B?\\s*$", RegexOptions.IgnoreCase);
+
+        if (!match.Success)
+        {
+            throw new RequestException($"isolation.minimumFreeDisk is '{size}', which is not a size such as 10GiB.");
+        }
+
+        double scale = match.Groups[3].Success ? 1024 : 1000;
+        int power = match.Groups[2].Success ? "KMGT".IndexOf(char.ToUpperInvariant(match.Groups[2].Value[0]), StringComparison.Ordinal) + 1 : 0;
+        return (long)(double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) * Math.Pow(scale, power));
+    }
+
+    private long Size(string folder)
+    {
+        EnumerationOptions options = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        long total = 0;
+
+        foreach (FileInfo file in new DirectoryInfo(folder).EnumerateFiles("*", options))
+        {
+            try
+            {
+                total += file.Length;
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        return total;
+    }
+
+    private void Count(IsolatedWorkspace isolated)
+    {
+        if (Find(isolated.MountFolder) is { } id)
+        {
+            used[id] = time.GetUtcNow();
+        }
+    }
 
     private IsolatedWorkspace? Locate(string folder)
     {
@@ -467,51 +896,12 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
 
     private string Checked(string name) => Regex.IsMatch(name, "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$") ? name : throw new RequestException("A snapshot name uses letters, digits, dots, dashes and underscores, and is at most 63 characters.");
 
-    private async Task<IDisposable> Lock(CancellationToken cancellation)
+    private Task<IDisposable> Take(Guid id, CancellationToken cancellation) => Take(locks.GetOrAdd(id, _ => new SemaphoreSlim(1, 1)), cancellation);
+
+    private async Task<IDisposable> Take(SemaphoreSlim gate, CancellationToken cancellation)
     {
         await gate.WaitAsync(cancellation);
         return new Release(gate);
-    }
-
-    private async Task WaitUntilReady(string instance, CancellationToken cancellation)
-    {
-        for (int attempt = 0; attempt < 90; attempt++)
-        {
-            (int code, _) = await runner.Run(Config.IncusCommand, Machines().Exec(instance, "/", new Dictionary<string, string>(), ["true"]), cancellation);
-
-            if (code == 0)
-            {
-                return;
-            }
-
-            await Task.Delay(2000, cancellation);
-        }
-
-        throw new RequestException("The virtual machine did not start in time.");
-    }
-
-    private async Task Provision(string instance, CancellationToken cancellation)
-    {
-        string script = "set -e; mkdir -p /work; for i in 1 2 3 4 5 6 7 8 9 10; do getent hosts archive.ubuntu.com >/dev/null 2>&1 && break; sleep 2; done; apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git ca-certificates curl sudo build-essential; git config --global --add safe.directory '*'";
-        (int code, string output) = await runner.Run(Config.IncusCommand, Machines().Exec(instance, "/", new Dictionary<string, string>(), ["sh", "-c", script]), cancellation);
-
-        if (code != 0)
-        {
-            throw new RequestException($"The virtual machine could not be set up (does it have network access? on a host with a firewall such as ufw the bridge needs DHCP, DNS and routing allowed): {output.Trim()}");
-        }
-
-        await runner.Run(Config.IncusCommand, Machines().Exec(instance, "/", new Dictionary<string, string>(), ["sh", "-c", "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dotnet-sdk-10.0 || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq dotnet-sdk-8.0 || true"]), cancellation);
-
-        // Commits in the machine are made under the same name as on the host.
-        foreach (string key in new[] { "user.name", "user.email" })
-        {
-            (int found, string value) = await runner.Run("git", ["config", "--global", key], cancellation);
-
-            if (found == 0 && value.Trim().Length > 0)
-            {
-                await runner.Run(Config.IncusCommand, Machines().Exec(instance, "/", new Dictionary<string, string> { ["AR_VALUE"] = value.Trim() }, ["sh", "-c", $"git config --global {key} \"$AR_VALUE\""]), cancellation);
-            }
-        }
     }
 
     private async Task Push(string instance, string hostFolder, CancellationToken cancellation)
@@ -532,124 +922,9 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         }
     }
 
-    private bool IsMounted(string folder) => File.ReadLines("/proc/self/mountinfo").Any(line => line.Split(' ') is { Length: > 4 } parts && parts[4] == folder);
-
-    // sshfs resolves symbolic links inside the machine with this, so a link the machine's AI makes never leads to a file of the host.
-    private string Shim()
-    {
-        string bin = Path.Combine(Config.DataFolder, "isolated", "bin");
-        string sshfs = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries).Where(folder => folder != bin).Select(folder => Path.Combine(folder, "sshfs")).FirstOrDefault(File.Exists)
-            ?? throw new RequestException("Isolated workspaces need sshfs, which is not installed on this server.");
-        string shim = Path.Combine(bin, "sshfs");
-        Directory.CreateDirectory(bin);
-        File.WriteAllText(shim, $"#!/bin/sh\nexec '{sshfs.Replace("'", "'\\''")}' -o follow_symlinks \"$@\"\n");
-
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(shim, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-
-        return bin;
-    }
-
-    private bool FollowsLinks(string folder) => Directory.EnumerateDirectories("/proc").Any(process =>
-    {
-        try
-        {
-            string[] arguments = File.ReadAllText(Path.Combine(process, "cmdline")).Split('\0');
-            return arguments.Contains(folder) && arguments.Contains("follow_symlinks");
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    });
-
-    private async Task Mount(IsolatedWorkspace isolated, CancellationToken cancellation)
-    {
-        // A dead mount is removed before the folder is touched, which would fail on it.
-        if (IsMounted(isolated.Root))
-        {
-            await Unmount(isolated.Root);
-        }
-
-        Directory.CreateDirectory(isolated.Root);
-        string shim = Shim();
-
-        ProcessStartInfo start = new(Config.IncusCommand) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
-        start.ArgumentList.Add("file");
-        start.ArgumentList.Add("mount");
-        start.ArgumentList.Add($"{isolated.Instance}/work");
-        start.ArgumentList.Add(isolated.Root);
-        start.Environment["PATH"] = $"{shim}{Path.PathSeparator}{start.Environment["PATH"]}";
-        Process process = Process.Start(start) ?? throw new RequestException("The files of the virtual machine could not be mounted.");
-        _ = process.StandardOutput.ReadToEndAsync();
-        Task<string> errors = process.StandardError.ReadToEndAsync();
-        mounts[isolated.Root] = process;
-
-        for (int attempt = 0; attempt < 80; attempt++)
-        {
-            if (IsMounted(isolated.Root))
-            {
-                if (FollowsLinks(isolated.Root))
-                {
-                    return;
-                }
-
-                await Unmount(isolated.Root);
-                throw new RequestException("The files of the virtual machine were mounted without resolving links inside it, which would not be safe. Incus must use the sshfs on the server's PATH.");
-            }
-
-            if (process.HasExited)
-            {
-                throw new RequestException($"The files of the virtual machine could not be mounted (sshfs is needed): {(await errors).Trim()}");
-            }
-
-            await Task.Delay(250, cancellation);
-        }
-
-        Kill(process);
-        throw new RequestException("The files of the virtual machine were not mounted in time.");
-    }
-
-    private async Task Unmount(string folder)
-    {
-        if (mounts.TryRemove(folder, out Process? process))
-        {
-            Kill(process);
-        }
-
-        foreach (string command in new[] { "fusermount3", "fusermount" })
-        {
-            try
-            {
-                (int code, _) = await runner.Run(command, ["-u", "-z", folder], CancellationToken.None);
-
-                if (code == 0)
-                {
-                    return;
-                }
-            }
-            catch (Exception exception) when (exception is Win32Exception or IOException)
-            {
-            }
-        }
-    }
-
-    private void Kill(Process process)
-    {
-        try
-        {
-            process.Kill(true);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception)
-        {
-        }
-    }
-
     private async Task Discard(IsolatedWorkspace isolated)
     {
-        await Unmount(isolated.Root);
+        await Mounts().Unmount(isolated.Root);
 
         try
         {
@@ -666,7 +941,7 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
     {
         try
         {
-            if (Directory.Exists(folder) && !IsMounted(folder))
+            if (Directory.Exists(folder) && !Mounts().IsMounted(folder))
             {
                 Directory.Delete(folder, true);
             }
@@ -676,36 +951,14 @@ internal sealed class Isolation(Func<ServerConfig, IIncus> create, ICommandRunne
         }
     }
 
-    private async Task Revive(IsolatedWorkspace isolated)
-    {
-        try
-        {
-            using (await Lock(stopping.Token))
-            {
-                await runner.Run(Config.IncusCommand, ["start", isolated.Instance], stopping.Token);
-                await WaitUntilReady(isolated.Instance, stopping.Token);
-                await Mount(isolated, stopping.Token);
-            }
-        }
-        catch (Exception exception) when (exception is RequestException or IOException or OperationCanceledException or Win32Exception)
-        {
-            log.Write($"Could not bring the isolated workspace {isolated.Instance} up: {exception.Message}");
-        }
-    }
-
     private async Task Watch()
     {
         while (!stopping.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(10), stopping.Token);
-
-                foreach ((Guid _, IsolatedWorkspace isolated) in workspaces.Where(pair => !busy.ContainsKey(pair.Key) && (!IsMounted(pair.Value.Root) || (mounts.TryGetValue(pair.Value.Root, out Process? mount) && mount.HasExited))).ToList())
-                {
-                    log.Write($"Mounting {isolated.Instance} again");
-                    await Revive(isolated);
-                }
+                await Task.Delay(TimeSpan.FromSeconds(10), time, stopping.Token);
+                await Tend(stopping.Token);
             }
             catch (OperationCanceledException)
             {

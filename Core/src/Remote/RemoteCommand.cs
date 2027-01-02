@@ -377,11 +377,6 @@ public enum RemoteCommand
     GetQueuedWork,
 
     /// <summary>
-    /// Removes the work of <see cref="RemoteRequest.WorkspaceId" /> that waits for the local AI, without touching work that runs, and answers what was removed in <see cref="RemoteResponse.Queue" /> (omitted when nothing waited). With <see cref="RemoteRequest.Keep" /> the server keeps the text of the removed prompt as a saved input of the workspace.
-    /// </summary>
-    CancelQueuedWork,
-
-    /// <summary>
     /// Makes a side session of the workspace <see cref="RemoteRequest.WorkspaceId" /> names, called <see cref="RemoteRequest.Name" />, with files starting from <see cref="RemoteRequest.Start" /> and, when <see cref="RemoteRequest.Text" /> is given, that first task. Answered with the session in <see cref="RemoteResponse.Workspace" /> while it is still being set up.
     /// </summary>
     CreateSideSession,
@@ -397,24 +392,9 @@ public enum RemoteCommand
     RenameSideSession,
 
     /// <summary>
-    /// Sets how <see cref="RemoteRequest.WorkspaceId" /> is tracked, <see cref="RemoteRequest.Tracking" />; answered with the workspace.
+    /// Sets with <see cref="RemoteRequest.Enabled" /> whether the git repository of <see cref="RemoteRequest.WorkspaceId" /> is tracked; answered with the workspace.
     /// </summary>
     SetTracking,
-
-    /// <summary>
-    /// Starts a change in a workspace tracked in managed mode: the AI titles the request in <see cref="RemoteRequest.Text" />, a branch that holds the title in an empty commit and a session of its own are made, and the request is the session's first task. Answered with the session, which is the pending change.
-    /// </summary>
-    StartChange,
-
-    /// <summary>
-    /// Marks the complete pending change <see cref="RemoteRequest.WorkspaceId" /> names to be merged, which the integration of the workspace does in turn by squashing it onto the main line as one commit with the change's title and removing its session.
-    /// </summary>
-    MergeChange,
-
-    /// <summary>
-    /// Marks the pending change <see cref="RemoteRequest.WorkspaceId" /> names complete or incomplete, as <see cref="RemoteRequest.Enabled" /> says.
-    /// </summary>
-    SetChangeComplete,
 
     /// <summary>
     /// Removes the side session and everything it holds. It cannot be undone, and is refused while it is being integrated.
@@ -467,7 +447,7 @@ public enum RemoteCommand
     PauseWorkspace,
 
     /// <summary>
-    /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was paused, stopped or an error paused it: work that failed, queued inputs, the loop and what is to be brought in. An AI that was told to pause is told to resume its unfinished work. Changes nothing when it was not held.
+    /// Lets the work of <see cref="RemoteRequest.WorkspaceId" /> that runs by itself go on after it was paused, stopped or an error paused it: work that failed, queued inputs, the loop and what is to be brought in. An AI that was told to pause is told to resume its unfinished work. With <see cref="RemoteRequest.Run" /> the settings of the workspace are changed to that first. Changes nothing when it was not held.
     /// </summary>
     ResumeAutomation,
 
@@ -497,272 +477,107 @@ public enum RemoteCommand
     MoveQueuedInput,
 
     /// <summary>
-    /// Creates a guest key for a workspace; the owner or a guest from Manager up.
-    /// </summary>
-    CreateGuestKey,
-
-    /// <summary>
-    /// Lists the guest keys of a workspace; the owner or a guest from Manager up.
-    /// </summary>
-    ListGuestKeys,
-
-    /// <summary>
-    /// Revokes a guest key and drops the guests connected with it; the owner or a guest from Manager up.
-    /// </summary>
-    RevokeGuestKey,
-
-    /// <summary>
-    /// Tells whether isolated workspaces can be used on the server and, for a workspace, whether it is isolated and which snapshots it has; owner only.
+    /// Tells whether isolated workspaces can be used on the server and, for a workspace, whether it is isolated and which snapshots it has.
     /// </summary>
     GetIsolation,
 
     /// <summary>
-    /// Moves a workspace into its own virtual machine; owner only.
+    /// Moves a workspace into its own virtual machine.
     /// </summary>
     MakeIsolated,
 
     /// <summary>
-    /// Takes a snapshot of an isolated workspace's machine; owner only.
+    /// Takes a snapshot of an isolated workspace's machine.
     /// </summary>
     CreateSnapshot,
 
     /// <summary>
-    /// Resets an isolated workspace's machine and files to a snapshot; owner only.
+    /// Resets an isolated workspace's machine and files to a snapshot.
     /// </summary>
     ResetToSnapshot,
 
     /// <summary>
-    /// Deletes a snapshot of an isolated workspace; owner only.
+    /// Deletes a snapshot of an isolated workspace.
     /// </summary>
     DeleteSnapshot,
 
     /// <summary>
-    /// Stores a git credential inside an isolated workspace's machine, where only that workspace can use it; owner only.
+    /// Stores a git credential inside an isolated workspace's machine, where only that workspace can use it.
     /// </summary>
     SetGitCredential,
 
     /// <summary>
-    /// Checks what the server's computer needs for isolated workspaces and which of it is in place; owner only.
+    /// Checks what the server's computer needs for isolated workspaces and which of it is in place.
     /// </summary>
     GetIsolationSetup,
 
     /// <summary>
-    /// Installs and configures what isolated workspaces need on the server's computer, which needs administrator rights; owner only.
+    /// Installs and configures what isolated workspaces need on the server's computer, which needs administrator rights.
     /// </summary>
     ConfigureIsolation,
 
     /// <summary>
-    /// Gives the steps to configure the server's computer for isolated workspaces by hand: the script and the command that runs it; owner only.
+    /// Gives the steps to configure the server's computer for isolated workspaces by hand: the script and the command that runs it.
     /// </summary>
     GetIsolationInstructions,
 
     /// <summary>
-    /// Changes the name and email of the guest key in <c>keyId</c> to <c>name</c> and <c>email</c>; answered with the keys in <c>guestKeys</c>. The owner or a guest from Manager up may.
-    /// </summary>
-    UpdateGuestKey,
-
-    /// <summary>
-    /// Lists the changes of the tracker of a workspace tracked in managed mode, answered in <c>board</c>. A connection that asked is told of what happens to the tracker.
-    /// </summary>
-    ListChanges,
-
-    /// <summary>
-    /// Reads the change <c>changeId</c> with its discussion, its work and its prepared prompts, answered in <c>change</c>.
-    /// </summary>
-    GetChange,
-
-    /// <summary>
-    /// Reports a change titled <c>name</c> whose first prepared prompt is <c>text</c>. Nothing is sent to the AI.
-    /// </summary>
-    CreateChange,
-
-    /// <summary>
-    /// Adds <c>text</c> to the discussion of a change.
-    /// </summary>
-    CommentChange,
-
-    /// <summary>
-    /// Stops Reporters commenting on a change, or lets them again, as <c>enabled</c> says.
-    /// </summary>
-    SetCommentsLocked,
-
-    /// <summary>
-    /// Adds an empty prepared prompt to a change.
-    /// </summary>
-    AddPreparedPrompt,
-
-    /// <summary>
-    /// Makes the edit <c>splice</c> on the prepared prompt <c>promptId</c> as it stood at <c>revision</c>.
-    /// </summary>
-    EditPreparedPrompt,
-
-    /// <summary>
-    /// Removes a prepared prompt.
-    /// </summary>
-    RemovePreparedPrompt,
-
-    /// <summary>
-    /// Gives the AI the prepared prompt <c>promptId</c>, which must still stand at <c>revision</c>.
-    /// </summary>
-    SendPreparedPrompt,
-
-    /// <summary>
-    /// Lets <c>collaboratorId</c> edit the prepared prompt <c>promptId</c>, or every one of the change when it is omitted, or stops them, as <c>enabled</c> says.
-    /// </summary>
-    SetPromptAccess,
-
-    /// <summary>
-    /// Removes a change with its discussion and its work.
-    /// </summary>
-    DeleteChange,
-
-    /// <summary>
-    /// Changes the name a workspace is opened by in the addresses of the web client to <c>name</c>; owner only.
+    /// Changes the name a workspace is opened by in the addresses of the web client to <c>name</c>.
     /// </summary>
     SetLinkName,
 
     /// <summary>
-    /// Lists the accounts, invite links and access settings of a workspace; Manager and up.
+    /// Lists the models a provider offers: the one <c>service</c> names, or that of the workspace <c>workspaceId</c>; answered in <c>models</c>.
     /// </summary>
-    ListMembers,
+    ListModels,
 
     /// <summary>
-    /// Gives the account <c>memberId</c> the level <c>level</c>, which must be below one's own.
+    /// Tells what is known of the tool and sign-in of the account <c>account</c> of the provider <c>service</c>, answered in <c>provider</c>.
     /// </summary>
-    SetMemberLevel,
+    GetProviderStatus,
 
     /// <summary>
-    /// Marks the account <c>memberId</c> verified or not, as <c>enabled</c> says.
+    /// Adds an account called <c>name</c> to the provider <c>service</c>, answered in <c>aiEnvironment</c>.
     /// </summary>
-    SetMemberVerified,
+    AddAccount,
 
     /// <summary>
-    /// Lets the waiting account <c>memberId</c> be used, and marks it verified when <c>enabled</c> is set.
+    /// Removes the account <c>account</c> of the provider <c>service</c> with its sign-in and conversations, answered in <c>aiEnvironment</c>.
     /// </summary>
-    ApproveMember,
+    RemoveAccount,
 
     /// <summary>
-    /// Deactivates the account <c>memberId</c> or lets it be used again, as <c>enabled</c> says.
+    /// Starts signing in the account <c>account</c> of the provider <c>service</c>, answered in <c>provider</c>.
     /// </summary>
-    SetMemberActive,
+    SignIn,
 
     /// <summary>
-    /// Deletes the account <c>memberId</c>.
+    /// Gives the sign-in under way the code <c>text</c> its page showed.
     /// </summary>
-    DeleteMember,
+    EnterSignInCode,
 
     /// <summary>
-    /// Makes a link that sets a new password for the account <c>memberId</c>.
+    /// Cancels the sign-in under way.
     /// </summary>
-    CreatePasswordReset,
+    CancelSignIn,
 
     /// <summary>
-    /// Makes an invite link as <c>invite</c> says.
-    /// </summary>
-    CreateInvite,
-
-    /// <summary>
-    /// Changes the invite link <c>inviteId</c> as <c>invite</c> says.
-    /// </summary>
-    UpdateInvite,
-
-    /// <summary>
-    /// Ends the invite link <c>inviteId</c>.
-    /// </summary>
-    RevokeInvite,
-
-    /// <summary>
-    /// Changes who gets in without being invited, as <c>accounts</c> says; Admin and up.
-    /// </summary>
-    SetAccountSettings,
-
-    /// <summary>
-    /// Changes one's own name, email and, when <c>password</c> is given with <c>currentPassword</c>, password.
-    /// </summary>
-    UpdateProfile,
-
-    /// <summary>
-    /// Ends the session the connection signed in with.
+    /// Signs out the account <c>account</c> of the provider <c>service</c>.
     /// </summary>
     SignOut,
 
     /// <summary>
-    /// Tracks the change <c>changeId</c>, or stops, as <c>enabled</c> says; accounts and the owner.
+    /// Installs the tool of the provider <c>service</c> on the server's computer, answered in <c>provider</c>.
     /// </summary>
-    TrackChange,
+    InstallTool,
 
     /// <summary>
-    /// Tells that the change <c>changeId</c> was looked at, which ends its being unread.
+    /// Lists the services linked to the account <c>account</c> of the provider <c>service</c>, answered in <c>provider</c>.
     /// </summary>
-    SeeChange,
+    ListConnectors,
 
     /// <summary>
-    /// Closes the change <c>changeId</c> as declined for the reason <c>text</c>, or as a duplicate of <c>duplicateOf</c>.
+    /// Sets which linked services, named in <c>names</c>, the workspaces of the account are given, answered in <c>aiEnvironment</c>.
     /// </summary>
-    CloseChange,
-
-    /// <summary>
-    /// Opens the closed change <c>changeId</c> again.
-    /// </summary>
-    ReopenChange,
-
-    /// <summary>
-    /// Removes the comment <c>commentId</c> of the change <c>changeId</c>.
-    /// </summary>
-    DeleteComment,
-
-    /// <summary>
-    /// Sends the file <c>fileId</c> with the prepared prompt <c>promptId</c>, or not, as <c>enabled</c> says.
-    /// </summary>
-    SetPromptFile,
-
-    /// <summary>
-    /// Reads the file <c>fileId</c> of the change <c>changeId</c>.
-    /// </summary>
-    GetChangeFile,
-
-    /// <summary>
-    /// Finds the changes that hold <c>text</c>.
-    /// </summary>
-    SearchChanges,
-
-    /// <summary>
-    /// Stops whoever without an account wrote the comment <c>commentId</c>, or reported the change <c>changeId</c>, writing again; Manager and up.
-    /// </summary>
-    BlockVisitor,
-
-    /// <summary>
-    /// Lifts the block <c>blockId</c>; Manager and up.
-    /// </summary>
-    UnblockVisitor,
-
-    /// <summary>
-    /// Has a change marked complete once its work is done, or not, as <c>enabled</c> says: the change of the session <c>workspaceId</c>, or the change <c>changeId</c> of the workspace; Developer and up.
-    /// </summary>
-    SetChangeAutoComplete,
-
-    /// <summary>
-    /// Has a change merged once it is marked complete, or not, as <c>enabled</c> says, named as for <see cref="SetChangeAutoComplete" />; Developer and up.
-    /// </summary>
-    SetChangeAutoMerge,
-
-    /// <summary>
-    /// Makes a change cycle set to <c>cycle</c>, or sets the cycle <c>cycleId</c> to it; Developer and up.
-    /// </summary>
-    SaveCycle,
-
-    /// <summary>
-    /// Resumes the change cycle <c>cycleId</c>, or pauses it, as <c>enabled</c> says; Developer and up.
-    /// </summary>
-    SetCycleEnabled,
-
-    /// <summary>
-    /// Ends the change cycle <c>cycleId</c>, which leaves the changes it started; Developer and up.
-    /// </summary>
-    DeleteCycle,
-
-    /// <summary>
-    /// Lists the models a provider offers: the one <c>service</c> names, or that of the workspace <c>workspaceId</c>; answered in <c>models</c>.
-    /// </summary>
-    ListModels
+    SetConnectors
 }
